@@ -1,11 +1,13 @@
 """Application DataSource registration and secret-free management responses."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -14,29 +16,69 @@ from api.app.auth.local_actor import catalog_session
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.catalog_data_sources import (
     SourceConfiguration,
+    PostgreSQLConfiguration,
+    MySQLConfiguration,
+    MSSQLConfiguration,
+    parse_configuration,
     capabilities_for,
     resolve_source,
 )
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.source_validation import validate_connection
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import DataSource, MetaTable, PhysicalOperation
 
-router = APIRouter(prefix="/data-sources", tags=["DataSources"])
+class SourceRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def safe_validation(request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # A caller may accidentally submit a password instead of its UID.
+                # Keep field diagnostics without echoing the submitted values.
+                detail = [{key: error[key] for key in ("loc", "msg", "type")}
+                          for error in exc.errors()]
+                raise HTTPException(422, detail) from None
+        return safe_validation
 
 
-class SourceCreate(BaseModel):
+router = APIRouter(prefix="/data-sources", tags=["DataSources"], route_class=SourceRoute)
+
+
+class SourceCreateBase(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     display_name: str = Field(min_length=1, max_length=255)
-    class_type: Literal["postgresql", "timescale_db"]
-    configuration: SourceConfiguration
     storage_access_mode: Literal["read_write", "read_only", "disabled"] = "read_write"
     is_default: bool = False
+
+
+class PostgreSQLSourceCreate(SourceCreateBase):
+    class_type: Literal["postgresql", "timescale_db"]
+    configuration: PostgreSQLConfiguration
+
+
+class MySQLSourceCreate(SourceCreateBase):
+    class_type: Literal["mysql"]
+    configuration: MySQLConfiguration
+
+
+class MSSQLSourceCreate(SourceCreateBase):
+    class_type: Literal["mssql"]
+    configuration: MSSQLConfiguration
+
+
+SourceCreate = Annotated[
+    PostgreSQLSourceCreate | MySQLSourceCreate | MSSQLSourceCreate,
+    Field(discriminator="class_type"),
+]
 
 
 class SourcePatch(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
-    configuration: SourceConfiguration | None = None
+    configuration: dict | None = Field(default=None, description="Complete replacement configuration, validated against the registration's engine.")
     storage_access_mode: Literal["read_write", "read_only", "disabled"] | None = None
     is_default: bool | None = None
 
@@ -80,6 +122,8 @@ def find_source(session, uid, actor, *, edit=False):
 
 
 def change_default(session, row, actor):
+    if "supports_schema_migrations" not in capabilities_for(row.class_type):
+        raise HTTPException(409, "This engine supports connection management only and cannot be the table-workflow default.")
     current = session.scalar(select(DataSource).where(DataSource.is_default.is_(True)))
     if current and current.uid != row.uid:
         if current.created_by_user_uid != actor.user_uid:
@@ -145,6 +189,12 @@ def update_source(uid: UUID, body: SourcePatch, actor: TrustedActorFacts = Depen
     if config is not None:
         if row.class_type == "sqlite":
             raise HTTPException(409, "Local SQLite paths are configured by the API launcher.")
+        try:
+            config = parse_configuration(row.class_type, config).model_dump(mode="json")
+        except ValidationError as exc:
+            # Never reflect submitted credential material in validation errors.
+            raise HTTPException(422, exc.errors(include_input=False, include_context=False)) from None
+        values["configuration"] = config
         if has_references(session, uid) and config["default_schema"] != row.configuration.get("default_schema", "public"):
             raise HTTPException(409, "A referenced DataSource's default schema cannot change.")
         row.status = "AVAILABLE"
@@ -179,11 +229,13 @@ def validate_source(uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_
         raise HTTPException(409, "Enable the DataSource before validating it.")
     try:
         source = resolve_source(row)
-        from dataclasses import replace
-        with open_postgresql_connection(replace(source, status="AVAILABLE"), access="read", operation="validate") as connection:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT 1")
-                cursor.fetchone()
+        validate_connection(source)
+    except DataSourceIntegrationError as exc:
+        row.status = "FAILED"
+        session.commit()
+        if exc.code in {"mysql_driver_unavailable", "mssql_driver_unavailable"}:
+            raise HTTPException(503, f"Install the {row.class_type} driver dependencies on the MetaTables API server.") from None
+        raise HTTPException(503, "DataSource validation failed; check connection configuration and Secret access.") from None
     except Exception:
         row.status = "FAILED"
         session.commit()

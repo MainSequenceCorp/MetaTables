@@ -45,6 +45,7 @@ def open_postgresql_connection(
     access: DataSourceAccess,
     operation: str,
     resolve_host: Callable[[str], str] | None = None,
+    connect_timeout: int | None = None,
 ) -> Iterator[object]:
     """Connect after local capability admission, then close and remove TLS files.
 
@@ -83,6 +84,9 @@ def open_postgresql_connection(
             }
             if settings.password is not None:
                 params["password"] = settings.password
+            if connect_timeout is not None:
+                params["connect_timeout"] = connect_timeout
+                params["options"] = f"-c statement_timeout={connect_timeout * 1000}"
             for key, material in (
                 ("sslrootcert", settings.tls_ca_certificate),
                 ("sslcert", settings.tls_client_certificate),

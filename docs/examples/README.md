@@ -15,6 +15,7 @@ For one connected walkthrough, start with the [market tutorial](tutorial/README.
 | [query.py](query.py) | Compile parameters and catalog permission scope | Compilation is offline; execution needs the API and registered account table. |
 | [updater.py](updater.py) | Incremental deterministic sample observations | Frame checks are offline; full run needs migrated/bound models and an existing account. |
 | [reader.py](reader.py) | Read output without a producer | API and visible time-index table. |
+| [DataSource registrations](data_sources/README.md) | PostgreSQL, MySQL and MSSQL connection management | Configured API; validation also requires API-side drivers, Secret access and a reachable database. |
 
 ```bash
 python -m pytest -q tests/examples

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
@@ -14,22 +14,70 @@ from api.backend.integrations.runtime_data_sources import (
     DataSourceMetadata,
     RuntimeDataSource,
     SQLiteConnectionSettings,
+    MSSQLConnectionSettings,
 )
 from api.backend.persistence.models import DataSource
 
 
-class SourceConfiguration(BaseModel):
+class DatabaseConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     host: str = Field(min_length=1, max_length=255)
-    port: int = Field(default=5432, ge=1, le=65535)
     database_name: str = Field(min_length=1, max_length=255)
     database_user: str = Field(min_length=1, max_length=255)
+    password_secret_uid: UUID | None = None
+
+
+class PostgreSQLConfiguration(DatabaseConfiguration):
+    port: int = Field(default=5432, ge=1, le=65535)
     default_schema: str = Field(default="public", min_length=1, max_length=128)
     ssl_mode: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] = "require"
-    password_secret_uid: UUID | None = None
     tls_ca_secret_uid: UUID | None = None
     tls_certificate_secret_uid: UUID | None = None
     tls_key_secret_uid: UUID | None = None
+
+    @model_validator(mode="after")
+    def paired_client_tls(self):
+        if bool(self.tls_certificate_secret_uid) != bool(self.tls_key_secret_uid):
+            raise ValueError("Client TLS certificate and key Secret UIDs must be supplied together.")
+        return self
+
+
+class MySQLConfiguration(PostgreSQLConfiguration):
+    port: int = Field(default=3306, ge=1, le=65535)
+    default_schema: str = Field(default="", max_length=255)
+    ssl_mode: Literal["disable", "require", "verify-ca", "verify-full"] = "verify-full"
+    default_charset: Literal["utf8mb4", "utf8", "latin1", "ascii"] = "utf8mb4"
+
+    @model_validator(mode="after")
+    def database_is_schema(self):
+        if self.default_schema and self.default_schema != self.database_name:
+            raise ValueError("For MySQL, default_schema must equal database_name.")
+        self.default_schema = self.database_name
+        return self
+
+
+class MSSQLConfiguration(DatabaseConfiguration):
+    port: int = Field(default=1433, ge=1, le=65535)
+    default_schema: str = Field(default="dbo", min_length=1, max_length=128)
+    encrypt: bool = True
+    trust_server_certificate: bool = False
+
+
+SourceConfiguration = PostgreSQLConfiguration | MySQLConfiguration | MSSQLConfiguration
+CONFIGURATION_MODELS = {
+    "postgresql": PostgreSQLConfiguration,
+    "timescale_db": PostgreSQLConfiguration,
+    "mysql": MySQLConfiguration,
+    "mssql": MSSQLConfiguration,
+}
+
+
+def parse_configuration(engine, values):
+    try:
+        model = CONFIGURATION_MODELS[engine]
+    except KeyError:
+        raise DataSourceIntegrationError("unsupported_data_source_engine") from None
+    return model.model_validate(values)
 
 
 def resolve_secret(uid):
@@ -52,6 +100,11 @@ def resolve_secret(uid):
 
 
 def capabilities_for(engine):
+    if engine in {"mysql", "mssql"}:
+        # Registration/validation do not imply implemented table workflows.
+        return frozenset()
+    if engine not in {"sqlite", "postgresql", "timescale_db"}:
+        raise DataSourceIntegrationError("unsupported_data_source_engine")
     enabled = CAPABILITIES
     if engine != "timescale_db":
         enabled = enabled - {"supports_timescale_extension", "supports_hypertables",
@@ -66,8 +119,16 @@ def resolve_source(row, secret_resolver=resolve_secret):
         raise DataSourceIntegrationError("data_source_runtime_access_disabled")
     if row.class_type == "sqlite":
         connection = SQLiteConnectionSettings(path=Path(row.configuration["path"]))
+    elif row.class_type == "mssql":
+        config = parse_configuration(row.class_type, row.configuration)
+        connection = MSSQLConnectionSettings(
+            host=config.host, port=config.port, database_name=config.database_name,
+            database_user=config.database_user, default_schema=config.default_schema,
+            password=secret_resolver(config.password_secret_uid), encrypt=config.encrypt,
+            trust_server_certificate=config.trust_server_certificate,
+        )
     else:
-        config = SourceConfiguration.model_validate(row.configuration)
+        config = parse_configuration(row.class_type, row.configuration)
         connection = ConnectionSettings(
             host=config.host, port=config.port, database_name=config.database_name,
             database_user=config.database_user, default_schema=config.default_schema,
@@ -75,7 +136,7 @@ def resolve_source(row, secret_resolver=resolve_secret):
             tls_ca_certificate=secret_resolver(config.tls_ca_secret_uid),
             tls_client_certificate=secret_resolver(config.tls_certificate_secret_uid),
             tls_client_key=secret_resolver(config.tls_key_secret_uid),
-            default_charset=None, connection_timezone=None,
+            default_charset=getattr(config, "default_charset", None), connection_timezone=None,
         )
     return RuntimeDataSource(
         uid=row.uid, class_type=row.class_type, display_name=row.display_name, status=row.status,

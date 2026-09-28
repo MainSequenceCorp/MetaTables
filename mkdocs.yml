@@ -26,11 +26,13 @@ nav:
       - Readers: client/read-existing-time-index-tables.md
       - Local storage: client/local-storage.md
       - Examples: examples/README.md
+      - DataSource examples: examples/data_sources/README.md
       - Tutorial files: examples/tutorial/README.md
       - Recorded sample: examples/tutorial/data/README.md
   - API:
       - Overview: api/overview.md
       - Authentication and errors: api/authentication-and-errors.md
+      - DataSource management: api/data-sources.md
       - Tables and migrations: api/tables-and-migrations.md
       - Time-index data and updates: api/time-index-and-updates.md
       - HTTP reference: api/reference.md

@@ -43,6 +43,18 @@ class ConnectionSettings:
 
 
 @dataclass(frozen=True, repr=False)
+class MSSQLConnectionSettings:
+    host: str
+    port: int
+    database_name: str
+    database_user: str
+    password: str | None
+    default_schema: str
+    encrypt: bool = True
+    trust_server_certificate: bool = False
+
+
+@dataclass(frozen=True, repr=False)
 class SQLiteConnectionSettings:
     path: Path
     default_schema: str = "public"
@@ -54,7 +66,7 @@ class RuntimeDataSource:
     class_type: str
     status: str
     capabilities: DataSourceCapabilities
-    connection: ConnectionSettings | SQLiteConnectionSettings
+    connection: ConnectionSettings | SQLiteConnectionSettings | MSSQLConnectionSettings
     display_name: str | None = None
     extra_arguments: dict | None = None
 

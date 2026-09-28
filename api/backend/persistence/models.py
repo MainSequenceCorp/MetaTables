@@ -35,7 +35,7 @@ class DataSource(Base):
 
     __tablename__ = "data_source"
     __table_args__ = (
-        CheckConstraint("class_type IN ('sqlite', 'postgresql', 'timescale_db')", name="ck_source_engine"),
+        CheckConstraint("class_type IN ('sqlite', 'postgresql', 'timescale_db', 'mysql', 'mssql')", name="ck_source_engine"),
         CheckConstraint("storage_access_mode IN ('read_write', 'read_only', 'disabled')", name="ck_source_access"),
         Index("uq_source_default", "is_default", unique=True,
               postgresql_where=text("is_default = true"), sqlite_where=text("is_default = 1")),

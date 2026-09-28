@@ -45,3 +45,12 @@ resource UIDs, grants, links, physical data and operation history remain intact.
 The migration is transactional on PostgreSQL and SQLite. Use the packaged
 migration entry point so SQLite table rebuilds cannot cascade into child rows.
 Reversal cannot reconstruct the removed scope and is deliberately unsupported.
+
+## Upgrade DataSource engine registrations
+
+Revision `0013_database_source_engines` expands the source engine constraint to
+accept `mysql` and `mssql`. Existing registrations, UIDs, configurations and the
+single-default index are preserved. It does not connect to or change any physical
+database. Upgrade the catalog before using the new engine choices in Admin or the
+API. Downgrade refuses to run while MySQL or MSSQL registrations exist; it never
+silently deletes them.

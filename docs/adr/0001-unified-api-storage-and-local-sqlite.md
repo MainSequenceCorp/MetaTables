@@ -56,9 +56,18 @@ platform Secret and works on an unregistered branch. Credentials are neither
 returned in source responses nor persisted as plaintext in the catalog.
 
 Local startup registers its SQLite source in the same catalog registry used for
-remote sources. Both use the same source resolver and table operations. SQLite,
-PostgreSQL and TimescaleDB are supported; MySQL, SQL Server and DuckDB are not
-advertised or imported as implemented engines.
+remote sources. Both use the same source resolver and table operations. SQLite, PostgreSQL and TimescaleDB support table workflows. Amended 2026-09-28:
+MySQL and MSSQL additionally support source registration, configuration and bounded
+connection validation through the same management endpoints. Typed engine
+configurations and the database constraint admit both. Optional API-server drivers
+are PyMySQL and pyodbc with Microsoft ODBC Driver 18. Credentials remain ordinary
+platform Secret references; SDK behavior does not change.
+
+MySQL and MSSQL table adapters are not implemented. Their table capability sets
+are empty, default selection is rejected, and both documentation and the Admin
+site state this limit. Connection validation does not grant table capabilities.
+DuckDB remains unsupported. An additive catalog migration preserves existing
+registrations and expands only the engine constraint.
 
 Hosted database provisioning is discontinued. No allocation, billing, provider
 lifecycle or special DataSource credential service is ported into MetaTables.

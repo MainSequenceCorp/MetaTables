@@ -523,6 +523,113 @@
         "title": "Limits",
         "type": "object"
       },
+      "MSSQLConfiguration": {
+        "additionalProperties": false,
+        "properties": {
+          "database_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Database Name",
+            "type": "string"
+          },
+          "database_user": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Database User",
+            "type": "string"
+          },
+          "default_schema": {
+            "default": "dbo",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Default Schema",
+            "type": "string"
+          },
+          "encrypt": {
+            "default": true,
+            "title": "Encrypt",
+            "type": "boolean"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "password_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Secret Uid"
+          },
+          "port": {
+            "default": 1433,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "trust_server_certificate": {
+            "default": false,
+            "title": "Trust Server Certificate",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "database_name",
+          "database_user"
+        ],
+        "title": "MSSQLConfiguration",
+        "type": "object"
+      },
+      "MSSQLSourceCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "class_type": {
+            "const": "mssql",
+            "title": "Class Type",
+            "type": "string"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/MSSQLConfiguration"
+          },
+          "display_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "storage_access_mode": {
+            "default": "read_write",
+            "enum": [
+              "read_write",
+              "read_only",
+              "disabled"
+            ],
+            "title": "Storage Access Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "class_type",
+          "configuration"
+        ],
+        "title": "MSSQLSourceCreate",
+        "type": "object"
+      },
       "MetaTableMetadataPatch": {
         "additionalProperties": false,
         "properties": {
@@ -649,6 +756,160 @@
         "title": "MigrationRequest",
         "type": "object"
       },
+      "MySQLConfiguration": {
+        "additionalProperties": false,
+        "properties": {
+          "database_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Database Name",
+            "type": "string"
+          },
+          "database_user": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Database User",
+            "type": "string"
+          },
+          "default_charset": {
+            "default": "utf8mb4",
+            "enum": [
+              "utf8mb4",
+              "utf8",
+              "latin1",
+              "ascii"
+            ],
+            "title": "Default Charset",
+            "type": "string"
+          },
+          "default_schema": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Default Schema",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "password_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Secret Uid"
+          },
+          "port": {
+            "default": 3306,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "ssl_mode": {
+            "default": "verify-full",
+            "enum": [
+              "disable",
+              "require",
+              "verify-ca",
+              "verify-full"
+            ],
+            "title": "Ssl Mode",
+            "type": "string"
+          },
+          "tls_ca_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Ca Secret Uid"
+          },
+          "tls_certificate_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Certificate Secret Uid"
+          },
+          "tls_key_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Key Secret Uid"
+          }
+        },
+        "required": [
+          "host",
+          "database_name",
+          "database_user"
+        ],
+        "title": "MySQLConfiguration",
+        "type": "object"
+      },
+      "MySQLSourceCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "class_type": {
+            "const": "mysql",
+            "title": "Class Type",
+            "type": "string"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/MySQLConfiguration"
+          },
+          "display_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "storage_access_mode": {
+            "default": "read_write",
+            "enum": [
+              "read_write",
+              "read_only",
+              "disabled"
+            ],
+            "title": "Storage Access Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "class_type",
+          "configuration"
+        ],
+        "title": "MySQLSourceCreate",
+        "type": "object"
+      },
       "NamespacePage": {
         "properties": {
           "count": {
@@ -739,6 +1000,155 @@
           "time_index_table_count"
         ],
         "title": "NamespaceRecord",
+        "type": "object"
+      },
+      "PostgreSQLConfiguration": {
+        "additionalProperties": false,
+        "properties": {
+          "database_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Database Name",
+            "type": "string"
+          },
+          "database_user": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Database User",
+            "type": "string"
+          },
+          "default_schema": {
+            "default": "public",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Default Schema",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "password_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Secret Uid"
+          },
+          "port": {
+            "default": 5432,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "ssl_mode": {
+            "default": "require",
+            "enum": [
+              "disable",
+              "allow",
+              "prefer",
+              "require",
+              "verify-ca",
+              "verify-full"
+            ],
+            "title": "Ssl Mode",
+            "type": "string"
+          },
+          "tls_ca_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Ca Secret Uid"
+          },
+          "tls_certificate_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Certificate Secret Uid"
+          },
+          "tls_key_secret_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Key Secret Uid"
+          }
+        },
+        "required": [
+          "host",
+          "database_name",
+          "database_user"
+        ],
+        "title": "PostgreSQLConfiguration",
+        "type": "object"
+      },
+      "PostgreSQLSourceCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "class_type": {
+            "enum": [
+              "postgresql",
+              "timescale_db"
+            ],
+            "title": "Class Type",
+            "type": "string"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/PostgreSQLConfiguration"
+          },
+          "display_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "storage_access_mode": {
+            "default": "read_write",
+            "enum": [
+              "read_write",
+              "read_only",
+              "disabled"
+            ],
+            "title": "Storage Access Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "class_type",
+          "configuration"
+        ],
+        "title": "PostgreSQLSourceCreate",
         "type": "object"
       },
       "RangeRead": {
@@ -1365,155 +1775,6 @@
         "title": "ScopedTable",
         "type": "object"
       },
-      "SourceConfiguration": {
-        "additionalProperties": false,
-        "properties": {
-          "database_name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Database Name",
-            "type": "string"
-          },
-          "database_user": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Database User",
-            "type": "string"
-          },
-          "default_schema": {
-            "default": "public",
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Default Schema",
-            "type": "string"
-          },
-          "host": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Host",
-            "type": "string"
-          },
-          "password_secret_uid": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password Secret Uid"
-          },
-          "port": {
-            "default": 5432,
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Port",
-            "type": "integer"
-          },
-          "ssl_mode": {
-            "default": "require",
-            "enum": [
-              "disable",
-              "allow",
-              "prefer",
-              "require",
-              "verify-ca",
-              "verify-full"
-            ],
-            "title": "Ssl Mode",
-            "type": "string"
-          },
-          "tls_ca_secret_uid": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tls Ca Secret Uid"
-          },
-          "tls_certificate_secret_uid": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tls Certificate Secret Uid"
-          },
-          "tls_key_secret_uid": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tls Key Secret Uid"
-          }
-        },
-        "required": [
-          "host",
-          "database_name",
-          "database_user"
-        ],
-        "title": "SourceConfiguration",
-        "type": "object"
-      },
-      "SourceCreate": {
-        "additionalProperties": false,
-        "properties": {
-          "class_type": {
-            "enum": [
-              "postgresql",
-              "timescale_db"
-            ],
-            "title": "Class Type",
-            "type": "string"
-          },
-          "configuration": {
-            "$ref": "#/components/schemas/SourceConfiguration"
-          },
-          "display_name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Display Name",
-            "type": "string"
-          },
-          "is_default": {
-            "default": false,
-            "title": "Is Default",
-            "type": "boolean"
-          },
-          "storage_access_mode": {
-            "default": "read_write",
-            "enum": [
-              "read_write",
-              "read_only",
-              "disabled"
-            ],
-            "title": "Storage Access Mode",
-            "type": "string"
-          }
-        },
-        "required": [
-          "display_name",
-          "class_type",
-          "configuration"
-        ],
-        "title": "SourceCreate",
-        "type": "object"
-      },
       "SourcePage": {
         "properties": {
           "count": {
@@ -1565,12 +1826,15 @@
           "configuration": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/SourceConfiguration"
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Complete replacement configuration, validated against the registration's engine.",
+            "title": "Configuration"
           },
           "display_name": {
             "anyOf": [
@@ -1636,12 +1900,19 @@
           "configuration": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/SourceConfiguration"
+                "$ref": "#/components/schemas/PostgreSQLConfiguration"
+              },
+              {
+                "$ref": "#/components/schemas/MySQLConfiguration"
+              },
+              {
+                "$ref": "#/components/schemas/MSSQLConfiguration"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Configuration"
           },
           "created_at": {
             "format": "date-time",
@@ -2241,7 +2512,27 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SourceCreate"
+                "discriminator": {
+                  "mapping": {
+                    "mssql": "#/components/schemas/MSSQLSourceCreate",
+                    "mysql": "#/components/schemas/MySQLSourceCreate",
+                    "postgresql": "#/components/schemas/PostgreSQLSourceCreate",
+                    "timescale_db": "#/components/schemas/PostgreSQLSourceCreate"
+                  },
+                  "propertyName": "class_type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PostgreSQLSourceCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MySQLSourceCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MSSQLSourceCreate"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },

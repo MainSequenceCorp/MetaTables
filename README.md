@@ -25,6 +25,7 @@ adapters. Local development runs the same API with SQLite catalog and table file
 - [Follow the market-data tutorial](docs/client/tutorial.md) with its complete examples folder.
 - [Define and migrate managed tables](docs/client/define-and-migrate-tables.md).
 - [Register existing tables](docs/client/register-existing-tables.md).
+- [Manage DataSources](docs/concepts/data-sources.md): PostgreSQL, MySQL and MSSQL configuration, driver setup, examples and current operation limits.
 - [Build an updater](docs/client/build-an-updater.md) or [read an existing time-index table](docs/client/read-existing-time-index-tables.md).
 - [Run the API locally](docs/operations/local-runtime.md) or [operate a hosted API](docs/operations/hosted-runtime.md).
 

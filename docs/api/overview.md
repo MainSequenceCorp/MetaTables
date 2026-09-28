@@ -6,6 +6,7 @@ nodes, current update details, and run history.
 
 | Resource | Base path | Purpose |
 | --- | --- | --- |
+| DataSource | `/data-sources/` | Register and manage PostgreSQL, MySQL and MSSQL connections; validate current Secret-backed credentials. |
 | MetaTable | `/meta-tables` | Contracts, metadata, registration, physical operations, SQL, and migration connections. |
 | Namespace | `/namespaces` | Permission-filtered list, detail, and assigned table reads. |
 | TimeIndexMetaTable | `/time-index-meta-tables` | Time-index metadata, scoped reads/deletes, statistics, and inherited table operations. |
@@ -20,13 +21,12 @@ including slash conventions and time-index aliases. The API also exposes
 proof that a corresponding endpoint exists.
 
 A storage operation authenticates the caller, resolves current catalog membership,
-checks grants and lifecycle, obtains current SDK connection material, checks
+checks grants and lifecycle, resolves the registered connection and its platform Secret references through the SDK, checks
 source capabilities/access mode, then invokes the physical adapter. Catalog and
 physical effects have separate transactions.
 
 Public table responses contain metadata, physical binding, relationships, and
-scope UIDs. DataSource display metadata is fetched independently from SDK directory
-access; listing a catalog table never fetches database credentials just to show
+scope UIDs. DataSource display metadata comes from the MetaTables catalog; listing a catalog table never fetches database credentials just to show
 its name. Missing metadata leaves stable UID references visible. Extra connection
 arguments and credential material are not projected into table responses.
 
@@ -36,4 +36,4 @@ traffic.
 
 The authenticated `GET /runtime-context/` descriptor identifies the active scope,
 effective DataSource, dialect, and capabilities without connection secrets. Local
-mode uses API-owned SQLite files; hosted mode uses SDK-authorized sources.
+mode uses API-owned SQLite files; hosted mode uses application-owned registrations. See [DataSource management](data-sources.md) for engine support and installation requirements.

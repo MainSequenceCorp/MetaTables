@@ -82,6 +82,9 @@ class SQLiteCursor:
         return self
 
     def __exit__(self, *_):
+        self.close()
+
+    def close(self):
         self.raw.close()
 
     @property

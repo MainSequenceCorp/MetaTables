@@ -24,6 +24,9 @@ def runtime_context(
         provider = data_source_provider(state)
         override = os.environ.get("METATABLES_DATA_SOURCE_UID") if not workspace else None
         uid = UUID(override) if override else provider.default_uid()
+        metadata = provider.metadata(uid)
+        if metadata and metadata.class_type in {"mysql", "mssql"}:
+            raise HTTPException(409, "This DataSource supports connection management only; table workflows are unavailable.")
         source = provider.get(uid)
     except (KeyError, ValueError, DataSourceIntegrationError) as exc:
         raise HTTPException(503, "Effective MetaTables DataSource is unavailable.") from exc

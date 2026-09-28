@@ -78,7 +78,9 @@ def test_management_is_creator_only_and_no_plaintext_configuration(registry):
     f = registry
     values = registration()
     values['configuration']['password'] = 'do-not-store'
-    assert f.http.post('/data-sources/', json=values).status_code == 422
+    rejected = f.http.post('/data-sources/', json=values)
+    assert rejected.status_code == 422
+    assert 'do-not-store' not in rejected.text
     response = f.http.post('/data-sources/', json=registration())
     uid = response.json()['uid']
     f.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4())
@@ -105,13 +107,82 @@ def test_sqlite_validation_does_not_use_platform_secrets(registry, tmp_path, mon
 
 
 def test_unknown_engines_are_rejected(registry):
-    for engine in ('duck_db', 'mysql', 'mssql', 'sqlite'):
+    for engine in ('duck_db', 'unknown', 'sqlite'):
         values = registration()
         values['class_type'] = engine
         assert registry.http.post('/data-sources/', json=values).status_code == 422
 
 
-def test_python_client_uses_registry_http_contract(registry, monkeypatch):
+@pytest.mark.parametrize('engine,port,schema', [('postgresql', 5432, 'public'), ('mysql', 3306, 'analytics'), ('mssql', 1433, 'dbo')])
+def test_engine_management_and_validation(registry, monkeypatch, engine, port, schema):
+    from mainsequence.client import Secret
+    values = registration()
+    values['class_type'] = engine
+    response = registry.http.post('/data-sources/', json=values)
+    assert response.status_code == 201, response.text
+    source = response.json()
+    uid = source['uid']
+    assert source['configuration']['port'] == port
+    assert source['configuration']['default_schema'] == schema
+    observed = []
+    monkeypatch.setattr(Secret, 'get_by_uid', lambda uid: SimpleNamespace(value=SecretStr('private-value')))
+    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', lambda source: observed.append(source))
+    assert registry.http.post(f'/data-sources/{uid}/validate/').status_code == 200
+    assert observed[0].class_type == engine
+    assert observed[0].connection.password == 'private-value'
+    assert observed[0].connection.port == port
+    assert 'private-value' not in registry.http.get('/data-sources/').text
+    config = source['configuration'] | {'host': 'new.example.test'}
+    response = registry.http.patch(f'/data-sources/{uid}/', json={'configuration': config, 'display_name': 'Renamed'})
+    assert response.status_code == 200, response.text
+    assert response.json()['configuration']['host'] == 'new.example.test'
+    assert registry.http.delete(f'/data-sources/{uid}/').status_code == 204
+
+
+@pytest.mark.parametrize('engine', ['mysql', 'mssql'])
+def test_management_engines_cannot_be_table_defaults(registry, engine):
+    values = registration(is_default=True)
+    values['class_type'] = engine
+    assert registry.http.post('/data-sources/', json=values).status_code == 409
+    values['is_default'] = False
+    source = registry.http.post('/data-sources/', json=values).json()
+    assert source['capabilities'] == []
+    assert registry.http.patch(f"/data-sources/{source['uid']}/", json={'is_default': True}).status_code == 409
+
+
+@pytest.mark.parametrize('engine,invalid', [
+    ('mssql', {'ssl_mode': 'require'}), ('mysql', {'encrypt': True}),
+    ('mysql', {'default_schema': 'another_database'}), ('mysql', {'ssl_mode': 'prefer'}),
+])
+def test_configuration_must_match_its_engine_on_create_and_edit(registry, engine, invalid):
+    values = registration()
+    values['class_type'] = engine
+    config = values['configuration'] | invalid
+    assert registry.http.post('/data-sources/', json=values | {'configuration': config}).status_code == 422
+    source = registry.http.post('/data-sources/', json=values).json()
+    response = registry.http.patch(f"/data-sources/{source['uid']}/", json={'configuration': config})
+    assert response.status_code == 422, response.text
+
+
+def test_validation_failure_is_secret_safe_and_can_recover(registry, monkeypatch):
+    from mainsequence.client import Secret
+    monkeypatch.setattr(Secret, 'get_by_uid', lambda uid: SimpleNamespace(value=SecretStr('private-value')))
+    source = registry.http.post('/data-sources/', json=registration()).json()
+    url = f"/data-sources/{source['uid']}/"
+    def failure(source):
+        raise RuntimeError('private-value in driver diagnostic')
+    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', failure)
+    response = registry.http.post(url + 'validate/')
+    assert response.status_code == 503 and 'private-value' not in response.text
+    assert registry.http.get(url).json()['status'] == 'FAILED'
+    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', lambda source: None)
+    assert registry.http.post(url + 'validate/').json()['status'] == 'AVAILABLE'
+
+
+@pytest.mark.parametrize('example', ['postgresql', 'mysql', 'mssql'])
+def test_python_client_uses_registry_http_contract(registry, monkeypatch, example):
+    import json
+    from pathlib import Path
     from urllib.parse import urlsplit
 
     from mainsequence.client import base
@@ -126,8 +197,9 @@ def test_python_client_uses_registry_http_contract(registry, monkeypatch):
     monkeypatch.setattr(ClientSource, 'build_session', classmethod(lambda cls: object()))
     monkeypatch.setattr(base, 'make_request', request)
     monkeypatch.setattr(models, 'make_request', request)
-    source = ClientSource.register(**registration())
-    assert ClientSource.get_by_uid(source.uid).display_name == 'Analytics'
+    values = json.loads((Path(__file__).resolve().parents[2] / 'examples/data_sources' / f'{example}.json').read_text())
+    source = ClientSource.register(**values)
+    assert ClientSource.get_by_uid(source.uid).display_name == values['display_name']
     assert [s.uid for s in ClientSource.filter(search='Analytics')] == [source.uid]
     updated = source.configure(display_name='Renamed')
     assert updated.display_name == 'Renamed'
