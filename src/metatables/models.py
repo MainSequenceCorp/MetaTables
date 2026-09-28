@@ -14,20 +14,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal, TypedDict
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import numpy as np
 import pandas as pd
 import requests
-from pydantic import (
-    AliasChoices,
-    BaseModel,
-    ConfigDict,
-    Field,
-    field_validator,
-    model_validator,
-)
-
+from mainsequence.client import DataSource as SDKDataSource
 from mainsequence.client.base import (
     BaseObjectOrm,
     BasePydanticModel,
@@ -35,22 +27,9 @@ from mainsequence.client.base import (
     LabelableObjectMixin,
     ShareableObjectMixin,
 )
-from .local_data import get_duckdb_interface_class, get_sqlite_interface_class
-from .dtype_codec import (
-    DATE,
-    TIMESTAMP_TZ,
-    normalize_column_dtypes_map,
-    normalize_dtype_token,
-    pandas_dtypes_to_column_map,
-    prepare_dataframe_for_remote_write,
-    record_definitions_to_column_dtypes_map,
-    serialize_remote_parameters,
-    token_to_pandas_series,
-)
 from mainsequence.client.exceptions import raise_for_response
 from mainsequence.client.utils import (
     DateInfo,
-    bios_uuid,
     make_request,
     serialize_to_json,
 )
@@ -62,16 +41,36 @@ from mainsequence.code_repository_context import (
     resolve_organization_environment_uid,
 )
 from mainsequence.logconf import logger
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from metatables.code_repository_data_source import require_code_repository_metatables_data_source
+
+from .dtype_codec import (
+    DATE,
+    TIMESTAMP_TZ,
+    normalize_column_dtypes_map,
+    normalize_dtype_token,
+    pandas_dtypes_to_column_map,
+    prepare_dataframe_for_remote_write,
+    record_definitions_to_column_dtypes_map,
+    serialize_remote_parameters,
+    token_to_pandas_series,
+)
+from .local_data import get_duckdb_interface_class, get_sqlite_interface_class
 
 
 class _MetaTablesBaseObjectOrm(BaseObjectOrm):
     """Route MetaTables calls to an explicitly configured release API origin."""
 
     ROOT_URL: ClassVar[str | None] = None
-    # The SDK removal branch no longer owns these MetaTables route names.
-    # Preserve their original paths for both default and named URL lookups.
+    # MetaTables owns its resource routes, including named URL lookups.
     END_POINTS: ClassVar[dict[str, str]] = {
         **BaseObjectOrm.END_POINTS,
         "TimeIndexMetaTable": "time-index-meta-tables",
@@ -641,8 +640,8 @@ class MetaTableRequestFields(BasePydanticModel):
     identifier: str | None = Field(
         default=None,
         description=(
-            "Optional logical MetaTable identifier. Non-empty values are globally "
-            "unique per organization and are used to resolve migrated MetaTables."
+            "Optional logical MetaTable identifier. Non-empty values are "
+            "unique per Environment. Provider reconciliation uses physical identity."
         ),
     )
     namespace: str | None = None
@@ -986,7 +985,7 @@ class ManagedMetaTableFinalizeTableResult(BasePydanticModel):
     meta_table_uid: str = Field(..., description="Public UID of the finalized MetaTable.")
     identifier: str | None = Field(
         None,
-        description="Organization-global logical MetaTable identifier, when present.",
+        description="Environment-scoped logical MetaTable identifier, when present.",
     )
     physical_table_name: str | None = Field(
         None,
@@ -1092,7 +1091,7 @@ class MetaTableCascadeDeleteRequest(BasePydanticModel):
         default=False,
         description=(
             "Explicitly allow deletion of Alembic-managed MetaTables. The backend "
-            "still requires organization-admin permission."
+            "requires an edit grant on every affected table; Environment protection remains enforced."
         ),
     )
 
@@ -1136,38 +1135,10 @@ class MetaTableCascadeDeleteResponse(BasePydanticModel):
     blocking_edges: list[dict[str, Any]]
 
 
-class DataSource(BasePydanticModel, BaseObjectOrm):
-    model_config = ConfigDict(extra="allow")
-    ENDPOINT: ClassVar[str] = "data-sources"
-    END_POINTS: ClassVar[dict[str, str]] = {
-        **BaseObjectOrm.END_POINTS,
-        "DataSource": "data-sources",
-    }
+class DataSource(SDKDataSource):
+    """SDK DataSource metadata with MetaTables-owned local storage operations."""
 
-    uid: str | None = Field(
-        None,
-        description="Public uid of the data source.",
-    )
-    data_source_uid: str | None = Field(
-        None,
-        description="Canonical public data source uid, equal to uid.",
-    )
-    id: int | None = Field(None, description="The unique identifier of the Local Disk Source Lake")
-    display_name: str | None = None
-    organization: int | None = Field(
-        None, description="The unique identifier of the Local Disk Source Lake"
-    )
-    organization_uid: str | None = Field(
-        None,
-        description="Public uid of the owning organization.",
-    )
-    class_type: str | None = None
-    status: str | None = None
-    storage_access_mode: OpenValueSet[StorageAccessMode] | None = Field(
-        default="read_write",
-        description="Runtime storage access gate: read_write, read_only, or disabled.",
-    )
-    extra_arguments: dict | None = None
+    extra_arguments: dict | None = Field(default=None, repr=False, exclude=True)
 
     STATUS_AVAILABLE: ClassVar[str] = "AVAILABLE"
     STORAGE_ACCESS_MODE_READ_WRITE: ClassVar[str] = "read_write"
@@ -1184,15 +1155,10 @@ class DataSource(BasePydanticModel, BaseObjectOrm):
 
     @classmethod
     def get_or_create_duck_db(cls, time_out=None, *args, **kwargs):
-        url = cls.get_object_url() + "/get-or-create-duck-db/"
-        payload = {"json": serialize_to_json(kwargs)}
-        s = cls.build_session()
-        r = make_request(
-            s=s, loaders=cls.LOADERS, r_type="POST", url=url, payload=payload, time_out=time_out
-        )
-        if r.status_code not in [200, 201]:
-            raise Exception(f"Error in request {r.text}")
-        return cls(**r.json())
+        """Resolve a local source descriptor without a platform request."""
+        if args:
+            raise TypeError("Local source options must be keyword arguments.")
+        return cls.create_duckdb(time_out=time_out, **kwargs)
 
     @classmethod
     def create_duckdb(
@@ -1203,14 +1169,26 @@ class DataSource(BasePydanticModel, BaseObjectOrm):
         host_mac_address: str | None = None,
         **kwargs,
     ):
+        """Describe this client's local DuckDB store; no catalog is registered.
+
+        The stable UID identifies the resolved local storage directory. The
+        optional host identifier selects a distinct descriptor for that host.
+        Files are opened lazily by the local storage adapter.
         """
-        Explicitly create or resolve the physical DuckDB DataSource for this host.
-        """
-        host_uid = host_mac_address or bios_uuid()
-        payload = dict(kwargs)
-        payload.setdefault("host_mac_address", host_uid)
-        payload.setdefault("display_name", display_name or f"DuckDB_{host_uid}")
-        return cls.get_or_create_duck_db(time_out=time_out, **payload)
+        from .local_data.local_paths import local_data_path
+
+        if kwargs:
+            raise TypeError(f"Unknown local source options: {', '.join(sorted(kwargs))}")
+        identity = f"metatables:duckdb:{local_data_path().resolve()}:{host_mac_address or ''}"
+        uid = str(uuid5(NAMESPACE_URL, identity))
+        return cls(
+            uid=uid,
+            data_source_uid=uid,
+            class_type=DUCK_DB,
+            status=cls.STATUS_AVAILABLE,
+            storage_access_mode=cls.STORAGE_ACCESS_MODE_READ_WRITE,
+            display_name=display_name or "Local DuckDB",
+        )
 
     def insert_data_into_table(
         self,
@@ -1407,7 +1385,7 @@ class MetaTable(
             "does not exist."
         ),
         "override_protection": (
-            "Bypass protect_from_deletion. ORG_ADMIN only. Used with full_delete_selected=true."
+            "Compatibility flag; ordinary deletion does not bypass table or Environment protection."
         ),
     }
 
@@ -1417,8 +1395,8 @@ class MetaTable(
     identifier: str | None = Field(
         default=None,
         description=(
-            "Optional logical MetaTable identifier. Non-empty values are globally "
-            "unique per organization and are used to resolve migrated MetaTables."
+            "Optional logical MetaTable identifier. Non-empty values are "
+            "unique per Environment. Provider reconciliation uses physical identity."
         ),
     )
     namespace: str | None = None
@@ -1854,7 +1832,7 @@ class MetaTable(
         """
         Refresh this MetaTable's physical database shape snapshot.
 
-        This calls the backend ``POST /api/v1/meta-tables/<uid>/introspect/`` action.
+        This calls the backend ``POST /meta-tables/<uid>/introspect/`` action.
         The backend reads the real physical table through the MetaTable's data
         source, reflects columns, indexes, and constraints, stores that data on
         ``MetaTable.introspection_snapshot``, and returns the full response.
@@ -2176,8 +2154,8 @@ class TimeIndexMetaTableRegistrationRequest(BasePydanticModel):
     identifier: str | None = Field(
         None,
         description=(
-            "Optional published storage identifier. Non-empty values are globally "
-            "unique per organization."
+            "Optional published storage identifier. Non-empty values are "
+            "unique per Environment."
         ),
     )
     namespace: str | None = Field(None, description="Optional published storage namespace")
@@ -2776,7 +2754,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         column_dtypes_map: Mapping[str, Any] | None = None,
     ):
         """
-        Sends a large DataFrame to a Django backend in multiple chunks.
+        Send a DataFrame to the MetaTables API in bounded chunks.
         If a chunk is too large (HTTP 413), it's automatically split in half and retried.
         """
         s = cls.build_session()
@@ -3164,8 +3142,8 @@ class TableMetaData(BaseModel):
     identifier: str | None = Field(
         default=None,
         description=(
-            "Optional logical MetaTable identifier. Non-empty values are globally "
-            "unique per organization."
+            "Optional logical MetaTable identifier. Non-empty values are "
+            "unique per Environment."
         ),
     )
     description: str | None = None
@@ -3955,10 +3933,11 @@ class UpdateStatistics(BaseUpdateStatistics):
         print(f"{self.__class__.__name__} summary:")
 
         # DataFrame
-        if self.last_observation is None or self.last_observation.empty:
+        observation = getattr(self, "last_observation", None)
+        if observation is None or observation.empty:
             print("  last_observation: empty DataFrame")
         else:
-            rows, cols = self.last_observation.shape
+            rows, cols = observation.shape
             print(f"  last_observation: DataFrame with {rows} rows × {cols} columns")
 
         # Other attributes
@@ -4783,35 +4762,10 @@ class PodDataSource:
                 f"{sorted(LOCAL_DATA_SOURCE_CLASS_TYPES)!r}, got {class_type!r}."
             )
         if getattr(data_source, "uid", None) in (None, ""):
-            raise ValueError("set_local_db requires a persisted local DataSource with a uid.")
+            raise ValueError("set_local_db requires a local DataSource with a uid.")
 
-        # drop local tables that are not in registered in the backend anymore (probably have been deleted)
-        registered_tables = TimeIndexMetaTable.filter(
-            data_source__uid=data_source.uid,
-            list_tables=True,
-        )
-        registered_table_names = [
-            table.physical_table_name for table in registered_tables if table.physical_table_name
-        ]
+        # Selecting storage never reconciles or deletes catalog or physical tables.
         db_interface = _local_data_interface(class_type)
-        local_table_names = db_interface.list_tables()
-
-        tables_to_delete_locally = set(local_table_names) - set(registered_table_names)
-        for table_name in tables_to_delete_locally:
-            logger.debug(f"Deleting table in local {class_type} db {table_name}")
-            db_interface.drop_table(table_name)
-
-        missing_local_table_names = set(registered_table_names) - set(local_table_names)
-        for registered_table in registered_tables:
-            physical_table_name = getattr(registered_table, "physical_table_name", None)
-            if not physical_table_name:
-                continue
-            if physical_table_name in missing_local_table_names:
-                logger.debug(f"Deleting registered table {physical_table_name}")
-                if registered_table.protect_from_deletion:
-                    registered_table.patch(protect_from_deletion=False)
-
-                registered_table.delete()
 
         self.data_source = data_source
         self._code_repository_context_process_id = None

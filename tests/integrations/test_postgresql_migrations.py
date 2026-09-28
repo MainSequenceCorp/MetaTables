@@ -12,11 +12,11 @@ import pytest
 from psycopg2 import sql
 
 from api.backend.domain.data_source_rules import DataSourceCapabilities
-from api.backend.integrations.django_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.integrations.postgresql_migrations import (
     MigrationRoleError,
     issue_schema_migration_credential,
 )
+from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
 def _source(url: str | None = None):
@@ -43,7 +43,7 @@ def _source(url: str | None = None):
         connection=ConnectionSettings(
             host=parsed.hostname if parsed else "127.0.0.1",
             port=(parsed.port or 5432) if parsed else 5432,
-            database_name=parsed.path.lstrip("/") if parsed else "metatables_stage1_physical",
+            database_name=parsed.path.lstrip("/") if parsed else "metatables_test_physical",
             database_user="postgres",
             password=parsed.password if parsed else "unused",
             ssl_mode="disable",
@@ -81,10 +81,10 @@ def test_local_postgres_issues_rotatable_login_and_owner_role():
     parsed = urlsplit(url)
     if (
         parsed.hostname not in {"127.0.0.1", "localhost"}
-        or parsed.path != "/metatables_stage1_physical"
+        or parsed.path != "/metatables_test_physical"
     ):
         pytest.fail(
-            "Migration role test is restricted to the local metatables_stage1_physical database"
+            "Migration role test is restricted to the local metatables_test_physical database"
         )
     source = _source(url)
     actor_uid = uuid4()
@@ -101,7 +101,7 @@ def test_local_postgres_issues_rotatable_login_and_owner_role():
             schema_names=frozenset({schema_name}),
             ttl_seconds=45,
             package="test",
-            migration_namespace="stage1",
+            migration_namespace="test_storage",
         )
         owner_role_name = credential.owner_role_name
         role_name = credential.role_name
@@ -111,7 +111,7 @@ def test_local_postgres_issues_rotatable_login_and_owner_role():
         migration_connection = psycopg2.connect(
             host=parsed.hostname,
             port=parsed.port or 5432,
-            dbname="metatables_stage1_physical",
+            dbname="metatables_test_physical",
             user=role_name,
             password=credential.password,
             sslmode="disable",

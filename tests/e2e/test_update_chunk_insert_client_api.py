@@ -1,4 +1,4 @@
-"""The mirrored public client sends bounded chunks under the update's edit grant."""
+"""The public client sends bounded chunks under the update's edit grant."""
 
 from __future__ import annotations
 

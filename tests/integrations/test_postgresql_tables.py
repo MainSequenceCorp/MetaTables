@@ -1,4 +1,4 @@
-"""Physical DDL is verified only against the dedicated local Stage 1 catalog DB."""
+"""Physical DDL verified against a disposable local physical database."""
 
 from __future__ import annotations
 
@@ -13,19 +13,19 @@ from psycopg2 import sql
 
 from api.backend.contracts.table_contracts import normalize_table_contract
 from api.backend.domain.data_source_rules import DataSourceAdmissionError, DataSourceCapabilities
-from api.backend.integrations.django_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.integrations.postgresql_tables import (
     PhysicalTableError,
     PhysicalTableOutcomeUnknown,
     create_physical_table,
 )
+from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
 def _source(
     *,
     host="127.0.0.1",
     port=5435,
-    database_name="metatables_stage1_physical",
+    database_name="metatables_test_physical",
     password="unused",
     mode="read_write",
 ):
@@ -71,7 +71,7 @@ def _contract(*, with_index=True):
                 {"name": "value", "data_type": "float64"},
             ],
             "indexes": (
-                [{"name": "stage1_observed_at_idx", "columns": ["observed_at"]}]
+                [{"name": "test_storage_observed_at_idx", "columns": ["observed_at"]}]
                 if with_index
                 else []
             ),
@@ -88,7 +88,7 @@ def test_rejects_read_only_before_connect(monkeypatch):
     with pytest.raises(DataSourceAdmissionError, match="read-only"):
         create_physical_table(
             source=_source(mode="read_only"),
-            schema_name="stage1",
+            schema_name="test_storage",
             table_name="test_table",
             contract=_contract(),
         )
@@ -104,7 +104,7 @@ def test_rejects_unsupported_expression_and_server_default_before_connect(monkey
     with pytest.raises(PhysicalTableError) as captured:
         create_physical_table(
             source=_source(),
-            schema_name="stage1",
+            schema_name="test_storage",
             table_name="test_table",
             contract=contract,
         )
@@ -114,7 +114,7 @@ def test_rejects_unsupported_expression_and_server_default_before_connect(monkey
     with pytest.raises(PhysicalTableError) as captured:
         create_physical_table(
             source=_source(),
-            schema_name="stage1",
+            schema_name="test_storage",
             table_name="test_table",
             contract=contract,
         )
@@ -149,7 +149,7 @@ def test_commit_error_requires_reconciliation_and_does_not_expose_driver_text(mo
     with pytest.raises(PhysicalTableOutcomeUnknown) as captured:
         create_physical_table(
             source=_source(),
-            schema_name="stage1",
+            schema_name="test_storage",
             table_name="test_table",
             contract=_contract(),
         )
@@ -164,10 +164,10 @@ def test_local_postgres_creates_columns_index_and_foreign_key_without_touching_e
     parsed = urlsplit(url)
     if (
         parsed.hostname not in {"127.0.0.1", "localhost"}
-        or parsed.path != "/metatables_stage1_physical"
+        or parsed.path != "/metatables_test_physical"
     ):
         pytest.fail(
-            "Physical DDL test is restricted to the local metatables_stage1_physical database"
+            "Physical DDL test is restricted to the local metatables_test_physical database"
         )
     schema_name = "mt_test_" + uuid4().hex[:12]
     source = _source(
@@ -190,7 +190,7 @@ def test_local_postgres_creates_columns_index_and_foreign_key_without_touching_e
         child["columns"].append({"name": "parent_id", "data_type": "uuid", "nullable": False})
         child["foreign_keys"] = [
             {
-                "name": "stage1_parent_fk",
+                "name": "test_storage_parent_fk",
                 "source_columns": ["parent_id"],
                 "target_meta_table_uid": "parent-uid",
                 "target_columns": ["id"],
@@ -218,13 +218,13 @@ def test_local_postgres_creates_columns_index_and_foreign_key_without_touching_e
             assert columns["id"] == ("uuid", "gen_random_uuid()")
             assert columns["observed_at"][0] == "timestamp with time zone"
             cursor.execute(
-                "SELECT count(*) FROM pg_indexes WHERE schemaname = %s AND indexname = 'stage1_observed_at_idx'",
+                "SELECT count(*) FROM pg_indexes WHERE schemaname = %s AND indexname = 'test_storage_observed_at_idx'",
                 (schema_name,),
             )
             assert cursor.fetchone()[0] == 1
             cursor.execute(
                 "SELECT count(*) FROM information_schema.table_constraints "
-                "WHERE table_schema = %s AND table_name = 'child' AND constraint_name = 'stage1_parent_fk'",
+                "WHERE table_schema = %s AND table_name = 'child' AND constraint_name = 'test_storage_parent_fk'",
                 (schema_name,),
             )
             assert cursor.fetchone()[0] == 1

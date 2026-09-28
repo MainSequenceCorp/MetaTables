@@ -5,8 +5,8 @@ from __future__ import annotations
 import psycopg2
 from psycopg2 import sql
 
-from api.backend.integrations.django_data_sources import RuntimeDataSource
 from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 
 class PhysicalTableDeleteError(RuntimeError):

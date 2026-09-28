@@ -10,19 +10,19 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from hmac import compare_digest
 from typing import Mapping
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import HTTPException, Request
+from mainsequence.server.caller_assertions import ASSERTION_HEADER
 
 from api.backend.integrations.data_source_provider import (
     DataSourceProvider,
     LocalDataSourceClient,
 )
-from api.backend.integrations.django_data_sources import DjangoDataSourceClient
+from api.backend.integrations.sdk_data_sources import SDKDataSourceProvider
 
-LOCAL_ORIGINS = frozenset({"http://localhost:5175", "http://127.0.0.1:5175"})
 LOCAL_TOKEN_HEADER = "X-MetaTables-Local-Token"
-ASSERTION_HEADER = "X-MainSequence-Caller-Assertion"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -42,6 +42,7 @@ class RuntimeConfig:
     listener_fd: int = -1
     local_token: str = field(default="", repr=False)
     data_sources_file: str | None = None
+    allowed_origins: frozenset[str] = frozenset()
 
     @classmethod
     def from_environment(cls, env: Mapping[str, str] | None = None) -> RuntimeConfig:
@@ -69,6 +70,22 @@ class RuntimeConfig:
         token = values.get("METATABLES_LOCAL_TOKEN", "")
         if len(token) < 40 or not token.isascii():
             raise RuntimeError("The local launcher must supply a process token")
+        origins = frozenset(
+            value.strip() for value in values.get("METATABLES_LOCAL_ALLOWED_ORIGINS", "").split(",")
+            if value.strip()
+        )
+        for origin in origins:
+            try:
+                url = urlsplit(origin)
+                loopback = url.hostname == "localhost" or ipaddress.ip_address(url.hostname).is_loopback
+                valid = (
+                    url.scheme in {"http", "https"} and loopback and url.port
+                    and not (url.username or url.password or url.path or url.query or url.fragment)
+                )
+            except (ValueError, TypeError):
+                valid = False
+            if not valid:
+                raise RuntimeError("Local allowed origins must be exact loopback HTTP origins with ports")
         return cls(
             local_mode=True,
             profile="local",
@@ -77,6 +94,7 @@ class RuntimeConfig:
             listener_fd=listener_fd,
             local_token=token,
             data_sources_file=values.get("LOCAL_DATA_SOURCES_FILE") or None,
+            allowed_origins=origins,
         )
 
     @property
@@ -163,8 +181,8 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
 
 
 @lru_cache(maxsize=1)
-def _hosted_data_sources() -> DjangoDataSourceClient:
-    return DjangoDataSourceClient.from_environment()
+def _hosted_data_sources() -> SDKDataSourceProvider:
+    return SDKDataSourceProvider()
 
 
 def data_source_provider(state: RuntimeState) -> DataSourceProvider:
@@ -199,5 +217,5 @@ def check_local_request(request: Request, state: RuntimeState) -> None:
         browser_request = any(name.lower().startswith("sec-fetch-") for name in request.headers)
         if not origins and not browser_request:
             return  # Native library clients are admitted by the private token.
-        if len(origins) != 1 or origins[0] not in LOCAL_ORIGINS:
+        if len(origins) != 1 or origins[0] not in config.allowed_origins:
             raise HTTPException(status_code=403, detail="Local API Origin is invalid.")

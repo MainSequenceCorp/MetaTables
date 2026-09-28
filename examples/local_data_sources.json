@@ -1,0 +1,41 @@
+{
+  "data_sources": [
+    {
+      "data_source_uid": "00000000-0000-4000-8000-000000000001",
+      "organization_uid": "00000000-0000-4000-8000-000000000002",
+      "organization_environment_uid": "00000000-0000-4000-8000-000000000003",
+      "class_type": "postgresql",
+      "status": "AVAILABLE",
+      "display_name": "Local example database",
+      "storage_access_mode": "read_write",
+      "capabilities": {
+        "supports_compiled_delete": true,
+        "supports_compiled_insert": true,
+        "supports_compiled_select": true,
+        "supports_compiled_update": true,
+        "supports_compiled_upsert": true,
+        "supports_compression_policy": false,
+        "supports_dynamic_tables": true,
+        "supports_hypertables": false,
+        "supports_postgresql_connection": true,
+        "supports_readonly_sql": true,
+        "supports_retention_policy": false,
+        "supports_schema_migrations": true,
+        "supports_table_ddl": true,
+        "supports_table_introspection": true,
+        "supports_table_registration": true,
+        "supports_time_indexed_fetch": true,
+        "supports_timescale_extension": false
+      },
+      "connection": {
+        "host": "127.0.0.1",
+        "port": 5432,
+        "database_name": "metatables_data",
+        "database_user": "postgres",
+        "password": null,
+        "ssl_mode": "disable",
+        "default_schema": "public"
+      }
+    }
+  ]
+}

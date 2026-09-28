@@ -17,7 +17,6 @@ from api.app.routes.table_introspection import data_source_provider
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.django_data_sources import DataSourceIntegrationError
 from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
 from api.backend.integrations.postgresql_time_index_delete import (
     TimeIndexDeleteError,
@@ -26,6 +25,7 @@ from api.backend.integrations.postgresql_time_index_delete import (
     delete_postgresql_time_index_tail,
 )
 from api.backend.integrations.postgresql_time_index_queries import TimeIndexQueryError
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_environment
 from api.backend.persistence.models import MetaTable, TimeIndexTable

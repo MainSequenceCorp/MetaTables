@@ -1,4 +1,4 @@
-"""Catalog constraints and state rules without Django or a physical DataSource."""
+"""Catalog constraints and state rules without a physical DataSource."""
 
 from uuid import uuid4
 

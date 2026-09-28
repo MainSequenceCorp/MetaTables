@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
+from api.app.routes.update_crud import source_code_url
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.grants import GrantRepository
@@ -18,7 +19,7 @@ from api.backend.persistence.labels import LabelRepository
 from api.backend.persistence.models import MetaTable, TimeIndexTable, UpdateDetails
 from api.backend.persistence.table_response import project_meta_tables
 from api.backend.persistence.updates import UpdateRepository
-from metatables.updaters.configuration import validate_canonical_configuration
+from metatables.update_configuration_contract import validate_canonical_configuration
 
 router = APIRouter(prefix="/time-index-table-updates", tags=["TimeIndexTableUpdates"])
 
@@ -72,7 +73,7 @@ def get_or_create_update(
             "update_hash": update.update_hash,
             "build_configuration": update.build_configuration,
             "table_updater_source_code_git_hash": update.table_updater_source_code_git_hash,
-            "table_updater_source_code": update.table_updater_source_code_ref,
+            "table_updater_source_code": source_code_url(update.table_updater_source_code_ref),
             "update_details": {
                 "table_update_uid": str(update.uid),
                 "active_update": details.active_update,

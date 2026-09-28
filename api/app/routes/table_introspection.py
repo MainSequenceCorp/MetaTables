@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.exc import DisconnectionError, InterfaceError, OperationalError, TimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -16,32 +16,29 @@ from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.django_data_sources import (
-    DataSourceIntegrationError,
-    DjangoDataSourceClient,
-)
+from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
 from api.backend.integrations.postgresql_introspection import (
     PhysicalIntrospectionError,
     introspect_postgresql_table,
 )
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
+from api.backend.integrations.runtime_data_sources import (
+    DataSourceIntegrationError,
+)
 from api.backend.operations.introspect_table import introspect_table
 from api.backend.persistence.models import MetaTable
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
 
-def data_source_provider() -> Iterator[DataSourceProvider]:
+def data_source_provider(request: Request) -> DataSourceProvider:
+    """Use the already configured local or hosted DataSource boundary."""
+    from api.app.runtime import data_source_provider as runtime_data_sources
     try:
-        client = DjangoDataSourceClient.from_environment()
+        return runtime_data_sources(request.app.state.runtime)
     except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
-        raise HTTPException(status_code=503, detail="DataSource service is unavailable.") from exc
+        raise HTTPException(status_code=503, detail='DataSource service is unavailable.') from exc
     except DataSourceAdmissionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-    try:
-        yield client
-    finally:
-        client.close()
 
 
 def physical_introspector() -> Callable[..., dict[str, Any]]:

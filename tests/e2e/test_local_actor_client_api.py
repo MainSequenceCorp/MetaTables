@@ -1,4 +1,4 @@
-"""The public client reaches a grant-filtered FastAPI route without Django lookup."""
+"""The public client reaches a grant-filtered API route."""
 
 from __future__ import annotations
 

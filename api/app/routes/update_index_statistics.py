@@ -16,13 +16,13 @@ from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.index_statistics import IndexStatisticsError, merge_index_statistics
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.django_data_sources import DataSourceIntegrationError
 from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
 from api.backend.integrations.postgresql_time_index_stats import (
     PhysicalIndexStatistics,
     PhysicalIndexStatisticsError,
     fetch_postgresql_index_statistics,
 )
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_environment
 from api.backend.persistence.models import MetaTable, TimeIndexTable

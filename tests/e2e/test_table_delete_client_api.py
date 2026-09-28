@@ -18,7 +18,8 @@ from api.backend.integrations.postgresql_table_delete import PhysicalTableDelete
 from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, MetaTable as StoredTable, PhysicalOperation
+from api.backend.persistence.models import Base, PhysicalOperation
+from api.backend.persistence.models import MetaTable as StoredTable
 from metatables import MetaTable
 
 

@@ -9,7 +9,7 @@ import pytest
 
 from api.backend.domain.data_source_rules import CAPABILITIES
 from api.backend.integrations.data_source_provider import LocalDataSourceClient
-from api.backend.integrations.django_data_sources import DataSourceIntegrationError
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
 
 def source_payload(uid, organization_uid, environment_uid, *, host="127.0.0.1"):

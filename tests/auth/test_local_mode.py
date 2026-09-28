@@ -7,14 +7,15 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures("stub_source_metadata")
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.app import runtime
-from api.app.auth import boundary
+from api.app.auth import boundary, local_actor
 from api.app.auth.caller_assertions import AuthenticatedCaller, InvalidCallerAssertion
-from api.app.auth import local_actor
 from api.app.main import create_app
 from api.app.runtime import LocalIdentity, RuntimeConfig
 from api.backend.domain.catalog_rules import TableRegistration
@@ -42,6 +43,7 @@ def local_config(**changes: str) -> RuntimeConfig:
         "METATABLES_LOCAL_BIND_PORT": "8001",
         "METATABLES_LOCAL_LISTENER_FD": "9",
         "METATABLES_LOCAL_TOKEN": TOKEN,
+        "METATABLES_LOCAL_ALLOWED_ORIGINS": "http://localhost:8090,http://127.0.0.1:8090",
     }
     values.update(changes)
     return RuntimeConfig.from_environment(values)
@@ -95,7 +97,7 @@ def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monke
         assert client.post(
             "/meta-tables/validate-contract",
             json=payload,
-            headers={"Origin": "http://127.0.0.1:5175"},
+            headers={"Origin": "http://127.0.0.1:8090"},
         ).status_code == 422  # admitted; the contract itself is invalid
 
 
@@ -139,7 +141,7 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
     try:
         with local_client(local_config()) as client:
             url = f"/meta-tables/{table_uid}/validate-contract"
-            headers = {"Origin": "http://localhost:5175"}
+            headers = {"Origin": "http://localhost:8090"}
             assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
             response = client.post(
                 "/meta-tables/filter/",
@@ -197,7 +199,6 @@ def test_hosted_protected_route_still_requires_catalog_admission(monkeypatch, tm
                 environment_uid=str(environment_uid),
                 issued_at=1,
                 expires_at=2,
-                assertion=assertion,
             )
 
     monkeypatch.setattr(boundary, "configured_verifier", lambda: Verifier())
@@ -285,7 +286,6 @@ def test_hosted_route_uses_verifier_without_local_fallback(monkeypatch):
                 environment_uid=str(environment_uid),
                 issued_at=1,
                 expires_at=2,
-                assertion=assertion,
             )
 
     monkeypatch.setattr(boundary, "configured_verifier", lambda: Verifier())
@@ -302,8 +302,8 @@ def test_hosted_route_uses_verifier_without_local_fallback(monkeypatch):
 
 
 def test_sdk_identity_comes_from_authenticated_user_and_branch(monkeypatch):
-    from mainsequence.client.models_user import User
     from mainsequence import code_repository_context
+    from mainsequence.client.models_user import User
 
     user_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
     monkeypatch.setattr(
@@ -338,3 +338,11 @@ def test_sdk_identity_comes_from_authenticated_user_and_branch(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="inactive"):
         runtime.resolve_sdk_identity()
+
+
+def test_browser_origin_allowlist_is_explicit_and_configurable():
+    assert local_config(METATABLES_LOCAL_ALLOWED_ORIGINS='').allowed_origins == frozenset()
+    assert local_config(METATABLES_LOCAL_ALLOWED_ORIGINS='http://127.0.0.1:9009').allowed_origins == frozenset({'http://127.0.0.1:9009'})
+    for value in ('*', 'https://example.com:9009', 'http://localhost', 'http://localhost:9009/path', 'http://user@localhost:9009'):
+        with pytest.raises(RuntimeError, match='allowed origins'):
+            local_config(METATABLES_LOCAL_ALLOWED_ORIGINS=value)

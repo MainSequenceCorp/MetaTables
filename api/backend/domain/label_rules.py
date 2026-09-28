@@ -1,4 +1,4 @@
-"""Django-compatible label name and ASCII slug normalization without Django."""
+"""Label names and stable ASCII slug normalization."""
 
 from __future__ import annotations
 

@@ -17,8 +17,8 @@ from api.backend.contracts.table_contracts import (
     POSTGRES_SERVER_GENERATED_UUID_DEFAULT,
     SUPPORTED_ON_DELETE_ACTIONS,
 )
-from api.backend.integrations.django_data_sources import RuntimeDataSource
 from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 _POSTGRES_TYPES = {
     "float": "DOUBLE PRECISION",

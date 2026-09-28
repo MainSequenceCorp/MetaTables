@@ -1,4 +1,4 @@
-"""Updater statistics writes through the mirrored public client contract."""
+"""Updater statistics writes through the public client contract."""
 
 from __future__ import annotations
 

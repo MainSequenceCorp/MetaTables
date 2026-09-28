@@ -7,12 +7,12 @@ from uuid import UUID
 
 import pandas as pd
 import structlog.contextvars as cvars
-
-from metatables.dtype_codec import TIMESTAMP_TZ, token_to_pandas_series
-from metatables.models import MetaTable, TimeIndexMetaTable, TimeIndexTableUpdate
 from mainsequence.client.utils import DoesNotExist
 from mainsequence.code_repository_context import resolve_organization_environment_uid
 from mainsequence.logconf import logger
+
+from metatables.dtype_codec import TIMESTAMP_TZ, token_to_pandas_series
+from metatables.models import MetaTable, TimeIndexMetaTable, TimeIndexTableUpdate
 
 
 def _required_uid(value: Any, *, context: str) -> str:

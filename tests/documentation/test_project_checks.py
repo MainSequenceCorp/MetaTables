@@ -1,0 +1,41 @@
+"""Maintained docs, supported capabilities, and import ownership are release gates."""
+from scripts.build_reference import check as check_reference
+from scripts.check_boundaries import check as check_boundaries
+from scripts.check_client_api_coverage import check as check_capabilities
+from scripts.check_docs import check as check_docs
+
+
+def test_documentation_links_and_python_snippets():
+    assert check_docs() == []
+
+
+def test_generated_reference_matches_current_application():
+    assert check_reference() == []
+
+
+def test_dependency_ownership():
+    assert check_boundaries() == []
+
+
+def test_supported_capabilities_match_routes_methods_and_behavior_evidence():
+    assert check_capabilities() == []
+
+
+def test_boundary_guard_rejects_platform_transport_and_client_execution(tmp_path):
+    source = tmp_path / 'api/app'
+    source.mkdir(parents=True)
+    (source / 'coupled.py').write_text(
+        'import httpx\nfrom metatables.updaters import TimeIndexTableUpdater\n'
+        'from mainsequence.private_storage import connect\n'
+    )
+    errors = check_boundaries(tmp_path)
+    assert any('platform HTTP/authentication' in error for error in errors)
+    assert any('client execution' in error for error in errors)
+    assert any('ownership review' in error for error in errors)
+
+
+def test_documentation_guard_rejects_broken_links_and_invalid_examples(tmp_path):
+    (tmp_path / 'README.md').write_text('[Missing](missing.md)\n```python\ndef (\n```\n')
+    errors = check_docs(tmp_path)
+    assert any('missing link' in error for error in errors)
+    assert any('Python block' in error for error in errors)

@@ -1,4 +1,4 @@
-"""Catalog-only implementation of Django's MetaTable body-filter predicates.
+"""Catalog-only implementation of MetaTable body-filter predicates.
 
 This is deliberately independent of HTTP and response serialization. Every
 query begins with the local object-grant predicate before counting or paging.
@@ -16,9 +16,14 @@ from sqlalchemy.orm import Session
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Label, MetaTable, MetaTableColumn, MetaTableLabel, Namespace
+from api.backend.persistence.models import (
+    Label,
+    MetaTable,
+    MetaTableColumn,
+    MetaTableLabel,
+    Namespace,
+)
 from api.backend.persistence.table_queries import TablePage
-
 
 LIST_FIELDS = {
     "identifiers": MetaTable.identifier,

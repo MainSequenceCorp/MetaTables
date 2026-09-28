@@ -16,8 +16,8 @@ from uuid import UUID
 import psycopg2
 from psycopg2 import sql
 
-from api.backend.integrations.django_data_sources import RuntimeDataSource
 from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 _ROLE_PART = re.compile(r"[^a-z0-9_]+")
 _MAX_IDENTIFIER = 63

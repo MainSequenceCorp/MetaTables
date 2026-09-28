@@ -1,7 +1,7 @@
 """MetaTables command line interface.
 
 The table commands call this package's client models. The SDK supplies only
-authentication and CodeRepository context; TS requests never target Django.
+authentication, DataSource resources, and CodeRepository context.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import typer
 
 
 class _ModelProxy:
-    """Resolve the extracted models only when a command needs them."""
+    """Resolve the client models only when a command needs them."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -90,6 +90,7 @@ def serve(
         if migrate:
             from alembic import command
             from alembic.config import Config
+
             from api.backend.persistence.database import create_catalog_engine
 
             engine = create_catalog_engine()
@@ -99,6 +100,7 @@ def serve(
             migration_config.set_main_option("script_location", str(migrations_dir))
             command.upgrade(migration_config, "head")
         import uvicorn
+
         from api.app.main import create_app
 
         typer.echo(f"Local MetaTables API: http://127.0.0.1:{port}")
@@ -114,8 +116,8 @@ def _client_transport():
     root = os.environ.get("METATABLES_API_URL", "").rstrip("/")
     if not root:
         raise RuntimeError("Set METATABLES_API_URL to the MetaTables service API base URL.")
-    from mainsequence.client.utils import loaders
     from mainsequence.cli.config import get_tokens
+    from mainsequence.client.utils import loaders
 
     tokens = get_tokens()
     access = str(tokens.get("access") or os.environ.get("MAINSEQUENCE_ACCESS_TOKEN") or "")
@@ -219,6 +221,11 @@ def time_index_list(
     _list(TimeIndexMetaTable, filter_entries, show_filters, data_source_uid, timeout)
 
 
+def _unsupported(operation: str) -> None:
+    typer.echo(f"MetaTables: {operation} has no public API endpoint. See docs/reference/capabilities.md.", err=True)
+    raise typer.Exit(2)
+
+
 def _register_basic(group: typer.Typer, model: type, name: str) -> None:
     @group.command("detail")
     def detail(uid: str = typer.Argument(...), timeout: int | None = typer.Option(None, "--timeout")) -> None:
@@ -228,13 +235,13 @@ def _register_basic(group: typer.Typer, model: type, name: str) -> None:
     def run_query(uid: str = typer.Argument(...), sql: str = typer.Argument(...), timeout: int | None = typer.Option(None, "--timeout")) -> None:
         _execute(lambda: model.get(uid=uid, timeout=timeout).run_query(sql, timeout=timeout))
 
-    @group.command("can_view")
+    @group.command("can_view", hidden=True)
     def can_view(uid: str = typer.Argument(...), timeout: int | None = typer.Option(None, "--timeout")) -> None:
-        _execute(lambda: model.get(uid=uid, timeout=timeout).can_view(timeout=timeout))
+        _unsupported("can_view")
 
-    @group.command("can_edit")
+    @group.command("can_edit", hidden=True)
     def can_edit(uid: str = typer.Argument(...), timeout: int | None = typer.Option(None, "--timeout")) -> None:
-        _execute(lambda: model.get(uid=uid, timeout=timeout).can_edit(timeout=timeout))
+        _unsupported("can_edit")
 
     def label_command(action: str):
         def command(
@@ -245,11 +252,11 @@ def _register_basic(group: typer.Typer, model: type, name: str) -> None:
             values = [part.strip() for label in labels or [] for part in label.split(",") if part.strip()]
             if not values:
                 raise typer.BadParameter("Provide at least one --label.")
-            _execute(lambda: getattr(model.get(uid=uid, timeout=timeout), action)(values, timeout=timeout))
+            _unsupported(action)
         return command
 
     for command_name, action in (("add-label", "add_label"), ("remove-label", "remove_label")):
-        group.command(command_name)(label_command(action))
+        group.command(command_name, hidden=True)(label_command(action))
     if name == "meta-table":
         for command_name, action in (("add_label", "add_label"), ("remove_label", "remove_label")):
             group.command(command_name, hidden=True)(label_command(action))
@@ -260,14 +267,14 @@ def _register_basic(group: typer.Typer, model: type, name: str) -> None:
             subject_uid: UUID = typer.Argument(...),
             timeout: int | None = typer.Option(None, "--timeout"),
         ) -> None:
-            _execute(lambda: getattr(model.get(uid=uid, timeout=timeout), action)(subject_uid, timeout=timeout))
+            _unsupported(action)
         return command
 
     for action in (
         "add_to_view", "add_to_edit", "remove_from_view", "remove_from_edit",
         "add_team_to_view", "add_team_to_edit", "remove_team_from_view", "remove_team_from_edit",
     ):
-        group.command(action)(sharing_command(action))
+        group.command(action, hidden=True)(sharing_command(action))
 
 
 _register_basic(meta_table, MetaTable, "meta-table")
@@ -297,9 +304,9 @@ def delete_time_index_table(
     ))
 
 
-@time_index_table.command("refresh-search-index")
+@time_index_table.command("refresh-search-index", hidden=True)
 def refresh_search_index(uid: str = typer.Argument(...), timeout: int | None = typer.Option(None, "--timeout")) -> None:
-    _execute(lambda: TimeIndexMetaTable.get(uid=uid, timeout=timeout).refresh_table_search_index(timeout=timeout))
+    _unsupported("refresh-search-index")
 
 
 def _search(
@@ -309,35 +316,29 @@ def _search(
 ) -> None:
     if mode not in {"both", "description", "column"}:
         raise typer.BadParameter("Use description, column, or both.", param_hint="--mode")
+    if mode != "column":
+        raise typer.BadParameter("Description search is not available. Use --mode column.", param_hint="--mode")
+    if (q_embedding is not None or trigram_k != 200 or embed_k != 200
+            or w_trgm != 0.65 or w_emb != 0.35 or embedding_model != "default"):
+        raise typer.BadParameter("Embedding search options are not available for column search.")
     parsed = _filters(TimeIndexMetaTable, filter_entries, show_filters, data_source_uid)
-    try:
-        embedding = [float(item) for item in q_embedding.split(",")] if q_embedding else None
-    except ValueError as exc:
-        raise typer.BadParameter("Embedding must contain comma-separated numbers.", param_hint="--q-embedding") from exc
-    def operation():
-        result: dict[str, Any] = {"query": q, "mode": mode, "description": None, "column": None}
-        if mode in {"both", "description"}:
-            result["description"] = TimeIndexMetaTable.description_search(
-                q, q_embedding=embedding, trigram_k=trigram_k, embed_k=embed_k,
-                w_trgm=w_trgm, w_emb=w_emb, embedding_model=embedding_model, **parsed,
-            )
-        if mode in {"both", "column"}:
-            result["column"] = TimeIndexMetaTable.column_search(q, **parsed)
-        return result
-    _execute(operation)
+    _execute(lambda: {
+        "query": q, "mode": "column", "description": None,
+        "column": TimeIndexMetaTable.column_search(q, **parsed),
+    })
 
 
 @time_index_table.command("search")
 def search(
     q: str = typer.Argument(...),
-    mode: str = typer.Option("description", "--mode"),
+    mode: str = typer.Option("column", "--mode"),
     data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
-    q_embedding: str | None = typer.Option(None, "--q-embedding"),
-    trigram_k: int = typer.Option(200, "--trigram-k"),
-    embed_k: int = typer.Option(200, "--embed-k"),
-    w_trgm: float = typer.Option(0.65, "--w-trgm"),
-    w_emb: float = typer.Option(0.35, "--w-emb"),
-    embedding_model: str = typer.Option("default", "--embedding-model"),
+    q_embedding: str | None = typer.Option(None, "--q-embedding", hidden=True),
+    trigram_k: int = typer.Option(200, "--trigram-k", hidden=True),
+    embed_k: int = typer.Option(200, "--embed-k", hidden=True),
+    w_trgm: float = typer.Option(0.65, "--w-trgm", hidden=True),
+    w_emb: float = typer.Option(0.35, "--w-emb", hidden=True),
+    embedding_model: str = typer.Option("default", "--embedding-model", hidden=True),
     filter_entries: list[str] | None = typer.Option(None, "--filter"),
     show_filters: bool = typer.Option(False, "--show-filters"),
 ) -> None:
@@ -348,12 +349,12 @@ def search(
 def description_search(
     q: str = typer.Argument(...),
     data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
-    q_embedding: str | None = typer.Option(None, "--q-embedding"),
-    trigram_k: int = typer.Option(200, "--trigram-k"),
-    embed_k: int = typer.Option(200, "--embed-k"),
-    w_trgm: float = typer.Option(0.65, "--w-trgm"),
-    w_emb: float = typer.Option(0.35, "--w-emb"),
-    embedding_model: str = typer.Option("default", "--embedding-model"),
+    q_embedding: str | None = typer.Option(None, "--q-embedding", hidden=True),
+    trigram_k: int = typer.Option(200, "--trigram-k", hidden=True),
+    embed_k: int = typer.Option(200, "--embed-k", hidden=True),
+    w_trgm: float = typer.Option(0.65, "--w-trgm", hidden=True),
+    w_emb: float = typer.Option(0.35, "--w-emb", hidden=True),
+    embedding_model: str = typer.Option("default", "--embedding-model", hidden=True),
     filter_entries: list[str] | None = typer.Option(None, "--filter"),
     show_filters: bool = typer.Option(False, "--show-filters"),
 ) -> None:
@@ -392,14 +393,14 @@ def list_updates(
             raise ValueError("CodeRepository UID does not match the current Git context.")
         if not branch_uid:
             raise ValueError("Current Git context has no CodeRepository branch UID.")
-        # This filter belongs to the MetaTables service, not the old Django branch action.
+        # Branch filtering is a MetaTables catalog operation.
         _execute(lambda: TimeIndexTableUpdate.filter(timeout=timeout, code_repository_branch__uid=str(branch_uid)))
     except Exception as exc:
         typer.echo(f"MetaTables: {exc}", err=True)
         raise typer.Exit(1) from exc
 
 
-# Migration lifecycle commands need the same new-service transport as table
+# Migration lifecycle commands need the same MetaTables transport as table
 # commands. Scaffold is local and intentionally does not require a session.
 for _migration_command in migrations.registered_commands:
     if _migration_command.name == "scaffold":

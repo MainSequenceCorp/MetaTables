@@ -6,7 +6,7 @@ from typing import Any
 
 
 def update_constants() -> dict[str, Any]:
-    """Return the current Django constants payload as independent values."""
+    """Return the supported updater constants."""
     return {
         "UPDATE_SUCCESS_STATE": "S",
         "UPDATE_ERROR_STATE": "E",

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
 from mainsequence.client.exceptions import ConflictError
+
 from metatables.models import (
     AlembicManagementRequest,
     DataSource,
@@ -21,8 +22,8 @@ from metatables.models import (
     MetaTableRegistrationRequest,
     SchemaManagementRequest,
     TimeIndexMetaTable,
+    get_session_data_source,
 )
-from metatables.models import get_session_data_source
 from metatables.sqlalchemy_contracts import (
     PlatformManagedMetaTable,
     PlatformTimeIndexMetaTable,

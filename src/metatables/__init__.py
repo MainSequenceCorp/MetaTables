@@ -1,4 +1,4 @@
-"""Public MetaTables package, with SDK-compatible lazy exports."""
+"""Public MetaTables package with lazy client and authoring exports."""
 
 from __future__ import annotations
 
@@ -195,6 +195,8 @@ def __getattr__(name: str):
         globals()[name] = value
         return value
     if name in _CLIENT_EXPORTS:
+        from .sdk_compat import require_sdk_capabilities
+        require_sdk_capabilities()
         value = getattr(import_module(".models", __name__), name)
         globals()[name] = value
         return value

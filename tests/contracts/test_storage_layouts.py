@@ -1,4 +1,4 @@
-"""Behavioral checks for the first ported time-index table contract."""
+"""Time-index table contract behavior."""
 
 import pytest
 

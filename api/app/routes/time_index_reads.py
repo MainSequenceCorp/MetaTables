@@ -17,12 +17,12 @@ from api.app.routes.table_introspection import data_source_provider
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.django_data_sources import DataSourceIntegrationError
 from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
 from api.backend.integrations.postgresql_time_index_queries import (
     TimeIndexQueryError,
     fetch_postgresql_time_index_query,
 )
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.models import MetaTable, MetaTableColumn, TimeIndexTable, UpdateNode
 from api.backend.persistence.table_queries import TableQueryRepository
 from api.backend.persistence.table_response import project_meta_tables

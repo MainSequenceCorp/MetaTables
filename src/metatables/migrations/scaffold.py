@@ -35,7 +35,7 @@ def scaffold_migration_package(
     source_root: str | Path = "src",
     force: bool = False,
 ) -> MigrationScaffoldResult:
-    """Create an SDK-shaped MetaTable migration package skeleton."""
+    """Create an MetaTables migration migration package skeleton."""
 
     if not module:
         raise ValueError("Migration scaffold module cannot be empty.")

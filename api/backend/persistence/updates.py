@@ -36,7 +36,7 @@ class UpdateRepository:
         source_code_git_hash: str | None = None,
         source_code_ref: str | None = None,
     ) -> tuple[UpdateNode, bool]:
-        """Find by the Django update identity while serializing local creation."""
+        """Find by updater identity while serializing creation."""
         table = self.session.get(MetaTable, output_table_uid)
         if table is None or self.session.get(TimeIndexTable, output_table_uid) is None:
             raise CatalogInvariantError("Output must be a registered time-index table")

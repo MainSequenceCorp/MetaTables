@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
+from api.app.routes.table_response import project_table_response
 from api.backend.contracts.table_contracts import ContractValidationError, normalize_table_contract
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.label_rules import LabelInvariantError
@@ -21,10 +22,17 @@ from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.labels import LabelRepository
 from api.backend.persistence.locking import lock_environment
 from api.backend.persistence.models import (
-    EnvironmentPolicy, MetaTable, MetaTableColumn, MetaTableForeignKey, MetaTableIndex, TimeIndexTable,
+    EnvironmentPolicy,
+    MetaTable,
+    MetaTableColumn,
+    MetaTableForeignKey,
+    MetaTableIndex,
+    TimeIndexTable,
 )
-from api.backend.persistence.projections import materialize_contract_projection, resolved_foreign_key_targets
-from api.backend.persistence.table_response import project_meta_tables
+from api.backend.persistence.projections import (
+    materialize_contract_projection,
+    resolved_foreign_key_targets,
+)
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
@@ -43,6 +51,7 @@ class MetaTableMetadataPatch(BaseModel):
 @router.patch("/{table_uid}/")
 def patch_meta_table(
     table_uid: UUID,
+    request: Request,
     payload: MetaTableMetadataPatch,
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
@@ -146,7 +155,7 @@ def patch_meta_table(
                 or table.schema_management_mode == "alembic_managed"
             )
         session.flush()
-        result = project_meta_tables(session, rows=(table,), actor=actor)[0]
+        result = project_table_response(request, session, rows=(table,), actor=actor)[0]
         session.commit()
     except (CatalogInvariantError, ContractValidationError, LabelInvariantError) as exc:
         session.rollback()

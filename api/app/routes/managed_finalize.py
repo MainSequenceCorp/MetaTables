@@ -20,17 +20,27 @@ from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.django_data_sources import DataSourceIntegrationError
 from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
 from api.backend.integrations.postgresql_introspection import (
-    PhysicalIntrospectionError, introspect_postgresql_table,
+    PhysicalIntrospectionError,
+    introspect_postgresql_table,
 )
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.operations.finalize_managed import contract_from_physical_snapshot
 from api.backend.operations.register_catalog import time_index_spec_from_contract
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_environment
-from api.backend.persistence.models import MetaTable, MetaTableColumn, MetaTableForeignKey, MetaTableIndex, TimeIndexTable
-from api.backend.persistence.projections import materialize_contract_projection, resolved_foreign_key_targets
+from api.backend.persistence.models import (
+    MetaTable,
+    MetaTableColumn,
+    MetaTableForeignKey,
+    MetaTableIndex,
+    TimeIndexTable,
+)
+from api.backend.persistence.projections import (
+    materialize_contract_projection,
+    resolved_foreign_key_targets,
+)
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
@@ -88,7 +98,7 @@ def finalize_managed(
     sources: DataSourceProvider = Depends(data_source_provider),
     physical_introspect: Callable[..., dict] = Depends(physical_finalization_introspector),
 ) -> dict:
-    """Reconcile each requested row and return Django's per-table result envelope."""
+    """Reconcile each requested row and return a per-table result envelope."""
     requested = list(dict.fromkeys(payload.meta_table_uids))
     lock_environment(session, actor.environment_uid)
     guards = {

@@ -7,8 +7,8 @@ from typing import Any
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
-from api.backend.integrations.django_data_sources import RuntimeDataSource
 from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 
 class PhysicalIntrospectionError(RuntimeError):
@@ -87,7 +87,7 @@ def introspect_postgresql_table(
     physical_schema: str | None,
     physical_table_name: str,
 ) -> dict[str, Any]:
-    """Return the Django-compatible columns/indexes/constraints shape."""
+    """Return the catalog columns, indexes, and constraints shape."""
     schema = physical_schema or source.connection.default_schema
     if not isinstance(schema, str) or not schema or "\x00" in schema:
         raise PhysicalIntrospectionError("invalid_physical_identity")

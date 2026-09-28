@@ -1,154 +1,92 @@
 ---
 name: metatables-migrations
-description: Use this skill when the task is about Main Sequence MetaTable schema evolution, Alembic provider setup, migration scaffold generation, revision creation, migration upgrade/current commands, provider-scoped MetaTable reservation/finalization, or debugging migration lifecycle failures. This skill owns the migration-first workflow for platform-managed MetaTables and should be used instead of direct MetaTable.register() guidance.
+description: Create or review MetaTables Alembic providers, scaffolds, revisions, upgrade/current workflows, reservation/finalization, and migration recovery. Owns the migration-first workflow for managed application tables.
 ---
 
-# Main Sequence MetaTable Migrations
+# MetaTables application migrations
 
-> Service integration status: the client workflow is ported, but the FastAPI table and migration routes are still being implemented. Check `docs/python_package/http_operation_map.md` before claiming an HTTP operation works end to end.
+Read `docs/client/define-and-migrate-tables.md`,
+`docs/concepts/table-contracts-and-lifecycle.md`, and
+`docs/operations/recovery-and-observability.md`. Consult
+`docs/reference/capabilities.md` for actual HTTP support. Catalog migrations in
+`api/backend/migrations` are a separate service schema history; see
+`docs/operations/catalog-migrations.md` for that workflow.
 
-## Overview
+## Provider workflow
 
-Use this skill for platform-managed MetaTable schema lifecycle work. The
-standard path is migration-first: declare SQLAlchemy MetaTable models, put them
-in a provider, run `metatables migrations ...`, and let the MetaTables client reserve,
-migrate, finalize, and bind provider-scoped MetaTables.
+Define SQLAlchemy authoring models first. Resolve the package/provider module,
+metadata, selected `metatable_models`, migration namespace, and prefixed Alembic
+version-table binding from the project. Use provider-specific metadata for
+configured or subset providers; do not scan all installed models.
 
-Do not recommend direct `MetaTable.register()` or model `.register()` calls for
-platform-managed application tables outside the migration workflow.
-
-## Read First
-
-1. `docs/python_package/mirror_manifest.md`
-2. `docs/python_package/http_operation_map.md`
-
-The pages above record the current client port and outstanding HTTP operations for provider behavior and
-migration contracts. This skill states the contract it needs; read those pages
-for the full provider and catalog-binding detail.
-
-## Required Decisions
-
-- Which provider module owns the migration stream?
-- Which package and migration namespace identify the provider?
-- Which `AlembicVersionMetaTable` binding points to Alembic's version table?
-- Which SQLAlchemy `MetaData` object is the target metadata?
-- Which provider-scoped MetaTable models belong in `metatable_models`?
-- Does a dynamic provider need `metadata_for_models(...)` instead of full
-  package metadata?
-- Does the CodeRepository need an `after_register_metatables` catalog hook, and does
-  that hook use `context.metatable_models` and `context.registered_metatables`
-  instead of importing a broader registry?
-
-## Standard Workflow
-
-Use MetaTables client-owned scaffold and helpers when creating a migration package:
+Use the client scaffold, edit the generated registry to include intended models,
+then create and review a revision:
 
 ```bash
 metatables migrations scaffold \
-  --package msm \
-  --module migrations \
-  --namespace mainsequence.examples \
-  --base msm.base:MarketsBase \
-  --metadata msm.base:MarketsBase.metadata
+  --package ledger --module ledger.migrations --namespace ledger \
+  --base ledger.tables:Base --metadata ledger.tables:Base.metadata
+metatables migrations current --provider ledger.migrations:migration
+metatables migrations revision --provider ledger.migrations:migration --message "create ledger"
+metatables migrations upgrade --provider ledger.migrations:migration head
 ```
 
-The generated provider should use:
+Migration options follow their individual command. Scaffold creation alone does
+not select or register every model. Use `--source-root` and
+`--code-repository-root` when the project layout requires them.
 
-- `build_alembic_version_metatable(...)`
-- `build_metatable_model_registry(...)`
-- `build_metatable_migration_provider(...)`
-- MetaTables client-owned `run_mainsequence_alembic_env(...)`
-- MetaTables client-owned `script.py.mako`
+Use `build_alembic_version_metatable`, `build_metatable_model_registry`,
+`build_metatable_migration_provider`, and the packaged Alembic environment/template.
+The existing `run_mainsequence_alembic_env` helper is owned and exported by
+`metatables`. Do not invent migration operation lists or migration artifact tables.
 
-Then use the normal lifecycle:
+## Lifecycle invariants
 
-```bash
-metatables migrations current --provider migrations:migration
-metatables migrations revision --provider migrations:migration
-metatables migrations upgrade --provider migrations:migration head
-```
+Managed authoring is migration-first; `.register()` is lifecycle plumbing, not a
+normal application authoring step. `upgrade` reserves the provider registry and
+selected tables, obtains a scoped migration credential, runs Alembic, finalizes
+catalog rows, binds authoring classes, and invokes the provider hook if configured.
 
-`revision` writes normal Alembic files. `upgrade` reserves the provider's
-Alembic registry root and provider MetaTables, runs Alembic DDL through the
-backend-issued migration credential, finalizes all provider-scoped catalog
-rows, and runs the optional provider hook.
+The registry and provider tables are `platform_managed` + `alembic_managed`.
+They are `reserved` before finalization and `active` after reconciliation. The
+registry is a root with no parent; other provider tables reference its UID.
+External/external ownership is for existing externally owned relations, never a
+substitute for an Alembic-managed registry.
 
-## Canonical Lifecycle Contract
+Resolve or create by DataSource UID + physical schema + physical table name, then
+validate provider identity, lifecycle, and parent binding. An optional logical
+identifier does not replace physical reconciliation. Reuse compatible registry
+rows instead of collection-creating duplicates. Preserve CodeRepository/branch
+context across the operation and scope hooks to the provider's models/results.
 
-Treat catalog ownership, physical schema ownership, and provisioning state as
-independent axes:
+Migration access resolves the physical source from the registry MetaTable UID.
+Do not add caller-selected DataSource overrides to credential requests. The client
+manages temporary TLS files and removes them when finished. Credentials must not
+enter logs, revision files, or published examples.
 
-| Resource stage | `management_mode` | `schema_management_mode` | `provisioning_status` |
-| --- | --- | --- | --- |
-| Alembic registry before migration | `platform_managed` | `alembic_managed` | `reserved` |
-| Provider table before migration | `platform_managed` | `alembic_managed` | `reserved` |
-| Registry or provider table after finalize | `platform_managed` | `alembic_managed` | `active` |
-| Imported external table | `external_registered` | `external_registered` | `active` |
+`current` can resolve or reserve a registry and obtain credentials. `revision`
+normally obtains an API migration connection; `--sqlalchemy-url` selects an explicit
+development connection. Do not describe either as universally offline/read-only.
 
-The Alembic registry is the provider's managed root. It has no parent
-`alembic_version_meta_table_uid`; every provider table references its UID.
-Never classify the registry as `external_registered`. Alembic owning its
-physical DDL is represented by `schema_management_mode="alembic_managed"`, not
-by external catalog ownership.
+## Evolution and recovery
 
-Do not handcraft or mutate lifecycle combinations. MetaTables client request models enforce
-three creation intents: platform/backend with backend table creation,
-platform/Alembic with backend table creation disabled, and external/external
-with no provisioning. Managed migration collection rows are always
-platform-managed, Alembic-managed reservations and are validated before HTTP.
+Keep applied revisions immutable and add new ones. Review autogenerated drops,
+FK changes, and downgrade effects within the user's authorized scope. New table
+names and registry names should be application-prefixed and stable across schema
+changes.
 
-## Rules
+If prepare fails, inspect selected model bindings, provider identity, and lifecycle.
+If autogenerate recreates everything, check the physical database/schema visible
+to the migration connection. If finalization fails, inspect per-table results and
+actual DDL before retrying: physical changes may already be committed. Do not
+retry an unknown outcome as though it were a proven rollback.
 
-- Keep Alembic as the schema migration engine; do not build custom operation
-  lists or fake migration payload formats.
-- These are intentionally unsupported and must not be reintroduced: MetaTables client-managed
-  migration artifact table models, packaged migration rows,
-  `load_packaged_migration`, `sync_packaged_migration`,
-  `build_migration_registry_row`, custom `operations()` migration modules, and
-  operation names such as `add_column` or `create_index`. Use provider-selected
-  Alembic revisions and Alembic-rendered SQL only.
-- Keep provider scope explicit. Do not scan all imported models or installed
-  packages.
-- For one-model or configured dynamic providers, use `metadata_for_models(...)`
-  and a provider-specific `metatable_models` list.
-- Never send or thread request-side `data_source_uid` through migration status
-  or apply flows. Backend migration operations resolve the data source from the
-  reserved Alembic version MetaTable UID.
-- Do not create SDK reset/reconcile commands for stale reserved state. If stale
-  reserved state exists, fail clearly and require an explicit backend/admin
-  repair path.
-- Ordinary `MetaTable.delete()` must not bypass Alembic schema-management
-  protection. For a deliberate organization-admin teardown/reset only, use
-  `MetaTable.delete_with_cascade(confirm_cascade_delete=True, ...)` and set
-  `override_schema_management_protection=True` when deleting Alembic-managed
-  tables. Decide explicitly whether referencing MetaTables and time-indexed Data
-  Nodes are also deleted. This permanently deletes catalog rows and physical
-  tables; never use it as migration reconciliation or an Alembic downgrade.
-- Do not write direct backend migration request bodies in examples. Use the CLI
-  and MetaTables client provider APIs.
-- Do not call platform-managed model `.register()` in normal application code.
-  Registration is reserved for the migration workflow.
-- Resolve CodeRepository/Git context once per CLI operation and reuse it for the
-  registry reservation, provider reservations, and migration credential.
-- Reject a returned registry unless it is a platform-managed,
-  Alembic-managed root in `reserved` or `active` state. Do not silently reuse a
-  legacy organization-scoped `external_registered` registry.
-- Treat `ensure_alembic_registry()` as resolve-or-create. Resolve by DataSource
-  UID, physical schema, and physical table name; then validate provider key,
-  lifecycle modes, and the empty parent relationship before reuse. Never
-  collection-create a compatible registry that already exists.
+Ordinary deletion respects schema-management protection. An explicit catalog
+cascade can delete physical objects and requires edit permissions, confirmed
+intent, and any applicable protection override. It is not migration reconciliation
+or an Alembic downgrade, and an administrator label does not bypass these checks.
 
-## Debugging
-
-- If `current` fails before Alembic runs, inspect the provider import path and
-  Alembic version MetaTable binding. Confirm the registry reservation is
-  `platform_managed` + `alembic_managed`, has no parent registry UID, and
-  carries the same CodeRepository/Git context as the migration operation.
-- If `revision` autogenerate tries to create everything again, the local
-  migration connection cannot see the provider's current physical tables.
-- If `upgrade` fails during prepare, inspect provider model identifiers,
-  physical table names, and reserved/active MetaTable rows.
-- If `upgrade` fails during finalization, inspect whether Alembic created the
-  physical tables for every provider-scoped model.
-- If an after-register hook reports the wrong model count, ensure it uses the
-  provider-scoped context, not a package-global model registry.
+Validate provider scope, generated revisions, credential lifetime/TLS cleanup, and
+final bindings using relevant migration tests and disposable database checks. Ask
+for missing contract/version decisions only when the task does not establish them;
+do not add an extra approval step to already authorized reversible work.

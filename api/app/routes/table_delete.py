@@ -17,11 +17,13 @@ from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.django_data_sources import DataSourceIntegrationError
 from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
 from api.backend.integrations.postgresql_table_delete import (
-    PhysicalTableDeleteError, PhysicalTableDeleteOutcomeUnknown, drop_postgresql_table,
+    PhysicalTableDeleteError,
+    PhysicalTableDeleteOutcomeUnknown,
+    drop_postgresql_table,
 )
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_environment
 from api.backend.persistence.models import MetaTable, MetaTableForeignKey
@@ -55,8 +57,8 @@ def destroy_meta_table(
     physical_drop: Callable[..., None] = Depends(physical_table_deleter),
 ) -> Response:
     """Do not remove catalog state until a restrictive physical drop has committed."""
-    # The copied client's extra three switches were ignored by Django's
-    # ordinary destroy action. Cascade has its own explicit action.
+    # Compatibility switches do not alter ordinary deletion.
+    # Cascade has its own explicit action.
     _ = (
         full_delete_selected,
         full_delete_downstream_tables,

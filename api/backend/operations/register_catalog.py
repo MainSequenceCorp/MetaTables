@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Mapping
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from api.backend.contracts.table_contracts import normalize_table_contract
 from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration, TimeIndexSpec
 from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.django_data_sources import RuntimeDataSource
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.labels import LabelRepository
@@ -37,7 +37,13 @@ def time_index_spec_from_contract(
     if not isinstance(time_name, str) or not time_name.strip():
         raise CatalogInvariantError("time_index_name is required")
     time_name = time_name.strip()
-    names = profile.get("index_names") or [time_name]
+    layout = profile.get("storage_layout") or {}
+    dimensions = list(layout.get('identity_dimensions', []))
+    primary_names = [item['name'] for item in contract['columns'] if item.get('primary_key')]
+    unique_names = next((item['columns'] for item in contract.get('indexes', [])
+                         if item.get('unique') and time_name in item.get('columns', [])), [])
+    inferred = primary_names if time_name in primary_names else unique_names
+    names = profile.get('index_names') or [time_name, *(dimensions or [n for n in inferred if n != time_name])]
     if not isinstance(names, (list, tuple)) or not names or names[0] != time_name:
         raise CatalogInvariantError("Time-index names must start with time_index_name")
     columns = {item["name"]: item for item in contract["columns"]}
@@ -99,8 +105,21 @@ def register_catalog_entry(
         raise CatalogInvariantError("table_contract.physical must be an object")
     schema = payload.get("physical_schema") or raw_physical.get("schema") or source.connection.default_schema
     name = payload.get("physical_table_name") or raw_physical.get("table_name")
+    if not name and management_mode == 'platform_managed':
+        identifier = payload.get('identifier')
+        existing_identifier = session.scalar(select(MetaTable).where(
+            MetaTable.environment_uid == actor.environment_uid,
+            MetaTable.organization_uid == actor.organization_uid,
+            MetaTable.identifier == identifier,
+        )) if identifier else None
+        if existing_identifier is not None:
+            if existing_identifier.data_source_uid != source.uid:
+                raise CatalogInvariantError('Identifier is registered on another DataSource')
+            name = existing_identifier.physical_table_name
+        else:
+            name = 'mt_' + uuid4().hex
     if not isinstance(name, str) or not name.strip():
-        raise CatalogInvariantError("physical_table_name is required")
+        raise CatalogInvariantError('physical_table_name is required')
     name = name.strip()
     if raw_physical.get("schema") not in (None, "", schema):
         raise CatalogInvariantError("physical_schema conflicts with table_contract")
@@ -129,7 +148,13 @@ def register_catalog_entry(
             raise CatalogInvariantError("MetaTable is not editable")
         if existing.management_mode != management_mode or (existing.kind == "time_index") != time_indexed:
             raise CatalogInvariantError("Existing MetaTable has incompatible kind or management mode")
-        return CatalogRegistrationResult(table=existing, created=False, matched_by="physical_table_name")
+        if time_index_spec is not None:
+            current_spec = session.get(TimeIndexTable, existing.uid)
+            if (current_spec is None or current_spec.time_index_name != time_index_spec.time_index_name
+                or current_spec.index_names != list(time_index_spec.index_names)
+                or current_spec.storage_layout != time_index_spec.normalized_layout()):
+                raise CatalogInvariantError('Existing time-indexed profile conflicts with requested contract')
+        return CatalogRegistrationResult(table=existing, created=False, matched_by='physical_table_name')
     if not allow_new:
         raise CatalogInvariantError("New MetaTable registration is not authorized")
     namespace_uid: UUID | None = None

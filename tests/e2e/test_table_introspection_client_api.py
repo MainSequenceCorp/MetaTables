@@ -17,7 +17,8 @@ from api.backend.domain.catalog_rules import TableRegistration
 from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, MetaTable as CatalogMetaTable
+from api.backend.persistence.models import Base
+from api.backend.persistence.models import MetaTable as CatalogMetaTable
 from metatables import MetaTable
 
 

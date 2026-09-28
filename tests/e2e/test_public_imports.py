@@ -1,4 +1,4 @@
-"""The installed MetaTables root exposes both extracted SDK surfaces."""
+"""The installed MetaTables root exposes the supported client surfaces."""
 
 from __future__ import annotations
 

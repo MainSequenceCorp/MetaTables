@@ -1,4 +1,4 @@
-"""Ported storage admission decisions never rely on a missing capability."""
+"""Storage admission decisions never rely on a missing capability."""
 
 from uuid import uuid4
 
@@ -33,7 +33,7 @@ def test_read_write_capability_admission():
     )
 
 
-def test_read_only_and_disabled_fail_with_django_codes():
+def test_read_only_and_disabled_fail_with_domain_codes():
     readonly = capabilities("read_only", ("supports_table_ddl",))
     readonly.require_operation(operation="list", access="read")
     with pytest.raises(DataSourceAdmissionError) as captured:

@@ -11,22 +11,22 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 
-from api.backend.domain.data_source_rules import DataSourceCapabilities
-from api.backend.integrations.django_data_sources import ConnectionSettings, RuntimeDataSource
-from api.backend.integrations.postgresql_table_delete import drop_postgresql_table
+from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
 from api.backend.integrations.postgresql_introspection import introspect_postgresql_table
+from api.backend.integrations.postgresql_table_delete import drop_postgresql_table
 from api.backend.integrations.postgresql_time_index_delete import (
     delete_postgresql_time_index_tail,
 )
 from api.backend.integrations.postgresql_time_index_queries import (
     fetch_postgresql_time_index_query,
 )
-from api.backend.integrations.postgresql_time_index_write import (
-    write_postgresql_time_index_chunk,
-)
 from api.backend.integrations.postgresql_time_index_stats import (
     fetch_postgresql_index_statistics,
 )
+from api.backend.integrations.postgresql_time_index_write import (
+    write_postgresql_time_index_chunk,
+)
+from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
 def test_disposable_postgresql_time_index_reads_and_suffix_delete():
@@ -36,7 +36,7 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
     parsed = urlsplit(url)
     if (
         parsed.hostname not in {"127.0.0.1", "localhost"}
-        or parsed.path != "/metatables_stage1_physical"
+        or parsed.path != "/metatables_test_physical"
     ):
         pytest.fail("Physical test requires the dedicated local MetaTables database")
     source_uid, organization_uid, environment_uid = (uuid4() for _ in range(3))
@@ -51,15 +51,12 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
             organization_uid=organization_uid,
             storage_access_mode="read_write",
             default_schema="public",
-            enabled_capabilities=frozenset(
-                {"supports_postgresql_connection", "supports_time_indexed_fetch",
-                 "supports_dynamic_tables", "supports_table_ddl", "supports_table_introspection"}
-            ),
+            enabled_capabilities=CAPABILITIES,
         ),
         connection=ConnectionSettings(
             host=parsed.hostname,
             port=parsed.port or 5432,
-            database_name="metatables_stage1_physical",
+            database_name="metatables_test_physical",
             database_user=parsed.username or "postgres",
             password=parsed.password,
             ssl_mode="disable",
@@ -93,6 +90,48 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
                     "2026-09-28T10:00:00Z", "b", 4,
                 ),
             )
+        from api.backend.contracts.table_contracts import normalize_table_contract
+        from api.backend.integrations.postgresql_cascade_delete import drop_postgresql_tables
+        from api.backend.integrations.postgresql_sql import (
+            SQLExecutionError,
+            execute_postgresql_sql,
+        )
+        from api.backend.integrations.postgresql_tables import create_physical_table
+        created = create_physical_table(source=source, schema_name=schema, table_name='sql_rows',
+            contract=normalize_table_contract({'physical': {}, 'columns': [
+                {'name': 'uid', 'data_type': 'uuid', 'primary_key': True},
+                {'name': 'value', 'data_type': 'int64'}, {'name': 'payload', 'data_type': 'json'},
+                {'name': 'observed_at', 'data_type': 'datetime'}], 'indexes': [], 'foreign_keys': []},
+                management_mode='platform_managed'))
+        relation_name = f'"{schema}"."sql_rows"'
+        inserted = execute_postgresql_sql(source=source, operation='insert',
+            sql_text=f'INSERT INTO {relation_name} (value, payload, observed_at) VALUES (%(v)s, %(j)s::jsonb, %(t)s) RETURNING uid, payload',
+            parameters={'v': 1, 'j': {'label': 'first'}, 't': '2026-09-28T10:00:00Z'},
+            parameter_types={'t': 'datetime', 'j': 'jsonb'})
+        assert inserted['rows'][0]['payload'] == {'label': 'first'}
+        inserted_uid = inserted['rows'][0]['uid']
+        execute_postgresql_sql(source=source, operation='upsert',
+            sql_text=f'INSERT INTO {relation_name} (uid, value) VALUES (%(uid)s::uuid, %(v)s) ON CONFLICT (uid) DO UPDATE SET value=EXCLUDED.value',
+            parameters={'uid': inserted_uid, 'v': 2})
+        updated = execute_postgresql_sql(source=source, operation='update',
+            sql_text=f'UPDATE {relation_name} SET value=3 RETURNING value')
+        assert updated['rows'] == [{'value': 3}]
+        page = execute_postgresql_sql(source=source, sql_text=f'SELECT value FROM {relation_name}', max_rows=1)
+        assert page['rows'] == [{'value': 3}] and not page['truncated']
+        assert execute_postgresql_sql(source=source, sql_text=f'SELECT value FROM {relation_name}', offset=1)['rows'] == []
+        with pytest.raises(SQLExecutionError):
+            execute_postgresql_sql(source=source, sql_text=f'WITH removed AS (DELETE FROM {relation_name} RETURNING value) SELECT * FROM removed')
+        assert execute_postgresql_sql(source=source, sql_text=f'SELECT value FROM {relation_name}')['rows'] == [{'value': 3}]
+        deleted = execute_postgresql_sql(source=source, operation='delete', sql_text=f'DELETE FROM {relation_name} RETURNING value')
+        assert deleted['rows'] == [{'value': 3}]
+        assert execute_postgresql_sql(source=source, sql_text='EXPLAIN SELECT 1', raw_query=True)['ok']
+        with admin, admin.cursor() as cursor:
+            cursor.execute(sql.SQL('CREATE VIEW {} AS SELECT * FROM {}').format(
+                sql.Identifier(schema, 'dependent_view'), sql.Identifier(schema, 'sql_rows')))
+        drop_postgresql_tables(source=source, tables=[(schema, 'sql_rows')])
+        with admin, admin.cursor() as cursor:
+            cursor.execute('SELECT to_regclass(%s)', (f'{schema}.dependent_view',))
+            assert cursor.fetchone()[0] is None
         shape = introspect_postgresql_table(
             source=source, physical_schema=schema, physical_table_name="observations"
         )

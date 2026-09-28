@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-import math
 from typing import Any
 
 import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import Json, RealDictCursor, execute_values
 
-from api.backend.integrations.django_data_sources import RuntimeDataSource
 from api.backend.integrations.postgresql_connection import open_postgresql_connection
 from api.backend.integrations.postgresql_time_index_queries import _identifier
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 
 class TimeIndexWriteError(RuntimeError):

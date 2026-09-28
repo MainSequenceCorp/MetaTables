@@ -8,8 +8,11 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import pandas as pd
+from mainsequence.logconf import logger
 
+from metatables import PlatformTimeIndexMetaTable, compute_metatable_contract_hash
 from metatables.dtype_codec import sqlalchemy_type_to_token
+from metatables.instrumentation import tracer
 from metatables.models import (
     DUCK_DB,
     LOCAL_DATA_SOURCE_CLASS_TYPES,
@@ -21,9 +24,6 @@ from metatables.models import (
     UpdateStatistics,
     get_session_data_source,
 )
-from metatables.instrumentation import tracer
-from mainsequence.logconf import logger
-from metatables import PlatformTimeIndexMetaTable, compute_metatable_contract_hash
 
 from .. import future_registry
 from .configuration import validate_canonical_configuration
@@ -284,18 +284,18 @@ def _unbound_output_table_message(
     )
     if lookup_result is None:
         return (
-            f"{message} The SDK did not run a backend lookup because the model "
+            f"{message} The MetaTables client did not run a backend lookup because the model "
             "already appeared to be bound before validation failed. Check the "
             "bound MetaTable UID and data-source UID on the storage model."
         )
     if lookup_result.table_name is None:
         return (
-            f"{message} The SDK could not determine a physical table name from "
+            f"{message} The MetaTables client could not determine a physical table name from "
             "the storage model, so no backend catalog lookup was possible."
         )
     if lookup_result.physical_schema is None:
         return (
-            f"{message} The SDK could not determine a physical schema from "
+            f"{message} The MetaTables client could not determine a physical schema from "
             "the storage model, so no backend catalog lookup was possible."
         )
     if lookup_result.data_source_uid is None:
@@ -306,7 +306,7 @@ def _unbound_output_table_message(
                 f"{lookup_result.data_source_resolution_error}."
             )
         return (
-            f"{message} The SDK could not determine a data-source UID from "
+            f"{message} The MetaTables client could not determine a data-source UID from "
             "the storage model or the current CodeRepositoryBranch/session default, so no "
             f"backend catalog lookup was possible.{resolution_detail}"
         )
@@ -341,7 +341,7 @@ def _unbound_output_table_message(
     return (
         f"{message} Lookup used TimeIndexMetaTable.filter_by_body({filters}) "
         f"and found {qualifier}{match_count} matching backend TimeIndexMetaTable "
-        "catalog rows, so the SDK refused to guess. Matching rows: "
+        "catalog rows, so the MetaTables client refused to guess. Matching rows: "
         f"{candidates}. Remove or repair the duplicate catalog state so exactly "
         "one row owns this physical table."
     )

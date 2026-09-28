@@ -12,16 +12,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.django_data_sources import (
-    DataSourceIntegrationError,
-    RuntimeDataSource,
-)
 from api.backend.integrations.data_source_provider import DataSourceProvider
 from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
 from api.backend.integrations.postgresql_tables import (
     PhysicalTableError,
     PhysicalTableOutcomeUnknown,
     create_physical_table,
+)
+from api.backend.integrations.runtime_data_sources import (
+    DataSourceIntegrationError,
+    RuntimeDataSource,
 )
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_environment

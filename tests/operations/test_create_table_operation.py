@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
 from api.backend.domain.data_source_rules import DataSourceCapabilities
 from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.django_data_sources import (
+from api.backend.integrations.postgresql_tables import PhysicalTableOutcomeUnknown
+from api.backend.integrations.runtime_data_sources import (
     ConnectionSettings,
     DataSourceIntegrationError,
     RuntimeDataSource,
 )
-from api.backend.integrations.postgresql_tables import PhysicalTableOutcomeUnknown
 from api.backend.operations.create_table import create_catalog_table_physical
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
@@ -46,12 +46,12 @@ def context():
                 environment_uid=actor.environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="mt_create_test",
-                physical_schema="stage1",
+                physical_schema="test_storage",
                 management_mode="platform_managed",
                 schema_management_mode="backend_managed",
                 provisioning_status="reserved",
                 table_contract={
-                    "physical": {"schema": "stage1"},
+                    "physical": {"schema": "test_storage"},
                     "columns": [{"name": "id", "data_type": "uuid", "primary_key": True}],
                 },
             )
@@ -84,7 +84,7 @@ def context():
         connection=ConnectionSettings(
             host="127.0.0.1",
             port=5435,
-            database_name="metatables_stage1",
+            database_name="metatables_test_catalog",
             database_user="postgres",
             password="unused",
             ssl_mode="disable",

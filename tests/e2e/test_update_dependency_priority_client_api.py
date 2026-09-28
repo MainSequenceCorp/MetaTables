@@ -198,7 +198,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             assert client.patch(start_path, json={"trace_id": "denied"}).status_code == 404
 
             # View access alone cannot mutate the graph. Restore a view grant
-            # first, then an edit grant for the mirrored public client method.
+            # first, then an edit grant for the public client method.
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["root"],

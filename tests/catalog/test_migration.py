@@ -1,4 +1,4 @@
-"""A fresh independent catalog can be built without Django migration history."""
+"""Build a fresh catalog from the packaged migration chain."""
 
 from pathlib import Path
 
@@ -23,3 +23,12 @@ def test_clean_install_migration_matches_catalog_metadata(tmp_path, monkeypatch)
     finally:
         engine.dispose()
     command.check(config)
+
+
+def test_catalog_uses_the_declared_postgresql_driver_without_connecting():
+    from api.backend.persistence.database import create_catalog_engine
+    engine = create_catalog_engine('postgresql://postgres@127.0.0.1/metatables_test_catalog')
+    try:
+        assert engine.dialect.driver == 'psycopg2'
+    finally:
+        engine.dispose()

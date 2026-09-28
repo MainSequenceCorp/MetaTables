@@ -9,12 +9,13 @@ def run_mainsequence_alembic_env(
     default_provider: Any | None = None,
     included_schema: Callable[[str | None], bool] | None = None,
 ) -> None:
-    """Run the SDK-owned Alembic environment for a MetaTable migration provider."""
+    """Run the MetaTables-owned Alembic environment for a MetaTable migration provider."""
 
     from alembic import context
     from sqlalchemy import engine_from_config, pool
 
     from metatables.migrations import apply_mainsequence_migration_role
+    from metatables.migrations.tls import migration_tls_arguments
 
     def migration_provider() -> Any:
         provider = context.config.attributes.get("mainsequence_migration_provider")
@@ -99,16 +100,21 @@ def run_mainsequence_alembic_env(
                 context.run_migrations()
             return
 
-        connectable = engine_from_config(
-            config.get_section(config.config_ini_section) or {},
-            prefix="sqlalchemy.",
-            poolclass=pool.NullPool,
-        )
-        with connectable.connect() as connection:
-            apply_mainsequence_migration_role(connection, config)
-            context.configure(connection=connection, **configure_kwargs())
-            with context.begin_transaction():
-                context.run_migrations()
+        with migration_tls_arguments(config.attributes.get('metatables_migration_tls')) as tls_args:
+            connectable = engine_from_config(
+                config.get_section(config.config_ini_section) or {},
+                prefix="sqlalchemy.",
+                poolclass=pool.NullPool,
+                connect_args=tls_args,
+            )
+            try:
+                with connectable.connect() as connection:
+                    apply_mainsequence_migration_role(connection, config)
+                    context.configure(connection=connection, **configure_kwargs())
+                    with context.begin_transaction():
+                        context.run_migrations()
+            finally:
+                connectable.dispose()
 
     if context.is_offline_mode():
         run_migrations_offline()

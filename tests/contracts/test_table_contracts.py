@@ -1,4 +1,4 @@
-"""Relational payload behavior previously owned by Django TS Manager."""
+"""Relational table contract normalization and validation."""
 
 from __future__ import annotations
 

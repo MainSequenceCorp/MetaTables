@@ -1,0 +1,46 @@
+site_name: MetaTables
+site_description: Governed database tables, a Python client, and a standalone API.
+theme:
+  name: mkdocs
+strict: true
+markdown_extensions:
+  - tables
+  - fenced_code
+nav:
+  - Overview: index.md
+  - Concepts:
+      - Architecture and glossary: concepts/architecture.md
+      - Identity and scope: concepts/identity-and-scope.md
+      - Contracts and lifecycle: concepts/table-contracts-and-lifecycle.md
+      - Time-index tables and updates: concepts/time-index-tables-and-updates.md
+      - Permissions and grouping: concepts/permissions-namespaces-labels.md
+  - Python client:
+      - Installation: client/installation-and-connection.md
+      - First API request: client/quickstart.md
+      - Managed tables and migrations: client/define-and-migrate-tables.md
+      - External tables: client/register-existing-tables.md
+      - Queries and mutations: client/query-and-mutate.md
+      - Updaters: client/build-an-updater.md
+      - Readers: client/read-existing-time-index-tables.md
+      - Local storage: client/local-storage.md
+      - Examples: examples/README.md
+  - API:
+      - Overview: api/overview.md
+      - Authentication and errors: api/authentication-and-errors.md
+      - Tables and migrations: api/tables-and-migrations.md
+      - Time-index data and updates: api/time-index-and-updates.md
+      - HTTP reference: api/reference.md
+  - Operations:
+      - Configuration: operations/configuration.md
+      - Local runtime: operations/local-runtime.md
+      - Hosted runtime: operations/hosted-runtime.md
+      - Catalog migrations: operations/catalog-migrations.md
+      - Recovery and observability: operations/recovery-and-observability.md
+  - Reference:
+      - Python: reference/python.md
+      - CLI: reference/cli.md
+      - Capabilities: reference/capabilities.md
+  - Contributing:
+      - Architecture and boundaries: contributing/architecture-and-boundaries.md
+      - Testing: contributing/testing.md
+      - Documentation: contributing/documentation.md

@@ -1,4 +1,4 @@
-"""Historical update-run API for the mirrored public client."""
+"""Historical update-run API for the public client."""
 
 from __future__ import annotations
 

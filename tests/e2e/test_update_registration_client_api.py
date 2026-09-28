@@ -1,4 +1,4 @@
-"""The mirrored update-registration client reaches the local catalog."""
+"""The update-registration client reaches the local catalog."""
 
 from __future__ import annotations
 

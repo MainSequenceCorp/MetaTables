@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def local_data_path() -> Path:
-    configured = (os.getenv("MAINSEQUENCE_LOCAL_DATA_PATH") or "").strip()
+    configured = (os.getenv("METATABLES_LOCAL_DATA_PATH") or "").strip()
     if configured:
         return Path(configured).expanduser()
     return Path.home() / "meta_tables" / "data"

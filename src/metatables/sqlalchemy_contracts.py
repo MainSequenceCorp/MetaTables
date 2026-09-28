@@ -82,7 +82,7 @@ def _require_platform_managed_migration_registration_context(model: type[Any]) -
     raise ValueError(
         "Platform-managed MetaTable "
         f"{identifier!r} is migration-managed and cannot be registered directly. "
-        "Run `mainsequence migrations upgrade --provider <provider> head`."
+        "Run `metatables migrations upgrade --provider <provider> head`."
     )
 
 
@@ -160,7 +160,7 @@ class PlatformManagedMetaTable:
     """SQLAlchemy declarative base mixin for platform-managed MetaTables.
 
     The class builds the platform registration request from SQLAlchemy table
-    metadata and registers the MetaTable through TS Manager. Binding records the
+    metadata and registers the MetaTable through MetaTables API. Binding records the
     returned MetaTable UID and storage metadata while preserving the authored
     SQLAlchemy table name.
     """
@@ -311,7 +311,7 @@ class PlatformManagedMetaTable:
 class PlatformTimeIndexMetaTable(PlatformManagedMetaTable):
     """SQLAlchemy declarative base mixin for platform-managed TimeIndexMetaTable.
 
-    This is the SDK authoring surface for time-indexed TimeIndexTableUpdater storage. It
+    This is the MetaTables authoring surface for time-indexed TimeIndexTableUpdater storage. It
     reuses the MetaTable column/type projection, but registers through the
     time-indexed MetaTable endpoint and validates the opinionated table shape:
     the first index must be the time index, and any extra index dimensions are

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceCapabilities
 from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.django_data_sources import ConnectionSettings, RuntimeDataSource
+from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.operations.register_catalog import register_catalog_entry
 from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.models import Base, MetaTable, MetaTableGrant, TimeIndexTable

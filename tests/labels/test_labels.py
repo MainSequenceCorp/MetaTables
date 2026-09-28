@@ -1,4 +1,4 @@
-"""Local UID-based labels replace Django content-type links."""
+"""UID-based catalog labels and resource links."""
 
 from __future__ import annotations
 

@@ -7,11 +7,11 @@ from uuid import uuid4
 import pytest
 
 from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceAdmissionError
-from api.backend.integrations.django_data_sources import parse_runtime_data_source
 from api.backend.integrations.postgresql_connection import (
     PhysicalConnectionUnavailable,
     open_postgresql_connection,
 )
+from api.backend.integrations.runtime_data_sources import parse_runtime_data_source
 
 
 def _source(*, access_mode="read_write"):

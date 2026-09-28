@@ -23,7 +23,7 @@ from api.backend.persistence.models import (
 
 
 def project_meta_tables(
-    session: Session, *, rows: tuple[MetaTable, ...], actor: TrustedActorFacts
+    session: Session, *, rows: tuple[MetaTable, ...], actor: TrustedActorFacts, sources: dict | None = None
 ) -> list[dict]:
     """Hydrate one filtered page without issuing one query per table."""
     if not rows:
@@ -127,6 +127,7 @@ def project_meta_tables(
             "contract_fragment": foreign_key.contract_fragment,
         }
 
+    sources = sources or {}
     result = []
     for table in rows:
         schema_management: dict = {"mode": table.schema_management_mode}
@@ -182,6 +183,14 @@ def project_meta_tables(
             "organization_environment_uid": str(table.environment_uid),
             "organization_environment_name": None,
         }
+        source = sources.get(table.data_source_uid)
+        if source is not None:
+            item['data_source'].update(
+                class_type=source.class_type, status=source.status,
+                storage_access_mode=source.storage_access_mode,
+                display_name=getattr(source, 'display_name', None),
+            )
+            item['organization_environment_name'] = getattr(source, 'environment_name', None)
         time_table = time_tables.get(table.uid)
         if time_table is not None:
             item.update(

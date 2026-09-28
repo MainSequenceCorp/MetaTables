@@ -1,4 +1,4 @@
-"""Two-database create flow, limited to isolated local Stage 1 databases."""
+"""Two-database create flow, limited to disposable local test databases."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from api.backend.domain.catalog_rules import TableRegistration
 from api.backend.domain.data_source_rules import DataSourceCapabilities
 from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.django_data_sources import ConnectionSettings, RuntimeDataSource
+from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.operations.create_table import create_catalog_table_physical
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
@@ -35,10 +35,10 @@ def _local_url(name):
 def test_authorized_create_commits_catalog_journal_and_separate_physical_table():
     catalog_url, catalog_parts = _local_url("METATABLES_TEST_CATALOG_URL")
     physical_url, physical_parts = _local_url("METATABLES_TEST_PHYSICAL_URL")
-    if catalog_parts.path != "/metatables_stage1":
-        pytest.fail("Catalog test URL must use metatables_stage1")
-    if physical_parts.path != "/metatables_stage1_physical":
-        pytest.fail("Physical test URL must use metatables_stage1_physical")
+    if catalog_parts.path != "/metatables_test_catalog":
+        pytest.fail("Catalog test URL must use metatables_test_catalog")
+    if physical_parts.path != "/metatables_test_physical":
+        pytest.fail("Physical test URL must use metatables_test_physical")
     schema_name = "mt_flow_" + uuid4().hex[:12]
     table_name = "mt_" + uuid4().hex[:20]
     actor = TrustedActorFacts(
@@ -67,7 +67,7 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
         connection=ConnectionSettings(
             host=physical_parts.hostname,
             port=physical_parts.port or 5432,
-            database_name="metatables_stage1_physical",
+            database_name="metatables_test_physical",
             database_user="postgres",
             password=physical_parts.password,
             ssl_mode="disable",

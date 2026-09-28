@@ -1,6 +1,6 @@
 """API-independent normalization of the relational MetaTable contract.
 
-Ported from Django TS Manager's ``normalize_table_contract``. Physical database
+Physical database
 existence, foreign-key target visibility, and DataSource capabilities are
 checked by later service operations, not this neutral payload validator.
 """
@@ -288,7 +288,7 @@ def normalize_table_contract(
     management_mode: str | None = None,
     allow_platform_managed_physical_table_name: bool = False,
 ) -> dict[str, Any]:
-    """Normalize the relational payload without Django or a database connection."""
+    """Normalize the relational payload without a database connection."""
     if not isinstance(payload, Mapping):
         raise ContractValidationError(
             "table_contract must be an object.", code="invalid_contract", field="table_contract"

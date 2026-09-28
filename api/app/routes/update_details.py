@@ -1,4 +1,4 @@
-"""Update-details HTTP operations for the mirrored public client."""
+"""Update-details HTTP operations for the public client."""
 
 from __future__ import annotations
 

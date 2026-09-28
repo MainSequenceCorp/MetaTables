@@ -1,4 +1,4 @@
-"""DataSource capability admission ported from the Django TS storage boundary."""
+"""DataSource capability admission for physical storage operations."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class DataSourceAdmissionError(ValueError):
 
 @dataclass(frozen=True)
 class DataSourceCapabilities:
-    """Trusted Django snapshot; it does not contain database credentials."""
+    """Trusted capability snapshot without database credentials."""
 
     uid: UUID
     organization_uid: UUID

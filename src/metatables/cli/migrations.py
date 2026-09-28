@@ -13,7 +13,6 @@ from typing import Any
 
 import click
 import typer
-
 from mainsequence.code_repository_context import require_code_repository_branch_context
 
 
@@ -501,6 +500,7 @@ def _prepare_alembic_config(
         stdout=alembic_output,
         output_buffer=alembic_output,
     )
+    config.attributes["metatables_migration_tls"] = getattr(connection, "tls", None)
     _emit_status("Alembic config built.")
     return prepared, config
 
@@ -516,6 +516,7 @@ def _build_revision_alembic_config(
 ) -> Any:
     _emit_status("Building local Alembic config for revision...")
     owner_role_name = None
+    tls_material = None
     if requires_database and sqlalchemy_url in (None, ""):
         _emit_status("Ensuring Alembic registry MetaTable for revision...")
         registry_meta_table = migration.ensure_alembic_registry(
@@ -538,6 +539,7 @@ def _build_revision_alembic_config(
         _emit_status("Revision migration connection acquired.")
         sqlalchemy_url = connection.uri
         owner_role_name = connection.owner_role_name
+        tls_material = getattr(connection, "tls", None)
     config = alembic_config_for_provider(
         migration,
         sqlalchemy_url=sqlalchemy_url or "postgresql://",
@@ -545,6 +547,7 @@ def _build_revision_alembic_config(
         stdout=alembic_output,
         output_buffer=alembic_output,
     )
+    config.attributes["metatables_migration_tls"] = tls_material
     _emit_status("Local Alembic config built.")
     return config
 

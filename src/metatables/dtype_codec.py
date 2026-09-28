@@ -327,7 +327,7 @@ def _serialize_timestamp_tz_value(value: Any) -> str | None:
         return None
     if isinstance(value, np.datetime64):
         raise ValueError(
-            "Timezone-naive numpy datetime64 values cannot be sent to remote TS Manager."
+            "Timezone-naive numpy datetime64 values cannot be sent to remote MetaTables API."
         )
     if isinstance(value, str) and not _string_has_explicit_timezone(value):
         raise ValueError(
@@ -465,7 +465,7 @@ def sqlalchemy_type_to_token(column_type: Any, *, remote: bool = True) -> str:
             if remote:
                 raise ValueError(
                     "Timezone-naive SQLAlchemy DateTime columns are not supported "
-                    "by the remote TS Manager contract."
+                    "by the remote MetaTables API contract."
                 )
             return LOCAL_DATETIME_NAIVE
         if (

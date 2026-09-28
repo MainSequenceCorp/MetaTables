@@ -1,0 +1,75 @@
+"""Enforce SDK integration ownership and the client/API dependency direction."""
+from __future__ import annotations
+
+import ast
+import re
+import tomllib
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[1]
+# Keep historical framework/product terms confined to this boundary rule.
+RETIRED_TERMS = (
+    'djan' + 'go', 'TS ' + 'Manager', 'metatables_' + 'stage1',
+    'docs/python_' + 'package/', 'docs/testing/' + 'client_operation_ledger',
+    'docs/operations/' + 'phase1', 'mainsequence ' + 'migrations ',
+)
+SDK_MODULES = frozenset({
+    'mainsequence.client', 'mainsequence.client.base', 'mainsequence.client.exceptions',
+    'mainsequence.client.models_data_sources', 'mainsequence.client.models_helpers',
+    'mainsequence.client.models_user', 'mainsequence.client.utils', 'mainsequence.client.value_sets',
+    'mainsequence.cli.config', 'mainsequence.code_repository_context',
+    'mainsequence.instrumentation', 'mainsequence.logconf', 'mainsequence.server.caller_assertions',
+})
+SHARED_MODULES = frozenset({'metatables.sdk_compat', 'metatables.update_configuration_contract'})
+PLATFORM_PATH = re.compile(r'/(?:orm/api|auth/jwt-token|api/v1/data[-_]sources)(?:/|$)')
+
+
+def check(project: Path = PROJECT) -> list[str]:
+    errors = []
+    roots = [project / root for root in ('api', 'src/metatables', 'docs', 'examples', 'tests', '.agents/skills')]
+    files = [project / 'README.md', project / 'pyproject.toml']
+    files += [p for root in roots for p in root.rglob('*') if p.suffix in {'.py', '.md', '.json', '.toml'}]
+    for path in files:
+        if not path.is_file(): continue
+        name = path.relative_to(project).as_posix()
+        source = path.read_text()
+        for term in RETIRED_TERMS:
+            if term.lower() in source.lower(): errors.append(f'{name}: retired project reference')
+        if path.suffix != '.py' or not name.startswith(('src/metatables/', 'api/')): continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError as exc:
+            errors.append(f'{name}: {exc}')
+            continue
+        for node in ast.walk(tree):
+            modules = []
+            if isinstance(node, ast.Import): modules = [a.name for a in node.names]
+            if isinstance(node, ast.ImportFrom) and not node.level and node.module: modules = [node.module]
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {'import_module', '__import__'} and node.args and isinstance(node.args[0], ast.Constant):
+                modules = [node.args[0].value] if isinstance(node.args[0].value, str) else []
+            for module in modules:
+                if module.startswith('mainsequence') and module not in SDK_MODULES:
+                    errors.append(f'{name}:{node.lineno}: SDK import needs ownership review: {module}')
+                if name.startswith('api/'):
+                    if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
+                        errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
+                    if module.startswith('metatables') and module not in SHARED_MODULES:
+                        errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
+                if name.startswith('src/metatables/') and module.startswith('api') and name != 'src/metatables/cli/app.py':
+                    errors.append(f'{name}:{node.lineno}: client must not import API internals')
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLATFORM_PATH.search(node.value):
+                errors.append(f'{name}:{node.lineno}: platform route must be owned by SDK')
+    config = project / 'pyproject.toml'
+    if config.is_file():
+        dependencies = tomllib.loads(config.read_text()).get('project', {}).get('dependencies', [])
+        if any('git+' in value for value in dependencies):
+            errors.append('pyproject.toml: mutable VCS dependencies are not supported')
+        if any(value.lower().startswith(('pyjwt', 'cryptography', RETIRED_TERMS[0])) for value in dependencies):
+            errors.append('pyproject.toml: platform authentication dependencies belong to the SDK extra')
+    return errors
+
+
+if __name__ == '__main__':
+    problems = check()
+    print('\n'.join(problems) if problems else 'Dependency and project-reference boundaries passed.')
+    raise SystemExit(bool(problems))

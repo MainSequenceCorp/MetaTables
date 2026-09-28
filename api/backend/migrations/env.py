@@ -1,4 +1,4 @@
-"""Catalog migration environment. Never points at Django's database by default."""
+"""Catalog migration environment requiring an explicit catalog URL."""
 
 from __future__ import annotations
 
@@ -6,15 +6,17 @@ import os
 
 from alembic import context
 from sqlalchemy import create_engine
+from sqlalchemy.engine import URL
 
+from api.backend.persistence.database import catalog_engine_url
 from api.backend.persistence.models import Base
 
 
-def database_url() -> str:
+def database_url() -> URL:
     url = os.environ.get("METATABLES_CATALOG_DATABASE_URL")
     if not url:
         raise RuntimeError("METATABLES_CATALOG_DATABASE_URL is required for catalog migrations")
-    return url
+    return catalog_engine_url(url)
 
 
 def run_migrations_offline() -> None:

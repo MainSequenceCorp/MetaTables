@@ -13,10 +13,11 @@ from uuid import UUID, uuid4
 import numpy as np
 import pandas as pd
 import structlog.contextvars as cvars
+
+# Instrumentation and Logging
+from mainsequence.instrumentation import TracerInstrumentator
 from opentelemetry.trace import Status, StatusCode
 
-# Client and ORM Models
-from metatables.models import BaseUpdateStatistics, LOCAL_DATA_SOURCE_CLASS_TYPES
 from metatables.dtype_codec import (
     DATE,
     LOCAL_DATETIME_NAIVE,
@@ -26,10 +27,10 @@ from metatables.dtype_codec import (
     serialize_remote_value,
     sqlalchemy_type_to_token,
 )
-
-# Instrumentation and Logging
-from mainsequence.instrumentation import TracerInstrumentator
 from metatables.instrumentation import tracer
+
+# Client and ORM Models
+from metatables.models import LOCAL_DATA_SOURCE_CLASS_TYPES, BaseUpdateStatistics
 
 if TYPE_CHECKING:
     from .updaters import TimeIndexTableUpdater
@@ -657,12 +658,12 @@ class UpdateRunner:
             )
         if after_automatic_refresh:
             message_parts.append(
-                "The SDK already cleared and rebuilt the dependency tree once, but "
+                "The MetaTables client already cleared and rebuilt the dependency tree once, but "
                 "the backend response still does not match the current graph."
             )
         else:
             message_parts.append(
-                "The SDK will clear and rebuild backend dependency edges from the "
+                "The MetaTables client will clear and rebuild backend dependency edges from the "
                 "current declarations before executing dependency updates."
             )
         return " ".join(message_parts)

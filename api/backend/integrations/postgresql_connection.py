@@ -1,4 +1,4 @@
-"""Open PostgreSQL DataSources using current Django-issued connection material."""
+"""Open PostgreSQL DataSources using current SDK-provided connection material."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Callable, Iterator
 import psycopg2
 
 from api.backend.domain.data_source_rules import DataSourceAccess
-from api.backend.integrations.django_data_sources import RuntimeDataSource
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 
 class PhysicalConnectionUnavailable(RuntimeError):

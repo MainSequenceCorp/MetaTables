@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session
 
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
+from api.app.routes.table_response import project_table_response
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.table_body_filter import LIST_FIELDS, filter_visible_tables
-from api.backend.persistence.table_response import project_meta_tables
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 def _query_filters(request: Request) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name in request.query_params:
-        if name == "q":
+        if name in {"q", "code_repository_branch_uid", "current_code_repository_branch_uid", "list_tables"}:
             continue
         values = request.query_params.getlist(name)
         if name in LIST_FIELDS or name in {"labels__in", "namespaces", "namespace__in", "ordering"}:
@@ -50,6 +50,8 @@ def column_search(
     if not q:
         raise HTTPException(status_code=422, detail="q is required.")
     filters = _query_filters(request)
+    if request.url.path.startswith("/time-index-meta-tables"):
+        filters = {**filters, "time_indexed": True}
     requested_environment = filters.get("organization_environment_uid")
     if requested_environment is not None and str(requested_environment) != str(actor.environment_uid):
         raise HTTPException(status_code=404, detail="Environment not found.")
@@ -61,5 +63,5 @@ def column_search(
         "count": page.count,
         "next": None,
         "previous": None,
-        "results": project_meta_tables(session, rows=page.results, actor=actor),
+        "results": project_table_response(request, session, rows=page.results, actor=actor),
     }

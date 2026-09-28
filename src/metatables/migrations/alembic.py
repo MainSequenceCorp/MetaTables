@@ -101,7 +101,7 @@ def build_metatable_migration_provider(
     include_name_hook: Any | None = None,
     include_object_hook: Any | None = None,
 ) -> Any:
-    """Build an SDK MetaTable Alembic migration provider."""
+    """Build a MetaTables Alembic migration provider."""
 
     from metatables.migrations import AlembicMetaTableMigration
 

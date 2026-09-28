@@ -1,0 +1,7 @@
+include alembic.ini mkdocs.yml
+recursive-include docs *.md *.json *.py
+recursive-include examples *.md *.json *.py
+recursive-include scripts *.py
+recursive-include tests *.py *.json
+recursive-include .agents/skills SKILL.md
+global-exclude __pycache__ *.py[cod]

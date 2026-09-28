@@ -9,17 +9,17 @@ from functools import wraps
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import pandas as pd
+from mainsequence.code_repository_context import require_code_repository_branch_context
+from mainsequence.logconf import logger
 
+from metatables import PlatformTimeIndexMetaTable
+from metatables.instrumentation import tracer
 from metatables.models import (
     BaseUpdateStatistics,
     SessionDataSource,
     TimeIndexTableUpdate,
     UpdateStatistics,
 )
-from mainsequence.code_repository_context import require_code_repository_branch_context
-from metatables.instrumentation import tracer
-from mainsequence.logconf import logger
-from metatables import PlatformTimeIndexMetaTable
 from metatables.time_index_table_refs import (
     TimeIndexTableAccessMixin,
     TimeIndexTableRef,

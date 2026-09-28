@@ -1,4 +1,4 @@
-"""First independent catalog records; Django identities are stored only as UIDs."""
+"""MetaTables catalog records and UID-scoped resource identities."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class Base(DeclarativeBase):
 
 
 class EnvironmentPolicy(Base):
-    """Application-owned protection gate keyed by Django Environment UID."""
+    """Application-owned protection gate keyed by Environment UID."""
 
     __tablename__ = "environment_policy"
 
@@ -448,7 +448,7 @@ class MetaTableLabel(Base):
 
 
 class UpdateNode(Base):
-    """Server-owned updater state; execution remains in the SDK during Stage 1."""
+    """Server-owned updater state; execution runs in the MetaTables client."""
 
     __tablename__ = "update_node"
     __table_args__ = (

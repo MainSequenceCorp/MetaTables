@@ -11,13 +11,13 @@ import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
 
-from api.backend.integrations.django_data_sources import RuntimeDataSource
 from api.backend.integrations.postgresql_connection import open_postgresql_connection
 from api.backend.integrations.postgresql_time_index_queries import (
     TimeIndexQueryError,
     _identifier,
     _selection,
 )
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 
 class TimeIndexDeleteError(RuntimeError):

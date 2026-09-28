@@ -1,4 +1,4 @@
-"""MetaTables owns branch-to-DataSource resolution after SDK extraction."""
+"""MetaTables resolves branch DataSources through SDK capabilities."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def test_resolves_current_available_data_source_by_uid(monkeypatch):
     ) is source
 
 
-def test_resolver_uses_actual_sdk_django_data_source_lookup(monkeypatch):
+def test_resolver_uses_sdk_data_source_lookup(monkeypatch):
     uid = str(uuid4())
     calls = []
     monkeypatch.setattr(
@@ -57,7 +57,8 @@ def test_resolver_uses_actual_sdk_django_data_source_lookup(monkeypatch):
     assert source.uid == uid
     assert len(calls) == 1
     assert calls[0]["r_type"] == "GET"
-    assert calls[0]["url"].endswith(f"/api/v1/data-sources/{uid}/")
+    from mainsequence.client import DataSource as SDKDataSource
+    assert calls[0]["url"] == f"{SDKDataSource.get_object_url()}/{uid}/"
 
 
 def test_missing_branch_data_source_fails_before_http(monkeypatch):

@@ -28,12 +28,14 @@ def check() -> list[str]:
         str(path.relative_to(project)) for path in client_sources
     }
     with ZipFile(wheels[0]) as archive:
+        wheel_files = set(archive.namelist())
         wheel_modules = {
             name
             for name in archive.namelist()
             if name.startswith(("api/", "metatables/")) and name.endswith(".py")
         }
     with tarfile.open(sources[0], "r:gz") as archive:
+        sdist_files = {m.name.split("/", 1)[1] for m in archive.getmembers() if m.isfile() and "/" in m.name}
         sdist_modules = {
             name.split("/", 1)[1]
             for member in archive.getmembers()
@@ -42,6 +44,19 @@ def check() -> list[str]:
             and name.endswith(".py")
         }
     errors = []
+    for resource in (
+        "api/backend/migrations/script.py.mako",
+        "metatables/migrations/templates/env.py.mako",
+        "metatables/migrations/templates/script.py.mako",
+    ):
+        if resource not in wheel_files:
+            errors.append(f"wheel omits migration resource: {resource}")
+    for root in ("docs", "examples", "scripts", "tests", ".agents/skills"):
+        for path in (project / root).rglob("*"):
+            if path.is_file() and path.suffix in {".md", ".json", ".py"}:
+                name = path.relative_to(project).as_posix()
+                if name not in sdist_files:
+                    errors.append(f"sdist omits verification/documentation source: {name}")
     for kind, actual, expected in (
         ("wheel", wheel_modules, wheel_expected),
         ("sdist", sdist_modules, sdist_expected),

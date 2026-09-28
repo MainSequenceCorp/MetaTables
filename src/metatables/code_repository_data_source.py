@@ -27,7 +27,7 @@ def require_code_repository_metatables_data_source(
     *,
     context: CodeRepositoryContext | None = None,
 ) -> Any:
-    """Resolve the branch's DataSource UID through the SDK's Django client.
+    """Resolve the branch's DataSource UID through the SDK DataSource adapter.
 
     The SDK owns the branch identity and generic DataSource HTTP transport. The
     MetaTables package owns this product-specific branch-to-DataSource rule.

@@ -1,0 +1,55 @@
+# Recovery, deletion, and observability
+
+The catalog and physical table database have separate transactions. The API records
+physical create/drop work in a durable journal with states `planned`, `running`,
+`applied`, `failed`, and `reconciliation_required`.
+
+A definite pre-effect failure can be retried through the operation's supported
+path. If the physical commit result is uncertain, inspect the actual database and
+journal before deciding whether the effect happened. The internal journal
+repository has explicit reconciliation operations; there is no general public
+reset command. Do not mark an operation successful merely to unblock a request.
+
+## Managed migration failures
+
+A migration can apply DDL while final catalog finalization fails. Inspect every
+per-table finalization result, physical schema, provider identity, and registry
+state. Reuse only a compatible registry resolved by physical identity. Preserve
+Alembic's applied history; write new revisions for further changes.
+
+## Deletion
+
+Ordinary delete requires edit access and respects table, Environment, and inbound
+reference protections. Alembic-managed tables reject ordinary deletion. External
+unregistration leaves the physical relation intact; owned managed storage is
+dropped restrictively before catalog removal.
+
+The ordinary delete API accepts compatibility switches such as
+`override_protection` and `full_delete_selected`, but they do not bypass these
+checks or enable cascading. Use the separate confirmed cascade action when a
+reviewed destructive teardown is intended.
+
+Cascade requires `confirm_cascade_delete=True`, edit access to every affected
+catalog table, and explicit permission to include referencing table kinds.
+Alembic-managed teardown additionally needs
+`override_schema_management_protection=True`. Environment protection still blocks
+it. The current policy is edit-based; it does not contain an extra organization-admin
+role gate.
+
+Physical `DROP ... CASCADE` can remove dependent database objects that are not in
+the catalog. Review the physical dependency graph and role privileges. Separate
+DataSource groups can commit independently, so inspect uncertain or partial
+outcomes rather than assuming catalog rollback restores physical objects.
+
+## Logs and diagnostics
+
+Use request/resource UIDs, provider keys, update hashes, run UIDs, operation UIDs,
+and safe error codes to correlate work. Never log connection responses, caller
+assertions, migration passwords, or TLS keys. SDK logging/tracing integration is
+optional behavior; catalog membership and storage authorization are not derived
+from logging context.
+
+Distinguish HTTP availability, catalog readiness, caller admission, source grants,
+physical capabilities, and actual database connectivity when diagnosing failures.
+The [testing guide](../contributing/testing.md) distinguishes isolated tests from
+real PostgreSQL and hosted verification.

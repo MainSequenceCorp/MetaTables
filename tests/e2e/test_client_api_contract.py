@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures("stub_source_metadata")
 import requests
 import uvicorn
 from fastapi.testclient import TestClient
@@ -26,6 +28,7 @@ ENVIRONMENT_UID = "10cb3f65-912f-4597-9ee8-abacb681e106"
 def test_standalone_local_cli_serves_the_python_library_without_browser_headers(monkeypatch, tmp_path):
     from sqlalchemy import select
     from sqlalchemy.orm import Session, sessionmaker
+
     from api.app import runtime
     from api.app.auth import local_actor
     from api.backend.persistence import database

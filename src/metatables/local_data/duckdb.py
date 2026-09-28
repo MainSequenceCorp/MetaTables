@@ -10,9 +10,9 @@ import duckdb
 import pandas as pd
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
-from pyarrow import fs
-
+from mainsequence.client.utils import DataFrequency
 from mainsequence.logconf import logger as base_logger
+from pyarrow import fs
 
 from ..dtype_codec import (
     TIMESTAMP_TZ,
@@ -22,7 +22,6 @@ from ..dtype_codec import (
     token_to_pandas_dtype,
     token_to_pandas_series,
 )
-from mainsequence.client.utils import DataFrequency
 from .local_paths import local_data_path
 
 
@@ -50,9 +49,8 @@ class DuckDBInterface:
 
         Args:
             db_path (Optional[str | Path]): Path to the database file.
-                                             Defaults to the value of the DUCKDB_PATH
-                                             environment variable or 'analytics.duckdb'
-                                             in the current directory if the variable is not set.
+                Defaults to DUCKDB_PATH or the duck_db directory under
+                the configured MetaTables local data path.
         """
         # ── choose default & normalise to string ───────────────────────────
         default_path = os.getenv(

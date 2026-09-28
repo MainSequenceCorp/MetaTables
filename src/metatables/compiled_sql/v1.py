@@ -31,7 +31,7 @@ def build_operation(
     limits: MetaTableOperationLimits | Mapping[str, Any] | None = None,
 ) -> MetaTableCompiledSQLOperation:
     """
-    Build and validate the TS Manager compiled-sql.v1 operation contract.
+    Build and validate the MetaTables API compiled-sql.v1 operation contract.
 
     This is the client-side protocol object. It is intentionally plain SQL plus
     bound parameters and declared MetaTable scope, not a serialized SQLAlchemy
@@ -81,7 +81,7 @@ def compile_sqlalchemy_statement(
     compile_kwargs: Mapping[str, Any] | None = None,
 ) -> MetaTableCompiledSQLOperation:
     """
-    Compile a SQLAlchemy/Core statement into the TS Manager compiled-sql.v1 payload.
+    Compile a SQLAlchemy/Core statement into the MetaTables API compiled-sql.v1 payload.
 
     ``data_source_uid`` optionally selects the canonical DataSource connection.
     If it is omitted, the backend derives the connection from ``scope_tables``
