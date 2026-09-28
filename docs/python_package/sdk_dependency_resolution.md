@@ -1,0 +1,12 @@
+# SDK dependency resolution during the MetaTables extraction
+
+The SDK retains generic CodeRepository identity, user authentication, request transport, and tracer-provider setup. The independent `metatables` package owns two MetaTables-specific adapters that the SDK removal branch no longer exports:
+
+- `metatables.code_repository_data_source.require_code_repository_metatables_data_source()` reads the current SDK-resolved CodeRepositoryBranch's `metatables_data_source_uid`, resolves that UID through the Django DataSource client, and requires the returned UID to match and status to be `AVAILABLE`. Missing or mismatched branch references fail closed. It does not use the workload User as an object permission decision; the Django API still authorizes its own DataSource read.
+- `metatables.instrumentation.tracer` is an OpenTelemetry tracer handle for updater spans. The SDK still owns explicit tracer-provider setup through `TracerInstrumentator`. Importing `metatables` does not configure an exporter or tracing provider.
+
+The public-import test resolves every declared root export. The DataSource helper has focused tests for active, missing, disabled, and mismatched references. This fixes import compatibility with the current `metatables_removal` working branch, but does not establish a deployed DataSource read, client-to-FastAPI transport, or updater behavior parity.
+
+The SDK removal branch also removed MetaTables endpoint names from `BaseObjectOrm.END_POINTS`. The package now keeps the original TimeIndex, update-detail, and run paths in its local model base so default and named URL lookups keep working after the client is configured for the new service. Its DataSource model keeps the original `data-sources` path on the SDK's Django API root. The endpoint tests verify these URL choices without sending credentials or claiming that the corresponding service operations exist yet.
+
+`METATABLES_API_URL` selects the authenticated FastAPI release origin for the MetaTable, TimeIndex, update, detail, and run models. Each request resolves it at call time; an explicit model `ROOT_URL` still takes precedence for existing caller configuration and tests. If neither is present, a MetaTables HTTP call fails before transport instead of falling back to Django `/api/v1/`. The platform DataSource model keeps the SDK's Django API root. The SDK remains responsible for the HTTP session and bearer authentication; a deployed release still needs end-to-end verification.

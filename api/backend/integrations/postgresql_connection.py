@@ -1,0 +1,88 @@
+"""Open PostgreSQL DataSources using current Django-issued connection material."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from typing import Callable, Iterator
+
+import psycopg2
+
+from api.backend.domain.data_source_rules import DataSourceAccess
+from api.backend.integrations.django_data_sources import RuntimeDataSource
+
+
+class PhysicalConnectionUnavailable(RuntimeError):
+    """A secret-safe physical connection failure."""
+
+    def __init__(self) -> None:
+        super().__init__("physical_connection_unavailable")
+
+
+def _tls_file(stack: ExitStack, value: str | None) -> str | None:
+    if not value:
+        return None
+    descriptor, path = tempfile.mkstemp(prefix="metatables-tls-", suffix=".pem", text=True)
+    stack.callback(Path(path).unlink, missing_ok=True)
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(value)
+    except BaseException:
+        # ExitStack removes the file even when writing fails.
+        raise
+    return path
+
+
+@contextmanager
+def open_postgresql_connection(
+    source: RuntimeDataSource,
+    *,
+    access: DataSourceAccess,
+    operation: str,
+    resolve_host: Callable[[str], str] | None = None,
+) -> Iterator[object]:
+    """Connect after local capability admission, then close and remove TLS files.
+
+    The caller owns transaction commit/rollback and must keep the connection
+    inside this context. No password, URI, or PEM appears in raised errors.
+    """
+
+    source.capabilities.require_operation(
+        operation=operation,
+        access=access,
+        capability="supports_postgresql_connection",
+    )
+    if source.status != "AVAILABLE":
+        raise PhysicalConnectionUnavailable()
+    if source.class_type not in {"postgresql", "timescale_db"}:
+        raise PhysicalConnectionUnavailable()
+    settings = source.connection
+    host = resolve_host(settings.host) if resolve_host is not None else settings.host
+    if not isinstance(host, str) or not host:
+        raise PhysicalConnectionUnavailable()
+    with ExitStack() as stack:
+        try:
+            params: dict[str, object] = {
+                "host": host,
+                "port": settings.port,
+                "dbname": settings.database_name,
+                "user": settings.database_user,
+                "sslmode": settings.ssl_mode,
+            }
+            if settings.password is not None:
+                params["password"] = settings.password
+            for key, material in (
+                ("sslrootcert", settings.tls_ca_certificate),
+                ("sslcert", settings.tls_client_certificate),
+                ("sslkey", settings.tls_client_key),
+            ):
+                path = _tls_file(stack, material)
+                if path:
+                    params[key] = path
+            connection = psycopg2.connect(**params)
+        except Exception:
+            raise PhysicalConnectionUnavailable() from None
+        stack.callback(connection.close)
+        yield connection

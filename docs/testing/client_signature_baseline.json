@@ -1,0 +1,341 @@
+{
+  "source": "mainsequence-sdk@a91d171ea97bf3d974037a578c53de1262007ff5:mainsequence/client/metatables/core.py",
+  "methods": {
+    "DataSource.allows_runtime_reads": {
+      "parameters": "self",
+      "returns": "bool"
+    },
+    "DataSource.allows_runtime_writes": {
+      "parameters": "self",
+      "returns": "bool"
+    },
+    "DataSource.create_duckdb": {
+      "parameters": "cls, time_out: int | None=None, *, display_name: str | None=None, host_mac_address: str | None=None, **kwargs",
+      "returns": null
+    },
+    "DataSource.get_data_by_time_index": {
+      "parameters": "self, table_update: Any, start_date: datetime.datetime | None=None, end_date: datetime.datetime | None=None, great_or_equal: bool=True, less_or_equal: bool=True, columns: list[str] | None=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None",
+      "returns": "pd.DataFrame"
+    },
+    "DataSource.get_earliest_value": {
+      "parameters": "self, table_update: Any",
+      "returns": "tuple[pd.Timestamp | None, dict[Any, pd.Timestamp | None]]"
+    },
+    "DataSource.get_or_create_duck_db": {
+      "parameters": "cls, time_out=None, *args, **kwargs",
+      "returns": null
+    },
+    "DataSource.insert_data_into_local_table": {
+      "parameters": "self, serialized_data_frame: pd.DataFrame, table_update: Any, overwrite: bool, time_index_name: str, index_names: list, grouped_dates: dict",
+      "returns": null
+    },
+    "DataSource.insert_data_into_table": {
+      "parameters": "self, serialized_data_frame: pd.DataFrame, table_update: Any, overwrite: bool, time_index_name: str, index_names: list, grouped_dates: dict, column_dtypes_map: Mapping[str, Any] | None=None",
+      "returns": null
+    },
+    "LastUpdateIndexTimePayload.to_nested_payload": {
+      "parameters": "self",
+      "returns": "dict[str, Any]"
+    },
+    "LastUpdateMultiIndexStatsPayload.to_payload": {
+      "parameters": "self",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTable.bulk_create": {
+      "parameters": "cls, rows: Sequence[Mapping[str, Any] | BasePydanticModel], *, timeout: int | float | tuple[float, float] | None=None, on_status: Callable[[str], Any] | None=None",
+      "returns": "list[MetaTable]"
+    },
+    "MetaTable.column_search": {
+      "parameters": "cls, q: str, **filters",
+      "returns": null
+    },
+    "MetaTable.delete": {
+      "parameters": "self, *, full_delete_selected: bool=False, full_delete_downstream_tables: bool=False, delete_with_no_table: bool=False, override_protection: bool=False, timeout: int | None=None",
+      "returns": null
+    },
+    "MetaTable.delete_with_cascade": {
+      "parameters": "self, *, confirm_cascade_delete: bool | None=None, delete_referencing_meta_tables: bool=True, delete_referencing_time_index_meta_tables: bool=True, override_schema_management_protection: bool=False, timeout: int | float | tuple[float, float] | None=None",
+      "returns": "MetaTableCascadeDeleteResponse"
+    },
+    "MetaTable.delete_with_cascade_by_uid": {
+      "parameters": "cls, uid: str, *, confirm_cascade_delete: bool | None=None, delete_referencing_meta_tables: bool=True, delete_referencing_time_index_meta_tables: bool=True, override_schema_management_protection: bool=False, timeout: int | float | tuple[float, float] | None=None",
+      "returns": "MetaTableCascadeDeleteResponse"
+    },
+    "MetaTable.destroy_by_uid": {
+      "parameters": "cls, uid: str, *, full_delete_selected: bool=False, full_delete_downstream_tables: bool=False, delete_with_no_table: bool=False, override_protection: bool=False, timeout: int | None=None",
+      "returns": null
+    },
+    "MetaTable.execute_operation": {
+      "parameters": "cls, operation: MetaTableCompiledSQLOperation | Mapping[str, Any], *, timeout: int | float | tuple[float, float] | None=None",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTable.filter_by_body": {
+      "parameters": "cls, *, timeout: int | float | tuple[float, float] | None=None, **filters: Any",
+      "returns": "list[MetaTable]"
+    },
+    "MetaTable.finalize_managed": {
+      "parameters": "cls, request: ManagedMetaTableFinalizeRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, on_status: Callable[[str], Any] | None=None, **kwargs: Any",
+      "returns": "ManagedMetaTableFinalizeResponse"
+    },
+    "MetaTable.get_schema_graph": {
+      "parameters": "self, *, depth: int=1, include_incoming: bool=False, timeout: int | float | tuple[float, float] | None=None",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTable.introspect": {
+      "parameters": "self, *, timeout: int | float | tuple[float, float] | None=None",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTable.issue_migration_connection": {
+      "parameters": "self, request: MetaTableMigrationConnectionRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
+      "returns": "MetaTableMigrationConnection"
+    },
+    "MetaTable.patch": {
+      "parameters": "self, time_out: None | int=None, *args, **kwargs",
+      "returns": null
+    },
+    "MetaTable.refresh_table_search_index": {
+      "parameters": "self, *, timeout: int | None=None",
+      "returns": "dict[str, Any] | None"
+    },
+    "MetaTable.register": {
+      "parameters": "cls, request: MetaTableRegistrationRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
+      "returns": "MetaTable"
+    },
+    "MetaTable.run_query": {
+      "parameters": "self, sql: str, *, timeout: int | None=None",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTable.validate_contract": {
+      "parameters": "cls, request: MetaTableValidateContractRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTable.validate_existing_contract": {
+      "parameters": "self, request: MetaTableValidateContractRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTableCompiledSQLOperation.default_limits": {
+      "parameters": "cls, value",
+      "returns": null
+    },
+    "PodDataSource.is_local_db": {
+      "parameters": "self",
+      "returns": null
+    },
+    "PodDataSource.is_local_duck_db": {
+      "parameters": "self",
+      "returns": null
+    },
+    "PodDataSource.local_db_class_type": {
+      "parameters": "self",
+      "returns": null
+    },
+    "PodDataSource.set_local_db": {
+      "parameters": "self, *, data_source: DataSource | None=None",
+      "returns": null
+    },
+    "PodDataSource.set_remote_db": {
+      "parameters": "self, *, resolution: CodeRepositoryContext | None=None",
+      "returns": null
+    },
+    "TimeIndexMetaTable.column_dtypes_map": {
+      "parameters": "self",
+      "returns": "dict[str, str]"
+    },
+    "TimeIndexMetaTable.delete_after_date": {
+      "parameters": "self, after_date: str | datetime.datetime, *, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, timeout: int | None=None",
+      "returns": "dict[str, Any]"
+    },
+    "TimeIndexMetaTable.delete_table": {
+      "parameters": "self",
+      "returns": null
+    },
+    "TimeIndexMetaTable.description_search": {
+      "parameters": "cls, q: str, *, q_embedding: Sequence[float] | None=None, trigram_k: int=200, embed_k: int=200, w_trgm: float=0.65, w_emb: float=0.35, embedding_model: str='default', **filters",
+      "returns": null
+    },
+    "TimeIndexMetaTable.get_data_between_dates_from_api": {
+      "parameters": "self, start_date: datetime.datetime=None, end_date: datetime.datetime=None, great_or_equal: bool=None, less_or_equal: bool=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, columns: list=None",
+      "returns": null
+    },
+    "TimeIndexMetaTable.get_data_between_dates_from_table_update": {
+      "parameters": "cls, table_update_uid: str, start_date: datetime.datetime=None, end_date: datetime.datetime=None, great_or_equal: bool=None, less_or_equal: bool=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, columns: list=None",
+      "returns": "tuple[pd.DataFrame, TimeIndexMetaTable | None]"
+    },
+    "TimeIndexMetaTable.get_data_updates": {
+      "parameters": "self, *, timeout: int | None=None",
+      "returns": "UpdateStatistics"
+    },
+    "TimeIndexMetaTable.get_last_observation": {
+      "parameters": "self, *, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, timeout=None",
+      "returns": null
+    },
+    "TimeIndexMetaTable.get_or_create": {
+      "parameters": "cls, **kwargs",
+      "returns": null
+    },
+    "TimeIndexMetaTable.index_names": {
+      "parameters": "self",
+      "returns": "list[str]"
+    },
+    "TimeIndexMetaTable.map_columns_to_df": {
+      "parameters": "df, column_dtypes_map: dict, time_index_name: str, index_names: list[str]",
+      "returns": "pd.DataFrame"
+    },
+    "TimeIndexMetaTable.register": {
+      "parameters": "cls, request: TimeIndexMetaTableRegistrationRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
+      "returns": "TimeIndexMetaTable"
+    },
+    "TimeIndexMetaTable.time_index_name": {
+      "parameters": "self",
+      "returns": "str | None"
+    },
+    "TimeIndexTableUpdate.batch_set_end_of_execution": {
+      "parameters": "cls, update_map: dict, timeout=None",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.clear_dependencies": {
+      "parameters": "self, timeout=None",
+      "returns": "dict[str, Any] | None"
+    },
+    "TimeIndexTableUpdate.connect_table_dependency": {
+      "parameters": "self, time_index_meta_table_uid: str, timeout=None",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.connect_update_dependency": {
+      "parameters": "self, upstream_update_uid: str",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.create_table_update_run": {
+      "parameters": "cls, *args, **kwargs",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.data_source_uid": {
+      "parameters": "self",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.get_all_dependencies_update_priority": {
+      "parameters": "self, timeout=None",
+      "returns": "pd.DataFrame"
+    },
+    "TimeIndexTableUpdate.get_data_between_dates_from_api": {
+      "parameters": "self, *args, **kwargs",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.get_or_create": {
+      "parameters": "cls, **kwargs",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.get_table_updates_and_set_updates": {
+      "parameters": "cls, update_nodes: Sequence[UpdateNodeRef], update_details_kwargs: Mapping[str, Any], update_priority_dict: Mapping[str, int] | None",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.post_data_frame_in_chunks": {
+      "parameters": "cls, serialized_data_frame: pd.DataFrame, chunk_size: int=50000, table_update: TimeIndexTableUpdate=None, data_source: str=None, index_names: list=None, time_index_name: str='timestamp', overwrite: bool=False, column_dtypes_map: Mapping[str, Any] | None=None",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.set_end_of_execution": {
+      "parameters": "self, table_update_run_uid: str, timeout=None, threaded_request=True, **kwargs",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.set_last_update_index_time": {
+      "parameters": "cls, output_table, timeout=None",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.set_last_update_index_time_from_update_stats": {
+      "parameters": "self, *, global_index_progress: dict[str, Any] | None=None, index_progress: dict[str, Any] | None=None, index_min: dict[str, Any] | None=None, multi_index_stats: dict[str, Any] | None=None, multi_index_column_stats: dict[str, Any] | None=None, timeout=None",
+      "returns": "TimeIndexTableUpdate"
+    },
+    "TimeIndexTableUpdate.set_start_of_execution": {
+      "parameters": "self, **kwargs",
+      "returns": null
+    },
+    "TimeIndexTableUpdate.upsert_data_into_table": {
+      "parameters": "self, data: pd.DataFrame, data_source: DataSource, overwrite: bool, records: Sequence[Any] | None=None",
+      "returns": null
+    },
+    "TimeIndexTableUpdateDetails.patch_for_table_update_uid": {
+      "parameters": "cls, table_update_uid: str, *, timeout: int | None=None, **kwargs",
+      "returns": "TimeIndexTableUpdateDetails"
+    },
+    "UpdateStatistics.are_all_identities_on_fallback_date": {
+      "parameters": "self",
+      "returns": "bool"
+    },
+    "UpdateStatistics.filter_df_by_latest_value": {
+      "parameters": "self, df: pd.DataFrame",
+      "returns": "pd.DataFrame"
+    },
+    "UpdateStatistics.filter_identity_level": {
+      "parameters": "self, level: int, filters: list",
+      "returns": null
+    },
+    "UpdateStatistics.get_columnar_identity_range_map_great_or_equal": {
+      "parameters": "self, extra_time_delta: datetime.timedelta | None=None, column_filter: list[str] | None=None",
+      "returns": null
+    },
+    "UpdateStatistics.get_dimension_range_map_great_or_equal": {
+      "parameters": "self, *, identity_dimensions: Sequence[str], extra_time_delta: datetime.timedelta | None=None",
+      "returns": "list[dict[str, Any]]"
+    },
+    "UpdateStatistics.get_earliest_update_for_identity": {
+      "parameters": "self, identity_value",
+      "returns": null
+    },
+    "UpdateStatistics.get_identity_range_map_great_or_equal": {
+      "parameters": "self, extra_time_delta: datetime.timedelta | None=None",
+      "returns": null
+    },
+    "UpdateStatistics.get_index_progress_leaf_values": {
+      "parameters": "self",
+      "returns": "list[Any]"
+    },
+    "UpdateStatistics.get_last_update_for_identity": {
+      "parameters": "self, identity_value",
+      "returns": null
+    },
+    "UpdateStatistics.get_max_time_in_update_statistics": {
+      "parameters": "self",
+      "returns": null
+    },
+    "UpdateStatistics.identity_values": {
+      "parameters": "self",
+      "returns": null
+    },
+    "UpdateStatistics.is_any_identity_on_fallback_date": {
+      "parameters": "self",
+      "returns": "bool"
+    },
+    "UpdateStatistics.items": {
+      "parameters": "self",
+      "returns": null
+    },
+    "UpdateStatistics.iter_index_progress_coordinates": {
+      "parameters": "self, *, identity_dimensions: Sequence[str]",
+      "returns": "list[tuple[dict[str, Any], Any]]"
+    },
+    "UpdateStatistics.keys": {
+      "parameters": "self",
+      "returns": null
+    },
+    "UpdateStatistics.model_post_init": {
+      "parameters": "self, __context: Any",
+      "returns": "None"
+    },
+    "UpdateStatistics.pretty_print": {
+      "parameters": "self",
+      "returns": null
+    },
+    "UpdateStatistics.return_empty": {
+      "parameters": "cls",
+      "returns": null
+    },
+    "UpdateStatistics.update_identity_scope": {
+      "parameters": "self, identity_values: list | None, *, init_fallback_date: datetime=None",
+      "returns": null
+    },
+    "UpdateStatistics.values": {
+      "parameters": "self",
+      "returns": null
+    }
+  }
+}

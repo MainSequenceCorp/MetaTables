@@ -1,0 +1,340 @@
+"""Exercise the real local request boundary without FastAPI dependency overrides."""
+
+from __future__ import annotations
+
+import socket
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from api.app import runtime
+from api.app.auth import boundary
+from api.app.auth.caller_assertions import AuthenticatedCaller, InvalidCallerAssertion
+from api.app.auth import local_actor
+from api.app.main import create_app
+from api.app.runtime import LocalIdentity, RuntimeConfig
+from api.backend.domain.catalog_rules import TableRegistration
+from api.backend.persistence.actor_membership import ActorMembershipRepository
+from api.backend.persistence.catalog import CatalogRepository
+from api.backend.persistence.grants import GrantRepository
+from api.backend.persistence.models import Base, EnvironmentPolicy, OrganizationMember
+
+TOKEN = "t" * 48
+BASE_URL = "http://127.0.0.1:8001"
+REAL_VALIDATE_LISTENER = runtime.validate_local_listener
+
+
+@pytest.fixture(autouse=True)
+def fake_listener_for_asgi_transport(monkeypatch):
+    # TestClient has no bound TCP listener; the live smoke test covers the FD path.
+    monkeypatch.setattr(runtime, "validate_local_listener", lambda config: None)
+
+
+def local_config(**changes: str) -> RuntimeConfig:
+    values = {
+        "LOCAL_MODE": "true",
+        "METATABLES_RUNTIME_PROFILE": "local",
+        "METATABLES_LOCAL_BIND_HOST": "127.0.0.1",
+        "METATABLES_LOCAL_BIND_PORT": "8001",
+        "METATABLES_LOCAL_LISTENER_FD": "9",
+        "METATABLES_LOCAL_TOKEN": TOKEN,
+    }
+    values.update(changes)
+    return RuntimeConfig.from_environment(values)
+
+
+def local_client(config: RuntimeConfig) -> TestClient:
+    return TestClient(
+        create_app(config),
+        base_url=BASE_URL,
+        client=("127.0.0.1", 52000),
+        headers={"X-MetaTables-Local-Token": TOKEN},
+    )
+
+
+def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monkeypatch):
+    identity = LocalIdentity(uuid4(), uuid4(), uuid4())
+    calls = []
+
+    def sdk_identity():
+        calls.append(1)
+        return identity
+
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", sdk_identity)
+    with local_client(local_config()) as client:
+        assert client.get("/time-index-table-update-constants").status_code == 200
+        assert client.get("/time-index-table-update-constants").status_code == 200
+        assert calls == [1]
+        assert client.get(
+            "/time-index-table-update-constants",
+            headers={"X-MainSequence-Caller-Assertion": "forged"},
+        ).status_code == 401
+        assert client.get(
+            "/time-index-table-update-constants", headers={"X-MetaTables-Local-Token": "bad"}
+        ).status_code == 401
+        assert client.get(
+            "/time-index-table-update-constants", headers={"Host": "evil.example"}
+        ).status_code == 403
+        assert client.get(
+            "/time-index-table-update-constants", headers={"Sec-Fetch-Site": "cross-site"}
+        ).status_code == 403
+        payload = {"table_contract": {}}
+        assert client.post("/meta-tables/validate-contract", json=payload).status_code == 422
+        assert client.post(
+            "/meta-tables/validate-contract", json=payload, headers={"Sec-Fetch-Mode": "cors"}
+        ).status_code == 403
+        assert client.post(
+            "/meta-tables/validate-contract",
+            json=payload,
+            headers={"Origin": "http://evil.example"},
+        ).status_code == 403
+        assert client.post(
+            "/meta-tables/validate-contract",
+            json=payload,
+            headers={"Origin": "http://127.0.0.1:5175"},
+        ).status_code == 422  # admitted; the contract itself is invalid
+
+
+def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monkeypatch, tmp_path):
+    organization_uid, environment_uid, user_uid = uuid4(), uuid4(), uuid4()
+    identity = LocalIdentity(user_uid, organization_uid, environment_uid)
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    contract = {
+        "version": "relational-table.v1",
+        "physical": {"schema": "analytics", "table_name": "orders"},
+        "columns": [{"name": "uid", "data_type": "uuid", "primary_key": True}],
+    }
+    with Session(engine) as session:
+        table = CatalogRepository(session).register_table(
+            TableRegistration(
+                organization_uid=organization_uid,
+                environment_uid=environment_uid,
+                data_source_uid=uuid4(),
+                physical_table_name="orders",
+                management_mode="external_registered",
+                schema_management_mode="external_registered",
+                provisioning_status="active",
+                table_contract=contract,
+            )
+        )
+        GrantRepository(session).set_table_grant(
+            table_uid=table.uid,
+            organization_uid=organization_uid,
+            environment_uid=environment_uid,
+            principal_kind="user",
+            principal_uid=user_uid,
+            can_view=True,
+            can_edit=False,
+        )
+        session.commit()
+        table_uid = table.uid
+    monkeypatch.setattr(local_actor, "catalog_database_url", lambda: "test")
+    monkeypatch.setattr(local_actor, "_session_factory", lambda _url: sessionmaker(engine))
+    try:
+        with local_client(local_config()) as client:
+            url = f"/meta-tables/{table_uid}/validate-contract"
+            headers = {"Origin": "http://localhost:5175"}
+            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
+            response = client.post(
+                "/meta-tables/filter/",
+                json={"organization_environment_uid": str(environment_uid), "limit": 10},
+                headers=headers,
+            )
+            assert response.status_code == 200
+            assert response.json()["count"] == 1
+            with Session(engine) as session:
+                assert session.get(EnvironmentPolicy, environment_uid) is None
+                assert session.get(OrganizationMember, (organization_uid, user_uid)) is None
+                GrantRepository(session).revoke_table_grant(
+                    table_uid=table_uid,
+                    organization_uid=organization_uid,
+                    environment_uid=environment_uid,
+                    principal_kind="user",
+                    principal_uid=user_uid,
+                )
+                session.commit()
+            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 404
+            with Session(engine) as session:
+                GrantRepository(session).set_table_grant(
+                    table_uid=table_uid,
+                    organization_uid=organization_uid,
+                    environment_uid=environment_uid,
+                    principal_kind="user",
+                    principal_uid=user_uid,
+                    can_view=True,
+                    can_edit=False,
+                )
+                CatalogRepository(session).set_environment_protection(
+                    organization_uid=uuid4(), environment_uid=environment_uid, protected=False
+                )
+                session.commit()
+            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 403
+            with Session(engine) as session:
+                session.delete(session.get(EnvironmentPolicy, environment_uid))
+                ActorMembershipRepository(session).set_organization_member(
+                    organization_uid=organization_uid, user_uid=user_uid, active=False
+                )
+                session.commit()
+            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 403
+    finally:
+        engine.dispose()
+
+
+def test_hosted_protected_route_still_requires_catalog_admission(monkeypatch, tmp_path):
+    user_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
+
+    class Verifier:
+        def verify(self, assertion):
+            return AuthenticatedCaller(
+                user_uid=str(user_uid),
+                release_uid=str(uuid4()),
+                environment_uid=str(environment_uid),
+                issued_at=1,
+                expires_at=2,
+                assertion=assertion,
+            )
+
+    monkeypatch.setattr(boundary, "configured_verifier", lambda: Verifier())
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: pytest.fail("SDK called"))
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'hosted.sqlite'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(local_actor, "catalog_database_url", lambda: "test")
+    monkeypatch.setattr(local_actor, "_session_factory", lambda _url: sessionmaker(engine))
+    try:
+        with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
+            headers = {"X-MainSequence-Caller-Assertion": "verified"}
+            filters = {"organization_environment_uid": str(environment_uid), "limit": 10}
+            assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 503
+            with Session(engine) as session, session.begin():
+                CatalogRepository(session).set_environment_protection(
+                    organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+                )
+            assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 403
+            with Session(engine) as session, session.begin():
+                ActorMembershipRepository(session).set_organization_member(
+                    organization_uid=organization_uid, user_uid=user_uid, active=True
+                )
+            response = client.post("/meta-tables/filter/", json=filters, headers=headers)
+            assert response.status_code == 200
+            assert response.json()["count"] == 0
+    finally:
+        engine.dispose()
+
+
+def test_local_startup_and_listener_configuration_fail_closed(monkeypatch):
+    with pytest.raises(RuntimeError):
+        local_config(METATABLES_LOCAL_BIND_HOST="0.0.0.0")
+    with pytest.raises(RuntimeError):
+        RuntimeConfig.from_environment({"LOCAL_MODE": "true"})
+    with pytest.raises(RuntimeError):
+        RuntimeConfig.from_environment({"LOCAL_MODE": "yes"})
+    with pytest.raises(RuntimeError, match="listener configuration"):
+        local_config(METATABLES_LOCAL_LISTENER_FD="")
+    with pytest.raises(RuntimeError, match="Hosted runtime credentials"):
+        local_config(MAINSEQUENCE_AUTH_MODE="runtime_credential")
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: (_ for _ in ()).throw(RuntimeError("SDK unavailable")))
+    with pytest.raises(RuntimeError, match="SDK unavailable"):
+        with local_client(local_config()):
+            pass
+
+
+def test_local_listener_rejects_non_listening_fd():
+    left, right = socket.socketpair()
+    try:
+        config = local_config(METATABLES_LOCAL_LISTENER_FD=str(left.fileno()))
+        with pytest.raises(RuntimeError, match="inherited (socket|listener)"):
+            REAL_VALIDATE_LISTENER(config)
+    finally:
+        left.close()
+        right.close()
+
+
+def test_local_rejects_non_loopback_peer_even_with_token(monkeypatch):
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: LocalIdentity(uuid4(), uuid4(), uuid4()))
+    with TestClient(
+        create_app(local_config()),
+        base_url=BASE_URL,
+        client=("192.0.2.4", 52000),
+        headers={"X-MetaTables-Local-Token": TOKEN},
+    ) as client:
+        assert client.get("/time-index-table-update-constants").status_code == 403
+
+
+def test_hosted_does_not_use_local_sdk_or_accept_unsigned_uid(monkeypatch):
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: pytest.fail("SDK called"))
+    with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
+        assert client.get("/time-index-table-update-constants", headers={"X-User-UID": str(uuid4())}).status_code == 401
+
+
+def test_hosted_route_uses_verifier_without_local_fallback(monkeypatch):
+    user_uid, environment_uid = uuid4(), uuid4()
+
+    class Verifier:
+        def verify(self, assertion):
+            if assertion != "verified":
+                raise InvalidCallerAssertion("invalid")
+            return AuthenticatedCaller(
+                user_uid=str(user_uid),
+                release_uid=str(uuid4()),
+                environment_uid=str(environment_uid),
+                issued_at=1,
+                expires_at=2,
+                assertion=assertion,
+            )
+
+    monkeypatch.setattr(boundary, "configured_verifier", lambda: Verifier())
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: pytest.fail("SDK called"))
+    with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
+        assert client.get(
+            "/time-index-table-update-constants",
+            headers={"X-MainSequence-Caller-Assertion": "invalid"},
+        ).status_code == 401
+        assert client.get(
+            "/time-index-table-update-constants",
+            headers={"X-MainSequence-Caller-Assertion": "verified"},
+        ).status_code == 200
+
+
+def test_sdk_identity_comes_from_authenticated_user_and_branch(monkeypatch):
+    from mainsequence.client.models_user import User
+    from mainsequence import code_repository_context
+
+    user_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
+    monkeypatch.setattr(
+        User,
+        "get_authenticated_user_details",
+        classmethod(
+            lambda cls: SimpleNamespace(
+                uid=str(user_uid),
+                organization=SimpleNamespace(uid=str(organization_uid)),
+                is_active=True,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        code_repository_context,
+        "resolve_organization_environment_uid",
+        lambda operation: str(environment_uid),
+    )
+    assert runtime.resolve_sdk_identity() == LocalIdentity(
+        user_uid, organization_uid, environment_uid
+    )
+    monkeypatch.setattr(
+        User,
+        "get_authenticated_user_details",
+        classmethod(
+            lambda cls: SimpleNamespace(
+                uid=str(user_uid),
+                organization=SimpleNamespace(uid=str(organization_uid)),
+                is_active=False,
+            )
+        ),
+    )
+    with pytest.raises(RuntimeError, match="inactive"):
+        runtime.resolve_sdk_identity()

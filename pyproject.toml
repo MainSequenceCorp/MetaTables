@@ -8,14 +8,46 @@ version = "0.1.0"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+  "mainsequence @ git+https://github.com/mainsequence-sdk/mainsequence-sdk.git@metatables_removal",
+  "alembic>=1.18,<2",
+  "cachetools",
   "fastapi>=0.110,<1",
-  "mainsequence==8.1.10",
+  "httpx>=0.28,<1",
+  "numpy",
+  "opentelemetry-api",
+  "opentelemetry-exporter-otlp",
+  "opentelemetry-sdk",
+  "pandas",
+  "psutil",
+  "psycopg2-binary>=2.9,<3",
+  "pydantic>=2.11,<3",
+  "PyJWT[crypto]>=2.10,<3",
+  "pyyaml",
+  "requests>=2.33.0",
+  "sqlalchemy>=2,<3",
+  "structlog",
+  "typer>=0.12,<1",
+  "urllib3>=2.7.0",
   "uvicorn==0.52.4",
 ]
 
+[project.scripts]
+metatables = "metatables.cli.app:app"
+
+[project.optional-dependencies]
+"local-data" = ["duckdb>=1.4.2", "pyarrow>=23.0.1"]
+
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["src*", "api*",]
+where = ["src", "."]
+include = ["metatables*", "api*"]
+
+[tool.setuptools.package-data]
+"metatables.migrations.templates" = ["*.mako"]
+"api.backend.migrations" = ["script.py.mako", "versions/*.py"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100                 # Max line length for Ruff/Black.
@@ -66,6 +98,4 @@ ignore = ["E203", "E501"]
 
 [tool.ruff.lint.isort]
 # Treat these as your own packages so they sort as "first-party".
-known-first-party = ["api", "mainsequence", "src"]
-# (If you use a src/ layout, also set: src-paths = ["src"])
-src-paths = ["src", "api"]
+known-first-party = ["api", "metatables"]

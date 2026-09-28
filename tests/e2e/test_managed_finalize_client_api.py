@@ -1,0 +1,262 @@
+"""The public managed finalization reconciles reserved catalog state from physical shape."""
+
+from __future__ import annotations
+
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from api.app.auth.boundary import AdmittedCaller, admit_request
+from api.app.auth.local_actor import catalog_session
+from api.app.main import app
+from api.app.routes.managed_finalize import data_source_provider, physical_finalization_introspector
+from api.backend.domain.catalog_rules import TableRegistration
+from api.backend.persistence.actor_membership import ActorMembershipRepository
+from api.backend.persistence.catalog import CatalogRepository
+from api.backend.persistence.grants import GrantRepository
+from api.backend.persistence.models import Base, MetaTable as StoredTable, MetaTableColumn
+from metatables import MetaTable
+
+
+def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_path, monkeypatch):
+    from metatables import models
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    with Session(engine) as session:
+        repo = CatalogRepository(session)
+        repo.set_environment_protection(
+            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+        )
+        table = repo.register_table(TableRegistration(
+            organization_uid=organization_uid, environment_uid=environment_uid,
+            data_source_uid=source_uid, physical_table_name="observations",
+            management_mode="platform_managed", schema_management_mode="alembic_managed",
+            provisioning_status="reserved", migration_package="example",
+            migration_namespace="data", migration_provider_key="example:data",
+            table_contract={
+                "physical": {},
+                "columns": [{"name": "uid", "data_type": "uuid", "primary_key": True}],
+                "indexes": [], "foreign_keys": [],
+            },
+        ))
+        table_uid = table.uid
+        ActorMembershipRepository(session).set_organization_member(
+            organization_uid=organization_uid, user_uid=user_uid, active=True
+        )
+        GrantRepository(session).set_table_grant(
+            table_uid=table_uid, organization_uid=organization_uid,
+            environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+            can_view=True, can_edit=True,
+        )
+        session.commit()
+
+    class Sources:
+        calls = 0
+
+        def get(self, uid, **_kwargs):
+            assert uid == source_uid
+            self.calls += 1
+            return object()
+
+    sources = Sources()
+    physical_calls = []
+
+    def introspect(**kwargs):
+        physical_calls.append(kwargs)
+        return {
+            "dialect": "postgresql", "schema_name": "public", "table_name": "observations",
+            "columns": [
+                {"name": "uid", "data_type": "uuid", "backend_type": "uuid",
+                 "nullable": False, "ordinal_position": 1},
+                {"name": "value", "data_type": "integer", "backend_type": "int4",
+                 "nullable": True, "ordinal_position": 2},
+            ],
+            "indexes": [],
+            "constraints": [{"name": "observations_pkey", "constraint_type": "p",
+                             "source_columns": ["uid"]}],
+        }
+
+    def override_session():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[catalog_session] = override_session
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
+        user_uid=user_uid, environment_uid=environment_uid
+    )
+    app.dependency_overrides[data_source_provider] = lambda: sources
+    app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
+    try:
+        with TestClient(app) as client:
+            monkeypatch.setattr(MetaTable, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
+            monkeypatch.setattr(
+                models, "_with_current_metatable_code_repository_context",
+                lambda payload: payload,
+            )
+            monkeypatch.setattr(
+                models, "make_request",
+                lambda *, r_type, url, payload=None, **_kwargs: client.request(
+                    r_type, urlsplit(url).path, json=(payload or {}).get("json")
+                ),
+            )
+            result = MetaTable.finalize_managed({
+                "meta_table_uids": [str(table_uid)],
+                "migration_package": "example", "migration_namespace": "data",
+                "migration_provider_key": "example:data", "alembic_revision": "abc123",
+                "alembic_version_meta_table_uid": str(table_uid),
+            })
+            assert result.ok is True
+            assert result.finalized_count == 1
+            assert result.tables[0].physical_schema == "public"
+            assert len(physical_calls) == 1
+            with Session(engine) as session:
+                stored = session.get(StoredTable, table_uid)
+                assert stored.provisioning_status == "active"
+                assert stored.protect_from_deletion is True
+                assert stored.alembic_revision == "abc123"
+                assert stored.alembic_version_meta_table_uid is None
+                assert [name for name in session.scalars(select(MetaTableColumn.name).where(
+                    MetaTableColumn.meta_table_uid == table_uid
+                ))] == ["uid", "value"]
+                GrantRepository(session).revoke_table_grant(
+                    table_uid=table_uid, organization_uid=organization_uid,
+                    environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+                )
+                session.commit()
+            denied = client.post("/meta-tables/finalize-managed/", json={
+                "meta_table_uids": [str(table_uid)],
+            })
+            assert denied.status_code == 409
+            assert denied.json()["failed_count"] == 1
+            assert sources.calls == 1
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_physical_finalization_resolves_fk_to_default_schema_catalog_binding(tmp_path):
+    from api.backend.operations.finalize_managed import contract_from_physical_snapshot
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    organization_uid, environment_uid, source_uid = (uuid4() for _ in range(3))
+    with Session(engine) as session:
+        repository = CatalogRepository(session)
+        target = repository.register_table(TableRegistration(
+            organization_uid=organization_uid, environment_uid=environment_uid,
+            data_source_uid=source_uid, physical_table_name="parents",
+            management_mode="external_registered", schema_management_mode="external_registered",
+            provisioning_status="active",
+            table_contract={
+                "physical": {"table_name": "parents"},
+                "columns": [{"name": "uid", "data_type": "uuid", "primary_key": True}],
+                "indexes": [], "foreign_keys": [],
+            },
+        ))
+        child = repository.register_table(TableRegistration(
+            organization_uid=organization_uid, environment_uid=environment_uid,
+            data_source_uid=source_uid, physical_table_name="children",
+            management_mode="platform_managed", schema_management_mode="alembic_managed",
+            provisioning_status="reserved", migration_package="example",
+            migration_namespace="data", migration_provider_key="example:data",
+            table_contract={
+                "physical": {},
+                "columns": [{"name": "parent_uid", "data_type": "uuid"}],
+                "indexes": [], "foreign_keys": [],
+            },
+        ))
+        contract = contract_from_physical_snapshot(session=session, table=child, snapshot={
+            "schema_name": "public", "table_name": "children",
+            "columns": [{"name": "parent_uid", "data_type": "uuid",
+                         "backend_type": "uuid", "ordinal_position": 1}],
+            "indexes": [],
+            "constraints": [{"name": "children_parent_uid_fkey", "constraint_type": "f",
+                             "source_columns": ["parent_uid"], "target_schema_name": "public",
+                             "target_table_name": "parents", "target_columns": ["uid"],
+                             "on_delete": "restrict"}],
+        })
+        assert contract["foreign_keys"][0]["target_meta_table_uid"] == str(target.uid)
+    engine.dispose()
+
+
+def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
+    from api.backend.persistence.models import TimeIndexTable
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    with Session(engine) as session:
+        CatalogRepository(session).set_environment_protection(
+            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+        )
+        table = CatalogRepository(session).register_table(TableRegistration(
+            organization_uid=organization_uid, environment_uid=environment_uid,
+            data_source_uid=source_uid, physical_table_name="events",
+            management_mode="platform_managed", schema_management_mode="alembic_managed",
+            provisioning_status="reserved", migration_package="example",
+            migration_namespace="events", migration_provider_key="example:events",
+            table_contract={
+                "table_kind": "time_indexed",
+                "authoring": {"time_indexed": {"time_index_name": "observed_at"}},
+                "physical": {},
+                "columns": [{"name": "observed_at", "data_type": "datetime"}],
+                "indexes": [], "foreign_keys": [],
+            },
+        ))
+        table_uid = table.uid
+        ActorMembershipRepository(session).set_organization_member(
+            organization_uid=organization_uid, user_uid=user_uid, active=True
+        )
+        GrantRepository(session).set_table_grant(
+            table_uid=table_uid, organization_uid=organization_uid,
+            environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+            can_view=True, can_edit=True,
+        )
+        session.commit()
+
+    class Sources:
+        def get(self, *_args, **_kwargs):
+            return object()
+
+    def introspect(**_kwargs):
+        return {
+            "schema_name": "public", "table_name": "events",
+            "columns": [{"name": "observed_at", "data_type": "timestamp with time zone",
+                         "backend_type": "timestamptz", "ordinal_position": 1,
+                         "nullable": False}],
+            "indexes": [], "constraints": [],
+        }
+
+    def override_session():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[catalog_session] = override_session
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
+        user_uid=user_uid, environment_uid=environment_uid
+    )
+    app.dependency_overrides[data_source_provider] = lambda: Sources()
+    app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
+    try:
+        with TestClient(app) as client:
+            result = client.post("/meta-tables/finalize-managed/", json={
+                "meta_table_uids": [str(table_uid)],
+                "migration_provider_key": "example:events",
+            })
+            assert result.status_code == 200, result.text
+            assert result.json()["tables"][0]["table_kind"] == "time_indexed"
+            with Session(engine) as session:
+                table = session.get(StoredTable, table_uid)
+                specialization = session.get(TimeIndexTable, table_uid)
+                assert table.kind == "time_index"
+                assert specialization.time_index_name == "observed_at"
+                assert specialization.index_names == ["observed_at"]
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

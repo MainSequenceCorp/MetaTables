@@ -1,0 +1,124 @@
+"""Relational payload behavior previously owned by Django TS Manager."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+
+from api.backend.contracts.table_contracts import (
+    ContractValidationError,
+    normalize_table_contract,
+)
+
+
+def _contract(*, table_name: str | None = "asset") -> dict:
+    return {
+        "version": "relational-table.v1",
+        "physical": {"schema": "analytics", "table_name": table_name},
+        "columns": [
+            {"name": "uid", "data_type": "uuid", "nullable": False, "primary_key": True},
+            {"name": "MONTO_COMISIÓN", "data_type": "float64"},
+            {"name": "Column 0", "data_type": "float64"},
+        ],
+        "indexes": [{"name": "by_amount", "columns": ["MONTO_COMISIÓN", "Column 0"]}],
+    }
+
+
+def test_external_registration_keeps_quoted_columns_and_normalizes_projection() -> None:
+    contract = _contract()
+    contract["foreign_keys"] = [
+        {
+            "source_columns": ["uid"],
+            "target_meta_table_uid": str(uuid4()),
+            "target_columns": ["uid"],
+            "on_delete": "SET_NULL",
+        }
+    ]
+    normalized = normalize_table_contract(contract, management_mode="external_registered")
+    assert normalized["physical"] == {"schema": "analytics", "table_name": "asset"}
+    assert [column["name"] for column in normalized["columns"]] == [
+        "uid",
+        "MONTO_COMISIÓN",
+        "Column 0",
+    ]
+    assert normalized["indexes"][0]["columns"] == ["MONTO_COMISIÓN", "Column 0"]
+    assert normalized["foreign_keys"][0]["on_delete"] == "set null"
+    assert normalized["foreign_keys"][0]["name"] is None
+    assert "server_default" not in normalized["columns"][0]
+
+
+def test_platform_managed_name_and_uuid_default_follow_backend_rules() -> None:
+    contract = _contract(table_name=None)
+    normalized = normalize_table_contract(contract, management_mode="platform_managed")
+    assert normalized["physical"]["table_name"] is None
+    assert normalized["columns"][0]["server_default"] == "gen_random_uuid()"
+
+    contract["physical"]["table_name"] = "asset"
+    with pytest.raises(ContractValidationError) as captured:
+        normalize_table_contract(contract, management_mode="platform_managed")
+    assert captured.value.code == "unsupported_platform_managed_physical_table_name"
+    assert captured.value.field == "table_contract.physical.table_name"
+    assert (
+        normalize_table_contract(
+            contract,
+            management_mode="platform_managed",
+            allow_platform_managed_physical_table_name=True,
+        )["physical"]["table_name"]
+        == "asset"
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda contract: contract.update(version="future.v2"), "unsupported_contract_version"),
+        (
+            lambda contract: contract["columns"].append({"name": "uid", "data_type": "uuid"}),
+            "duplicate_column",
+        ),
+        (
+            lambda contract: contract["columns"].append(
+                {"name": "bad\x00name", "data_type": "text"}
+            ),
+            "invalid_column_name",
+        ),
+        (
+            lambda contract: contract["columns"][0].update(backend_type="uuid; DROP TABLE x"),
+            "invalid_backend_type",
+        ),
+        (
+            lambda contract: contract["indexes"][0].update(columns=["missing"]),
+            "unknown_index_column",
+        ),
+        (
+            lambda contract: contract.update(
+                foreign_keys=[
+                    {
+                        "source_columns": ["missing"],
+                        "target_meta_table_uid": str(uuid4()),
+                        "target_columns": ["uid"],
+                    }
+                ]
+            ),
+            "unknown_foreign_key_column",
+        ),
+        (
+            lambda contract: contract["physical"].update(table_name="not.qualified"),
+            "invalid_identifier",
+        ),
+    ],
+)
+def test_rejects_invalid_or_dangerous_contracts(change, code: str) -> None:
+    contract = _contract()
+    change(contract)
+    with pytest.raises(ContractValidationError) as captured:
+        normalize_table_contract(contract)
+    assert captured.value.code == code
+
+
+def test_external_requires_a_physical_table_name() -> None:
+    with pytest.raises(ContractValidationError) as captured:
+        normalize_table_contract(_contract(table_name=None), management_mode="external_registered")
+    assert captured.value.code == "required"
+    assert captured.value.field == "table_contract.physical.table_name"

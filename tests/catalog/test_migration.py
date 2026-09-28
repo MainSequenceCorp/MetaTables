@@ -1,0 +1,25 @@
+"""A fresh independent catalog can be built without Django migration history."""
+
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect
+
+from api.backend.persistence.models import Base
+
+
+def test_clean_install_migration_matches_catalog_metadata(tmp_path, monkeypatch):
+    project = Path(__file__).resolve().parents[2]
+    database_url = f"sqlite:///{tmp_path / 'catalog.sqlite'}"
+    monkeypatch.setenv("METATABLES_CATALOG_DATABASE_URL", database_url)
+    config = Config(str(project / "alembic.ini"))
+    config.set_main_option("script_location", str(project / "api/backend/migrations"))
+
+    command.upgrade(config, "head")
+    engine = create_engine(database_url)
+    try:
+        assert set(Base.metadata.tables) <= set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+    command.check(config)
