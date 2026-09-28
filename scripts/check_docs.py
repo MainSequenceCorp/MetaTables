@@ -12,7 +12,8 @@ FENCE = re.compile(r'^```python\s*\n(.*?)^```', re.M | re.S)
 
 
 def check(project: Path = PROJECT) -> list[str]:
-    files = [project / 'README.md', project / 'examples/README.md']
+    files = [project / 'README.md']
+    files += list((project / 'examples').rglob('*.md'))
     files += list((project / 'docs').rglob('*.md'))
     files += list((project / '.agents/skills').rglob('SKILL.md'))
     errors = []

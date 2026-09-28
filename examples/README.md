@@ -3,6 +3,8 @@
 These files are used by the client guides and checked by `tests/examples`.
 Run modules from the repository root after the documented installation.
 
+For one connected walkthrough, start with the [market tutorial](tutorial/README.md).
+
 | Asset | What it demonstrates | Required environment |
 | --- | --- | --- |
 | [tables.py](tables.py) | Related account and time-index balance contracts | Import/contract checks are offline. |

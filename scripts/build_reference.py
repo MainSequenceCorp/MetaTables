@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import os
+import re
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -68,12 +70,20 @@ def rendered_files() -> dict[Path, str]:
         capabilities.append(f"| `{entry['command']}` | {entry['status']} | {'hidden' if entry['hidden'] else 'visible'} | {cell(entry['note'])} |")
     files[Path('docs/reference/capabilities.md')] = '\n'.join(capabilities) + '\n'
     # Publish the actual tested guide assets, with no separate handwritten examples.
-    for path in sorted((PROJECT / 'examples').iterdir()):
-        if path.suffix not in {'.py', '.json', '.md'}: continue
+    for path in sorted((PROJECT / 'examples').rglob('*')):
+        if path.suffix not in {'.py', '.json', '.md', '.csv', '.mako'}: continue
+        relative = path.relative_to(PROJECT / 'examples')
+        destination = Path('docs/examples') / relative
         content = path.read_text()
-        if path.name == 'README.md':
-            content = generated + content.replace('../docs/client/', '../client/')
-        files[Path('docs/examples') / path.name] = content
+        if path.suffix == '.md':
+            def rewrite_link(match):
+                target = (path.parent / match.group(2)).resolve()
+                if target.is_relative_to(PROJECT / 'docs'):
+                    link = os.path.relpath(target, PROJECT / destination.parent)
+                    return f"[{match.group(1)}]({link})"
+                return match.group(0)
+            content = generated + re.sub(r'\[([^\]]+)\]\(([^)]+)\)', rewrite_link, content)
+        files[destination] = content
     return files
 
 

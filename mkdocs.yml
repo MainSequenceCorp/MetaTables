@@ -17,6 +17,7 @@ nav:
   - Python client:
       - Installation: client/installation-and-connection.md
       - First API request: client/quickstart.md
+      - Market-data tutorial: client/tutorial.md
       - Managed tables and migrations: client/define-and-migrate-tables.md
       - External tables: client/register-existing-tables.md
       - Queries and mutations: client/query-and-mutate.md
@@ -24,6 +25,8 @@ nav:
       - Readers: client/read-existing-time-index-tables.md
       - Local storage: client/local-storage.md
       - Examples: examples/README.md
+      - Tutorial files: examples/tutorial/README.md
+      - Recorded sample: examples/tutorial/data/README.md
   - API:
       - Overview: api/overview.md
       - Authentication and errors: api/authentication-and-errors.md

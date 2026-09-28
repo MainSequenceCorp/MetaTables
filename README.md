@@ -18,6 +18,7 @@ adapters, including optional DuckDB and SQLite support.
 
 - [Install and connect](docs/client/installation-and-connection.md), including the current local SDK prerequisite.
 - [Understand the concepts](docs/concepts/architecture.md) and [identity and scope](docs/concepts/identity-and-scope.md).
+- [Follow the market-data tutorial](docs/client/tutorial.md) with its complete examples folder.
 - [Define and migrate managed tables](docs/client/define-and-migrate-tables.md).
 - [Register existing tables](docs/client/register-existing-tables.md).
 - [Build an updater](docs/client/build-an-updater.md) or [read an existing time-index table](docs/client/read-existing-time-index-tables.md).

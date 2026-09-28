@@ -53,7 +53,7 @@ def check() -> list[str]:
             errors.append(f"wheel omits migration resource: {resource}")
     for root in ("docs", "examples", "scripts", "tests", ".agents/skills"):
         for path in (project / root).rglob("*"):
-            if path.is_file() and path.suffix in {".md", ".json", ".py"}:
+            if path.is_file() and path.suffix in {".md", ".json", ".py", ".csv", ".mako"}:
                 name = path.relative_to(project).as_posix()
                 if name not in sdist_files:
                     errors.append(f"sdist omits verification/documentation source: {name}")

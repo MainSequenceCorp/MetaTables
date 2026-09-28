@@ -16,6 +16,7 @@ journey that matches your role.
 
 - [Installation and connection](client/installation-and-connection.md)
 - [First API request](client/quickstart.md)
+- [Tutorial: recorded prices to a readable table](client/tutorial.md)
 - [Define and migrate managed tables](client/define-and-migrate-tables.md)
 - [Register existing tables](client/register-existing-tables.md)
 - [Query and mutate](client/query-and-mutate.md)
