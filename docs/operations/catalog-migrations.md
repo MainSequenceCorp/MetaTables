@@ -4,9 +4,8 @@ The API catalog schema lives in `api.backend.persistence.models`; its immutable
 Alembic revision chain is packaged under `api.backend.migrations`. These revisions
 evolve catalog records and relationships, not user application tables.
 
-Set `METATABLES_CATALOG_DATABASE_URL` to the intended PostgreSQL catalog. For local
-startup, `metatables serve --local --migrate` applies catalog upgrades before
-starting the API. Operators can also run the packaged Alembic environment directly:
+Set `METATABLES_CATALOG_DATABASE_URL` to the intended PostgreSQL catalog. Local startup automatically selects and upgrades its branch-scoped SQLite catalog
+with `metatables serve --local`. Operators can also run the packaged Alembic environment directly:
 
 ```python
 from importlib import import_module
@@ -24,7 +23,8 @@ command.upgrade(config, "head")
 
 Choose and back up the catalog before applying an upgrade. Never substitute a
 physical application DataSource URL for the catalog URL. Production catalog engine
-creation requires PostgreSQL; SQLite is an isolated test aid.
+creation uses PostgreSQL in hosted mode and SQLite in local mode. Both execute
+the same revision history.
 
 Add a new revision for a catalog schema change. Preserve revision IDs and applied
 revision files. Test both a fresh catalog and the intended upgrade path. Catalog

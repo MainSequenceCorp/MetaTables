@@ -8,6 +8,7 @@ facts come from this application's own state.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 
@@ -18,3 +19,4 @@ class TrustedActorFacts:
     environment_uid: UUID
     user_active: bool
     active_team_uids: frozenset[UUID]
+    scope_kind: Literal["platform_environment", "local_workspace"] = "platform_environment"

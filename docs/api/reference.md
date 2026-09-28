@@ -24,6 +24,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/{table_uid}/run-query/` | Run Query | 200 |
 | GET | `/meta-tables/{table_uid}/schema-graph` | Get Schema Graph | 200 |
 | POST | `/meta-tables/{table_uid}/validate-contract` | Validate Existing Contract | 200 |
+| GET | `/runtime-context/` | Runtime Context | 200 |
 | GET | `/table-update-runs/` | List Runs | 200 |
 | POST | `/table-update-runs/` | Create Update Run | 201 |
 | GET | `/table-update-runs/{run_uid}/` | Get Run | 200 |

@@ -43,7 +43,7 @@ class Statement(BaseModel):
     sql: str = Field(min_length=1, max_length=1000000)
     parameters: dict[str, Any] | list[Any] = Field(default_factory=dict)
     parameter_types: dict[str, str] | None = None
-    paramstyle: Literal['pyformat'] = 'pyformat'
+    paramstyle: Literal['pyformat', 'named'] = 'pyformat'
 
 class ScopedTable(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -64,7 +64,7 @@ class Limits(BaseModel):
 class CompiledOperation(BaseModel):
     model_config = ConfigDict(extra='forbid')
     version: Literal['compiled-sql.v1'] = 'compiled-sql.v1'
-    dialect: Literal['postgresql'] = 'postgresql'
+    dialect: Literal['postgresql', 'sqlite'] = 'postgresql'
     operation: Literal['select', 'insert', 'update', 'delete', 'upsert']
     statement: Statement
     scope: Scope
@@ -74,6 +74,11 @@ def _execute(executor, sources, actor, table, **kwargs):
     try:
         source = sources.get(table.data_source_uid, organization_uid=actor.organization_uid,
                              environment_uid=actor.environment_uid)
+        dialect = kwargs.pop('dialect', None)
+        paramstyle = kwargs.pop('paramstyle', None)
+        expected = 'sqlite' if source.class_type == 'sqlite' else 'postgresql'
+        if dialect is not None and (dialect != expected or paramstyle != ('named' if expected == 'sqlite' else 'pyformat')):
+            raise HTTPException(409, 'Compiled SQL dialect does not match the selected DataSource.')
         return executor(source=source, **kwargs)
     except DataSourceAdmissionError as exc:
         raise HTTPException(exc.status_code, exc.code) from exc
@@ -96,7 +101,7 @@ def execute_operation(payload: CompiledOperation, actor: TrustedActorFacts = Dep
     if payload.operation != 'select' and not any(item.access == 'write' for item in payload.scope.tables):
         raise HTTPException(403, 'Write operations require a write scope.')
     statement = payload.statement.sql
-    if payload.operation in {'insert', 'upsert'} and isinstance(payload.statement.parameters, dict):
+    if payload.dialect == 'postgresql' and payload.operation in {'insert', 'upsert'} and isinstance(payload.statement.parameters, dict):
         try:
             statement = _normalize_server_generated_uuid_pk_defaults(
                 sql_text=statement, parameters=payload.statement.parameters, scoped_tables=tables)
@@ -104,6 +109,7 @@ def execute_operation(payload: CompiledOperation, actor: TrustedActorFacts = Dep
             raise HTTPException(400, exc.code) from exc
     result = _execute(executor, sources, actor, tables[0], operation=payload.operation,
                       sql_text=statement, parameters=payload.statement.parameters,
+                      dialect=payload.dialect, paramstyle=payload.statement.paramstyle,
                       parameter_types=payload.statement.parameter_types, **payload.limits.model_dump())
     result['scope'] = {'meta_table_uids': [str(table.uid) for table in tables],
                        'data_source_uid': str(tables[0].data_source_uid)}

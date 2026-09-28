@@ -16,9 +16,7 @@
     "DEFAULT_ALEMBIC_VERSION_SCHEMA",
     "DEFAULT_ALEMBIC_VERSION_TABLE_NAME",
     "DEFAULT_PLATFORM_MANAGED_PROVISIONING",
-    "DUCK_DB",
     "DataSource",
-    "LOCAL_DATA_SOURCE_CLASS_TYPES",
     "LastUpdateIndexTimePayload",
     "LastUpdateMultiIndexStatsPayload",
     "ManagedMetaTableCollectionCreateRow",
@@ -58,7 +56,6 @@
     "PlatformTimeIndexMetaTable",
     "PodDataSource",
     "PreparedAlembicMetaTableMigration",
-    "SQLITE",
     "SchemaManagementRequest",
     "SchemaTableNameParts",
     "SessionDataSource",
@@ -140,17 +137,6 @@
     },
     {
       "model": "DataSource",
-      "method": "create_duckdb",
-      "defined_by": "DataSource",
-      "status": "tested",
-      "note": "Local DuckDB descriptor only; no network or catalog registration.",
-      "routes": [],
-      "tests": [
-        "tests/e2e/test_client_package.py::test_local_duckdb_descriptor_never_calls_platform_or_catalog"
-      ]
-    },
-    {
-      "model": "DataSource",
       "method": "date_to_string",
       "defined_by": "BaseObjectOrm",
       "status": "internal",
@@ -216,19 +202,12 @@
       "model": "DataSource",
       "method": "get_data_by_time_index",
       "defined_by": "DataSource",
-      "status": "implemented",
-      "note": "Client helper; requires its documented input and registered-table context.",
+      "status": "tested",
+      "note": "Uses the common MetaTables API path for the effective DataSource in both modes.",
       "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "get_earliest_value",
-      "defined_by": "DataSource",
-      "status": "implemented",
-      "note": "Client helper; requires its documented input and registered-table context.",
-      "routes": [],
-      "tests": []
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_real_tutorial"
+      ]
     },
     {
       "model": "DataSource",
@@ -238,17 +217,6 @@
       "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
       "routes": [],
       "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "get_or_create_duck_db",
-      "defined_by": "DataSource",
-      "status": "tested",
-      "note": "Local DuckDB descriptor only; no network or catalog registration.",
-      "routes": [],
-      "tests": [
-        "tests/e2e/test_client_package.py::test_local_duckdb_descriptor_never_calls_platform_or_catalog"
-      ]
     },
     {
       "model": "DataSource",
@@ -270,21 +238,14 @@
     },
     {
       "model": "DataSource",
-      "method": "insert_data_into_local_table",
-      "defined_by": "DataSource",
-      "status": "unsupported",
-      "note": "Abstract local insertion hook raises NotImplementedError.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
       "method": "insert_data_into_table",
       "defined_by": "DataSource",
-      "status": "implemented",
-      "note": "Client helper; requires its documented input and registered-table context.",
+      "status": "tested",
+      "note": "Uses the common MetaTables API path for the effective DataSource in both modes.",
       "routes": [],
-      "tests": []
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_real_tutorial"
+      ]
     },
     {
       "model": "DataSource",
@@ -1280,7 +1241,7 @@
       "method": "delete_table",
       "defined_by": "TimeIndexMetaTable",
       "status": "implemented",
-      "note": "Client helper; requires its documented input and registered-table context.",
+      "note": "Deletes through the MetaTables API and shared lifecycle for every supported source.",
       "routes": [],
       "tests": []
     },
@@ -2460,7 +2421,7 @@
       "command": "code-repository time-index-table-updates list",
       "hidden": false,
       "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "note": "Lists updates in the active API scope; repository UID overrides are rejected.",
       "tests": []
     },
     {

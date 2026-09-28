@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -81,11 +80,6 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
             )
             monkeypatch.setattr(
                 models,
-                "require_code_repository_branch_context",
-                lambda operation: SimpleNamespace(code_repository_branch_uid=str(branch_uid)),
-            )
-            monkeypatch.setattr(
-                models,
                 "make_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")
@@ -115,7 +109,7 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
             with Session(engine) as session:
                 nodes = session.query(UpdateNode).all()
                 assert len(nodes) == 1
-                assert nodes[0].code_repository_branch_uid == branch_uid
+                assert nodes[0].code_repository_branch_uid is None
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
                     organization_uid=organization_uid,

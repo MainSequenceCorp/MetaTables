@@ -1,0 +1,314 @@
+# ADR 0001: One API execution path with SQLite for local development
+
+Date: 2026-09-28
+
+Status: Accepted and implemented.
+
+Companion decision: [Main Sequence SDK ADR 0035: Independent Git source and platform execution context](https://github.com/mainsequence-sdk/mainsequence-sdk/blob/metatables_removal/docs/adr/0035-independent-git-source-and-platform-context.md).
+The SDK prerequisite is implemented on `metatables_removal` in commit
+`c323b22c` and remains a local development dependency until it is published.
+
+## Context
+
+MetaTables has an installed Python client and an API. The client authors table
+contracts, runs producers, and consumes published tables. The API owns catalog
+state, permissions, lifecycle admission, and physical data access.
+
+Before this decision, local API mode changed authentication and DataSource lookup but still
+required a PostgreSQL catalog. Its physical-source fixture provider accepted only
+explicit loopback PostgreSQL or Timescale sources. Separately, client-side SQLite
+and DuckDB adapters bypassed the API for some reads, writes, and deletes. Other
+operations continued through HTTP, and local storage also changed validation and
+incremental filtering. These were different execution paths with inconsistent
+semantics.
+
+The desired development workflow is to use the same library and API on a branch
+such as `test`, without connecting to platform databases. The branch need not be
+registered in Main Sequence. Both the local API catalog and application tables
+must default to SQLite. DuckDB support will be removed until its intended use is
+defined separately.
+
+This decision replaces client-side local storage and the PostgreSQL-only local
+API requirement. The guides and examples describe the implemented shared path.
+
+## Decision
+
+### One execution path
+
+Local and hosted use the same client resources, HTTP endpoints, application
+services, contracts, authorization rules, producer orchestration, readers, and
+migration lifecycle. Runtime configuration chooses connection material and a thin
+database communication/dialect adapter. It must not choose another implementation
+of MetaTables workflows.
+
+```mermaid
+flowchart LR
+    User[User application] --> Client[MetaTables Python client]
+    Client -->|Same HTTP operations| API[MetaTables API]
+    API --> Services[Shared contracts, permissions and workflows]
+    Services --> Catalog[Shared catalog persistence]
+    Services --> Storage[Shared physical operations]
+    Catalog --> CatalogAdapter[Configured catalog engine]
+    Storage --> Adapter[Database communication and dialect adapter]
+    CatalogAdapter -->|local| LocalCatalog[SQLite catalog]
+    CatalogAdapter -->|hosted| HostedCatalog[PostgreSQL catalog]
+    Adapter -->|local default| LocalTables[SQLite application tables]
+    Adapter -->|hosted| HostedTables[Configured PostgreSQL or Timescale source]
+```
+
+All ordinary application-data reads, writes, introspection, statistics, and
+deletes go through the API. Client code must not open a database because a
+DataSource reports `sqlite`, and updaters must not acquire a second persistence
+implementation for local mode. The shared schema-migration connection workflow
+is defined below; it applies to both databases.
+
+### SDK and MetaTables responsibilities
+
+| Owner | Responsibility |
+| --- | --- |
+| Main Sequence SDK | Authentication, platform identity and authorized Environment context, generic Git source context, optional platform branch resolution, and platform DataSource access. |
+| MetaTables API | Effective DataSource selection, local workspace scope, catalog, grants, contracts, lifecycle, physical execution, and database adapters. |
+| MetaTables client | Authoring, common HTTP resources, producer logic, readers, and the common Alembic command workflow. |
+
+SDK ADR 0035 is an implementation prerequisite. MetaTables consumes those public
+SDK interfaces instead of implementing another Git/platform resolver. No
+database engine, local DataSource policy, or MetaTables runtime mode is added to
+the SDK.
+
+### Local defaults and scope
+
+The existing local launcher selects two separate persistent files,
+`catalog.sqlite` and `tables.sqlite`, in an application-owned directory scoped to
+the authenticated Organization, checkout/workspace, and Git branch. Commit SHA
+is provenance, not part of the persistent directory identity. Restarting the same
+workspace and branch reuses its data; another branch gets a separate catalog and
+table store even when its logical identifiers and physical table names match.
+
+Local runtime configuration can override the storage directory and SQLite table
+target. These settings are selected by the API at startup, not by an individual
+client request. The initial local implementation supports SQLite file overrides;
+it does not silently fall back to a platform source when a file or capability is
+unavailable. Incompatible inherited database URLs cause an explicit startup
+configuration error rather than selecting a remote database.
+
+The API owns a stable local workspace UID and local DataSource UID. They are
+identified as local scope, never presented as registered platform Environment or
+CodeRepositoryBranch UIDs, and never registered through platform APIs. SDK login
+and authenticated Organization identity remain required. A platform Environment
+is needed only for operations that actually use its resources, not for storing
+local MetaTables data.
+
+A local API process is bound to its selected workspace and source snapshot.
+Clients must match that context. Branch/source changes require the documented
+restart/reselection workflow; they must not silently retarget an existing
+producer or connection pool. Existing loopback admission, private-token checks,
+and catalog authorization remain in force.
+
+### Effective runtime context
+
+Provide one authenticated API runtime-context descriptor for both modes. It
+contains scope kind and identity, Git provenance when applicable, effective
+DataSource metadata, dialect, and supported capabilities. It excludes database
+secrets. Hosted configuration obtains platform-owned values through the SDK;
+local configuration supplies its own storage binding using SDK identity/source
+facts.
+
+Authoring defaults, registration, migration target resolution, updater binding,
+and readers use this same effective context. A local-only source UID must never
+trigger an SDK directory lookup. A missing platform branch or its missing
+`metatables_data_source_uid` must not block the local workflow. Explicit source
+selection is validated against the active API context. Cache keys include API
+and effective scope identity, not only the process ID.
+
+### Thin database adapters
+
+Share operation preparation, contract validation, permission checks, lifecycle,
+query construction where portable, result envelopes, and recovery logic. Limit
+adapter differences to connection lifetime, SQL compilation and parameter
+binding, database introspection, transaction/locking primitives, and unsupported
+database capabilities. Do not copy the PostgreSQL application services into a
+parallel SQLite service tree.
+
+The SQLite adapter must operate on migrated contracts. It must not infer, create,
+or alter a managed table during ingestion. Its existing client-side adapter is
+not suitable unchanged because its `_ensure_table` performed those actions.
+
+SQLite connections must enforce foreign keys and have explicit transaction,
+busy-timeout, connection-lifetime, and write-serialization behavior. The shared
+catalog mutation lock contract needs a SQLite implementation; a test-only no-op is insufficient. Catalog and table files remain distinct, so
+physical-operation journaling and recovery cannot assume cross-file atomicity.
+
+The supported type/schema contract must cover UUIDs, booleans, nulls, numeric
+precision, UTC timestamps and time-index precision, unique grain indexes,
+foreign keys, pagination, and default-schema normalization. Unsupported named
+schemas, data types, SQL constructs, or migration operations fail explicitly
+before effects occur. SQLite does not advertise PostgreSQL roles, Timescale
+extensions, hypertables, compression, or retention policies.
+
+### SQL and migrations use the same workflow
+
+Extend the compiled-operation contract with SQLite dialect and parameter binding.
+The client compiles against the effective DataSource's advertised dialect using
+the common helper and request envelope. The API validates that dialect against
+the selected source. Arbitrary PostgreSQL SQL is not translated into SQLite SQL.
+Examples that use dialect-specific inserts must use the common dialect-aware
+helper rather than a second local tutorial implementation.
+
+Keep one application migration workflow for both databases:
+
+1. The client resolves the effective API context and migration provider.
+2. The API authorizes and reserves the registry and managed table resources.
+3. The API supplies a scoped migration target for its effective DataSource.
+4. The same client-side Alembic runner executes the provider revision against
+   that target through the appropriate connection/dialect adapter.
+5. The API introspects, validates, and finalizes the reserved resources.
+
+This retains the existing shared Alembic execution location. PostgreSQL may
+require scoped credentials and owner-role handling; SQLite uses the API-selected
+local file on the same host and has no database roles. These differences belong
+in the migration connection adapter. Connection details are returned only by
+the authorized migration-target operation, not the general context descriptor.
+The local launcher and migration client therefore require the same filesystem
+view of the selected file.
+
+There is no local-only API Alembic runner, separate schema-creation shortcut, or
+`create_all` alternative. If migration execution location changes later, that
+requires a decision applying consistently to both adapters. Catalog migrations
+remain a separate history, executed through one common startup/upgrade workflow
+against the selected catalog engine.
+
+### Remove DuckDB and the client storage bypass
+
+Delete the DuckDB adapter and its Parquet/object-store/UI paths, loaders, source
+constructors, aliases, exports, dtype mappings, dispatch branches, and associated
+support tests. Remove the DuckDB/PyArrow optional extra where those dependencies
+exist solely for this adapter. Remove its supported-capability entries, guide
+instructions, example variants, generated copies, and skill guidance. Historical
+decision records may explain the removal without advertising support.
+
+Once API-owned SQLite replaces the remaining client path, remove client storage
+factories and `SessionDataSource.set_local_db` behavior. Eliminate source-type
+exceptions in validation, serialization, incremental filtering, persistence,
+reads, statistics, and deletion. Do not retain aliases that silently select
+SQLite when DuckDB is requested, or delete users' existing database/Parquet files
+as a side effect of removing code. “Branches” here means conditional code paths,
+not deletion of Git branches or repository history.
+
+## Alternatives considered
+
+- Removing DuckDB while leaving client-side SQLite would preserve two execution
+  paths and is insufficient.
+- Changing only the local DataSource default would leave PostgreSQL-only
+  connections, SQL, migration responses, and client source resolution broken.
+- Copying API workflows for SQLite would duplicate lifecycle and permission
+  logic and allow their behavior to drift.
+- Registering fake platform branch/source records or adding a MetaTables-only
+  SDK bypass would put context policy in the wrong project.
+- A local-only migration runner would split schema behavior; this decision
+  retains one runner with database-specific connection adapters.
+
+## Consequences and compatibility
+
+Removing the client adapter helpers and the optional extra is a breaking public
+change. Release notes must identify removed interfaces and point users to the
+local API workflow. No automatic migration of existing file-adapter data is
+promised. Preserve the current SDK prerequisite until the companion interfaces
+are available in a published dependency.
+
+The common path reduces semantic divergence, but SQLite is not a PostgreSQL
+emulator. Backend-specific features require explicit capabilities. Authenticated
+local development does not imply fully offline authentication or access to
+platform resources without their required context.
+
+## Implementation order
+
+1. Implement SDK ADR 0035 on `metatables_removal` and its context tests.
+2. Remove DuckDB's complete supported surface and verify distribution contents.
+3. Add API-owned local context, branch-scoped SQLite defaults, and effective
+   source discovery; update the common client context consumers.
+4. Implement SQLite communication/dialect adapters for shared catalog and
+   physical operations, compiled SQL, locking, and migration targets.
+5. Remove the client storage bypass and local-only validation exceptions.
+6. Update architecture, runtime guides, examples, skills, capability inventories,
+   and generated references after the behavior is implemented.
+
+## Acceptance criteria
+
+- A fresh unregistered `test` branch starts the local API with no PostgreSQL
+  service, physical-source fixture file, or platform branch/DataSource creation.
+- The real client/API tutorial performs reserve, Alembic migration, finalize,
+  seed, producer execution, and independent reads: three assets, 69 prices, and
+  66 returns. Repeating the run and restarting preserve the expected rows.
+- Different branches remain isolated; switching back restores earlier state.
+  Explicit local overrides route every operation and migration consistently.
+- One parameterized behavioral suite exercises both database adapters through
+  the same services and client operations. Only database provisioning and the
+  adapter configuration differ.
+- Local integration tests reject platform physical-credential retrieval and
+  PostgreSQL connections. SDK authentication/context can be stubbed at their
+  boundary; catalog and physical execution must be real SQLite operations.
+- Tests cover permissions, uniqueness, foreign keys, precision, incremental
+  boundaries, concurrency, capability failures, and operation recovery.
+- Ordinary client operations cannot open local database files. The common
+  authorized Alembic migration connection is tested separately for both engines.
+- Hosted PostgreSQL/Timescale behavior continues to pass its relevant checks;
+  removed DuckDB modules and extras are absent from clean distributions.
+- Documentation builds and boundary checks pass, with no second local workflow
+  presented as a supported alternative.
+
+## Implementation and verification
+
+The authenticated `/runtime-context/` endpoint supplies both clients with their
+effective scope and DataSource. Local mode uses SDK Git source facts and does not
+resolve or register a platform branch. The client does not cache effective
+context globally, so changing API or scope cannot reuse an old source binding.
+
+`METATABLES_LOCAL_STORAGE_DIR` selects the parent directory;
+`METATABLES_LOCAL_TABLES_FILE` overrides the table file; an absolute SQLite
+`METATABLES_CATALOG_DATABASE_URL` can override the catalog file. Atomic scope
+markers prevent a file override from joining another workspace or serving both
+purposes. Existing file-adapter data is left in place.
+
+Both SQLite catalog mutations and table writes use explicit `BEGIN IMMEDIATE`
+transactions with foreign-key enforcement and a 30-second connection busy timeout.
+Bounded physical operations select a 5-second lock timeout. The
+catalog uses WAL. Application DDL uses the same Alembic reservation/finalization
+workflow as PostgreSQL. SQLite rejects named schemas, exact decimal, unsigned
+64-bit integer, array, PostgreSQL JSONB, and specialized index contracts.
+Timestamps require UTC offsets and preserve microseconds; finer precision is
+rejected rather than truncated. UUID coordinate filters use the same contract
+conversion for reads and deletes.
+
+The breaking removals include `metatables.local_data`,
+`metatables.code_repository_data_source`, the `local-data` extra,
+`DataSource.create_duckdb`, `DataSource.get_or_create_duck_db`,
+`DataSource.insert_data_into_local_table`, `DataSource.get_earliest_value`,
+`SessionDataSource.set_local_db`, and the old storage-type constants. Use the
+local API and its effective DataSource instead.
+
+Verification uses real HTTP, migrated catalog databases, and physical tables:
+
+- The same tutorial suite runs against SQLite, an explicit SQLite file override,
+  and PostgreSQL, including restarts, migration reservation/finalization,
+  producers, independent readers, uniqueness, foreign keys, and tail deletion.
+- Branch switching isolates stores and switching back restores them. Local tests
+  fail if platform physical credentials, DataSource lookup, or PostgreSQL
+  connections are attempted.
+- SQLite tests exercise overlapping concurrent writers, rollback after failed
+  replacement, UUID selections, timestamp precision, and absent-table failure
+  without schema creation.
+- Dependency-boundary, documentation, generated-reference, and clean package
+  checks guard the retired surface and the shared client/API path.
+
+SDK identity and hosted ingress verification are stubbed in the behavioral
+suite; the tests do not claim a live platform login or Timescale extension run.
+The existing PostgreSQL service and authorization suites remain part of the
+required test run.
+
+## Related material
+
+- [Current architecture](../concepts/architecture.md)
+- [Current local runtime](../operations/local-runtime.md)
+- [Migration workflow](../client/define-and-migrate-tables.md)
+- [Executable tutorial](../client/tutorial.md)
+- [SDK ADR 0034: SDK ownership boundary](https://github.com/mainsequence-sdk/mainsequence-sdk/blob/metatables_removal/docs/adr/0034-remove-metatables-from-sdk.md)

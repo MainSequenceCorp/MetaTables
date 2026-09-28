@@ -5,16 +5,19 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
-import psycopg2
 from psycopg2 import sql
-from psycopg2.extras import Json, RealDictCursor, execute_values
+from psycopg2.extras import Json, RealDictCursor
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.postgresql_time_index_queries import _identifier
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor, insert_rows, lock_relation
 
 
 class TimeIndexWriteError(RuntimeError):
@@ -37,6 +40,10 @@ class TimeIndexWriteSnapshot:
 def _timestamp(value: object) -> str | None:
     if value is None:
         return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     raise TimeIndexWriteError("invalid_physical_time_index")
@@ -97,6 +104,8 @@ def write_postgresql_time_index_chunk(
                 isinstance(value, float) and not math.isfinite(value)
             ):
                 raise TimeIndexWriteError("invalid_time_index_identity")
+    from api.backend.contracts.values import utc_timestamp
+    records = [{**record, time_name: utc_timestamp(record[time_name])} for record in records]
     source.capabilities.require_operation(
         operation="dynamic_table_insert", access="write", capability="supports_dynamic_tables"
     )
@@ -105,9 +114,8 @@ def write_postgresql_time_index_chunk(
     with open_postgresql_connection(source, access="write", operation="dynamic_table_insert") as conn:
         try:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute("SET LOCAL statement_timeout = 45000")
-                cursor.execute("SET LOCAL lock_timeout = 5000")
-                cursor.execute(sql.SQL("LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE").format(relation))
+                configure_cursor(cursor, readonly=False, statement_timeout_ms=45000)
+                lock_relation(cursor, relation)
                 cursor.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(relation))
                 physical_columns = {item.name for item in cursor.description}
                 if not {time_name, *dimensions, *columns} <= physical_columns:
@@ -139,9 +147,9 @@ def write_postgresql_time_index_chunk(
                         )
                 statement = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
                     relation, sql.SQL(", ").join(sql.Identifier(name) for name in columns)
-                ).as_string(conn)
+                )
                 for start in range(0, len(values), 1000):
-                    execute_values(cursor, statement, values[start:start + 1000], page_size=1000)
+                    insert_rows(cursor, statement, values[start:start + 1000])
                 cursor.execute(
                     sql.SQL("SELECT MIN({time}) AS low, MAX({time}) AS high FROM {relation}").format(
                         time=sql.Identifier(time_name), relation=relation
@@ -176,16 +184,16 @@ def write_postgresql_time_index_chunk(
                     "index_progress": progress,
                     "index_min": minimum,
                 }
-        except (psycopg2.Error, TimeIndexWriteError) as exc:
+        except (*DATABASE_ERRORS, TimeIndexWriteError) as exc:
             try:
                 conn.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
-            if isinstance(exc, psycopg2.Error):
+            if isinstance(exc, DATABASE_ERRORS):
                 raise TimeIndexWriteError("physical_time_index_write_failed") from None
             raise
         try:
             conn.commit()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             raise TimeIndexWriteOutcomeUnknown() from None
     return TimeIndexWriteSnapshot(inserted_count=len(records), multi_index_stats=stats)

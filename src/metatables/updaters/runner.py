@@ -30,7 +30,7 @@ from metatables.dtype_codec import (
 from metatables.instrumentation import tracer
 
 # Client and ORM Models
-from metatables.models import LOCAL_DATA_SOURCE_CLASS_TYPES, BaseUpdateStatistics
+from metatables.models import BaseUpdateStatistics
 
 if TYPE_CHECKING:
     from .updaters import TimeIndexTableUpdater
@@ -395,20 +395,18 @@ class UpdateRunner:
             raise TypeError(f"Time index must be datetime64[ns, UTC], but found {time_index.dtype}")
 
         # Enforce backend-safe physical column names for non-local storage.
-        if storage_class_type not in LOCAL_DATA_SOURCE_CLASS_TYPES:
-            for col, _dtype in df.dtypes.items():
-                if not isinstance(col, str) or not col.islower():
-                    raise ValueError(f"Column name '{col}' must be a lowercase string.")
-                if len(col) > 63:
-                    raise ValueError(f"Column name '{col}' must be 63 characters or fewer.")
-        is_local_storage = storage_class_type in LOCAL_DATA_SOURCE_CLASS_TYPES
+        for col, _dtype in df.dtypes.items():
+            if not isinstance(col, str) or not col.islower():
+                raise ValueError(f"Column name '{col}' must be a lowercase string.")
+            if len(col) > 63:
+                raise ValueError(f"Column name '{col}' must be 63 characters or fewer.")
         contract_column_dtypes_map = _metatable_contract_column_dtypes_map(meta_table)
         if contract_column_dtypes_map:
             column_dtypes_map = {
                 column_name: normalize_dtype_token(
                     dtype,
-                    remote=not is_local_storage,
-                    allow_naive_datetime=is_local_storage,
+                    remote=True,
+                    allow_naive_datetime=False,
                 )
                 for column_name, dtype in contract_column_dtypes_map.items()
             }
@@ -447,8 +445,8 @@ class UpdateRunner:
                 declared_dtype=declared_dtype,
                 actual_dtype=actual_dtype,
                 values=values,
-                remote_dtypes=not is_local_storage,
-                allow_naive_datetime=is_local_storage,
+                remote_dtypes=True,
+                allow_naive_datetime=False,
             )
 
     @tracer.start_as_current_span("UpdateRunner._update_local")

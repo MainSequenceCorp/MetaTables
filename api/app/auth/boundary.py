@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
@@ -82,4 +82,4 @@ def trusted_actor_facts(
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
     if actor is None:
         raise HTTPException(status_code=403, detail="No MetaTables access in this Organization.")
-    return actor
+    return replace(actor, scope_kind="local_workspace") if state.workspace is not None else actor

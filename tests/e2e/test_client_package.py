@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 from typer.testing import CliRunner
 
@@ -32,7 +30,7 @@ def test_metatables_cli_imports_and_shows_commands_without_credentials():
     assert "serve" in response.stdout
 
 
-def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkeypatch):
+def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkeypatch, stub_git_source):
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:8001")
     monkeypatch.setenv("METATABLES_LOCAL_TOKEN", "local-private-token" * 3)
     platform_session = DataSource.build_session()
@@ -90,24 +88,6 @@ def test_release_url_configures_all_metatables_models(monkeypatch):
     assert DataSource.get_object_url() == SDKDataSource.get_object_url()
 
 
-def test_local_duckdb_descriptor_never_calls_platform_or_catalog(monkeypatch, tmp_path):
-    from mainsequence.client import DataSource as SDKDataSource
-
-    from metatables import models
-
-    def unexpected(*args, **kwargs):
-        pytest.fail("Local descriptor attempted a network request")
-
-    monkeypatch.setattr(models, "make_request", unexpected)
-    monkeypatch.setattr(SDKDataSource, "get_by_uid", unexpected)
-    monkeypatch.setenv("METATABLES_LOCAL_DATA_PATH", str(tmp_path))
-    first = DataSource.create_duckdb(display_name="Test DuckDB")
-    second = DataSource.get_or_create_duck_db(display_name="Another name")
-    assert first.uid == second.uid
-    assert first.class_type == "duck_db"
-    assert first.display_name == "Test DuckDB"
-    monkeypatch.setenv("METATABLES_LOCAL_DATA_PATH", str(tmp_path / "other"))
-    assert DataSource.create_duckdb().uid != first.uid
 
 
 def test_unsupported_cli_actions_fail_before_any_transport(monkeypatch):
@@ -136,12 +116,10 @@ def test_cli_search_defaults_to_supported_column_search(monkeypatch):
     assert calls[0]['mode'] == 'column' and calls[0]['column'] == {'columns': ['balance']}
 
 
-def test_selecting_local_storage_does_not_mutate_remote_resources(monkeypatch, tmp_path):
-    from metatables import PodDataSource, models
-    monkeypatch.setattr(models, 'make_request', lambda *_a, **_k: pytest.fail('Local selection attempted network access'))
-    monkeypatch.setattr(MetaTable, 'filter', lambda *_a, **_k: pytest.fail('Local selection attempted remote pruning'))
-    monkeypatch.setenv('METATABLES_LOCAL_DATA_PATH', str(tmp_path))
-    source = DataSource(uid='d29f7cd6-8f13-4d0b-bc12-31559d2b7bf0', class_type='sqlite')
-    pod = PodDataSource()
-    pod.set_local_db(data_source=source)
-    assert pod.data_source.uid == source.uid
+
+
+def test_client_has_no_database_storage_factories():
+    from metatables import SessionDataSource
+    assert not hasattr(DataSource, 'create_duckdb')
+    assert not hasattr(DataSource, 'get_or_create_duck_db')
+    assert not hasattr(SessionDataSource, 'set_local_db')

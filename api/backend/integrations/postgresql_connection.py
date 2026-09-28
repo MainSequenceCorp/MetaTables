@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import tempfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Callable, Iterator
 
 import psycopg2
+
+DATABASE_ERRORS = (psycopg2.Error, sqlite3.Error)
 
 from api.backend.domain.data_source_rules import DataSourceAccess
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
@@ -49,6 +52,13 @@ def open_postgresql_connection(
     inside this context. No password, URI, or PEM appears in raised errors.
     """
 
+    if source.class_type == "sqlite":
+        from api.backend.integrations.sqlite_connection import open_sqlite_connection
+        if source.status != "AVAILABLE":
+            raise PhysicalConnectionUnavailable()
+        with open_sqlite_connection(source, access=access, operation=operation) as connection:
+            yield connection
+        return
     source.capabilities.require_operation(
         operation=operation,
         access=access,
@@ -82,6 +92,8 @@ def open_postgresql_connection(
                 if path:
                     params[key] = path
             connection = psycopg2.connect(**params)
+            from psycopg2.extras import register_uuid
+            register_uuid(conn_or_curs=connection)
         except Exception:
             raise PhysicalConnectionUnavailable() from None
         stack.callback(connection.close)

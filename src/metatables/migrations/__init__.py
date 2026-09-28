@@ -770,7 +770,7 @@ class AlembicMetaTableMigration:
 
                 request = model.build_registration_request(
                     data_source_uid=data_source_uid,
-                    identifier=table_name,
+                    identifier=getattr(model, "__metatable_identifier__", None) or table_name,
                 )
 
                 resource_cls = _metatable_resource_class_for_model(model)
@@ -1108,7 +1108,7 @@ def _validate_provider_runtime_data_source(
     if str(data_source_uid) == str(runtime_data_source_uid):
         return
     raise ValueError(
-        "Alembic MetaTable provider DataSource does not match the runtime CodeRepositoryBranch "
+        "Alembic MetaTable provider DataSource does not match the effective API "
         f"routing context: provider={data_source_uid!r} "
         f"runtime={str(runtime_data_source_uid)!r}."
     )

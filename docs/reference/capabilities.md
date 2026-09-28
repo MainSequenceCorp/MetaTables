@@ -11,7 +11,6 @@ This inventory records the support status of public resource methods and CLI com
 | `DataSource.build_session` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `DataSource.class_name` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `DataSource.create` | unsupported |  | SDK DataSource collection creation is not supported. |
-| `DataSource.create_duckdb` | tested |  | Local DuckDB descriptor only; no network or catalog registration. Tests: `tests/e2e/test_client_package.py::test_local_duckdb_descriptor_never_calls_platform_or_catalog` |
 | `DataSource.date_to_string` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `DataSource.delete` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
 | `DataSource.destroy_by_uid` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
@@ -19,14 +18,11 @@ This inventory records the support status of public resource methods and CLI com
 | `DataSource.get` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
 | `DataSource.get_app_label` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `DataSource.get_by_uid` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
-| `DataSource.get_data_by_time_index` | implemented |  | Client helper; requires its documented input and registered-table context. |
-| `DataSource.get_earliest_value` | implemented |  | Client helper; requires its documented input and registered-table context. |
+| `DataSource.get_data_by_time_index` | tested |  | Uses the common MetaTables API path for the effective DataSource in both modes. Tests: `tests/e2e/test_sqlite_runtime.py::test_real_tutorial` |
 | `DataSource.get_object_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
-| `DataSource.get_or_create_duck_db` | tested |  | Local DuckDB descriptor only; no network or catalog registration. Tests: `tests/e2e/test_client_package.py::test_local_duckdb_descriptor_never_calls_platform_or_catalog` |
 | `DataSource.get_or_none` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
 | `DataSource.get_runtime_connection` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
-| `DataSource.insert_data_into_local_table` | unsupported |  | Abstract local insertion hook raises NotImplementedError. |
-| `DataSource.insert_data_into_table` | implemented |  | Client helper; requires its documented input and registered-table context. |
+| `DataSource.insert_data_into_table` | tested |  | Uses the common MetaTables API path for the effective DataSource in both modes. Tests: `tests/e2e/test_sqlite_runtime.py::test_real_tutorial` |
 | `DataSource.iter_filter` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
 | `DataSource.patch` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
 | `DataSource.patch_by_uid` | sdk |  | Inherited SDK platform resource operation; availability and authentication are SDK-owned. |
@@ -114,7 +110,7 @@ This inventory records the support status of public resource methods and CLI com
 | `TimeIndexMetaTable.date_to_string` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexMetaTable.delete` | implemented | `DELETE /time-index-meta-tables/{table_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
 | `TimeIndexMetaTable.delete_after_date` | tested | `POST /time-index-meta-tables/{table_uid}/delete-after-date/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_time_index_delete_client_api.py::test_public_delete_after_date_replaces_stats_and_checks_edit_grant` |
-| `TimeIndexMetaTable.delete_table` | implemented |  | Client helper; requires its documented input and registered-table context. |
+| `TimeIndexMetaTable.delete_table` | implemented |  | Deletes through the MetaTables API and shared lifecycle for every supported source. |
 | `TimeIndexMetaTable.delete_with_cascade` | implemented |  | Client helper; requires its documented input and registered-table context. |
 | `TimeIndexMetaTable.delete_with_cascade_by_uid` | tested | `POST /time-index-meta-tables/{table_uid}/delete-with-cascade/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_cascade_and_inherited_crud` |
 | `TimeIndexMetaTable.description_search` | unsupported |  | No description or vector-search route. |
@@ -214,7 +210,7 @@ This inventory records the support status of public resource methods and CLI com
 
 | Command | Status | Visibility | Limitation |
 | --- | --- | --- | --- |
-| `code-repository time-index-table-updates list` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
+| `code-repository time-index-table-updates list` | implemented | visible | Lists updates in the active API scope; repository UID overrides are rejected. |
 | `meta-table add-label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta-table add_label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta-table add_team_to_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |

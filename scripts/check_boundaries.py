@@ -50,6 +50,10 @@ def check(project: Path = PROJECT) -> list[str]:
             for module in modules:
                 if module.startswith('mainsequence') and module not in SDK_MODULES:
                     errors.append(f'{name}:{node.lineno}: SDK import needs ownership review: {module}')
+                if module.split('.')[0] == 'duckdb':
+                    errors.append(f'{name}:{node.lineno}: removed database adapter is not supported')
+                if name.startswith('src/metatables/') and module.split('.')[0] in {'sqlite3', 'psycopg2'}:
+                    errors.append(f'{name}:{node.lineno}: ordinary client code must not open databases')
                 if name.startswith('api/'):
                     if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
                         errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
@@ -57,11 +61,21 @@ def check(project: Path = PROJECT) -> list[str]:
                         errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
                 if name.startswith('src/metatables/') and module.startswith('api') and name != 'src/metatables/cli/app.py':
                     errors.append(f'{name}:{node.lineno}: client must not import API internals')
+            if name.startswith('src/metatables/') and isinstance(node, ast.ImportFrom):
+                if node.module == 'mainsequence.code_repository_context' and any(a.name == 'require_code_repository_branch_context' for a in node.names):
+                    errors.append(f'{name}:{node.lineno}: MetaTables must use effective API context, not require a registered branch')
+            if name.startswith('src/metatables/') and '/migrations/' not in name and name != 'src/metatables/cli/migrations.py':
+                if isinstance(node, ast.Call) and ((isinstance(node.func, ast.Name) and node.func.id == 'create_engine') or (isinstance(node.func, ast.Attribute) and node.func.attr == 'create_engine')):
+                    errors.append(f'{name}:{node.lineno}: only the authorized migration adapter may open a client database')
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLATFORM_PATH.search(node.value):
                 errors.append(f'{name}:{node.lineno}: platform route must be owned by SDK')
     config = project / 'pyproject.toml'
     if config.is_file():
-        dependencies = tomllib.loads(config.read_text()).get('project', {}).get('dependencies', [])
+        project_config = tomllib.loads(config.read_text()).get('project', {})
+        dependencies = project_config.get('dependencies', [])
+        optional = [item for values in project_config.get('optional-dependencies', {}).values() for item in values]
+        if any(item.lower().startswith(('duckdb', 'pyarrow')) for item in dependencies + optional):
+            errors.append('pyproject.toml: removed storage dependencies must not return')
         if any('git+' in value for value in dependencies):
             errors.append('pyproject.toml: mutable VCS dependencies are not supported')
         if any(value.lower().startswith(('pyjwt', 'cryptography', RETIRED_TERMS[0])) for value in dependencies):

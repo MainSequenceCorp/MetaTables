@@ -9,12 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor
 
 
 class PhysicalSnapshotError(RuntimeError):
@@ -79,17 +82,15 @@ def fetch_postgresql_table_snapshot(
     ) as connection:
         try:
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute("SET TRANSACTION READ ONLY")
-                cursor.execute("SET LOCAL statement_timeout = %s", (statement_timeout_ms,))
-                cursor.execute("SET LOCAL lock_timeout = %s", (min(statement_timeout_ms, 5000),))
+                configure_cursor(cursor, readonly=True, statement_timeout_ms=statement_timeout_ms)
                 cursor.execute(statement, (limit + 1, offset))
                 fetched = cursor.fetchmany(limit + 1)
                 rows = tuple(dict(row) for row in fetched[:limit])
             connection.rollback()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             try:
                 connection.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
             raise PhysicalSnapshotError("physical_snapshot_failed") from None
     return PhysicalSnapshotPage(

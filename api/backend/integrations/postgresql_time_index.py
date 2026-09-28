@@ -8,13 +8,16 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.postgresql_snapshot import PhysicalSnapshotPage
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor
 
 
 class TimeIndexReadError(RuntimeError):
@@ -132,17 +135,15 @@ def fetch_postgresql_time_index_tail(
     with open_postgresql_connection(source, access="read", operation="time_index_tail") as connection:
         try:
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute("SET TRANSACTION READ ONLY")
-                cursor.execute("SET LOCAL statement_timeout = 15000")
-                cursor.execute("SET LOCAL lock_timeout = 5000")
+                configure_cursor(cursor, readonly=True, statement_timeout_ms=15000)
                 cursor.execute(statement, (*parameters, limit + 1, offset))
                 fetched = cursor.fetchmany(limit + 1)
                 rows = tuple(dict(row) for row in fetched[:limit])
             connection.rollback()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             try:
                 connection.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
             raise TimeIndexReadError("time_index_tail_failed") from None
     return PhysicalSnapshotPage(

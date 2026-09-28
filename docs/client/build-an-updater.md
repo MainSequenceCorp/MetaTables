@@ -27,7 +27,7 @@ run(BalanceConfig(
 ```
 
 Use a real UUID in the example. Construction registers/resolves the producer and
-requires the table's catalog binding and SDK branch context. Running can execute
+requires the table's catalog binding and effective API context. Running can execute
 dependencies, upload chunks, and update run history; it is not a pure constructor
 or DataFrame transformation.
 

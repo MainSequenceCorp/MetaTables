@@ -9,6 +9,7 @@ and the runtime's source grants before enabling storage traffic.
 export LOCAL_MODE=false
 export METATABLES_RUNTIME_PROFILE=hosted
 # Configure METATABLES_CATALOG_DATABASE_URL and the SDK using deployment secrets.
+export METATABLES_DATA_SOURCE_UID=your-platform-data-source-uuid
 uvicorn api.app.main:app --host 0.0.0.0 --port 8001
 ```
 
@@ -32,6 +33,10 @@ administration endpoints. Keep provisioning inputs trusted and scoped. The
 and revocation behavior.
 
 ## Source and physical operation readiness
+
+Set `METATABLES_DATA_SOURCE_UID` to the effective platform source. The authenticated
+runtime descriptor validates this source against the caller's Organization and
+Environment through the SDK and supplies client authoring defaults.
 
 Runtime DataSource access goes through SDK methods. Current material is fetched
 for each physical operation after resource authorization; it is not cached across

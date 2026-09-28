@@ -35,7 +35,7 @@ def test_documented_tables_query_and_produced_rows_in_postgresql():
             connection.execute(Account.__table__.insert(), {'uid': account_uid, 'name': "O'Reilly"})
             frame = sample_balances(BalanceConfig(account_uid=account_uid, start=datetime(2026, 1, 1, tzinfo=timezone.utc)))
             connection.execute(Balance.__table__.insert(), frame.reset_index().to_dict('records'))
-            payload = account_query(str(uuid4()), "O'Reilly")
+            payload = account_query(str(uuid4()), "O'Reilly", dialect="postgresql")
             result = connection.exec_driver_sql(payload.statement.sql, payload.statement.parameters).mappings().all()
             assert len(result) == 1 and result[0]['name'] == "O'Reilly"
             assert connection.execute(select(Balance.balance).order_by(Balance.time_index)).scalars().all() == [100.0, 105.0, 103.0]

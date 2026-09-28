@@ -110,7 +110,9 @@ def _read(
                 limit=payload.limit,
                 offset=payload.offset,
             )
-        return physical_read(**params)
+        from api.backend.contracts.values import coerce_selection
+        column_types = dict(session.execute(select(MetaTableColumn.name, MetaTableColumn.data_type).where(MetaTableColumn.meta_table_uid == table.uid)).all())
+        return physical_read(**coerce_selection(params, column_types))
     except DataSourceAdmissionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
     except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:

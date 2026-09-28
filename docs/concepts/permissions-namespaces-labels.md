@@ -10,7 +10,7 @@ out invisible resources. Object operations commonly return 404 for missing or
 invisible records so they do not disclose resource existence.
 
 Hosted requests require the catalog's Environment policy and active Organization
-membership. Local mode uses the authenticated SDK Organization and Environment;
+membership. Local mode uses the authenticated SDK Organization and API-owned workspace;
 it can operate without seeded policy/member rows, but an explicit Organization
 mismatch or inactive membership denies access. Both modes enforce object grants.
 
@@ -39,6 +39,8 @@ API feature; see the [capability reference](../reference/capabilities.md).
 Deletion requires edit access, including access to every affected catalog table
 in a cascade. Current code does not implement a separate organization-admin
 role check for cascade deletion. Explicit confirmation and schema-management
-protection overrides do not bypass Environment protection. Physical SQL cascade
+protection overrides do not bypass Environment protection. PostgreSQL cascade
 can also affect database dependents outside the catalog, so the physical role's
-privileges remain part of the operation's boundary.
+privileges remain part of the operation's boundary. SQLite rejects a physical
+drop with unselected dependent tables and drops selected children before parents;
+cyclic dependencies require explicit migration handling.

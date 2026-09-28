@@ -7,6 +7,12 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
     try:
         from mainsequence.client import DataSource
         from mainsequence.client.models_data_sources import DataSourceRuntimeError
+        from mainsequence.code_repository_context import (
+            get_git_source_context,
+            validate_git_source_context,
+        )
+        if not callable(get_git_source_context) or not callable(validate_git_source_context):
+            raise ImportError("Independent SDK Git source context is unavailable")
         assert DataSourceRuntimeError is not None
         if not callable(getattr(DataSource, "get_runtime_connection", None)):
             raise ImportError("DataSource.get_runtime_connection is unavailable")

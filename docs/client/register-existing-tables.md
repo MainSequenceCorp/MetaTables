@@ -18,7 +18,7 @@ table = register(source.uid)
 
 The relation must already exist, the runtime must be granted source access, and
 the caller must satisfy catalog authorization. Choose a stable physical name,
-explicit namespace, useful description, and an Environment-unique identifier.
+explicit namespace, useful description, and an identifier unique within the effective API scope.
 
 The result uses `management_mode="external_registered"`,
 `schema_management_mode="external_registered"`, and active provisioning. The

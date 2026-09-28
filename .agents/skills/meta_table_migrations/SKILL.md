@@ -56,7 +56,7 @@ substitute for an Alembic-managed registry.
 Resolve or create by DataSource UID + physical schema + physical table name, then
 validate provider identity, lifecycle, and parent binding. An optional logical
 identifier does not replace physical reconciliation. Reuse compatible registry
-rows instead of collection-creating duplicates. Preserve CodeRepository/branch
+rows instead of collection-creating duplicates. Preserve effective API scope and Git source
 context across the operation and scope hooks to the provider's models/results.
 
 Migration access resolves the physical source from the registry MetaTable UID.
@@ -90,3 +90,8 @@ Validate provider scope, generated revisions, credential lifetime/TLS cleanup, a
 final bindings using relevant migration tests and disposable database checks. Ask
 for missing contract/version decisions only when the task does not establish them;
 do not add an extra approval step to already authorized reversible work.
+
+Local SQLite uses the same reserve → authorized migration target → client Alembic
+→ finalize workflow. The migration client must share the API-selected filesystem.
+Only PostgreSQL targets apply scoped database roles; default-schema SQLite targets
+use foreign keys, explicit transactions, and API-owned file selection.

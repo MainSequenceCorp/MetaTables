@@ -1,62 +1,82 @@
-"""Local physical source fixtures cannot target remote or foreign resources."""
-
-from __future__ import annotations
-
-import json
+"""Workspace storage is stable, branch-isolated and never falls back to platform sources."""
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 
-from api.backend.domain.data_source_rules import CAPABILITIES
 from api.backend.integrations.data_source_provider import LocalDataSourceClient
+from api.backend.integrations.local_workspace import select_local_workspace
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
 
-def source_payload(uid, organization_uid, environment_uid, *, host="127.0.0.1"):
-    return {
-        "data_source_uid": str(uid),
-        "organization_uid": str(organization_uid),
-        "organization_environment_uid": str(environment_uid),
-        "class_type": "postgresql",
-        "status": "AVAILABLE",
-        "storage_access_mode": "read_write",
-        "capabilities": {name: True for name in CAPABILITIES},
-        "connection": {
-            "host": host,
-            "port": 5432,
-            "database_name": "local",
-            "database_user": "local",
-            "password": "local-secret",
-            "ssl_mode": "disable",
-            "default_schema": "public",
-            "default_charset": None,
-            "connection_timezone": None,
-            "tls_ca_certificate": None,
-            "tls_client_certificate": None,
-            "tls_client_key": None,
-        },
-    }
+@pytest.fixture
+def scope(tmp_path):
+    return uuid4(), GitCodeRepositorySourceContext(tmp_path / 'checkout', 'https://example.test/org/repo',
+        'test', 'refs/heads/test', 'a' * 40), {'METATABLES_LOCAL_STORAGE_DIR': str(tmp_path / 'stores')}
 
 
-def test_local_provider_validates_scope_and_never_falls_back(tmp_path):
-    source_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
-    path = tmp_path / "sources.json"
-    path.write_text(json.dumps({"data_sources": [source_payload(source_uid, organization_uid, environment_uid)]}))
-    provider = LocalDataSourceClient.from_file(str(path))
-    assert provider.get(
-        source_uid, organization_uid=organization_uid, environment_uid=environment_uid
-    ).connection.host == "127.0.0.1"
-    with pytest.raises(DataSourceIntegrationError, match="scope_mismatch"):
-        provider.get(source_uid, organization_uid=uuid4(), environment_uid=environment_uid)
-    with pytest.raises(DataSourceIntegrationError, match="data_source_not_available"):
-        LocalDataSourceClient.from_file(None).get(
-            source_uid, organization_uid=organization_uid, environment_uid=environment_uid
-        )
+def test_workspace_branch_checkout_and_organization_isolation(scope):
+    org, source, values = scope
+    first = select_local_workspace(organization_uid=org, source=source, values=values)
+    first.catalog_path.write_bytes(b'persisted')
+    again = select_local_workspace(organization_uid=org, source=replace(source, commit_sha='b' * 40), values=values)
+    assert again.uid == first.uid and again.catalog_path.read_bytes() == b'persisted'
+    for different_org, different_source in ((uuid4(), source), (org, replace(source, repository_branch='other')),
+        (org, replace(source, repository_root=source.repository_root / 'another'))):
+        other = select_local_workspace(organization_uid=different_org, source=different_source, values=values)
+        assert other.uid != first.uid
+        assert other.data_source.uid != first.data_source.uid
+        assert other.catalog_path != first.catalog_path and other.tables_path != first.tables_path
 
 
-@pytest.mark.parametrize("host", ["db.example.test", "10.0.0.1", "0.0.0.0"])
-def test_local_provider_rejects_remote_hosts(tmp_path, host):
-    path = tmp_path / "sources.json"
-    path.write_text(json.dumps({"data_sources": [source_payload(uuid4(), uuid4(), uuid4(), host=host)]}))
-    with pytest.raises(RuntimeError, match="non-local"):
-        LocalDataSourceClient.from_file(str(path))
+def test_explicit_file_override_is_exclusive_and_keeps_catalog_separate(scope, tmp_path):
+    org, source, values = scope
+    target = tmp_path / 'custom.sqlite'
+    values = {**values, 'METATABLES_LOCAL_TABLES_FILE': str(target)}
+    workspace = select_local_workspace(organization_uid=org, source=source, values=values)
+    assert workspace.tables_path == target
+    assert workspace.catalog_path != target
+    with pytest.raises(RuntimeError, match='different workspace'):
+        select_local_workspace(organization_uid=org, source=replace(source, repository_branch='other'), values=values)
+    with pytest.raises(RuntimeError, match='separate'):
+        select_local_workspace(organization_uid=org, source=source,
+            values={**values, 'METATABLES_CATALOG_DATABASE_URL': f'sqlite:///{target}'})
+
+
+@pytest.mark.parametrize('setting,value', [
+    ('METATABLES_CATALOG_DATABASE_URL','postgresql://remote/production'),
+    ('METATABLES_CATALOG_DATABASE_URL','sqlite:///:memory:'),
+    ('METATABLES_CATALOG_DATABASE_URL','sqlite:///relative.sqlite'),
+    ('METATABLES_LOCAL_TABLES_FILE',':memory:'),
+    ('LOCAL_DATA_SOURCES_FILE','old-sources.json'),
+    ('METATABLES_DATA_SOURCE_UID','hosted-source'),
+])
+def test_inherited_or_incompatible_storage_is_rejected(scope, setting, value):
+    org, source, values = scope
+    with pytest.raises((RuntimeError, ValueError)):
+        select_local_workspace(organization_uid=org, source=source, values={**values,setting:value})
+
+
+def test_source_provider_validates_scope_without_sdk_lookup(scope):
+    org, source, values = scope
+    workspace = select_local_workspace(organization_uid=org, source=source, values=values)
+    physical = workspace.data_source
+    provider = LocalDataSourceClient(sources={physical.uid: physical})
+    assert provider.get(physical.uid, organization_uid=org, environment_uid=workspace.uid) is physical
+    assert physical.class_type == 'sqlite'
+    assert 'supports_postgresql_connection' not in physical.capabilities.enabled_capabilities
+    with pytest.raises(DataSourceIntegrationError, match='scope_mismatch'):
+        provider.get(physical.uid, organization_uid=uuid4(), environment_uid=workspace.uid)
+    with pytest.raises(DataSourceIntegrationError, match='not_available'):
+        provider.get(uuid4(), organization_uid=org, environment_uid=workspace.uid)
+
+
+def test_concurrent_workspace_selection_reads_only_complete_scope_markers(scope):
+    from concurrent.futures import ThreadPoolExecutor
+    org, source, values = scope
+    def select(_):
+        return select_local_workspace(organization_uid=org, source=source, values=values)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        workspaces = list(pool.map(select, range(20)))
+    assert len({workspace.uid for workspace in workspaces}) == 1

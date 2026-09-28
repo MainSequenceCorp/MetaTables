@@ -12,7 +12,6 @@ import socket
 from contextlib import contextmanager
 from functools import wraps
 from importlib import import_module
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -87,18 +86,8 @@ def serve(
         from api.app.runtime import RuntimeConfig
 
         config = RuntimeConfig.from_environment()
-        if migrate:
-            from alembic import command
-            from alembic.config import Config
-
-            from api.backend.persistence.database import create_catalog_engine
-
-            engine = create_catalog_engine()
-            engine.dispose()
-            migration_config = Config()
-            migrations_dir = Path(import_module("api.backend.migrations").__file__).parent
-            migration_config.set_main_option("script_location", str(migrations_dir))
-            command.upgrade(migration_config, "head")
+        # Local startup always upgrades its selected catalog through the common
+        # packaged Alembic history. --migrate remains accepted for existing scripts.
         import uvicorn
 
         from api.app.main import create_app
@@ -379,25 +368,13 @@ def list_updates(
     timeout: int | None = typer.Option(None, "--timeout"),
 ) -> None:
     if show_filters:
-        typer.echo("code_repository_uid  exact  resolved from current Git repository")
+        typer.echo("Updates are scoped by the active API runtime.")
         raise typer.Exit()
     if filter_entries:
         raise typer.BadParameter("No additional filters are supported.", param_hint="--filter")
-    from mainsequence.code_repository_context import require_code_repository_branch_context
-    try:
-        with _client_transport():
-            branch = require_code_repository_branch_context("metatables code-repository time-index-table-updates list")
-        branch_uid = getattr(branch, "code_repository_branch_uid", None) or getattr(branch, "branch_uid", None)
-        repository_uid = getattr(branch, "code_repository_uid", None)
-        if code_repository_id and str(repository_uid) != code_repository_id:
-            raise ValueError("CodeRepository UID does not match the current Git context.")
-        if not branch_uid:
-            raise ValueError("Current Git context has no CodeRepository branch UID.")
-        # Branch filtering is a MetaTables catalog operation.
-        _execute(lambda: TimeIndexTableUpdate.filter(timeout=timeout, code_repository_branch__uid=str(branch_uid)))
-    except Exception as exc:
-        typer.echo(f"MetaTables: {exc}", err=True)
-        raise typer.Exit(1) from exc
+    if code_repository_id:
+        raise typer.BadParameter("Use the active API scope; repository UID selection is no longer supported.")
+    _execute(lambda: TimeIndexTableUpdate.filter(timeout=timeout))
 
 
 # Migration lifecycle commands need the same MetaTables transport as table

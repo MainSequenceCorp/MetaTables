@@ -97,7 +97,7 @@ def dependency_priority_rows(
                 "output_table_physical_table_name": table.physical_table_name,
                 "data_source_id": None,
                 "data_source_uid": str(table.data_source_uid),
-                "node_type": "timeindextableupdate",
+                "node_type": "time_index_table_update",
                 "output_table_uid": str(table.uid),
                 "output_table_type": "timeindexmetatable",
                 "build_configuration": node.build_configuration,

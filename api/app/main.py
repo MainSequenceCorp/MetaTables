@@ -14,6 +14,7 @@ from api.app.routes.column_search import router as column_search_router
 from api.app.routes.contract_validation import router as contract_validation_router
 from api.app.routes.managed_finalize import router as managed_finalize_router
 from api.app.routes.migration_connection import router as migration_connection_router
+from api.app.routes.runtime_context import router as runtime_context_router
 from api.app.routes.schema_graph import router as schema_graph_router
 from api.app.routes.table_cascade import router as table_cascade_router
 from api.app.routes.table_crud import router as table_crud_router
@@ -101,6 +102,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         return await call_next(request)
 
+    service.include_router(runtime_context_router)
     service.include_router(contract_validation_router)
     service.include_router(column_search_router)
     service.include_router(schema_graph_router)

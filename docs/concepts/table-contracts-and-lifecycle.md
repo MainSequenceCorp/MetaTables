@@ -27,6 +27,8 @@ Alembic autogeneration. Add only additional workload-specific indexes yourself.
 | `external_registered` | `external_registered` | `active` | A pre-existing relation is verified and registered. |
 
 `backend_managed` names a schema-management mode of the MetaTables API.
+Direct API-managed creation currently requires PostgreSQL; local SQLite uses
+the same Alembic provider workflow as hosted application authoring.
 Management describes catalog ownership, schema management describes who applies
 DDL, and provisioning describes readiness. Treat them as independent fields.
 

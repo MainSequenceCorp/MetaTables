@@ -72,3 +72,18 @@ wheel in a fresh environment with the compatible local SDK installed, and verify
 both catalog migrations and application revision templates are packaged.
 A compatible public SDK release or immutable revision is still a release
 prerequisite; the current development setup intentionally uses the local SDK.
+
+## Shared storage behavior
+
+`tests/e2e/test_sqlite_runtime.py` runs the real client over loopback HTTP against
+SQLite, an explicit SQLite file override, and PostgreSQL. Its one tutorial path
+covers migrations, producers, reads, API restarts, unique grain, foreign keys, and
+tail deletion. Local tests forbid platform DataSource/credential lookup and
+PostgreSQL connections. SDK identity and hosted ingress are stubbed at their
+boundaries; this does not verify a live platform login or Timescale extensions.
+
+Run `python scripts/test_postgresql.py -q` for the complete suite, including a
+disposable local PostgreSQL cluster. SQLite transaction, concurrent-write, type,
+and rollback checks live in `tests/integrations/test_sqlite_operations.py`. The
+normal suite can run without PostgreSQL, skipping its explicitly provisioned
+cases. Real HTTP tests need permission to bind loopback sockets.

@@ -9,17 +9,16 @@ from functools import wraps
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import pandas as pd
-from mainsequence.code_repository_context import require_code_repository_branch_context
 from mainsequence.logconf import logger
 
 from metatables import PlatformTimeIndexMetaTable
 from metatables.instrumentation import tracer
 from metatables.models import (
     BaseUpdateStatistics,
-    SessionDataSource,
     TimeIndexTableUpdate,
     UpdateStatistics,
 )
+from metatables.runtime_context import get_runtime_context
 from metatables.time_index_table_refs import (
     TimeIndexTableAccessMixin,
     TimeIndexTableRef,
@@ -642,7 +641,7 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
             Result returned by ``UpdateRunner.run()``.
         """
 
-        require_code_repository_branch_context("TimeIndexTableUpdater.run")
+        get_runtime_context()
 
         def _do_run():
             update_runner = runner.UpdateRunner(
@@ -722,7 +721,7 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
             self.logger.warning(f"{self} produced no new data in this update round.")
             return temp_df
 
-        if update_statistics_max_time_index is not None and not SessionDataSource.is_local_db:
+        if update_statistics_max_time_index is not None:
             temp_df = self.update_statistics.filter_df_by_latest_value(temp_df)
 
         if temp_df.empty:

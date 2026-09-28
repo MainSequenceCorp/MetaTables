@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import psycopg2
 from psycopg2 import sql
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor, drop_relations
 
 
 class PhysicalTableDeleteError(RuntimeError):
@@ -35,20 +38,15 @@ def drop_postgresql_table(
     with open_postgresql_connection(source, access="write", operation="delete_physical_table") as connection:
         try:
             with connection.cursor() as cursor:
-                cursor.execute("SET LOCAL statement_timeout = 45000")
-                cursor.execute("SET LOCAL lock_timeout = 5000")
-                cursor.execute(
-                    sql.SQL("DROP TABLE IF EXISTS {} RESTRICT").format(
-                        sql.Identifier(schema, physical_table_name)
-                    )
-                )
-        except psycopg2.Error:
+                configure_cursor(cursor, readonly=False, statement_timeout_ms=45000)
+                drop_relations(cursor, [sql.Identifier(schema, physical_table_name)])
+        except DATABASE_ERRORS:
             try:
                 connection.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
             raise PhysicalTableDeleteError("physical_table_delete_failed") from None
         try:
             connection.commit()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             raise PhysicalTableDeleteOutcomeUnknown() from None

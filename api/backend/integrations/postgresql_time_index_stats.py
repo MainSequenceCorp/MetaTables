@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
-import psycopg2
 from psycopg2 import sql
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor
 
 
 class PhysicalIndexStatisticsError(RuntimeError):
@@ -34,6 +37,10 @@ def _identifier(value: str) -> str:
 def _timestamp(value: object) -> str | None:
     if value is None:
         return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     raise PhysicalIndexStatisticsError("invalid_physical_time_index")
@@ -66,9 +73,7 @@ def fetch_postgresql_index_statistics(
     ) as connection:
         try:
             with connection.cursor() as cursor:
-                cursor.execute("SET TRANSACTION READ ONLY")
-                cursor.execute("SET LOCAL statement_timeout = 30000")
-                cursor.execute("SET LOCAL lock_timeout = 5000")
+                configure_cursor(cursor, readonly=True, statement_timeout_ms=30000)
                 cursor.execute(
                     sql.SQL("SELECT MAX({}) FROM {}").format(sql.Identifier(time_name), relation)
                 )
@@ -91,10 +96,10 @@ def fetch_postgresql_index_statistics(
                             branch = branch.setdefault(str(value), {})
                         branch[str(row[len(dimensions) - 1])] = _timestamp(row[-1])
             connection.rollback()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             try:
                 connection.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
             raise PhysicalIndexStatisticsError("time_index_statistics_failed") from None
     return PhysicalIndexStatistics(global_max=global_max, coordinate_max=coordinate_max)

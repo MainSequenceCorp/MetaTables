@@ -12,8 +12,10 @@ Read `docs/concepts/architecture.md` and
 
 For actual endpoint support, consult `docs/reference/capabilities.md`. Do not
 infer API support from the presence of an inherited client method. Platform
-identity and DataSource discovery use SDK imports; table operations use
-`METATABLES_API_URL`. Local DuckDB/SQLite adapters belong to MetaTables.
+identity and Git source facts use SDK imports. Table operations and effective
+DataSource discovery use `METATABLES_API_URL`. Local development runs the same API
+with SQLite behind it; ordinary clients never open local table files. A local
+workspace UID is not a platform Environment or branch UID.
 
 ## Authoring decisions
 

@@ -11,10 +11,10 @@ import math
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, ClassVar, Literal, TypedDict
 from urllib.parse import urlsplit
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
 import numpy as np
 import pandas as pd
@@ -23,7 +23,6 @@ from mainsequence.client import DataSource as SDKDataSource
 from mainsequence.client.base import (
     BaseObjectOrm,
     BasePydanticModel,
-    CurrentCodeRepositoryEnvironmentResourceMixin,
     LabelableObjectMixin,
     ShareableObjectMixin,
 )
@@ -34,12 +33,6 @@ from mainsequence.client.utils import (
     serialize_to_json,
 )
 from mainsequence.client.value_sets import OpenValueSet
-from mainsequence.code_repository_context import (
-    CodeRepositoryContext,
-    get_code_repository_context,
-    require_code_repository_branch_context,
-    resolve_organization_environment_uid,
-)
 from mainsequence.logconf import logger
 from pydantic import (
     AliasChoices,
@@ -49,8 +42,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-
-from metatables.code_repository_data_source import require_code_repository_metatables_data_source
 
 from .dtype_codec import (
     DATE,
@@ -63,7 +54,6 @@ from .dtype_codec import (
     serialize_remote_parameters,
     token_to_pandas_series,
 )
-from .local_data import get_duckdb_interface_class, get_sqlite_interface_class
 
 
 class _MetaTablesBaseObjectOrm(BaseObjectOrm):
@@ -91,6 +81,8 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
             if target.scheme == "http" and loopback:
                 # Keep the local secret out of the SDK's shared platform session.
                 local_session = requests.Session()
+                from metatables.runtime_context import SOURCE_HEADER, local_source_header
+                local_session.headers[SOURCE_HEADER] = local_source_header()
                 local_session.headers["X-MetaTables-Local-Token"] = token
                 return local_session
         return super().build_session()
@@ -110,9 +102,6 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
         return f"{root_url.rstrip('/')}/{endpoint.lstrip('/')}"
 
 
-DUCK_DB = "duck_db"
-SQLITE = "sqlite"
-LOCAL_DATA_SOURCE_CLASS_TYPES = {DUCK_DB, SQLITE}
 _TIME_INDEXED_CADENCE_RE = re.compile(
     r"^[1-9][0-9]*(mo|s|m|h|d|w|q|y)$",
     re.IGNORECASE,
@@ -132,20 +121,10 @@ def _normalize_time_indexed_cadence(value: Any) -> str | None:
     return normalized
 
 
-def _duckdb_interface():
-    return get_duckdb_interface_class()()
 
 
-def _sqlite_interface():
-    return get_sqlite_interface_class()()
 
 
-def _local_data_interface(class_type: str):
-    if class_type == DUCK_DB:
-        return _duckdb_interface()
-    if class_type == SQLITE:
-        return _sqlite_interface()
-    raise ValueError(f"Unsupported local data source class_type: {class_type!r}")
 
 
 def _storage_physical_table_name(storage: Any) -> str:
@@ -198,8 +177,8 @@ MetaTableOperation = Literal["select", "insert", "update", "delete", "upsert"]
 StorageAccessMode = Literal["read_write", "read_only", "disabled"]
 COMPILED_SQL_V1 = "compiled-sql.v1"
 MetaTableCompiledSQLVersion = Literal["compiled-sql.v1"]
-MetaTableCompiledSQLDialect = Literal["postgresql"]
-MetaTableCompiledSQLParamstyle = Literal["pyformat"]
+MetaTableCompiledSQLDialect = Literal["postgresql", "sqlite"]
+MetaTableCompiledSQLParamstyle = Literal["pyformat", "named"]
 
 
 def _strip_client_metadata(value: Any) -> Any:
@@ -945,9 +924,9 @@ class MetaTableMigrationConnection(BasePydanticModel):
     data_source_uid: str
     dialect: str
     credential_kind: str
-    role_name: str
+    role_name: str | None = None
     owner_role_name: str | None = None
-    expires_at: datetime.datetime
+    expires_at: datetime.datetime | None = None
     uri: str
 
     model_config = ConfigDict(extra="allow")
@@ -1136,7 +1115,7 @@ class MetaTableCascadeDeleteResponse(BasePydanticModel):
 
 
 class DataSource(SDKDataSource):
-    """SDK DataSource metadata with MetaTables-owned local storage operations."""
+    """Effective DataSource metadata with API-backed MetaTables operations."""
 
     extra_arguments: dict | None = Field(default=None, repr=False, exclude=True)
 
@@ -1153,42 +1132,7 @@ class DataSource(SDKDataSource):
     def allows_runtime_writes(self) -> bool:
         return self.storage_access_mode == "read_write"
 
-    @classmethod
-    def get_or_create_duck_db(cls, time_out=None, *args, **kwargs):
-        """Resolve a local source descriptor without a platform request."""
-        if args:
-            raise TypeError("Local source options must be keyword arguments.")
-        return cls.create_duckdb(time_out=time_out, **kwargs)
 
-    @classmethod
-    def create_duckdb(
-        cls,
-        time_out: int | None = None,
-        *,
-        display_name: str | None = None,
-        host_mac_address: str | None = None,
-        **kwargs,
-    ):
-        """Describe this client's local DuckDB store; no catalog is registered.
-
-        The stable UID identifies the resolved local storage directory. The
-        optional host identifier selects a distinct descriptor for that host.
-        Files are opened lazily by the local storage adapter.
-        """
-        from .local_data.local_paths import local_data_path
-
-        if kwargs:
-            raise TypeError(f"Unknown local source options: {', '.join(sorted(kwargs))}")
-        identity = f"metatables:duckdb:{local_data_path().resolve()}:{host_mac_address or ''}"
-        uid = str(uuid5(NAMESPACE_URL, identity))
-        return cls(
-            uid=uid,
-            data_source_uid=uid,
-            class_type=DUCK_DB,
-            status=cls.STATUS_AVAILABLE,
-            storage_access_mode=cls.STORAGE_ACCESS_MODE_READ_WRITE,
-            display_name=display_name or "Local DuckDB",
-        )
 
     def insert_data_into_table(
         self,
@@ -1200,35 +1144,16 @@ class DataSource(SDKDataSource):
         grouped_dates: dict,
         column_dtypes_map: Mapping[str, Any] | None = None,
     ):
-        if self.class_type in LOCAL_DATA_SOURCE_CLASS_TYPES:
-            storage = table_update.output_table
-            _local_data_interface(self.class_type).upsert(
-                df=serialized_data_frame,
-                table=_storage_physical_table_name(storage),
-                index_names=index_names,
-                time_index_name=time_index_name,
-            )
-        else:
-            TimeIndexTableUpdate.post_data_frame_in_chunks(
-                serialized_data_frame=serialized_data_frame,
-                table_update=table_update,
-                data_source=self,
-                index_names=index_names,
-                time_index_name=time_index_name,
-                overwrite=overwrite,
-                column_dtypes_map=column_dtypes_map,
-            )
+        TimeIndexTableUpdate.post_data_frame_in_chunks(
+            serialized_data_frame=serialized_data_frame,
+            table_update=table_update,
+            data_source=self,
+            index_names=index_names,
+            time_index_name=time_index_name,
+            overwrite=overwrite,
+            column_dtypes_map=column_dtypes_map,
+        )
 
-    def insert_data_into_local_table(
-        self,
-        serialized_data_frame: pd.DataFrame,
-        table_update: Any,
-        overwrite: bool,
-        time_index_name: str,
-        index_names: list,
-        grouped_dates: dict,
-    ):
-        raise NotImplementedError
 
     def get_data_by_time_index(
         self,
@@ -1242,50 +1167,16 @@ class DataSource(SDKDataSource):
         index_coordinates: list[dict[str, Any]] | None = None,
         dimension_range_map: list[dict[str, Any]] | None = None,
     ) -> pd.DataFrame:
-        if self.class_type in LOCAL_DATA_SOURCE_CLASS_TYPES:
-            db_interface = _local_data_interface(self.class_type)
-            storage = table_update.output_table
-            table_name = _storage_physical_table_name(storage)
-            time_index_name, index_names, _ = _storage_time_indexed_contract(storage)
-
-            adjusted_start, adjusted_end, adjusted_dimension_range_map, _ = (
-                db_interface.constrain_read(
-                    table=table_name,
-                    start=start_date,
-                    end=end_date,
-                    time_index_name=time_index_name,
-                    index_names=index_names,
-                    dimension_filters=dimension_filters,
-                    index_coordinates=index_coordinates,
-                    dimension_range_map=dimension_range_map,
-                )
-            )
-
-            df = db_interface.read(
-                table=table_name,
-                start=adjusted_start,
-                end=adjusted_end,
-                great_or_equal=great_or_equal,
-                less_or_equal=less_or_equal,
-                index_names=index_names,
-                time_index_name=time_index_name,
-                dimension_filters=dimension_filters,
-                index_coordinates=index_coordinates,
-                dimension_range_map=adjusted_dimension_range_map,
-                columns=columns,
-            )
-
-        else:
-            df = table_update.get_data_between_dates_from_api(
-                start_date=start_date,
-                end_date=end_date,
-                great_or_equal=great_or_equal,
-                less_or_equal=less_or_equal,
-                dimension_filters=dimension_filters,
-                index_coordinates=index_coordinates,
-                dimension_range_map=dimension_range_map,
-                columns=columns,
-            )
+        df = table_update.get_data_between_dates_from_api(
+            start_date=start_date,
+            end_date=end_date,
+            great_or_equal=great_or_equal,
+            less_or_equal=less_or_equal,
+            dimension_filters=dimension_filters,
+            index_coordinates=index_coordinates,
+            dimension_range_map=dimension_range_map,
+            columns=columns,
+        )
         if len(df) == 0:
             logger.warning(f"No data returned from remote API for {table_update.update_hash}")
             return df
@@ -1314,31 +1205,9 @@ class DataSource(SDKDataSource):
         df = df.set_index(index_names)
         return df
 
-    def get_earliest_value(
-        self,
-        table_update: Any,
-    ) -> tuple[pd.Timestamp | None, dict[Any, pd.Timestamp | None]]:
-        if self.class_type in LOCAL_DATA_SOURCE_CLASS_TYPES:
-            db_interface = _local_data_interface(self.class_type)
-            storage = table_update.output_table
-            table_name = _storage_physical_table_name(storage)
-            time_index_name, index_names, _ = _storage_time_indexed_contract(storage)
-            return db_interface.time_index_minima(
-                table=table_name,
-                index_names=index_names,
-                time_index_name=time_index_name,
-            )
-
-        else:
-            raise NotImplementedError
-
 
 class MetaTable(
-    CurrentCodeRepositoryEnvironmentResourceMixin,
-    BasePydanticModel,
-    LabelableObjectMixin,
-    ShareableObjectMixin,
-    _MetaTablesBaseObjectOrm,
+    BasePydanticModel, LabelableObjectMixin, ShareableObjectMixin, _MetaTablesBaseObjectOrm,
 ):
     ROOT_URL: ClassVar[str | None] = None
     ENDPOINT: ClassVar[str] = "meta-tables"
@@ -1426,6 +1295,8 @@ class MetaTable(
     creation_date: datetime.datetime | None = None
     created_by_user_uid: str | None = None
     organization_owner_uid: str | None = None
+    scope_kind: str | None = None
+    scope_uid: str | None = None
     organization_environment_uid: str | None = None
     organization_environment_name: str | None = None
     registration: dict[str, Any] = Field(default_factory=dict)
@@ -2066,12 +1937,6 @@ class MetaTable(
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=5)
 
 
-def _local_data_interface(class_type: str):
-    if class_type == DUCK_DB:
-        return _duckdb_interface()
-    if class_type == SQLITE:
-        return _sqlite_interface()
-    raise ValueError(f"Unsupported local data source class_type: {class_type!r}")
 
 
 class AlreadyExist(Exception):
@@ -2538,8 +2403,6 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
 
         url = cls.get_object_url() + "/get-or-create/"
         kwargs = serialize_to_json(kwargs)
-        context = require_code_repository_branch_context("TimeIndexTableUpdate.get_or_create")
-        kwargs["current_code_repository_branch_uid"] = context.code_repository_branch_uid
         payload = {"json": kwargs}
         s = cls.build_session()
         r = make_request(s=s, loaders=cls.LOADERS, r_type="POST", url=url, payload=payload)
@@ -3003,8 +2866,6 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             self.output_table._require_time_indexed_table_contract()
         )
 
-        storage_class_type = data_source.class_type
-        is_local_storage = storage_class_type in LOCAL_DATA_SOURCE_CLASS_TYPES
 
         schema_time_index_name = str(schema_time_index_name)
         schema_index_names = [str(name) for name in schema_index_names]
@@ -3012,8 +2873,8 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             data,
             time_index_name=schema_time_index_name,
             records=records,
-            remote_dtypes=not is_local_storage,
-            allow_naive_datetime=is_local_storage,
+            remote_dtypes=True,
+            allow_naive_datetime=False,
         )
         inferred_index_names = list(index_names)
         index_names = list(schema_index_names)
@@ -3026,13 +2887,13 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         column_contracts = _column_contracts_from_dtype_map(
             schema_column_dtypes_map,
             index_names=index_names,
-            remote=not is_local_storage,
-            allow_naive_datetime=is_local_storage,
+            remote=True,
+            allow_naive_datetime=False,
         )
         column_dtypes_map = _column_dtype_map_from_contracts(
             column_contracts,
-            remote=not is_local_storage,
-            allow_naive_datetime=is_local_storage,
+            remote=True,
+            allow_naive_datetime=False,
         )
         index_names = list(index_names)
         missing_index_dtypes = [name for name in index_names if name not in column_dtypes_map]
@@ -3562,19 +3423,9 @@ class TimeIndexMetaTable(MetaTable):
         raise_for_response(r, payload=payload_body)
         return r.json()
 
-    def _uses_session_duckdb_data_source(self) -> bool:
-        return self._uses_session_local_data_source()
 
-    def _uses_session_local_data_source(self) -> bool:
-        data_source = self.data_source or getattr(SessionDataSource, "data_source", None)
-        return getattr(data_source, "class_type", None) in LOCAL_DATA_SOURCE_CLASS_TYPES
 
     def delete_table(self):
-        if self._uses_session_local_data_source():
-            data_source = self.data_source or getattr(SessionDataSource, "data_source", None)
-            class_type = getattr(data_source, "class_type", None)
-            db_interface = _local_data_interface(class_type)
-            db_interface.drop_table(self.physical_table_name)
 
         self.delete()
 
@@ -3832,7 +3683,6 @@ class UpdateStatistics(BaseUpdateStatistics):
     _max_time_in_update_statistics: datetime.datetime | None = None  # include filter
     _initial_fallback_date: datetime.datetime | None = None
 
-    # when working with DuckDb and column based storage we want to have also stats by  column
     multi_index_column_stats: dict[str, Any] | None = None
     is_backfill: bool = False
 
@@ -4642,175 +4492,38 @@ class UpdateBatchResponse[UpdateT, UpdateDetailsT, TimeIndexedProfileT](BaseMode
     table_updates: list[UpdateT]
 
 
-def _metatable_code_repository_context_from_resolution(
-    resolution: CodeRepositoryContext,
-) -> MetaTableCodeRepositoryContextRequest:
-    context = require_code_repository_branch_context(
-        "Platform-managed MetaTable operations",
-        context=resolution,
-    )
-    return MetaTableCodeRepositoryContextRequest(code_repository_branch_uid=str(context.code_repository_branch_uid))
-
-
-def _current_metatable_code_repository_context() -> MetaTableCodeRepositoryContextRequest:
-    return _metatable_code_repository_context_from_resolution(get_code_repository_context())
-
-
-def _current_metatable_environment_uid() -> str:
-    return resolve_organization_environment_uid("External MetaTable registration")
-
-
-def _metatable_code_repository_context_for_request() -> MetaTableCodeRepositoryContextRequest | None:
-    if get_code_repository_context().is_authenticated_runtime:
-        return None
-    return _current_metatable_code_repository_context()
-
-
-def _with_current_metatable_code_repository_context(
-    payload: Mapping[str, Any] | BasePydanticModel,
-) -> dict[str, Any]:
+def _with_current_metatable_code_repository_context(payload):
     payload_json = _payload_json(payload)
-    if "code_repository_context" in payload_json:
-        raise ValueError("code_repository_context is SDK-controlled and cannot be supplied by the caller.")
-    if "organization_environment_uid" in payload_json:
-        raise ValueError(
-            "organization_environment_uid is SDK-controlled and cannot be supplied by the caller."
-        )
-    if payload_json.get("management_mode") == "external_registered":
-        if not get_code_repository_context().is_authenticated_runtime:
-            payload_json["organization_environment_uid"] = _current_metatable_environment_uid()
-        return payload_json
-    code_repository_context = _metatable_code_repository_context_for_request()
-    if code_repository_context is not None:
-        payload_json["code_repository_context"] = code_repository_context.model_dump(mode="json")
+    if any(key in payload_json for key in ("code_repository_context", "organization_environment_uid", "scope_uid", "scope_kind")):
+        raise ValueError("MetaTables scope is selected by the API and cannot be supplied by the caller.")
+    from metatables.runtime_context import get_runtime_context
+    context = get_runtime_context()
+    selected = payload_json.get("data_source_uid")
+    if selected and str(selected) != context.data_source["uid"]:
+        raise ValueError("Requested DataSource differs from the effective API DataSource.")
     return payload_json
 
 
-def _with_current_metatable_code_repository_context_collection(
-    payloads: Sequence[Mapping[str, Any]],
-) -> list[dict[str, Any]]:
-    payload_rows = [dict(payload) for payload in payloads]
-    if any("code_repository_context" in row for row in payload_rows):
-        raise ValueError("code_repository_context is SDK-controlled and cannot be supplied by the caller.")
-    if any("organization_environment_uid" in row for row in payload_rows):
-        raise ValueError(
-            "organization_environment_uid is SDK-controlled and cannot be supplied by the caller."
-        )
-    managed_rows = [
-        row for row in payload_rows if row.get("management_mode") != "external_registered"
-    ]
-    external_rows = [
-        row for row in payload_rows if row.get("management_mode") == "external_registered"
-    ]
-    if external_rows:
-        if not get_code_repository_context().is_authenticated_runtime:
-            environment_uid = _current_metatable_environment_uid()
-            for row in external_rows:
-                row["organization_environment_uid"] = environment_uid
-
-    code_repository_context = _metatable_code_repository_context_for_request() if managed_rows else None
-    if code_repository_context is not None:
-        current_code_repository_context = code_repository_context.model_dump(mode="json")
-        for row in managed_rows:
-            row["code_repository_context"] = current_code_repository_context
-    return payload_rows
+def _with_current_metatable_code_repository_context_collection(payloads):
+    return [_with_current_metatable_code_repository_context(payload) for payload in payloads]
 
 
 @dataclass
 class PodDataSource:
+    """Session view of the API-selected DataSource; contains no storage engine."""
     data_source: DataSource | None = None
-    _code_repository_context_process_id: int | None = field(
-        default=None,
-        init=False,
-        repr=False,
-    )
 
-    def set_remote_db(self, *, resolution: CodeRepositoryContext | None = None):
-        context = resolution or get_code_repository_context()
-        data_source = require_code_repository_metatables_data_source(
-            "CodeRepositoryBranch-derived session data access",
-            context=context,
-        )
-        logger.debug(f"Set remote data source to {data_source}")
-        self.data_source = data_source
-        self._code_repository_context_process_id = context.process_id
-        return data_source
-
-    @property
-    def is_local_duck_db(self):
-        return getattr(self.data_source, "class_type", None) == DUCK_DB
-
-    @property
-    def is_local_db(self):
-        return self.local_db_class_type in LOCAL_DATA_SOURCE_CLASS_TYPES
-
-    @property
-    def local_db_class_type(self):
-        return getattr(self.data_source, "class_type", None)
-
-    def set_local_db(self, *, data_source: DataSource | None = None):
-        if data_source is None:
-            raise ValueError(
-                "set_local_db requires an explicit local DataSource. "
-                "Create one with DataSource.create_duckdb() and pass "
-                "SessionDataSource.set_local_db(data_source=data_source)."
-            )
-        class_type = getattr(data_source, "class_type", None)
-        if class_type not in LOCAL_DATA_SOURCE_CLASS_TYPES:
-            raise ValueError(
-                "set_local_db requires a supported local DataSource "
-                f"{sorted(LOCAL_DATA_SOURCE_CLASS_TYPES)!r}, got {class_type!r}."
-            )
-        if getattr(data_source, "uid", None) in (None, ""):
-            raise ValueError("set_local_db requires a local DataSource with a uid.")
-
-        # Selecting storage never reconciles or deletes catalog or physical tables.
-        db_interface = _local_data_interface(class_type)
-
-        self.data_source = data_source
-        self._code_repository_context_process_id = None
-
-        physical_ds = self.data_source
-        if class_type == DUCK_DB:
-            banner = (
-                "─" * 40 + "\n"
-                f"LOCAL: {physical_ds.display_name} (engine={physical_ds.class_type})\n\n"
-                "import duckdb, pathlib\n"
-                f"path = pathlib.Path('{db_interface.db_path}') / 'duck_meta.duckdb'\n"
-                "conn = duckdb.connect(':memory:')\n"
-                "conn.execute(f\"ATTACH '{path}' AS ro (READ_ONLY)\")\n"
-                "conn.execute('INSTALL ui; LOAD ui; CALL start_ui();')\n" + "─" * 40
-            )
-        else:
-            banner = (
-                "─" * 40 + "\n"
-                f"LOCAL: {physical_ds.display_name} (engine={physical_ds.class_type})\n\n"
-                f"sqlite file: {db_interface.db_file}\n" + "─" * 40
-            )
-        logger.info(banner)
-
-    def __repr__(self):
-        return f"{self.data_source}"
+    def set_remote_db(self):
+        from metatables.runtime_context import get_runtime_context
+        self.data_source = DataSource(**get_runtime_context().data_source)
+        return self.data_source
 
 
 SessionDataSource = PodDataSource()
 
 
 def get_session_data_source() -> DataSource:
-    data_source = getattr(SessionDataSource, "data_source", None)
-    context_process_id = getattr(
-        SessionDataSource,
-        "_code_repository_context_process_id",
-        None,
-    )
-    if data_source is None or (
-        context_process_id is not None and context_process_id != os.getpid()
-    ):
-        SessionDataSource.set_remote_db()
-        data_source = getattr(SessionDataSource, "data_source", None)
-    if data_source is None:
-        raise RuntimeError("Could not resolve a session DataSource.")
-    return data_source
+    return SessionDataSource.set_remote_db()
 
 
 TimeIndexTableUpdateDetails.model_rebuild()
@@ -4834,10 +4547,8 @@ __all__ = [
     "TimeIndexTableUpdate",
     "TimeIndexTableUpdateDetails",
     "DataSource",
-    "DUCK_DB",
     "LastUpdateIndexTimePayload",
     "LastUpdateMultiIndexStatsPayload",
-    "LOCAL_DATA_SOURCE_CLASS_TYPES",
     "TableUpdateRun",
     "ManagedMetaTableFinalizeRequest",
     "ManagedMetaTableFinalizeResponse",
@@ -4874,7 +4585,6 @@ __all__ = [
     "MetaTableValidateContractRequest",
     "PodDataSource",
     "SessionDataSource",
-    "SQLITE",
     "COMPILED_SQL_V1",
     "TableMetaData",
     "TableUpdateNode",

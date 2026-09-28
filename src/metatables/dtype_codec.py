@@ -267,7 +267,7 @@ def token_to_pandas_series(
         )
     )
     if normalized == TIMESTAMP_TZ:
-        return pd.to_datetime(series, errors="coerce", utc=True)
+        return pd.to_datetime(series, errors="coerce", utc=True).astype("datetime64[ns, UTC]")
     if normalized == LOCAL_DATETIME_NAIVE:
         parsed = pd.to_datetime(series, errors="coerce")
         try:
@@ -343,6 +343,8 @@ def _serialize_timestamp_tz_value(value: Any) -> str | None:
     if timestamp.tzinfo is None:
         raise ValueError(f"Remote datetime value {value!r} must be timezone-aware.")
     timestamp = timestamp.tz_convert("UTC")
+    if timestamp.nanosecond:
+        raise ValueError("MetaTables timestamps support microsecond precision; sub-microsecond values are rejected.")
     return timestamp.isoformat().replace("+00:00", "Z")
 
 
@@ -393,65 +395,8 @@ def prepare_dataframe_for_remote_write(
     return prepared
 
 
-def token_to_backend_type(token: Any, backend: str) -> str:
-    normalized = normalize_dtype_token(token, remote=False, allow_naive_datetime=True)
-    backend_key = backend.strip().lower()
-    if backend_key == "sqlite":
-        if normalized in {INT16, INT32, INT64, BOOL}:
-            return "INTEGER"
-        if normalized in {FLOAT32, FLOAT64, NUMERIC}:
-            return "REAL"
-        return "TEXT"
-    if backend_key in {"duckdb", "duck_db"}:
-        if normalized == DATE:
-            return "DATE"
-        if normalized == TIMESTAMP_TZ:
-            return "TIMESTAMPTZ"
-        if normalized == LOCAL_DATETIME_NAIVE:
-            return "TIMESTAMP"
-        if normalized in {INT16, INT32, INT64}:
-            return "BIGINT"
-        if normalized in {FLOAT32, FLOAT64, NUMERIC}:
-            return "DOUBLE"
-        if normalized == BOOL:
-            return "BOOLEAN"
-        return "VARCHAR"
-    raise ValueError(f"Unsupported dtype backend {backend!r}.")
 
 
-def backend_type_to_token(
-    backend_type: Any,
-    backend: str,
-    *,
-    allow_naive_datetime: bool = True,
-) -> str:
-    raw = str(backend_type or "").strip().upper()
-    backend_key = backend.strip().lower()
-    if backend_key == "sqlite":
-        if raw == "INTEGER":
-            return INT64
-        if raw == "REAL":
-            return FLOAT64
-        return STRING
-    if backend_key in {"duckdb", "duck_db"}:
-        if raw in {"TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}:
-            return TIMESTAMP_TZ
-        if raw in {"TIMESTAMP", "DATETIME"}:
-            return normalize_dtype_token(
-                LOCAL_DATETIME_NAIVE,
-                remote=False,
-                allow_naive_datetime=allow_naive_datetime,
-            )
-        if raw == "DATE":
-            return DATE
-        if raw in {"TINYINT", "SMALLINT", "INTEGER", "INT", "BIGINT"}:
-            return INT64
-        if raw in {"REAL", "FLOAT", "DOUBLE", "DECIMAL"}:
-            return FLOAT64
-        if raw == "BOOLEAN":
-            return BOOL
-        return STRING
-    return normalize_dtype_token(str(backend_type), remote=False, allow_naive_datetime=True)
 
 
 def sqlalchemy_type_to_token(column_type: Any, *, remote: bool = True) -> str:

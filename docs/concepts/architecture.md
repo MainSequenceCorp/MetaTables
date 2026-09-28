@@ -10,21 +10,27 @@ flowchart LR
     Client -->|HTTP| API[MetaTables API]
     Client --> SDK[Main Sequence SDK]
     API --> SDK
-    API --> Catalog[Catalog database]
-    API --> Storage[Physical table database]
-    Client -->|Scoped Alembic credential| Storage
-    Client --> Local[Optional local storage]
+    API --> Services[Shared authorization, contracts and workflows]
+    Services --> Catalog[Configured catalog engine]
+    Services --> Adapter[Database communication and dialect adapter]
+    Catalog -->|local| SC[SQLite catalog]
+    Catalog -->|hosted| PC[PostgreSQL catalog]
+    Adapter -->|local| ST[SQLite application tables]
+    Adapter -->|hosted| PT[PostgreSQL or Timescale tables]
+    API -->|Authorized migration target| Client
+    Client -->|Common Alembic runner| Adapter
 ```
 
 The API uses FastAPI for HTTP and SQLAlchemy/Alembic for its catalog. Physical
-PostgreSQL operations use storage adapters. The client also uses SQLAlchemy, but
+operations share preparation and lifecycle logic across database adapters. The client also uses SQLAlchemy, but
 for a different purpose: describing the user's application tables.
 
 | Concept | Meaning |
 | --- | --- |
 | Catalog | The API's database of resources, table contracts, grants, membership, update state, and operation history. |
 | Physical table | The relation containing application rows, identified by a DataSource, SQL schema, and table name. |
-| DataSource | A storage resource discovered through the SDK. The API obtains current runtime connection material through the SDK before executing a storage operation. |
+| DataSource | The API-selected physical storage binding. Hosted sources obtain current connection material through the SDK; local workspaces use API-owned SQLite files. |
+| Effective scope | A platform Environment when hosted, or an API-owned local workspace when local. The runtime descriptor identifies which kind applies. |
 | MetaTable | A catalog identity bound to a physical table and its relational contract. |
 | SQLAlchemy authoring model | A user-defined class describing the shape and metadata of an application table. |
 | Table contract | A versioned description of physical binding, columns, indexes, foreign keys, and optional time-index metadata. |
@@ -51,9 +57,10 @@ DataSource directory and connection access, and caller-proof verification.
 MetaTables owns catalog membership facts, resource authorization, table contracts,
 SQL execution, schema lifecycle, update orchestration, and local storage engines.
 
-Ordinary remote reads and writes go through the API. Application-table Alembic
-migrations use a scoped credential issued by the API to connect to the physical
-database directly. Explicit local storage adapters operate on local files.
+All ordinary reads and writes go through the API. Application-table Alembic
+migrations use the common authorized migration-target workflow: scoped credentials
+for PostgreSQL, or the API-selected SQLite file on the same filesystem.
+Local storage selection happens behind the API, after authorization and lifecycle admission.
 
 There are two migration histories: **catalog migrations** evolve the service's
 own database; **application-table migrations** evolve a user's tables through a

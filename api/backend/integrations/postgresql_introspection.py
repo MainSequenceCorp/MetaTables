@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-import psycopg2
 from psycopg2.extras import RealDictCursor
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor
 
 
 class PhysicalIntrospectionError(RuntimeError):
@@ -88,6 +91,10 @@ def introspect_postgresql_table(
     physical_table_name: str,
 ) -> dict[str, Any]:
     """Return the catalog columns, indexes, and constraints shape."""
+    if source.class_type == "sqlite":
+        from api.backend.integrations.sqlite_introspection import introspect_sqlite_table
+        return introspect_sqlite_table(source=source, physical_schema=physical_schema,
+                                       physical_table_name=physical_table_name)
     schema = physical_schema or source.connection.default_schema
     if not isinstance(schema, str) or not schema or "\x00" in schema:
         raise PhysicalIntrospectionError("invalid_physical_identity")
@@ -107,9 +114,7 @@ def introspect_postgresql_table(
     ) as connection:
         try:
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute("SET TRANSACTION READ ONLY")
-                cursor.execute("SET LOCAL statement_timeout = 15000")
-                cursor.execute("SET LOCAL lock_timeout = 5000")
+                configure_cursor(cursor, readonly=True, statement_timeout_ms=15000)
                 arguments = (schema, physical_table_name)
                 cursor.execute(_COLUMNS_SQL, arguments)
                 columns = [dict(row) for row in cursor.fetchall()]
@@ -120,10 +125,10 @@ def introspect_postgresql_table(
                 cursor.execute(_CONSTRAINTS_SQL, arguments)
                 constraints = [dict(row) for row in cursor.fetchall()]
             connection.rollback()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             try:
                 connection.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
             raise PhysicalIntrospectionError("physical_table_introspection_failed") from None
     return {

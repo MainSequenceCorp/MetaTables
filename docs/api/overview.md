@@ -1,6 +1,6 @@
 # MetaTables API
 
-The API owns a PostgreSQL catalog and executes authorized operations on selected
+The API owns its catalog and executes authorized operations on selected
 physical DataSources. Its resources describe tables, time-index profiles, update
 nodes, current update details, and run history.
 
@@ -32,3 +32,7 @@ arguments and credential material are not projected into table responses.
 The API's root route is a process response, not a catalog or physical database
 readiness check. Configure and verify both dependencies before serving storage
 traffic.
+
+The authenticated `GET /runtime-context/` descriptor identifies the active scope,
+effective DataSource, dialect, and capabilities without connection secrets. Local
+mode uses API-owned SQLite files; hosted mode uses SDK-authorized sources.

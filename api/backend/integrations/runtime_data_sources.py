@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -44,6 +45,12 @@ class ConnectionSettings:
 
 
 @dataclass(frozen=True, repr=False)
+class SQLiteConnectionSettings:
+    path: Path
+    default_schema: str = "public"
+
+
+@dataclass(frozen=True, repr=False)
 class RuntimeDataSource:
     uid: UUID
     organization_uid: UUID
@@ -51,7 +58,7 @@ class RuntimeDataSource:
     class_type: str
     status: str
     capabilities: DataSourceCapabilities
-    connection: ConnectionSettings
+    connection: ConnectionSettings | SQLiteConnectionSettings
     display_name: str | None = None
     environment_name: str | None = None
     extra_arguments: dict | None = None

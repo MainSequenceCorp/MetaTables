@@ -39,3 +39,17 @@ def test_documentation_guard_rejects_broken_links_and_invalid_examples(tmp_path)
     errors = check_docs(tmp_path)
     assert any('missing link' in error for error in errors)
     assert any('Python block' in error for error in errors)
+
+
+def test_boundary_guard_rejects_client_database_and_registered_branch_dependency(tmp_path):
+    source = tmp_path / 'src/metatables'
+    source.mkdir(parents=True)
+    (source / 'bypass.py').write_text(
+        'import sqlite3\nfrom sqlalchemy import create_engine\n'
+        'from mainsequence.code_repository_context import require_code_repository_branch_context\n'
+        'engine = create_engine("sqlite:///bypass.sqlite")\n'
+    )
+    errors = check_boundaries(tmp_path)
+    assert any('must not open databases' in error for error in errors)
+    assert any('registered branch' in error for error in errors)
+    assert any('authorized migration adapter' in error for error in errors)

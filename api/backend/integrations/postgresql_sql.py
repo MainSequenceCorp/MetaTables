@@ -1,7 +1,7 @@
-"""Single-statement PostgreSQL execution with bound parameters.
+"""Single-statement execution with bound parameters.
 
-As in the original backend, the declared catalog scope is authorized by the
-route; PostgreSQL resolves references inside the SQL. This is not a SQL sandbox.
+The route authorizes the declared catalog scope; the selected database resolves
+references inside the SQL. This is not a SQL sandbox.
 """
 from __future__ import annotations
 
@@ -13,10 +13,14 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-import psycopg2
 from psycopg2.extras import Json, RealDictCursor
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.contracts.values import utc_timestamp
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
+from api.backend.integrations.sqlite_connection import affected_row_count, configure_cursor
 
 
 class SQLExecutionError(ValueError):
@@ -274,13 +278,11 @@ def execute_postgresql_sql(*, source, sql_text, operation='select', parameters=N
             kind = str(kind).lower()
             value = parameters[key]
             if kind in {'date', 'datetime', 'timestamp with time zone', 'timestamptz'}:
-                if value is not None and isinstance(value, str):
+                if value is not None:
                     try:
-                        value = date.fromisoformat(value) if kind == 'date' else datetime.fromisoformat(value.replace('Z', '+00:00'))
+                        value = (date.fromisoformat(value) if isinstance(value, str) else value) if kind == 'date' else utc_timestamp(value)
                     except ValueError:
                         raise SQLExecutionError(code='invalid_temporal_parameter') from None
-                    if isinstance(value, datetime) and value.tzinfo is None:
-                        raise SQLExecutionError(code='invalid_temporal_parameter')
                     parameters[key] = value
             elif kind not in {'json', 'jsonb'}:
                 raise SQLExecutionError(code='unsupported_parameter_type')
@@ -290,7 +292,7 @@ def execute_postgresql_sql(*, source, sql_text, operation='select', parameters=N
                 or re.search(r'CAST\s*\(\s*%\(' + re.escape(key) + r'\)s\s+AS\s+jsonb?\b', statement, re.I)
             ):
                 parameters[key] = Json(value)
-            elif isinstance(value, dict):
+            elif isinstance(value, dict) and source.class_type != 'sqlite':
                 raise SQLExecutionError(code='unsupported_compiled_sql_parameter_type')
     elif parameter_types:
         raise SQLExecutionError(code='invalid_parameter_types')
@@ -303,19 +305,20 @@ def execute_postgresql_sql(*, source, sql_text, operation='select', parameters=N
         try:
             connection.set_session(readonly=operation == 'select')
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute('SET LOCAL statement_timeout = %s', [statement_timeout_ms])
+                configure_cursor(cursor, readonly=operation == 'select', statement_timeout_ms=statement_timeout_ms)
                 cursor.execute(statement, parameters)
                 row_count = cursor.rowcount
                 rows = [_json_value(dict(row)) for row in cursor.fetchmany(max_rows + 1)] if cursor.description else []
+            row_count = affected_row_count(connection, operation=operation, reported=row_count, fetched=rows)
             truncated = len(rows) > max_rows
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             connection.rollback()
             raise SQLExecutionError(code='compiled_sql_database_error') from None
         try:
             connection.commit()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             raise SQLExecutionError(code='sql_commit_outcome_unknown') from None
-    return {'ok': True, 'operation': operation, 'dialect': 'postgresql', 'row_count': row_count,
+    return {'ok': True, 'operation': operation, 'dialect': ('sqlite' if source.class_type == 'sqlite' else 'postgresql'), 'row_count': row_count,
             'rows': rows[:max_rows], 'truncated': truncated, 'max_rows': max_rows,
             'pagination': {'limit': max_rows, 'offset': offset, 'returned_count': min(len(rows), max_rows),
                            'has_more': truncated, 'next_offset': offset + max_rows if truncated else None}}

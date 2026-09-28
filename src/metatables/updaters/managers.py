@@ -14,9 +14,6 @@ from metatables import PlatformTimeIndexMetaTable, compute_metatable_contract_ha
 from metatables.dtype_codec import sqlalchemy_type_to_token
 from metatables.instrumentation import tracer
 from metatables.models import (
-    DUCK_DB,
-    LOCAL_DATA_SOURCE_CLASS_TYPES,
-    SQLITE,
     DataSource,
     TimeIndexMetaTable,
     TimeIndexTableUpdate,
@@ -474,7 +471,10 @@ class BaseTimeIndexTableUpdateManager:
         data_source = getattr(self.output_metadata, "data_source", None)
         if data_source not in (None, "") and not isinstance(data_source, int | str):
             return data_source
-        return DataSource.get_by_uid(self.output_table.get_data_source_uid())
+        data_source = get_session_data_source()
+        if str(data_source.uid) != str(self.output_table.get_data_source_uid()):
+            raise ValueError("Output table belongs to another API DataSource.")
+        return data_source
 
     def _get_time_indexed_profile(self) -> Any | None:
         return getattr(self.output_metadata, self.TIME_INDEXED_PROFILE_ATTR, None)
@@ -725,20 +725,6 @@ class BaseTimeIndexTableUpdateManager:
         )
 
     def delete_table(self) -> None:
-        class_type = self.data_source.class_type
-        if class_type in LOCAL_DATA_SOURCE_CLASS_TYPES:
-            from metatables.local_data import (
-                get_duckdb_interface_class,
-                get_sqlite_interface_class,
-            )
-
-            if class_type == DUCK_DB:
-                db_interface = get_duckdb_interface_class()()
-            elif class_type == SQLITE:
-                db_interface = get_sqlite_interface_class()()
-            else:
-                raise ValueError(f"Unsupported local DataSource class_type: {class_type!r}")
-            db_interface.drop_table(self.output_metadata.physical_table_name)
 
         self.output_metadata.delete()
 

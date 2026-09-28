@@ -113,6 +113,9 @@ def insert_data_into_table(
             organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
+        from api.backend.contracts.values import coerce_record
+        column_types = dict(session.execute(select(MetaTableColumn.name, MetaTableColumn.data_type).where(MetaTableColumn.meta_table_uid == table.uid)).all())
+        records = [coerce_record(row, column_types) for row in records]
         snapshot = physical_write(
             source=source,
             physical_schema=table.physical_schema,

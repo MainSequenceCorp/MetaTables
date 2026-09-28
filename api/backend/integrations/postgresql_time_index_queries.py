@@ -9,12 +9,15 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor
 
 
 class TimeIndexQueryError(RuntimeError):
@@ -31,7 +34,7 @@ def _identifier(value: str) -> str:
 
 def _value(value: object) -> object:
     if isinstance(value, UUID):
-        return str(value)
+        return value
     if isinstance(value, float) and not math.isfinite(value):
         raise TimeIndexQueryError("invalid_dimension_value")
     if isinstance(value, str):
@@ -50,7 +53,8 @@ def _date(value: object) -> datetime:
         elif isinstance(value, (int, float)) and not isinstance(value, bool):
             result = datetime.fromtimestamp(value, tz=timezone.utc)
         elif isinstance(value, str):
-            result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            from api.backend.contracts.values import utc_timestamp
+            result = utc_timestamp(value)
         else:
             raise ValueError
     except (OverflowError, ValueError, OSError) as exc:
@@ -215,13 +219,17 @@ def fetch_postgresql_time_index_query(
         dimension_range_map=dimension_range_map,
     )
     relation = sql.Identifier(schema, table_name)
+    rank_name = "_mt_rank"
+    while rank_name in known_columns:
+        rank_name += "_"
     if latest and dimensions:
         dimension_sql = sql.SQL(", ").join(sql.Identifier(name) for name in dimensions)
         statement = sql.SQL(
-            "SELECT DISTINCT ON ({dims}) {projection} FROM {relation}{where} "
-            "ORDER BY {dims}, {time_name} DESC LIMIT %s"
+            "SELECT {projection} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY {dims} "
+            "ORDER BY {time_name} DESC) AS {rank} FROM {relation}{where}) AS _mt_latest "
+            "WHERE {rank} = 1 ORDER BY {dims} LIMIT %s"
         ).format(
-            dims=dimension_sql, projection=projection, relation=relation,
+            dims=dimension_sql, projection=projection, relation=relation, rank=sql.Identifier(rank_name),
             where=where_sql, time_name=sql.Identifier(time_name),
         )
         params.append(10_001)
@@ -250,9 +258,7 @@ def fetch_postgresql_time_index_query(
     with open_postgresql_connection(source, access="read", operation="time_index_query") as conn:
         try:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute("SET TRANSACTION READ ONLY")
-                cursor.execute("SET LOCAL statement_timeout = 30000")
-                cursor.execute("SET LOCAL lock_timeout = 5000")
+                configure_cursor(cursor, readonly=True, statement_timeout_ms=30000)
                 cursor.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(relation))
                 physical_columns = {item.name for item in cursor.description}
                 if time_name not in physical_columns or not set(dimensions) <= physical_columns:
@@ -262,18 +268,18 @@ def fetch_postgresql_time_index_query(
                 cursor.execute(statement, params)
                 fetched = cursor.fetchall()
             conn.rollback()
-        except (psycopg2.Error, TimeIndexQueryError) as exc:
+        except (*DATABASE_ERRORS, TimeIndexQueryError) as exc:
             try:
                 conn.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
-            if isinstance(exc, psycopg2.Error):
+            if isinstance(exc, DATABASE_ERRORS):
                 raise TimeIndexQueryError("physical_time_index_query_failed") from None
             raise
     if latest:
         if len(fetched) > 10_000:
             raise TimeIndexQueryError("too_many_index_coordinates")
-        return [dict(row) for row in fetched]
+        return [{key: value for key, value in dict(row).items() if not dimensions or key != rank_name} for row in fetched]
     rows = [dict(row) for row in fetched[:limit]]
     return {
         "results": rows,

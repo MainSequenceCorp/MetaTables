@@ -32,7 +32,7 @@ class UpdateRepository:
         output_table_uid: UUID,
         update_hash: str,
         build_configuration: dict,
-        code_repository_branch_uid: UUID,
+        code_repository_branch_uid: UUID | None,
         source_code_git_hash: str | None = None,
         source_code_ref: str | None = None,
     ) -> tuple[UpdateNode, bool]:

@@ -30,7 +30,7 @@ class UpdateRegistrationRequest(BaseModel):
     update_hash: str = Field(min_length=1, max_length=63)
     output_table_uid: UUID
     build_configuration: dict[str, Any]
-    current_code_repository_branch_uid: UUID
+    current_code_repository_branch_uid: UUID | None = None
     table_updater_source_code_git_hash: str | None = None
     table_updater_source_code: str | None = Field(default=None, max_length=1024)
 

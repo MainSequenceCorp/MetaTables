@@ -9,11 +9,15 @@ import sys
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from metatables.migrations import AlembicMetaTableMigration
 
 import click
 import typer
-from mainsequence.code_repository_context import require_code_repository_branch_context
+
+from metatables.runtime_context import get_runtime_context
 
 
 def _migration_function(name: str):
@@ -611,7 +615,7 @@ def _assert_autogenerate_baseline_visible(prepared: Any, config: Any) -> None:
             apply_mainsequence_migration_role(connection, config)
             inspector = inspect(connection)
             for schema, table_name in table_refs:
-                if inspector.has_table(table_name, schema=schema):
+                if inspector.has_table(table_name, schema=None if connection.dialect.name == "sqlite" and schema in (None, "public") else schema):
                     visible.append((schema, table_name))
                 else:
                     missing.append((schema, table_name))
@@ -813,7 +817,7 @@ def current(
 ) -> None:
     """Read current Alembic revision through a scoped migration credential."""
 
-    require_code_repository_branch_context("metatables migrations current")
+    get_runtime_context()
     command = _load_alembic_command("current")
     migration = _load_migration(provider)
     alembic_output = _AlembicOutput()
@@ -877,7 +881,7 @@ def revision(
 ) -> None:
     """Create a normal Alembic revision for the selected provider."""
 
-    require_code_repository_branch_context("metatables migrations revision")
+    get_runtime_context()
     command = _load_alembic_command("revision")
     migration = _load_migration(provider)
     resolved_message = (message or "").strip() or "migration"
@@ -933,7 +937,7 @@ def upgrade(
 ) -> None:
     """Run Alembic upgrade directly and finalize reserved MetaTables."""
 
-    require_code_repository_branch_context("metatables migrations upgrade")
+    get_runtime_context()
     command = _load_alembic_command("upgrade")
     migration = _load_migration(provider)
     alembic_output = _AlembicOutput()
@@ -986,7 +990,7 @@ def downgrade(
 ) -> None:
     """Run Alembic downgrade directly and finalize reserved MetaTables."""
 
-    require_code_repository_branch_context("metatables migrations downgrade")
+    get_runtime_context()
     command = _load_alembic_command("downgrade")
     migration = _load_migration(provider)
     alembic_output = _AlembicOutput()

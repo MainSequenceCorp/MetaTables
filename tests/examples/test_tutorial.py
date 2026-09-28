@@ -170,7 +170,7 @@ def test_tutorial_migration_seed_and_observations_in_postgresql():
             resource = SimpleNamespace(
                 uid=str(uuid4()), physical_schema=None, physical_table_name=Asset.__tablename__
             )
-            operation = seed_operation(resource)
+            operation = seed_operation(resource, dialect="postgresql")
             for _ in range(2):
                 rows = (
                     connection.exec_driver_sql(

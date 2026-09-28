@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects import postgresql, sqlite
 
 from metatables.dtype_codec import DATE, TIMESTAMP_TZ, sqlalchemy_type_to_token
 from metatables.models import (
@@ -76,8 +76,8 @@ def compile_sqlalchemy_statement(
     data_source_uid: str | None = None,
     scope_tables: Sequence[MetaTableOperationScopeTable | Mapping[str, Any]],
     limits: MetaTableOperationLimits | Mapping[str, Any] | None = None,
-    dialect: MetaTableCompiledSQLDialect = "postgresql",
-    paramstyle: MetaTableCompiledSQLParamstyle = "pyformat",
+    dialect: MetaTableCompiledSQLDialect | None = None,
+    paramstyle: MetaTableCompiledSQLParamstyle | None = None,
     compile_kwargs: Mapping[str, Any] | None = None,
 ) -> MetaTableCompiledSQLOperation:
     """
@@ -89,20 +89,37 @@ def compile_sqlalchemy_statement(
     also the declared MetaTable permission scope for the operation.
     """
 
-    if dialect != "postgresql":
-        raise ValueError("Only the postgresql compiled-sql.v1 dialect is supported.")
-    if paramstyle != "pyformat":
-        raise ValueError("Only pyformat compiled-sql.v1 parameters are supported.")
+    if dialect is None:
+        from metatables.runtime_context import get_runtime_context
+        runtime = get_runtime_context()
+        dialect = runtime.dialect
+    expected_paramstyle = "named" if dialect == "sqlite" else "pyformat"
+    paramstyle = paramstyle or expected_paramstyle
+    if dialect not in {"postgresql", "sqlite"} or paramstyle != expected_paramstyle:
+        raise ValueError("Compiled SQL dialect and paramstyle do not match.")
 
     resolved_compile_kwargs = {"render_postcompile": True}
     if compile_kwargs:
         resolved_compile_kwargs.update(dict(compile_kwargs))
 
     compiled = statement.compile(
-        dialect=postgresql.dialect(paramstyle=paramstyle),
+        dialect=(sqlite if dialect == "sqlite" else postgresql).dialect(paramstyle=paramstyle),
+        **({"schema_translate_map": {"public": "main"}, "render_schema_translate": True} if dialect == "sqlite" else {}),
         compile_kwargs=resolved_compile_kwargs,
     )
     parameter_types = _compiled_sqlalchemy_parameter_types(compiled)
+    parameters = dict(compiled.params)
+    if dialect == "sqlite":
+        from datetime import datetime, timezone
+        for name, processor in compiled._bind_processors.items():
+            if name in parameters:
+                value = parameters[name]
+                if isinstance(value, datetime):
+                    if value.tzinfo is None:
+                        raise ValueError("SQLite timestamps require a UTC offset.")
+                    value = value.astimezone(timezone.utc)
+                parameters[name] = value if isinstance(value, datetime) else processor(value)
+
     scope = MetaTableOperationScope(
         data_source_uid=data_source_uid,
         tables=[
@@ -117,7 +134,7 @@ def compile_sqlalchemy_statement(
     return build_operation(
         operation=operation,
         sql=str(compiled),
-        parameters=dict(compiled.params),
+        parameters=parameters,
         parameter_types=parameter_types,
         scope=scope,
         dialect=dialect,
@@ -164,3 +181,13 @@ __all__ = [
     "build_operation",
     "compile_sqlalchemy_statement",
 ]
+
+
+def dialect_insert(table, *, dialect=None):
+    """Build an insert/upsert for the effective API dialect."""
+    if dialect is None:
+        from metatables.runtime_context import get_runtime_context
+        dialect = get_runtime_context().dialect
+    if dialect not in {"postgresql", "sqlite"}:
+        raise ValueError("Unsupported SQL dialect")
+    return (sqlite if dialect == "sqlite" else postgresql).insert(table)

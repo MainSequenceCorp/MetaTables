@@ -58,6 +58,7 @@ def test_postgresql_connection_uses_private_tls_files_and_removes_them(monkeypat
             self.closed = True
 
     connection = FakeConnection()
+    monkeypatch.setattr("psycopg2.extras.register_uuid", lambda **kwargs: None)
 
     def fake_connect(**kwargs):
         observed.update(kwargs)

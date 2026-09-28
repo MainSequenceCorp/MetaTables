@@ -95,8 +95,11 @@
         "additionalProperties": false,
         "properties": {
           "dialect": {
-            "const": "postgresql",
             "default": "postgresql",
+            "enum": [
+              "postgresql",
+              "sqlite"
+            ],
             "title": "Dialect",
             "type": "string"
           },
@@ -1319,8 +1322,11 @@
             "title": "Parameters"
           },
           "paramstyle": {
-            "const": "pyformat",
             "default": "pyformat",
+            "enum": [
+              "pyformat",
+              "named"
+            ],
             "title": "Paramstyle",
             "type": "string"
           },
@@ -1628,9 +1634,16 @@
             "type": "object"
           },
           "current_code_repository_branch_uid": {
-            "format": "uuid",
-            "title": "Current Code Repository Branch Uid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Code Repository Branch Uid"
           },
           "output_table_uid": {
             "format": "uuid",
@@ -1670,8 +1683,7 @@
         "required": [
           "update_hash",
           "output_table_uid",
-          "build_configuration",
-          "current_code_repository_branch_uid"
+          "build_configuration"
         ],
         "title": "UpdateRegistrationRequest",
         "type": "object"
@@ -2533,6 +2545,25 @@
         "summary": "Validate Existing Contract",
         "tags": [
           "MetaTables"
+        ]
+      }
+    },
+    "/runtime-context/": {
+      "get": {
+        "operationId": "runtime_context_runtime_context__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Runtime Context",
+        "tags": [
+          "Runtime"
         ]
       }
     },

@@ -180,7 +180,9 @@ def project_meta_tables(
             "incoming_fks": [foreign_key_payload(key) for key in incoming[table.uid]],
             "creation_date": table.created_at,
             "organization_owner_uid": str(table.organization_uid),
-            "organization_environment_uid": str(table.environment_uid),
+            "scope_kind": actor.scope_kind,
+            "scope_uid": str(table.environment_uid),
+            "organization_environment_uid": str(table.environment_uid) if actor.scope_kind == "platform_environment" else None,
             "organization_environment_name": None,
         }
         source = sources.get(table.data_source_uid)

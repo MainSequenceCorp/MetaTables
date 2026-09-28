@@ -40,3 +40,5 @@ journey that matches your role.
 - [Architecture and dependency boundaries](contributing/architecture-and-boundaries.md)
 - [Testing](contributing/testing.md) and [documentation maintenance](contributing/documentation.md)
 - [Executable examples](examples/README.md)
+
+Architecture choices and breaking storage changes are recorded in [the ADR index](adr/index.md).

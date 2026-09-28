@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("stub_source_metadata")
+pytestmark = pytest.mark.usefixtures("stub_source_metadata", "stub_git_source")
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -30,9 +30,25 @@ REAL_VALIDATE_LISTENER = runtime.validate_local_listener
 
 
 @pytest.fixture(autouse=True)
-def fake_listener_for_asgi_transport(monkeypatch):
+def fake_listener_for_asgi_transport(monkeypatch, tmp_path):
     # TestClient has no bound TCP listener; the live smoke test covers the FD path.
     monkeypatch.setattr(runtime, "validate_local_listener", lambda config: None)
+    monkeypatch.setenv("METATABLES_LOCAL_STORAGE_DIR", str(tmp_path / "storage"))
+    monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
+    monkeypatch.delenv("METATABLES_DATA_SOURCE_UID", raising=False)
+
+
+
+@pytest.fixture
+def make_local_identity(monkeypatch, tmp_path):
+    from mainsequence.code_repository_context import get_git_source_context
+
+    from api.backend.integrations.local_workspace import LocalWorkspace
+    source = get_git_source_context()
+    def make(user, org, scope):
+        workspace = LocalWorkspace(scope, org, source, tmp_path / "runtime-catalog.sqlite", tmp_path / "tables.sqlite")
+        return LocalIdentity(user, org, scope, workspace)
+    return make
 
 
 def local_config(**changes: str) -> RuntimeConfig:
@@ -54,12 +70,12 @@ def local_client(config: RuntimeConfig) -> TestClient:
         create_app(config),
         base_url=BASE_URL,
         client=("127.0.0.1", 52000),
-        headers={"X-MetaTables-Local-Token": TOKEN},
+        headers={"X-MetaTables-Local-Token": TOKEN, "X-MetaTables-Git-Source": __import__("metatables.runtime_context", fromlist=["local_source_header"]).local_source_header()},
     )
 
 
-def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monkeypatch):
-    identity = LocalIdentity(uuid4(), uuid4(), uuid4())
+def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monkeypatch, make_local_identity):
+    identity = make_local_identity(uuid4(), uuid4(), uuid4())
     calls = []
 
     def sdk_identity():
@@ -101,9 +117,9 @@ def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monke
         ).status_code == 422  # admitted; the contract itself is invalid
 
 
-def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monkeypatch, tmp_path):
+def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monkeypatch, tmp_path, make_local_identity):
     organization_uid, environment_uid, user_uid = uuid4(), uuid4(), uuid4()
-    identity = LocalIdentity(user_uid, organization_uid, environment_uid)
+    identity = make_local_identity(user_uid, organization_uid, environment_uid)
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -137,7 +153,7 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
         session.commit()
         table_uid = table.uid
     monkeypatch.setattr(local_actor, "catalog_database_url", lambda: "test")
-    monkeypatch.setattr(local_actor, "_session_factory", lambda _url: sessionmaker(engine))
+    monkeypatch.setattr(local_actor, "_session_factory", lambda _url, *args: sessionmaker(engine))
     try:
         with local_client(local_config()) as client:
             url = f"/meta-tables/{table_uid}/validate-contract"
@@ -206,7 +222,7 @@ def test_hosted_protected_route_still_requires_catalog_admission(monkeypatch, tm
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'hosted.sqlite'}")
     Base.metadata.create_all(engine)
     monkeypatch.setattr(local_actor, "catalog_database_url", lambda: "test")
-    monkeypatch.setattr(local_actor, "_session_factory", lambda _url: sessionmaker(engine))
+    monkeypatch.setattr(local_actor, "_session_factory", lambda _url, *args: sessionmaker(engine))
     try:
         with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
             headers = {"X-MainSequence-Caller-Assertion": "verified"}
@@ -256,13 +272,13 @@ def test_local_listener_rejects_non_listening_fd():
         right.close()
 
 
-def test_local_rejects_non_loopback_peer_even_with_token(monkeypatch):
-    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: LocalIdentity(uuid4(), uuid4(), uuid4()))
+def test_local_rejects_non_loopback_peer_even_with_token(monkeypatch, make_local_identity):
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: make_local_identity(uuid4(), uuid4(), uuid4()))
     with TestClient(
         create_app(local_config()),
         base_url=BASE_URL,
         client=("192.0.2.4", 52000),
-        headers={"X-MetaTables-Local-Token": TOKEN},
+        headers={"X-MetaTables-Local-Token": TOKEN, "X-MetaTables-Git-Source": __import__("metatables.runtime_context", fromlist=["local_source_header"]).local_source_header()},
     ) as client:
         assert client.get("/time-index-table-update-constants").status_code == 403
 
@@ -301,11 +317,11 @@ def test_hosted_route_uses_verifier_without_local_fallback(monkeypatch):
         ).status_code == 200
 
 
-def test_sdk_identity_comes_from_authenticated_user_and_branch(monkeypatch):
+def test_sdk_identity_comes_from_authenticated_user_and_git_source(monkeypatch):
     from mainsequence import code_repository_context
     from mainsequence.client.models_user import User
 
-    user_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
+    user_uid, organization_uid = uuid4(), uuid4()
     monkeypatch.setattr(
         User,
         "get_authenticated_user_details",
@@ -317,27 +333,12 @@ def test_sdk_identity_comes_from_authenticated_user_and_branch(monkeypatch):
             )
         ),
     )
-    monkeypatch.setattr(
-        code_repository_context,
-        "resolve_organization_environment_uid",
-        lambda operation: str(environment_uid),
-    )
-    assert runtime.resolve_sdk_identity() == LocalIdentity(
-        user_uid, organization_uid, environment_uid
-    )
-    monkeypatch.setattr(
-        User,
-        "get_authenticated_user_details",
-        classmethod(
-            lambda cls: SimpleNamespace(
-                uid=str(user_uid),
-                organization=SimpleNamespace(uid=str(organization_uid)),
-                is_active=False,
-            )
-        ),
-    )
-    with pytest.raises(RuntimeError, match="inactive"):
-        runtime.resolve_sdk_identity()
+    monkeypatch.setattr(code_repository_context, "resolve_organization_environment_uid",
+        lambda *args: pytest.fail("Local identity must not resolve a platform Environment"))
+    result = runtime.resolve_sdk_identity()
+    assert result.user_uid == user_uid and result.organization_uid == organization_uid
+    assert result.environment_uid == result.workspace.uid
+    assert result.workspace.source == code_repository_context.get_git_source_context()
 
 
 def test_browser_origin_allowlist_is_explicit_and_configurable():

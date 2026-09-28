@@ -12,7 +12,7 @@ def run_mainsequence_alembic_env(
     """Run the MetaTables-owned Alembic environment for a MetaTable migration provider."""
 
     from alembic import context
-    from sqlalchemy import engine_from_config, pool
+    from sqlalchemy import engine_from_config, event, pool
 
     from metatables.migrations import apply_mainsequence_migration_role
     from metatables.migrations.tls import migration_tls_arguments
@@ -68,12 +68,12 @@ def run_mainsequence_alembic_env(
             compare_to,
         )
 
-    def configure_kwargs() -> dict[str, Any]:
+    def configure_kwargs(connection=None) -> dict[str, Any]:
         migration = migration_provider()
         return {
             "target_metadata": migration.target_metadata,
             "version_table": migration.version_table,
-            "version_table_schema": migration.version_table_schema,
+            "version_table_schema": (None if connection is not None and connection.dialect.name == "sqlite" else migration.version_table_schema),
             "include_schemas": uses_named_schemas(),
             "include_name": include_name,
             "include_object": include_object,
@@ -95,7 +95,7 @@ def run_mainsequence_alembic_env(
         connection = config.attributes.get("connection")
         if connection is not None:
             apply_mainsequence_migration_role(connection, config)
-            context.configure(connection=connection, **configure_kwargs())
+            context.configure(connection=connection, **configure_kwargs(connection))
             with context.begin_transaction():
                 context.run_migrations()
             return
@@ -107,10 +107,26 @@ def run_mainsequence_alembic_env(
                 poolclass=pool.NullPool,
                 connect_args=tls_args,
             )
+            if connectable.dialect.name == "sqlite":
+                migration = migration_provider()
+                schemas = {table.schema for table in migration.target_metadata.tables.values()}
+                schemas.add(migration.version_table_schema)
+                if schemas - {None, "public"}:
+                    connectable.dispose()
+                    raise ValueError("SQLite supports only the default schema.")
+                @event.listens_for(connectable, "connect")
+                def sqlite_connect(dbapi_connection, _record):
+                    dbapi_connection.isolation_level = None
+                    dbapi_connection.execute("PRAGMA foreign_keys = ON")
+                    dbapi_connection.execute("PRAGMA busy_timeout = 30000")
+                @event.listens_for(connectable, "begin")
+                def sqlite_begin(connection):
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                connectable = connectable.execution_options(schema_translate_map={"public": None})
             try:
                 with connectable.connect() as connection:
                     apply_mainsequence_migration_role(connection, config)
-                    context.configure(connection=connection, **configure_kwargs())
+                    context.configure(connection=connection, **configure_kwargs(connection))
                     with context.begin_transaction():
                         context.run_migrations()
             finally:

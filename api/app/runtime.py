@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import ipaddress
+import json
 import os
 import socket
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from api.backend.integrations.data_source_provider import (
     DataSourceProvider,
     LocalDataSourceClient,
 )
+from api.backend.integrations.local_workspace import LocalWorkspace, select_local_workspace
 from api.backend.integrations.sdk_data_sources import SDKDataSourceProvider
 
 LOCAL_TOKEN_HEADER = "X-MetaTables-Local-Token"
@@ -31,6 +33,7 @@ class LocalIdentity:
     user_uid: UUID
     organization_uid: UUID
     environment_uid: UUID
+    workspace: LocalWorkspace | None = None
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,6 @@ class RuntimeConfig:
     bind_port: int = 0
     listener_fd: int = -1
     local_token: str = field(default="", repr=False)
-    data_sources_file: str | None = None
     allowed_origins: frozenset[str] = frozenset()
 
     @classmethod
@@ -93,7 +95,6 @@ class RuntimeConfig:
             bind_port=port,
             listener_fd=listener_fd,
             local_token=token,
-            data_sources_file=values.get("LOCAL_DATA_SOURCES_FILE") or None,
             allowed_origins=origins,
         )
 
@@ -118,22 +119,25 @@ def _canonical_uuid(value: object, field: str) -> UUID:
 def resolve_sdk_identity() -> LocalIdentity:
     """Authenticate once using the developer's SDK session, not request headers."""
     from mainsequence.client.models_user import User
-    from mainsequence.code_repository_context import resolve_organization_environment_uid
+    from mainsequence.code_repository_context import get_git_source_context
 
     try:
         user = User.get_authenticated_user_details()
-        environment = resolve_organization_environment_uid("MetaTables local API")
+        source = get_git_source_context()
     except Exception as exc:
         raise RuntimeError("Local SDK identity is unavailable") from exc
     if type(getattr(user, "is_active", None)) is not bool or not user.is_active:
         raise RuntimeError("Local SDK User is inactive or has no active status")
     organization = getattr(user, "organization", None)
+    organization_uid = _canonical_uuid(getattr(organization, "uid", None), "Organization UID")
+    workspace = select_local_workspace(organization_uid=organization_uid, source=source)
     return LocalIdentity(
         user_uid=_canonical_uuid(getattr(user, "uid", None), "User UID"),
-        organization_uid=_canonical_uuid(
-            getattr(organization, "uid", None), "Organization UID"
-        ),
-        environment_uid=_canonical_uuid(environment, "Environment UID"),
+        organization_uid=organization_uid,
+        # Existing catalog scope columns hold this local workspace identity.
+        # Public descriptors distinguish it from a platform Environment.
+        environment_uid=workspace.uid,
+        workspace=workspace,
     )
 
 
@@ -170,13 +174,27 @@ class RuntimeState:
     identity: LocalIdentity | None = None
     data_sources: DataSourceProvider | None = None
 
+    @property
+    def workspace(self) -> LocalWorkspace | None:
+        return self.identity.workspace if self.identity is not None else None
+
 
 def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
     if not config.local_mode:
         return RuntimeState(config=config)
     validate_local_listener(config)
     identity = resolve_sdk_identity()
-    sources = LocalDataSourceClient.from_file(config.data_sources_file)
+    if identity.workspace is None:
+        raise RuntimeError("Local API requires an SDK Git workspace binding.")
+    from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
+
+    engine = create_catalog_engine(identity.workspace.catalog_url, allow_sqlite=True)
+    try:
+        upgrade_catalog(engine)
+    finally:
+        engine.dispose()
+    source = identity.workspace.data_source
+    sources = LocalDataSourceClient(sources={source.uid: source})
     return RuntimeState(config=config, identity=identity, data_sources=sources)
 
 
@@ -210,6 +228,17 @@ def check_local_request(request: Request, state: RuntimeState) -> None:
     tokens = request.headers.getlist(LOCAL_TOKEN_HEADER)
     if len(tokens) != 1 or not tokens[0].isascii() or not compare_digest(tokens[0], config.local_token):
         raise HTTPException(status_code=401, detail="Local API token is required.")
+    if state.workspace is not None:
+        from mainsequence.code_repository_context import validate_git_source_context
+
+        from api.backend.integrations.local_workspace import source_descriptor
+        try:
+            current = validate_git_source_context()
+            supplied = json.loads(request.headers.get("X-MetaTables-Git-Source", "null"))
+            if current != state.workspace.source or supplied != source_descriptor(state.workspace.source):
+                raise ValueError("source mismatch")
+        except Exception as exc:
+            raise HTTPException(409, "Local API source does not match; restart the API and client.") from exc
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(status_code=403, detail="Cross-site requests are rejected.")
     if request.method in UNSAFE_METHODS:

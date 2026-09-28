@@ -1,8 +1,12 @@
+from api.backend.integrations.sqlite_connection import configure_cursor, drop_relations
+
 """Drop an explicitly authorized set of relations in one PostgreSQL transaction."""
-import psycopg2
 from psycopg2 import sql
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.postgresql_table_delete import (
     PhysicalTableDeleteError,
     PhysicalTableDeleteOutcomeUnknown,
@@ -22,15 +26,14 @@ def drop_postgresql_tables(*, source, tables):
     with open_postgresql_connection(source, access='write', operation='cascade_delete_tables') as conn:
         try:
             with conn.cursor() as cursor:
-                cursor.execute('SET LOCAL statement_timeout = 45000')
-                cursor.execute('SET LOCAL lock_timeout = 5000')
+                configure_cursor(cursor, readonly=False, statement_timeout_ms=45000)
                 # All registered dependencies were authorized as a complete plan.
                 # Physical CASCADE can also remove unregistered database dependents.
-                cursor.execute(sql.SQL('DROP TABLE IF EXISTS {} CASCADE').format(sql.SQL(', ').join(identities)))
-        except psycopg2.Error:
+                drop_relations(cursor, identities, cascade=True)
+        except DATABASE_ERRORS:
             conn.rollback()
             raise PhysicalTableDeleteError('physical_table_delete_failed') from None
         try:
             conn.commit()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             raise PhysicalTableDeleteOutcomeUnknown() from None

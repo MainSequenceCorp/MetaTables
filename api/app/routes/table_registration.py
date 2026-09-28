@@ -6,7 +6,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -86,6 +85,13 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
     if reserve and payload.management_mode != 'platform_managed':
         raise HTTPException(422, 'Reservation requires platform management.')
     source = sources.get(payload.data_source_uid, organization_uid=actor.organization_uid, environment_uid=actor.environment_uid)
+    if source.class_type == 'sqlite':
+        from api.backend.integrations.sqlite_connection import normalize_schema
+        from api.backend.integrations.sqlite_introspection import validate_sqlite_contract
+        normalize_schema(payload.physical_schema)
+        validate_sqlite_contract(raw['table_contract'])
+        if create:
+            raise DataSourceAdmissionError('sqlite_requires_alembic', 'SQLite managed tables require an Alembic provider.', status_code=409)
     for fk in raw['table_contract'].get('foreign_keys', []):
         target_uid = UUID(str(fk['target_meta_table_uid']))
         if not GrantRepository(session).may_access_table(table_uid=target_uid, actor=actor):

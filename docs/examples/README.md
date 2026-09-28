@@ -15,7 +15,6 @@ For one connected walkthrough, start with the [market tutorial](tutorial/README.
 | [query.py](query.py) | Compile parameters and catalog permission scope | Compilation is offline; execution needs the API and registered account table. |
 | [updater.py](updater.py) | Incremental deterministic sample observations | Frame checks are offline; full run needs migrated/bound models and an existing account. |
 | [reader.py](reader.py) | Read output without a producer | API and visible time-index table. |
-| [local_storage.py](local_storage.py) | Persist and read a local SQLite or DuckDB table | A writable disposable directory; DuckDB also needs the local-data extra. |
 
 ```bash
 python -m pytest -q tests/examples

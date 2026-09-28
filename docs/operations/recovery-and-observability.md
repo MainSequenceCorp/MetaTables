@@ -52,4 +52,4 @@ from logging context.
 Distinguish HTTP availability, catalog readiness, caller admission, source grants,
 physical capabilities, and actual database connectivity when diagnosing failures.
 The [testing guide](../contributing/testing.md) distinguishes isolated tests from
-real PostgreSQL and hosted verification.
+real SQLite/PostgreSQL execution and hosted verification.

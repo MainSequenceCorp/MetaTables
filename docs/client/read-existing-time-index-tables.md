@@ -18,7 +18,7 @@ frame = balances(
 )
 ```
 
-Use the current API connection and SDK Environment context. The same resource
+Use the current API connection and effective API scope. The same resource
 visibility rules apply regardless of the lookup method. Physical-identity lookup
 must resolve an exact schema/table and, when specified, DataSource UID.
 

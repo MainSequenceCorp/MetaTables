@@ -64,20 +64,18 @@ payload columns, not index dimensions.
 
 ## 3. Migrate the tables
 
-The remaining steps use a configured MetaTables API. Use a development
-CodeRepository branch with an SDK-resolved Environment and writable PostgreSQL
-DataSource, plus the catalog permissions and migration capabilities described in
-the [managed-table guide](define-and-migrate-tables.md). Point the client at that API:
+Start the [local API](../operations/local-runtime.md) from this checkout, and use
+the same API URL, private local token, and SDK login in the tutorial shell. SQLite
+stores both catalog and rows; an unregistered branch such as `test` works. A
+hosted API uses the same commands with its configured source and permissions.
 
 ```bash
-export METATABLES_API_URL=https://your-metatables-api.example
+export METATABLES_API_URL=http://127.0.0.1:8001
 ```
 
-The standalone Python commands need SDK authentication available in their shell
-or runtime. For an interactive SDK login, `mainsequence login --export` supplies
-the shell export lines; apply those lines in the shell that runs this tutorial.
-Keep their credential values private. Repository/branch context comes from the
-SDK's configured checkout. The MetaTables API URL is configured independently.
+The launcher upgrades the catalog automatically. The following migration command
+creates the application tables through the API-authorized Alembic target. Keep
+the API and migration client on the same filesystem in local mode.
 
 The example includes a [provider](../examples/tutorial/migrations/__init__.py),
 a [registry](../examples/tutorial/migrations/registry.py) selecting exactly these
@@ -106,7 +104,7 @@ python -m examples.tutorial seed
 ```
 
 Expect the three instrument rows. [operations.py](../examples/tutorial/operations.py)
-resolves the `Asset` catalog resource, compiles a SQLAlchemy PostgreSQL insert with
+resolves the `Asset` catalog resource, compiles a SQLAlchemy insert for the API-advertised dialect with
 bound values, and declares write access to that table's UID. Its physical target
 comes from the returned resource. Repeating the command updates display names and
 preserves instrument identity without inserting duplicate symbols.
@@ -169,16 +167,17 @@ know how to produce the data.
 ## Verify or adapt the example
 
 ```bash
-python -m pytest -q tests/examples/test_tutorial.py
+python -m pytest -q tests/examples/test_tutorial.py tests/e2e/test_sqlite_runtime.py
 python -m scripts.test_postgresql -q tests/examples/test_tutorial.py
 ```
 
 The tests check fixture counts, per-symbol calculations, incremental boundaries,
 UTC precision, provider scope, and the immutable migration on temporary SQLite.
-The PostgreSQL run also checks migration/schema agreement, repeatable seeding,
-foreign keys, unique observation coordinates, and stored results. Identity and
-API deployment remain prerequisites for the network commands above; local tests
-do not establish their availability.
+The SQLite API test exercises real loopback HTTP, the migrated catalog, scoped
+Alembic execution, seeding, producers, and independent reads. It stubs SDK identity
+while forbidding platform physical credentials and PostgreSQL connections.
+Two complete runs preserve 3 assets, 69 prices, and 66 returns. The PostgreSQL
+run additionally verifies hosted-dialect schema, uniqueness, and foreign keys.
 
 To build your own pipeline, keep the same contract → migration → seed → producer
 → reader workflow. Replace the recorded-data loader with your data source and

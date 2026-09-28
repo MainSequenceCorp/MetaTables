@@ -39,7 +39,7 @@ Use `--source-root` and `--code-repository-root` if your layout differs from `sr
 
 ## Apply the lifecycle
 
-With SDK repository/branch context and `METATABLES_API_URL` configured:
+With SDK identity and Git source context and `METATABLES_API_URL` configured:
 
 ```bash
 metatables migrations current --provider ledger.migrations:migration
@@ -60,10 +60,10 @@ its UID. Reconciliation uses DataSource UID + physical schema + table name, then
 checks provider identity and lifecycle. A provider hook must use its scoped model
 and result lists, not an unrelated package-wide registry.
 
-The API issues a short-lived PostgreSQL migration credential from the registry
-binding. The client owns its temporary TLS files and removes them after use.
-Do not persist the credential or put it in revision files. This direct Alembic
-connection is an intentional part of the migration workflow.
+The API authorizes the registry binding and issues its migration target. Hosted
+PostgreSQL uses short-lived credentials and temporary TLS files; local SQLite
+uses the API-selected file on the same filesystem. The same Alembic runner
+executes both. Do not persist credentials or file overrides in revision files.
 
 ## Evolve and recover
 

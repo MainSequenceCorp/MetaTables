@@ -1,6 +1,6 @@
 # Query and mutate
 
-Remote storage operations use the MetaTables API. The caller needs the appropriate
+Storage operations use the MetaTables API. The caller needs the appropriate
 table grant, the source must be available for the requested read/write mode, and
 its capabilities must permit the operation.
 
@@ -16,8 +16,11 @@ from examples.query import find_accounts
 result = find_accounts("account-table-uuid", "Savings")
 ```
 
-The payload specifies `compiled-sql.v1`, PostgreSQL, `pyformat` parameters, and the
-read/write access needed for each scoped table. The API checks those table grants
+The compiler discovers the effective API dialect: PostgreSQL uses `pyformat`
+parameters and SQLite uses named parameters. The `compiled-sql.v1` payload
+includes that dialect and each scoped table's read/write access. The API rejects
+a dialect mismatch before execution. For offline compilation, pass `dialect=`
+explicitly. Use `dialect_insert` from the same module for dialect-aware upserts. The API checks those table grants
 and rejects scopes spanning multiple DataSources. Temporal parameters carry type
 information so values have an unambiguous wire representation.
 

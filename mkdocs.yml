@@ -47,3 +47,6 @@ nav:
       - Architecture and boundaries: contributing/architecture-and-boundaries.md
       - Testing: contributing/testing.md
       - Documentation: contributing/documentation.md
+  - Architecture decisions:
+      - Index: adr/index.md
+      - "0001: Unified API storage": adr/0001-unified-api-storage-and-local-sqlite.md

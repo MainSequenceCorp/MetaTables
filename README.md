@@ -4,7 +4,7 @@ MetaTables is a Python client and API for describing, registering, querying, and
 updating database tables through a governed catalog.
 
 The **Python client** provides SQLAlchemy table definitions, application-table
-migrations, query objects, time-index readers and update processes, local storage,
+migrations, query objects, time-index readers and update processes,
 and the `metatables` command. The **MetaTables API** stores table identities,
 contracts, permissions, and update history, and executes authorized operations on
 physical databases.
@@ -12,7 +12,7 @@ physical databases.
 A catalog record describes a table; the table's rows live in its DataSource.
 The Main Sequence SDK supplies platform authentication, identity, repository
 context, and DataSource access. MetaTables owns its table behavior and storage
-adapters, including optional DuckDB and SQLite support.
+adapters. Local development runs the same API with SQLite catalog and table files.
 
 ## Start here
 
@@ -34,7 +34,7 @@ CLI commands. Runnable guide assets live in [examples](examples/README.md).
 Python 3.13 or newer is required. After installing the compatible local SDK:
 
 ```bash
-python -m pip install -e '.[dev,docs,local-data]'
+python -m pip install -e '.[dev,docs]'
 python -m metatables.sdk_compat
 python -m pytest -q
 python -m scripts.check_project

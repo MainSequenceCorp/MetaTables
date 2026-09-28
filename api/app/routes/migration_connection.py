@@ -49,6 +49,17 @@ def migration_connection(table_uid: UUID, payload: MigrationRequest, response: R
             raise HTTPException(409, 'Migration provider identity does not match.')
     try:
         source = sources.get(table.data_source_uid, organization_uid=actor.organization_uid, environment_uid=actor.environment_uid)
+        source.capabilities.require_operation(operation='schema_migration', access='write', capability='supports_schema_migrations')
+        if source.class_type == 'sqlite':
+            from api.backend.integrations.sqlite_connection import normalize_schema
+            normalize_schema(table.physical_schema)
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Pragma'] = 'no-cache'
+            uri = URL.create('sqlite', database=str(source.connection.path))
+            return {'ok': True, 'data_source_uid': str(source.uid), 'dialect': 'sqlite',
+                    'credential_kind': 'local_workspace_migration', 'role_name': None,
+                    'owner_role_name': None, 'expires_at': None,
+                    'uri': uri.render_as_string(hide_password=False), 'tls': {}}
         credential = issuer(source=source, actor_user_uid=actor.user_uid,
                             actor_organization_uid=actor.organization_uid, environment_uid=actor.environment_uid,
                             schema_names=frozenset({table.physical_schema or source.connection.default_schema}),

@@ -8,25 +8,9 @@
       "parameters": "self",
       "returns": "bool"
     },
-    "DataSource.create_duckdb": {
-      "parameters": "cls, time_out: int | None=None, *, display_name: str | None=None, host_mac_address: str | None=None, **kwargs",
-      "returns": null
-    },
     "DataSource.get_data_by_time_index": {
       "parameters": "self, table_update: Any, start_date: datetime.datetime | None=None, end_date: datetime.datetime | None=None, great_or_equal: bool=True, less_or_equal: bool=True, columns: list[str] | None=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None",
       "returns": "pd.DataFrame"
-    },
-    "DataSource.get_earliest_value": {
-      "parameters": "self, table_update: Any",
-      "returns": "tuple[pd.Timestamp | None, dict[Any, pd.Timestamp | None]]"
-    },
-    "DataSource.get_or_create_duck_db": {
-      "parameters": "cls, time_out=None, *args, **kwargs",
-      "returns": null
-    },
-    "DataSource.insert_data_into_local_table": {
-      "parameters": "self, serialized_data_frame: pd.DataFrame, table_update: Any, overwrite: bool, time_index_name: str, index_names: list, grouped_dates: dict",
-      "returns": null
     },
     "DataSource.insert_data_into_table": {
       "parameters": "self, serialized_data_frame: pd.DataFrame, table_update: Any, overwrite: bool, time_index_name: str, index_names: list, grouped_dates: dict, column_dtypes_map: Mapping[str, Any] | None=None",
@@ -116,24 +100,8 @@
       "parameters": "cls, value",
       "returns": null
     },
-    "PodDataSource.is_local_db": {
-      "parameters": "self",
-      "returns": null
-    },
-    "PodDataSource.is_local_duck_db": {
-      "parameters": "self",
-      "returns": null
-    },
-    "PodDataSource.local_db_class_type": {
-      "parameters": "self",
-      "returns": null
-    },
-    "PodDataSource.set_local_db": {
-      "parameters": "self, *, data_source: DataSource | None=None",
-      "returns": null
-    },
     "PodDataSource.set_remote_db": {
-      "parameters": "self, *, resolution: CodeRepositoryContext | None=None",
+      "parameters": "self",
       "returns": null
     },
     "TimeIndexMetaTable.column_dtypes_map": {
@@ -334,6 +302,14 @@
     },
     "UpdateStatistics.values": {
       "parameters": "self",
+      "returns": null
+    },
+    "_MetaTablesBaseObjectOrm.build_session": {
+      "parameters": "cls",
+      "returns": null
+    },
+    "_MetaTablesBaseObjectOrm.get_object_url": {
+      "parameters": "cls, custom_endpoint_name=None",
       "returns": null
     }
   }

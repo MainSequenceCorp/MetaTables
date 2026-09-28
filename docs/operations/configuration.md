@@ -6,14 +6,14 @@ implement a second platform HTTP client or token exchange.
 | Setting | Consumer | Purpose |
 | --- | --- | --- |
 | `METATABLES_API_URL` | Python client / CLI | Explicit base URL for table resource requests. |
-| `METATABLES_CATALOG_DATABASE_URL` | API / catalog migrations | PostgreSQL connection URL for the service catalog. |
+| `METATABLES_CATALOG_DATABASE_URL` | API / catalog migrations | PostgreSQL catalog URL when hosted; optional absolute SQLite catalog file override when local. |
 | `LOCAL_MODE` | API | Exact `true` or `false`; must agree with runtime profile. |
 | `METATABLES_RUNTIME_PROFILE` | API | `local` or `hosted`; defaults to hosted. |
 | `METATABLES_LOCAL_TOKEN` | Local launcher and client | Private ASCII token of at least 40 characters. |
 | `METATABLES_LOCAL_ALLOWED_ORIGINS` | Local API | Comma-separated exact loopback HTTP(S) origins with explicit ports; empty by default. |
-| `LOCAL_DATA_SOURCES_FILE` | Local API | JSON file of scoped loopback PostgreSQL-compatible sources. |
-| `METATABLES_LOCAL_DATA_PATH` | File adapters | Common local storage directory. |
-| `DUCKDB_PATH` / `SQLITE_PATH` | File adapters | Adapter-specific storage location. |
+| `METATABLES_DATA_SOURCE_UID` | Hosted API | Effective platform DataSource UID; validated through the SDK in the admitted scope. |
+| `METATABLES_LOCAL_STORAGE_DIR` | Local API | Root for branch-scoped catalog and table files; defaults to `~/.local/share/metatables`. |
+| `METATABLES_LOCAL_TABLES_FILE` | Local API | Absolute file or workspace-relative filename for application tables. |
 
 The local launcher supplies `METATABLES_LOCAL_BIND_HOST`,
 `METATABLES_LOCAL_BIND_PORT`, and `METATABLES_LOCAL_LISTENER_FD`. Do not fabricate
@@ -28,4 +28,4 @@ interface availability, not deployment credentials or network readiness.
 
 Catalog PostgreSQL and physical PostgreSQL can be separate databases and hosts.
 The catalog stores descriptions, identities, permissions, and state; application
-rows remain in the physical source. SQLite catalogs are test fixtures only.
+rows remain in the physical source. Local mode uses separate SQLite files for both stores.

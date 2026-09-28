@@ -21,9 +21,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `DEFAULT_ALEMBIC_VERSION_SCHEMA` | `metatables` | constant |
 | `DEFAULT_ALEMBIC_VERSION_TABLE_NAME` | `metatables` | constant |
 | `DEFAULT_PLATFORM_MANAGED_PROVISIONING` | `metatables` | constant |
-| `DUCK_DB` | `metatables` | constant |
 | `DataSource` | `metatables.models` | class |
-| `LOCAL_DATA_SOURCE_CLASS_TYPES` | `metatables` | constant |
 | `LastUpdateIndexTimePayload` | `metatables.models` | class |
 | `LastUpdateMultiIndexStatsPayload` | `metatables.models` | class |
 | `ManagedMetaTableCollectionCreateRow` | `metatables.models` | class |
@@ -63,7 +61,6 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `PlatformTimeIndexMetaTable` | `metatables.sqlalchemy_contracts` | class |
 | `PodDataSource` | `metatables.models` | class |
 | `PreparedAlembicMetaTableMigration` | `metatables.migrations` | class |
-| `SQLITE` | `metatables` | constant |
 | `SchemaManagementRequest` | `metatables.models` | class |
 | `SchemaTableNameParts` | `metatables.schema_names` | class |
 | `SessionDataSource` | `metatables.models` | constant |

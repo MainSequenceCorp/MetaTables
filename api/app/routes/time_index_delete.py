@@ -8,12 +8,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
+from api.backend.contracts.values import coerce_selection
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
@@ -28,7 +30,7 @@ from api.backend.integrations.postgresql_time_index_queries import TimeIndexQuer
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_environment
-from api.backend.persistence.models import MetaTable, TimeIndexTable
+from api.backend.persistence.models import MetaTable, MetaTableColumn, TimeIndexTable
 
 router = APIRouter(prefix="/time-index-meta-tables", tags=["TimeIndexMetaTables"])
 
@@ -53,13 +55,13 @@ def delete_after_date(
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
     sources: DataSourceProvider = Depends(data_source_provider),
-    physical_delete: Callable[..., TimeIndexDeleteSnapshot] = Depends(
-        physical_time_index_deleter
-    ),
+    physical_delete: Callable[..., TimeIndexDeleteSnapshot] = Depends(physical_time_index_deleter),
 ) -> dict:
     """Hold the catalog Environment lock until physical and stats commits finish."""
     scoped = bool(payload.index_coordinates or payload.dimension_range_map)
-    scoped = scoped or any(payload.dimension_filters.values()) if payload.dimension_filters else scoped
+    scoped = (
+        scoped or any(payload.dimension_filters.values()) if payload.dimension_filters else scoped
+    )
     if payload.after_date is None and not scoped:
         raise HTTPException(status_code=422, detail="after_date or a dimension scope is required.")
     lock_environment(session, actor.environment_uid)
@@ -82,6 +84,20 @@ def delete_after_date(
             organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
+        selection = coerce_selection(
+            {
+                "dimension_filters": payload.dimension_filters,
+                "index_coordinates": payload.index_coordinates,
+                "dimension_range_map": payload.dimension_range_map,
+            },
+            dict(
+                session.execute(
+                    select(MetaTableColumn.name, MetaTableColumn.data_type).where(
+                        MetaTableColumn.meta_table_uid == table.uid
+                    )
+                ).all()
+            ),
+        )
         snapshot = physical_delete(
             source=source,
             physical_schema=table.physical_schema,
@@ -89,9 +105,7 @@ def delete_after_date(
             time_index_name=specialization.time_index_name,
             identity_dimensions=tuple(specialization.index_names[1:]),
             after_date=payload.after_date,
-            dimension_filters=payload.dimension_filters,
-            index_coordinates=payload.index_coordinates,
-            dimension_range_map=payload.dimension_range_map,
+            **selection,
         )
     except DataSourceAdmissionError as exc:
         session.rollback()

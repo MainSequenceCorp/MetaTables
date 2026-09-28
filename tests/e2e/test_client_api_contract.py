@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("stub_source_metadata")
+pytestmark = pytest.mark.usefixtures("stub_source_metadata", "stub_git_source")
 import requests
 import uvicorn
 from fastapi.testclient import TestClient
@@ -27,10 +27,9 @@ ENVIRONMENT_UID = "10cb3f65-912f-4597-9ee8-abacb681e106"
 
 def test_standalone_local_cli_serves_the_python_library_without_browser_headers(monkeypatch, tmp_path):
     from sqlalchemy import select
-    from sqlalchemy.orm import Session, sessionmaker
+    from sqlalchemy.orm import Session
 
     from api.app import runtime
-    from api.app.auth import local_actor
     from api.backend.persistence import database
     from api.backend.persistence.models import EnvironmentPolicy, OrganizationMember
     from metatables.cli.app import app as cli
@@ -38,9 +37,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
     catalog_url = f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}"
     monkeypatch.setenv("METATABLES_CATALOG_DATABASE_URL", catalog_url)
     engine_factory = database.create_catalog_engine
-    monkeypatch.setattr(database, "create_catalog_engine", lambda: engine_factory(allow_sqlite_for_tests=True))
     catalog_engine = engine_factory(catalog_url, allow_sqlite_for_tests=True)
-    monkeypatch.setattr(local_actor, "_session_factory", lambda _url: sessionmaker(catalog_engine))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -55,7 +52,14 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
     monkeypatch.setenv("METATABLES_API_URL", f"http://127.0.0.1:{port}")
     monkeypatch.delenv("LOCAL_DATA_SOURCES_FILE", raising=False)
     monkeypatch.setattr(MetaTable, "LOADERS", None)
-    identity = runtime.LocalIdentity(uuid4(), uuid4(), uuid4())
+    from mainsequence.code_repository_context import get_git_source_context
+
+    from api.backend.integrations.local_workspace import select_local_workspace
+    from metatables.runtime_context import local_source_header
+    workspace = select_local_workspace(organization_uid=uuid4(), source=get_git_source_context(),
+        values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path), "METATABLES_CATALOG_DATABASE_URL": catalog_url})
+    identity = runtime.LocalIdentity(uuid4(), workspace.organization_uid, workspace.uid, workspace)
+
     sdk_calls = []
 
     def sdk_identity():
@@ -87,7 +91,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
         assert result["ok"] is True
         response = requests.post(
             f"http://127.0.0.1:{port}/meta-tables/filter/",
-            headers={"X-MetaTables-Local-Token": token},
+            headers={"X-MetaTables-Local-Token": token, "X-MetaTables-Git-Source": local_source_header()},
             json={"q": "orders", "limit": 20},
             timeout=2,
         )

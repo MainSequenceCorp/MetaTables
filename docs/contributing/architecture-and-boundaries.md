@@ -1,8 +1,7 @@
 # Architecture and dependency boundaries
 
 The distribution has two public surfaces. `src/metatables` is the installed
-client, authoring helpers, migrations, updaters, readers, and optional local
-storage. `api` is the HTTP service, catalog, domain rules, and physical storage
+client, authoring helpers, migrations, updaters, and readers. `api` is the HTTP service, catalog, domain rules, and physical storage
 operations. Client applications import `metatables`.
 
 | Directory | Owns |
@@ -10,13 +9,12 @@ operations. Client applications import `metatables`.
 | `api/app` | FastAPI routes, dependency wiring, HTTP errors, local launcher admission. |
 | `api/backend/domain` and `contracts` | Storage capabilities, lifecycle, permission decisions, payload normalization. |
 | `api/backend/persistence` | Catalog ORM, queries, grants, membership, journals, update state. |
-| `api/backend/integrations` | SDK adapters and physical PostgreSQL connections/operations. |
+| `api/backend/integrations` | SDK adapters and physical operations with PostgreSQL and SQLite communication adapters. |
 | `api/backend/database_operations` | Database execution and temporal data helpers. |
 | `api/backend/migrations` | Catalog schema history. |
 | `src/metatables/models.py` | API resource clients and MetaTables-specific DataSource behavior. |
 | `src/metatables/migrations` | Application provider lifecycle and scoped Alembic access. |
 | `src/metatables/updaters` | Producer execution and configuration hashing. |
-| `src/metatables/local_data` | Optional local storage adapters. |
 
 ## SDK boundary
 
@@ -27,9 +25,10 @@ inside this project. A DataSource display lookup uses directory metadata; it mus
 not fetch runtime credentials. A physical operation obtains current material
 only after catalog authorization and checks the MetaTables capability contract.
 
-DuckDB and SQLite storage adapters belong here. Local descriptors do not create,
-prune, delete, or change protection on remote catalog resources. Selecting local
-storage is not a remote cleanup operation.
+The API owns local scope and SQLite storage policy. The SDK provides independent
+Git facts and authenticated identity. Neither the SDK nor ordinary client
+operations open local table files; the authorized Alembic migration adapter is
+the sole client database connection path.
 
 The API can import the data-only updater configuration contract and SDK capability
 check from `metatables`. It must not import updater execution or resource clients.

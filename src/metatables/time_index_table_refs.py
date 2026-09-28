@@ -8,11 +8,11 @@ from uuid import UUID
 import pandas as pd
 import structlog.contextvars as cvars
 from mainsequence.client.utils import DoesNotExist
-from mainsequence.code_repository_context import resolve_organization_environment_uid
 from mainsequence.logconf import logger
 
 from metatables.dtype_codec import TIMESTAMP_TZ, token_to_pandas_series
 from metatables.models import MetaTable, TimeIndexMetaTable, TimeIndexTableUpdate
+from metatables.runtime_context import get_runtime_context
 
 
 def _required_uid(value: Any, *, context: str) -> str:
@@ -46,15 +46,7 @@ def _data_source_uid(value: Any, *, context: str) -> str:
 
 
 def _validate_environment(value: TimeIndexMetaTable, *, context: str) -> None:
-    table_environment_uid = getattr(value, "organization_environment_uid", None)
-    if table_environment_uid in (None, ""):
-        return
-    current_environment_uid = resolve_organization_environment_uid(context)
-    if str(table_environment_uid) != str(current_environment_uid):
-        raise ValueError(
-            f"{context} cannot reference a TimeIndexMetaTable from another "
-            "Organization Environment."
-        )
+    get_runtime_context().validate_table(value)
 
 
 class TimeIndexTableReader:

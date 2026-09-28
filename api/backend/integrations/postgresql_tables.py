@@ -10,14 +10,16 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-import psycopg2
 from psycopg2 import sql
 
 from api.backend.contracts.table_contracts import (
     POSTGRES_SERVER_GENERATED_UUID_DEFAULT,
     SUPPORTED_ON_DELETE_ACTIONS,
 )
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 _POSTGRES_TYPES = {
@@ -238,15 +240,15 @@ def create_physical_table(
             with connection.cursor() as cursor:
                 for statement in statements:
                     cursor.execute(statement)
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             try:
                 connection.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
             raise PhysicalTableError("physical_table_creation_failed") from None
         try:
             connection.commit()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             raise PhysicalTableOutcomeUnknown() from None
     return {
         "created_or_already_exists": True,

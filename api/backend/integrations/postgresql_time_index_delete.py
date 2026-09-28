@@ -4,20 +4,23 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
-import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
 
-from api.backend.integrations.postgresql_connection import open_postgresql_connection
+from api.backend.integrations.postgresql_connection import (
+    DATABASE_ERRORS,
+    open_postgresql_connection,
+)
 from api.backend.integrations.postgresql_time_index_queries import (
     TimeIndexQueryError,
     _identifier,
     _selection,
 )
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+from api.backend.integrations.sqlite_connection import configure_cursor, lock_relation
 
 
 class TimeIndexDeleteError(RuntimeError):
@@ -41,6 +44,10 @@ class TimeIndexDeleteSnapshot:
 def _timestamp(value: object) -> str | None:
     if value is None:
         return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     raise TimeIndexDeleteError("invalid_physical_time_index")
@@ -93,11 +100,8 @@ def delete_postgresql_time_index_tail(
     ) as conn:
         try:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute("SET LOCAL statement_timeout = 45000")
-                cursor.execute("SET LOCAL lock_timeout = 5000")
-                cursor.execute(
-                    sql.SQL("LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE").format(relation)
-                )
+                configure_cursor(cursor, readonly=False, statement_timeout_ms=45000)
+                lock_relation(cursor, relation)
                 cursor.execute(
                     sql.SQL("DELETE FROM {}{}").format(relation, where), params
                 )
@@ -135,17 +139,17 @@ def delete_postgresql_time_index_tail(
                      "index_progress": progress, "index_min": minimum}
                     if high is not None else None
                 )
-        except (psycopg2.Error, TimeIndexDeleteError, TimeIndexQueryError) as exc:
+        except (*DATABASE_ERRORS, TimeIndexDeleteError, TimeIndexQueryError) as exc:
             try:
                 conn.rollback()
-            except psycopg2.Error:
+            except DATABASE_ERRORS:
                 pass
-            if isinstance(exc, psycopg2.Error):
+            if isinstance(exc, DATABASE_ERRORS):
                 raise TimeIndexDeleteError("physical_time_index_delete_failed") from None
             raise
         try:
             conn.commit()
-        except psycopg2.Error:
+        except DATABASE_ERRORS:
             raise TimeIndexDeleteOutcomeUnknown() from None
     return TimeIndexDeleteSnapshot(
         deleted_count=deleted_count,
