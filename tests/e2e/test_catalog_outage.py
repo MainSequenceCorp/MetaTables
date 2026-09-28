@@ -14,10 +14,9 @@ from api.backend.domain.permission_rules import TrustedActorFacts
 
 
 def test_authorized_table_query_returns_secret_safe_503_on_catalog_outage(monkeypatch):
-    app = create_app(RuntimeConfig(local_mode=False, profile="hosted"))
+    app = create_app(RuntimeConfig(local_mode=False))
     actor = TrustedActorFacts(
         user_uid=uuid4(),
-        environment_uid=uuid4(),
         user_active=True,
         active_team_uids=frozenset(),
     )

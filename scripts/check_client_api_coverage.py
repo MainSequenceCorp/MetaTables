@@ -22,7 +22,7 @@ def discover_client_methods():
         cls = getattr(models, name)
         for parent in reversed(cls.__mro__):
             if parent.__module__ not in {
-                "metatables.models", "mainsequence.client.base", "mainsequence.client.models_data_sources"
+                "metatables.models", "mainsequence.client.base"
             }:
                 continue
             for method, value in vars(parent).items():
@@ -66,7 +66,7 @@ def check() -> list[str]:
     from api.app.runtime import RuntimeConfig
 
     data = json.loads(MANIFEST.read_text())
-    schema = create_app(RuntimeConfig(local_mode=False, profile="hosted")).openapi()
+    schema = create_app(RuntimeConfig(local_mode=False)).openapi()
     routes = {(method.upper(), path) for path, operations in schema["paths"].items() for method in operations}
     actual = set(discover_client_methods())
     entries = data["python_methods"]

@@ -1,20 +1,60 @@
-"""Reject generated distributions containing deleted Python modules."""
+"""Verify distribution identity, version, and complete current package sources."""
 
 from __future__ import annotations
 
+import argparse
 import sys
 import tarfile
+import tomllib
+from email.parser import BytesParser
 from pathlib import Path
 from zipfile import ZipFile
 
+from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
+from packaging.version import Version
 
-def check() -> list[str]:
-    project = Path(__file__).resolve().parents[1]
-    dist = project / "dist"
-    wheels = sorted(dist.glob("metatables-*.whl"))
-    sources = sorted(dist.glob("metatables-*.tar.gz"))
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version: str | None = None) -> list[str]:
+    dist = dist or project / "dist"
+    metadata = tomllib.loads((project / "pyproject.toml").read_text())["project"]
+    expected_name = canonicalize_name(metadata["name"])
+    expected_version = expected_version or metadata["version"]
+    license_sources = {
+        path.relative_to(project).as_posix(): path.read_bytes()
+        for pattern in metadata.get("license-files", [])
+        for path in project.glob(pattern)
+        if path.is_file()
+    }
+    wheels = sorted(dist.glob("*.whl"))
+    sources = sorted(dist.glob("*.tar.gz"))
     if len(wheels) != 1 or len(sources) != 1:
         return ["Build exactly one wheel and one sdist before checking package sources."]
+
+    errors = []
+    for path, parser in ((wheels[0], parse_wheel_filename), (sources[0], parse_sdist_filename)):
+        try:
+            name, version, *_ = parser(path.name)
+            if name != expected_name or version != Version(expected_version):
+                errors.append(f"{path.name}: filename does not identify {expected_name} {expected_version}")
+        except ValueError as exc:
+            errors.append(f"{path.name}: invalid distribution filename: {exc}")
+
+    def check_metadata(kind: str, payload: bytes) -> None:
+        headers = BytesParser().parsebytes(payload)
+        if canonicalize_name(headers.get("Name", "")) != expected_name:
+            errors.append(f"{kind}: metadata has an unexpected distribution name")
+        try:
+            if Version(headers.get("Version", "")) != Version(expected_version):
+                errors.append(f"{kind}: metadata does not declare expected version {expected_version}")
+        except ValueError:
+            errors.append(f"{kind}: metadata has no valid version")
+        if isinstance(metadata.get("license"), str) and headers.get("License-Expression") != metadata["license"]:
+            errors.append(f"{kind}: metadata has an unexpected license expression")
+        for name in license_sources:
+            if name not in headers.get_all("License-File", []):
+                errors.append(f"{kind}: metadata omits license file: {name}")
 
     api_expected = {
         str(path.relative_to(project))
@@ -29,13 +69,40 @@ def check() -> list[str]:
     }
     with ZipFile(wheels[0]) as archive:
         wheel_files = set(archive.namelist())
+        metadata_paths = [name for name in wheel_files if name.endswith(".dist-info/METADATA")]
+        if len(metadata_paths) == 1:
+            check_metadata("wheel", archive.read(metadata_paths[0]))
+            license_root = metadata_paths[0].removesuffix("/METADATA") + "/licenses/"
+            for name, payload in license_sources.items():
+                if license_root + name not in wheel_files:
+                    errors.append(f"wheel omits license file: {name}")
+                elif archive.read(license_root + name) != payload:
+                    errors.append(f"wheel changes license text: {name}")
+        else:
+            errors.append("wheel must contain exactly one distribution METADATA file")
         wheel_modules = {
             name
             for name in archive.namelist()
             if name.startswith(("api/", "metatables/")) and name.endswith(".py")
         }
     with tarfile.open(sources[0], "r:gz") as archive:
+        metadata_members = [member for member in archive.getmembers() if member.isfile() and member.name.count("/") == 1 and member.name.endswith("/PKG-INFO")]
+        if len(metadata_members) == 1:
+            stream = archive.extractfile(metadata_members[0])
+            if stream is not None:
+                check_metadata("sdist", stream.read())
+        else:
+            errors.append("sdist must contain exactly one top-level PKG-INFO file")
         sdist_files = {m.name.split("/", 1)[1] for m in archive.getmembers() if m.isfile() and "/" in m.name}
+        for member in archive.getmembers():
+            name = member.name.split("/", 1)[-1]
+            if member.isfile() and name in license_sources:
+                stream = archive.extractfile(member)
+                if stream is not None and stream.read() != license_sources[name]:
+                    errors.append(f"sdist changes license text: {name}")
+        for name in license_sources:
+            if name not in sdist_files:
+                errors.append(f"sdist omits license file: {name}")
         sdist_modules = {
             name.split("/", 1)[1]
             for member in archive.getmembers()
@@ -43,7 +110,6 @@ def check() -> list[str]:
             and name.split("/", 1)[1].startswith(("api/", "src/metatables/"))
             and name.endswith(".py")
         }
-    errors = []
     for resource in (
         "api/backend/migrations/script.py.mako",
         "metatables/migrations/templates/env.py.mako",
@@ -57,6 +123,9 @@ def check() -> list[str]:
                 name = path.relative_to(project).as_posix()
                 if name not in sdist_files:
                     errors.append(f"sdist omits verification/documentation source: {name}")
+    for name in ("pyproject.toml", "README.md", "uv.lock", "LICENSE"):
+        if (project / name).is_file() and name not in sdist_files:
+            errors.append(f"sdist omits project metadata: {name}")
     for kind, actual, expected in (
         ("wheel", wheel_modules, wheel_expected),
         ("sdist", sdist_modules, sdist_expected),
@@ -69,8 +138,12 @@ def check() -> list[str]:
 
 
 if __name__ == "__main__":
-    problems = check()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist-dir", type=Path, help="Distribution directory; defaults to dist/.")
+    parser.add_argument("--expected-version", help="Version computed by the publishing workflow.")
+    args = parser.parse_args()
+    problems = check(dist=args.dist_dir, expected_version=args.expected_version)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         raise SystemExit(1)
-    print("Wheel and sdist Python modules match current source.")
+    print("Wheel and sdist names, versions, resources, and sources passed.")

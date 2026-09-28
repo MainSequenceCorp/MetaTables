@@ -21,10 +21,9 @@ from api.backend.integrations.postgresql_tables import (
 )
 from api.backend.integrations.runtime_data_sources import (
     DataSourceIntegrationError,
-    RuntimeDataSource,
 )
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, MetaTableForeignKey, PhysicalOperation
 from api.backend.persistence.physical_operations import PhysicalOperationRepository
 
@@ -52,13 +51,12 @@ def create_catalog_table_physical(
     commit leaves a `running` journal row for explicit reconciliation.
     """
     with session_factory() as session, session.begin():
-        lock_environment(session, actor.environment_uid)
+        lock_catalog(session)
         table = session.get(MetaTable, table_uid)
         if (
             table is None
-            or table.environment_uid != actor.environment_uid
         ):
-            raise CatalogInvariantError("MetaTable does not exist in the actor Environment")
+            raise CatalogInvariantError("MetaTable does not exist in the catalog")
         if not GrantRepository(session).may_access_table(
             table_uid=table_uid, actor=actor, edit=True
         ) or not authorize_operation(actor, table):
@@ -99,7 +97,6 @@ def create_catalog_table_physical(
         repository = PhysicalOperationRepository(session)
         operation, _created = repository.plan(
             table_uid=table_uid,
-            environment_uid=actor.environment_uid,
             operation_kind="create_table",
             idempotency_key=idempotency_key,
             requested_by_user_uid=actor.user_uid,
@@ -121,7 +118,6 @@ def create_catalog_table_physical(
     try:
         source = data_source_client.get(
             source_uid,
-            environment_uid=actor.environment_uid,
         )
         resolved_targets = {
             uid: (schema or source.connection.default_schema, name)
@@ -158,14 +154,10 @@ def create_catalog_table_physical(
         raise
 
     with session_factory() as session, session.begin():
-        lock_environment(session, actor.environment_uid)
+        lock_catalog(session)
         table = session.get(MetaTable, table_uid, with_for_update=True)
         if (
-            table is None
-            or table.environment_uid != actor.environment_uid
-            or table.data_source_uid != source_uid
-            or table.physical_schema != physical_schema
-            or table.physical_table_name != physical_table_name
+            table is None or table.data_source_uid != source_uid or table.physical_schema != physical_schema or (table.physical_table_name != physical_table_name)
         ):
             PhysicalOperationRepository(session).require_reconciliation(
                 operation_uid=operation_uid

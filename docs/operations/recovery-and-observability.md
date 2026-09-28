@@ -19,7 +19,7 @@ Alembic's applied history; write new revisions for further changes.
 
 ## Deletion
 
-Ordinary delete requires edit access and respects table, Environment, and inbound
+Ordinary delete requires edit access and respects table and inbound
 reference protections. Alembic-managed tables reject ordinary deletion. External
 unregistration leaves the physical relation intact; owned managed storage is
 dropped restrictively before catalog removal.
@@ -32,8 +32,8 @@ reviewed destructive teardown is intended.
 Cascade requires `confirm_cascade_delete=True`, edit access to every affected
 catalog table, and explicit permission to include referencing table kinds.
 Alembic-managed teardown additionally needs
-`override_schema_management_protection=True`. Environment protection still blocks
-it. The current policy requires edit access to all affected catalog tables.
+`override_schema_management_protection=True`. Ordinary table protection remains
+enforced. Edit access is required for all affected catalog tables.
 
 Physical `DROP ... CASCADE` can remove dependent database objects that are not in
 the catalog. Review the physical dependency graph and role privileges. Separate

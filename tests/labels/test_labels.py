@@ -34,7 +34,6 @@ def catalog():
 def register_table(session, *, time_index=False):
     return CatalogRepository(session).register_table(
         TableRegistration(
-            environment_uid=uuid4(),
             data_source_uid=uuid4(),
             physical_table_name="labeled_table",
             management_mode="external_registered",

@@ -22,9 +22,8 @@ from api.backend.integrations.postgresql_table_delete import (
 )
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
-    EnvironmentPolicy,
     MetaTable,
     MetaTableForeignKey,
     Namespace,
@@ -55,10 +54,8 @@ def _plan(session, actor, root_uid, payload):
     rows = tuple(session.scalars(select(MetaTable).where(MetaTable.uid.in_(planned)).with_for_update()))
     if len(rows) != len(planned):
         raise HTTPException(404, 'MetaTable not found.')
-    policy = session.get(EnvironmentPolicy, actor.environment_uid)
     for row in rows:
-        if (row.environment_uid != actor.environment_uid
-            or not GrantRepository(session).may_access_table(table_uid=row.uid, actor=actor, edit=True)):
+        if (not GrantRepository(session).may_access_table(table_uid=row.uid, actor=actor, edit=True)):
             raise HTTPException(404, 'An affected MetaTable was not found.')
         if row.uid != root_uid and not (payload.delete_referencing_time_index_meta_tables if row.kind == 'time_index'
                                        else payload.delete_referencing_meta_tables):
@@ -66,7 +63,7 @@ def _plan(session, actor, root_uid, payload):
         alembic = row.schema_management_mode == 'alembic_managed'
         if alembic and not payload.override_schema_management_protection:
             raise HTTPException(409, 'Alembic protection requires explicit override.')
-        if (policy and policy.protect_meta_tables_from_deletion) or (row.protect_from_deletion and not alembic):
+        if (row.protect_from_deletion and not alembic):
             raise HTTPException(409, 'An affected MetaTable is protected from deletion.')
     return rows
 
@@ -75,7 +72,7 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
                         actor: TrustedActorFacts = Depends(trusted_actor_facts),
                         session: Session = Depends(catalog_session), sources=Depends(data_source_provider),
                         physical_drop=Depends(cascade_deleter)):
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     rows = _plan(session, actor, table_uid, payload)
     groups = defaultdict(list)
     snapshots = {}
@@ -96,7 +93,7 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
                 'uid': str(row.uid), 'identifier': row.identifier, 'namespace': namespace.name if namespace else None,
                 'physical_schema': row.physical_schema, 'physical_table_name': row.physical_table_name})
         if owned:
-            operation, _ = repo.plan(table_uid=row.uid, environment_uid=actor.environment_uid, operation_kind='drop_table',
+            operation, _ = repo.plan(table_uid=row.uid, operation_kind='drop_table',
                 idempotency_key=f'cascade:{table_uid}:{row.uid}', requested_by_user_uid=actor.user_uid)
             if operation.status == 'failed':
                 repo.retry_failed(operation_uid=operation.uid)
@@ -111,7 +108,7 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
             repo.start(operation_uid=operation_uids[uid])
         session.commit()
         try:
-            source = sources.get(source_uid, environment_uid=actor.environment_uid)
+            source = sources.get(source_uid)
             physical_drop(source=source, tables=[(snapshots[uid][1], snapshots[uid][2]) for uid in uids])
         except Exception as exc:
             session.rollback()
@@ -128,7 +125,7 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
             raise HTTPException(503 if not definite or applied else 409, 'Cascade deletion did not complete; catalog retained.') from exc
         applied.update(uids)
     try:
-        lock_environment(session, actor.environment_uid)
+        lock_catalog(session)
         session.expire_all()
         current = _plan(session, actor, table_uid, payload)
         if {row.uid for row in current} != set(snapshots) or any(

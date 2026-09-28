@@ -34,18 +34,15 @@ def catalog():
 def test_local_member_team_revocation_and_environment_scope(catalog):
     env_uid, user_uid, team_uid = (uuid4() for _ in range(3))
     members = ActorMembershipRepository(catalog)
-    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid).user_active
-    CatalogRepository(catalog).set_environment_protection(
-         environment_uid=env_uid, protected=False
-    )
-    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid).user_active
+    assert members.resolve_actor(user_uid=user_uid).user_active
+    pass
+    assert members.resolve_actor(user_uid=user_uid).user_active
     members.set_team(team_uid=team_uid, active=True)
     assert members.set_team_membership(
          team_uid=team_uid, user_uid=user_uid, member=True
     )
     table = CatalogRepository(catalog).register_table(
         TableRegistration(
-            environment_uid=env_uid,
             data_source_uid=uuid4(),
             physical_table_name="team_table",
             management_mode="external_registered",
@@ -56,27 +53,26 @@ def test_local_member_team_revocation_and_environment_scope(catalog):
     grants = GrantRepository(catalog)
     grants.set_table_grant(
         table_uid=table.uid,
-        environment_uid=env_uid,
         principal_kind="team",
         principal_uid=team_uid,
         can_view=True,
         can_edit=False,
     )
-    actor = members.resolve_actor(environment_uid=env_uid, user_uid=user_uid)
+    actor = members.resolve_actor(user_uid=user_uid)
     assert actor is not None and actor.active_team_uids == frozenset({team_uid})
     assert grants.may_access_table(table_uid=table.uid, actor=actor)
     assert members.set_team_membership(
          team_uid=team_uid, user_uid=user_uid, member=False
     )
-    actor = members.resolve_actor(environment_uid=env_uid, user_uid=user_uid)
+    actor = members.resolve_actor(user_uid=user_uid)
     assert actor is not None and not grants.may_access_table(table_uid=table.uid, actor=actor)
     members.set_team_membership(
          team_uid=team_uid, user_uid=user_uid, member=True
     )
     members.set_team(team_uid=team_uid, active=False)
-    actor = members.resolve_actor(environment_uid=env_uid, user_uid=user_uid)
+    actor = members.resolve_actor(user_uid=user_uid)
     assert actor is not None and not actor.active_team_uids
-    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid).user_active
+    assert members.resolve_actor(user_uid=user_uid).user_active
 
 
 def test_unknown_team_cannot_receive_members(catalog):

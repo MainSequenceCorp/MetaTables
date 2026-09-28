@@ -10,6 +10,7 @@ nav:
   - Overview: index.md
   - Concepts:
       - Architecture and glossary: concepts/architecture.md
+      - DataSources: concepts/data-sources.md
       - Identity and scope: concepts/identity-and-scope.md
       - Contracts and lifecycle: concepts/table-contracts-and-lifecycle.md
       - Time-index tables and updates: concepts/time-index-tables-and-updates.md
@@ -47,6 +48,7 @@ nav:
       - Architecture and boundaries: contributing/architecture-and-boundaries.md
       - Testing: contributing/testing.md
       - Documentation: contributing/documentation.md
+      - Publishing: contributing/releasing.md
   - Architecture decisions:
       - Index: adr/index.md
       - "0001: Unified API storage": adr/0001-unified-api-storage-and-local-sqlite.md

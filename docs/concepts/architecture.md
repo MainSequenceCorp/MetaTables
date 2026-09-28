@@ -29,8 +29,8 @@ for a different purpose: describing the user's application tables.
 | --- | --- |
 | Catalog | The API's database of resources, table contracts, grants, membership, update state, and operation history. |
 | Physical table | The relation containing application rows, identified by a DataSource, SQL schema, and table name. |
-| DataSource | The API-selected physical storage binding. Hosted sources obtain current connection material through the SDK; local workspaces use API-owned SQLite files. |
-| Effective scope | A platform Environment when hosted, or an API-owned local workspace when local. The runtime descriptor identifies which kind applies. |
+| DataSource | The API-selected physical storage binding. Sources are registered in the API catalog; credentials reference platform Secrets. Local workspaces register API-owned SQLite files. |
+| Local workspace | A checkout and Git branch with its own catalog and application-table SQLite files. |
 | MetaTable | A catalog identity bound to a physical table and its relational contract. |
 | SQLAlchemy authoring model | A user-defined class describing the shape and metadata of an application table. |
 | Table contract | A versioned description of physical binding, columns, indexes, foreign keys, and optional time-index metadata. |
@@ -52,8 +52,8 @@ Client applications import `metatables`, not the API persistence models.
 
 ## Ownership
 
-The SDK owns platform authentication, identity, repository/Environment context,
-DataSource directory and connection access, and caller-proof verification.
+The SDK owns platform authentication, identity, independent Git source facts,
+platform Secret access and caller-proof verification. DataSource registration belongs to this API.
 MetaTables owns catalog membership facts, resource authorization, table contracts,
 SQL execution, schema lifecycle, update orchestration, and local storage engines.
 

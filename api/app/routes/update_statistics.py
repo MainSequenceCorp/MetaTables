@@ -17,7 +17,7 @@ from api.app.auth.local_actor import catalog_session
 from api.backend.domain.index_statistics import IndexStatisticsError, merge_index_statistics
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import TimeIndexTable, UpdateNode
 
 router = APIRouter(prefix="/time-index-table-updates", tags=["TimeIndexTableUpdates"])
@@ -51,14 +51,10 @@ def set_index_time_from_statistics(
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
 ) -> dict:
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     update = session.get(UpdateNode, update_uid)
     if (
-        update is None
-        or update.environment_uid != actor.environment_uid
-        or not GrantRepository(session).may_access_table(
-            table_uid=update.output_table_uid, actor=actor, edit=True
-        )
+        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True)
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     table = session.get(TimeIndexTable, update.output_table_uid, with_for_update=True)

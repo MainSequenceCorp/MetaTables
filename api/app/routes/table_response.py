@@ -19,7 +19,7 @@ def project_table_response(request, session, *, rows, actor):
             raise HTTPException(503, 'DataSource service is unavailable.') from exc
         for source_uid in {row.data_source_uid for row in rows}:
             try:
-                sources[source_uid] = provider.metadata(source_uid, environment_uid=actor.environment_uid)
+                sources[source_uid] = provider.metadata(source_uid)
             except DataSourceIntegrationError as exc:
                 # Missing/revoked source grants leave catalog ownership intact.
                 # Reads show the stable UID; physical operations remain blocked.

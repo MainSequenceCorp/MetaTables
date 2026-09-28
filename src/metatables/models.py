@@ -62,6 +62,7 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
     # MetaTables owns its resource routes, including named URL lookups.
     END_POINTS: ClassVar[dict[str, str]] = {
         **BaseObjectOrm.END_POINTS,
+        "DataSource": "data-sources",
         "TimeIndexMetaTable": "time-index-meta-tables",
         "TimeIndexTableUpdate": "time-index-table-updates",
         "TimeIndexTableUpdateDetails": "time-index-table-update-details",
@@ -619,7 +620,7 @@ class MetaTableRequestFields(BasePydanticModel):
         default=None,
         description=(
             "Optional logical MetaTable identifier. Non-empty values are "
-            "unique per Environment. Provider reconciliation uses physical identity."
+            "unique per catalog. Provider reconciliation uses physical identity."
         ),
     )
     namespace: str | None = None
@@ -663,6 +664,7 @@ class MetaTableRequestFields(BasePydanticModel):
 
 
 class MetaTableRegistrationRequest(MetaTableRequestFields):
+    model_config = ConfigDict(extra="forbid")
     management_mode: MetaTableManagementMode
     provisioning: dict[str, Any] | None = None
     introspect: bool = False
@@ -963,7 +965,7 @@ class ManagedMetaTableFinalizeTableResult(BasePydanticModel):
     meta_table_uid: str = Field(..., description="Public UID of the finalized MetaTable.")
     identifier: str | None = Field(
         None,
-        description="Environment-scoped logical MetaTable identifier, when present.",
+        description="Catalog-wide logical MetaTable identifier, when present.",
     )
     physical_table_name: str | None = Field(
         None,
@@ -1069,7 +1071,7 @@ class MetaTableCascadeDeleteRequest(BasePydanticModel):
         default=False,
         description=(
             "Explicitly allow deletion of Alembic-managed MetaTables. The backend "
-            "requires an edit grant on every affected table; Environment protection remains enforced."
+            "requires an edit grant on every affected table; table protection remains enforced."
         ),
     )
 
@@ -1113,18 +1115,40 @@ class MetaTableCascadeDeleteResponse(BasePydanticModel):
     blocking_edges: list[dict[str, Any]]
 
 
-class DataSource(BasePydanticModel):
+class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
     """API-owned effective storage descriptor with MetaTables operations."""
     uid: str
     data_source_uid: str | None = None
-    environment_uid: str | None = None
-    environment_name: str | None = None
     display_name: str | None = None
     class_type: str | None = None
     status: str | None = None
     storage_access_mode: str | None = None
 
+    FILTERSET_FIELDS: ClassVar[dict[str, list[str]]] = {"search": ["exact"]}
+    configuration: dict | None = Field(default=None, repr=False)
+    is_default: bool = False
+    can_manage: bool = False
+    capabilities: list[str] = Field(default_factory=list)
+    created_at: datetime.datetime | None = None
     extra_arguments: dict | None = Field(default=None, repr=False, exclude=True)
+
+    @classmethod
+    def register(cls, *, display_name: str, class_type: str, configuration: dict,
+                 storage_access_mode: str = "read_write", is_default: bool = False):
+        return cls.create(display_name=display_name, class_type=class_type, configuration=configuration,
+                          storage_access_mode=storage_access_mode, is_default=is_default)
+
+    def configure(self, **changes):
+        response = make_request(s=self.build_session(), loaders=self.LOADERS, r_type="PATCH",
+            url=f"{self.get_object_url()}/{self.uid}/", payload={"json": changes})
+        raise_for_response(response)
+        return type(self)(**response.json())
+
+    def check_connection(self):
+        response = make_request(s=self.build_session(), loaders=self.LOADERS, r_type="POST",
+            url=f"{self.get_object_url()}/{self.uid}/validate/", payload={"json": {}})
+        raise_for_response(response)
+        return type(self)(**response.json())
 
     STATUS_AVAILABLE: ClassVar[str] = "AVAILABLE"
     STORAGE_ACCESS_MODE_READ_WRITE: ClassVar[str] = "read_write"
@@ -1261,7 +1285,7 @@ class MetaTable(
             "does not exist."
         ),
         "override_protection": (
-            "Compatibility flag; ordinary deletion does not bypass table or Environment protection."
+            "Compatibility flag; ordinary deletion does not bypass table protection."
         ),
     }
 
@@ -1272,7 +1296,7 @@ class MetaTable(
         default=None,
         description=(
             "Optional logical MetaTable identifier. Non-empty values are "
-            "unique per Environment. Provider reconciliation uses physical identity."
+            "unique per catalog. Provider reconciliation uses physical identity."
         ),
     )
     namespace: str | None = None
@@ -1301,10 +1325,6 @@ class MetaTable(
     incoming_fks: list[MetaTableForeignKeyPayload] = Field(default_factory=list)
     creation_date: datetime.datetime | None = None
     created_by_user_uid: str | None = None
-    scope_kind: str | None = None
-    scope_uid: str | None = None
-    environment_uid: str | None = None
-    environment_name: str | None = None
     registration: dict[str, Any] = Field(default_factory=dict)
 
     model_config = ConfigDict(populate_by_name=True)
@@ -1593,11 +1613,6 @@ class MetaTable(
         if "code_repository_context" in unvalidated_payload:
             raise ValueError(
                 "code_repository_context is SDK-controlled and cannot be supplied by the caller."
-            )
-        if "environment_uid" in unvalidated_payload:
-            raise ValueError(
-                "environment_uid is API-controlled and cannot "
-                "be supplied by the caller."
             )
         payload = MetaTableRegistrationRequest.model_validate(unvalidated_payload)
         payload = _with_current_metatable_code_repository_context(payload)
@@ -2026,7 +2041,7 @@ class TimeIndexMetaTableRegistrationRequest(BasePydanticModel):
         None,
         description=(
             "Optional published storage identifier. Non-empty values are "
-            "unique per Environment."
+            "unique per catalog."
         ),
     )
     namespace: str | None = Field(None, description="Optional published storage namespace")
@@ -3010,7 +3025,7 @@ class TableMetaData(BaseModel):
         default=None,
         description=(
             "Optional logical MetaTable identifier. Non-empty values are "
-            "unique per Environment."
+            "unique per catalog."
         ),
     )
     description: str | None = None
@@ -3320,11 +3335,6 @@ class TimeIndexMetaTable(MetaTable):
         if "code_repository_context" in unvalidated_payload:
             raise ValueError(
                 "code_repository_context is SDK-controlled and cannot be supplied by the caller."
-            )
-        if "environment_uid" in unvalidated_payload:
-            raise ValueError(
-                "environment_uid is API-controlled and cannot "
-                "be supplied by the caller."
             )
         payload = TimeIndexMetaTableRegistrationRequest.model_validate(unvalidated_payload)
         payload_json = _with_current_metatable_code_repository_context(payload)
@@ -4500,8 +4510,8 @@ class UpdateBatchResponse[UpdateT, UpdateDetailsT, TimeIndexedProfileT](BaseMode
 
 def _with_current_metatable_code_repository_context(payload):
     payload_json = _payload_json(payload)
-    if any(key in payload_json for key in ("code_repository_context", "environment_uid", "scope_uid", "scope_kind")):
-        raise ValueError("MetaTables scope is selected by the API and cannot be supplied by the caller.")
+    if "code_repository_context" in payload_json:
+        raise ValueError("Code repository context cannot be supplied by the caller.")
     from metatables.runtime_context import get_runtime_context
     context = get_runtime_context()
     selected = payload_json.get("data_source_uid")

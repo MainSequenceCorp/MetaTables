@@ -38,9 +38,9 @@ def session():
     engine.dispose()
 
 
-def registration(*, environment_uid, data_source_uid, **changes):
+def registration(*, data_source_uid, **changes):
     values = {
-        "environment_uid": environment_uid,
+
         "data_source_uid": data_source_uid,
         "physical_table_name": "prices",
         "management_mode": "external_registered",
@@ -51,15 +51,13 @@ def registration(*, environment_uid, data_source_uid, **changes):
     return TableRegistration(**values)
 
 
-def test_namespace_identity_and_cross_environment_assignment(session):
-    environment_uid, other_environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+def test_namespace_identity_and_assignment_are_catalog_wide(session):
+    source_uid = uuid4()
     repo = CatalogRepository(session)
     namespace, created = repo.get_or_create_namespace(
-        environment_uid=environment_uid,
         name="  Prices.Equities  ",
     )
     repeated, created_again = repo.get_or_create_namespace(
-        environment_uid=environment_uid,
         name="prices.equities",
     )
     assert created and not created_again
@@ -67,27 +65,24 @@ def test_namespace_identity_and_cross_environment_assignment(session):
     assert namespace.name == "prices.equities"
 
     other_namespace, _ = repo.get_or_create_namespace(
-        environment_uid=other_environment_uid,
         name="prices.equities",
     )
     table = repo.register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
             namespace_uid=namespace.uid,
         )
     )
-    with pytest.raises(CatalogInvariantError, match="table Environment"):
-        repo.assign_namespace(table_uid=table.uid, namespace_uid=other_namespace.uid)
+    assert other_namespace.uid == namespace.uid
+    repo.assign_namespace(table_uid=table.uid, namespace_uid=other_namespace.uid)
     assert table.namespace_uid == namespace.uid
 
 
 def test_physical_identity_is_unique_even_when_schema_is_default(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     repo = CatalogRepository(session)
     first = repo.register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
             physical_schema=None,
         )
@@ -97,7 +92,6 @@ def test_physical_identity_is_unique_even_when_schema_is_default(session):
     with pytest.raises(IntegrityError):
         repo.register_table(
             registration(
-                environment_uid=uuid4(),
                 data_source_uid=source_uid,
                 physical_schema="",
             )
@@ -107,10 +101,9 @@ def test_physical_identity_is_unique_even_when_schema_is_default(session):
 
 
 def test_database_rejects_reserved_external_table_even_when_repository_is_bypassed(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     table = CatalogRepository(session).register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
         )
     )
@@ -123,31 +116,21 @@ def test_database_rejects_reserved_external_table_even_when_repository_is_bypass
         )
 
 
-def test_environment_gate_marks_existing_tables_but_disabling_does_not_unmark(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+def test_deletion_protection_is_per_table(session):
+    source_uid = uuid4()
     repo = CatalogRepository(session)
     first = repo.register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
         )
     )
     assert not first.protect_from_deletion
-    repo.set_environment_protection(
-        environment_uid=environment_uid,
-        protected=True,
-    )
-    session.refresh(first)
-    assert first.protect_from_deletion
-    repo.set_environment_protection(
-        environment_uid=environment_uid,
-        protected=False,
-    )
+    first.protect_from_deletion = True
+    session.flush()
     session.refresh(first)
     assert first.protect_from_deletion
     second = repo.register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
             physical_table_name="new_prices",
         )
@@ -156,10 +139,9 @@ def test_environment_gate_marks_existing_tables_but_disabling_does_not_unmark(se
 
 
 def test_alembic_reservation_requires_migration_identity_and_stays_protected(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     repo = CatalogRepository(session)
     base = dict(
-        environment_uid=environment_uid,
         data_source_uid=source_uid,
         management_mode="platform_managed",
         schema_management_mode="alembic_managed",
@@ -182,11 +164,10 @@ def test_alembic_reservation_requires_migration_identity_and_stays_protected(ses
 
 
 def test_time_index_registration_persists_validated_layout(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     repo = CatalogRepository(session)
     table = repo.register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
             time_index=TimeIndexSpec(
                 time_index_name="observation_time",
@@ -201,15 +182,14 @@ def test_time_index_registration_persists_validated_layout(session):
     assert detail.storage_layout["uniqueness"]["columns"] == ["observation_time", "asset_uid"]
 
 
-def test_update_dependencies_are_environment_scoped_and_acyclic(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+def test_update_dependencies_are_catalog_wide_and_acyclic(session):
+    source_uid = uuid4()
     catalog = CatalogRepository(session)
     updates = UpdateRepository(session)
 
-    def create_update(name, environment):
+    def create_update(name):
         table = catalog.register_table(
             registration(
-                environment_uid=environment,
                 data_source_uid=source_uid,
                 physical_table_name=name,
                 time_index=TimeIndexSpec(
@@ -225,10 +205,10 @@ def test_update_dependencies_are_environment_scoped_and_acyclic(session):
             build_configuration={"name": name},
         )
 
-    first = create_update("first", environment_uid)
-    second = create_update("second", environment_uid)
-    third = create_update("third", environment_uid)
-    outside = create_update("outside", uuid4())
+    first = create_update("first")
+    second = create_update("second")
+    third = create_update("third")
+    outside = create_update("outside")
     assert session.get(UpdateDetails, first.uid) is not None
 
     updates.add_upstream_update(update_uid=second.uid, upstream_uid=first.uid)
@@ -238,21 +218,20 @@ def test_update_dependencies_are_environment_scoped_and_acyclic(session):
 
     with pytest.raises(CatalogInvariantError, match="acyclic"):
         updates.add_upstream_update(update_uid=first.uid, upstream_uid=third.uid)
-    with pytest.raises(CatalogInvariantError, match="Environment"):
-        updates.add_upstream_update(update_uid=first.uid, upstream_uid=outside.uid)
-    with pytest.raises(CatalogInvariantError, match="Environment"):
-        updates.add_upstream_table(update_uid=first.uid, table_uid=outside.output_table_uid)
+    updates.add_upstream_update(update_uid=first.uid, upstream_uid=outside.uid)
+    updates.add_upstream_table(update_uid=first.uid, table_uid=outside.output_table_uid)
+    assert session.get(UpdateDependency, (first.uid, outside.uid)) is not None
+    assert session.get(UpdateTableDependency, (first.uid, outside.output_table_uid)) is not None
 
 
 def test_clearing_update_dependencies_resets_edges_and_cached_state(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     catalog = CatalogRepository(session)
     updates = UpdateRepository(session)
 
     def registered(name):
         return catalog.register_table(
             registration(
-                environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name=name,
                 time_index=TimeIndexSpec(
@@ -295,11 +274,10 @@ def test_clearing_update_dependencies_resets_edges_and_cached_state(session):
 
 
 def test_update_run_start_finish_and_result_are_catalog_owned(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     catalog = CatalogRepository(session)
     table = catalog.register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
             time_index=TimeIndexSpec(
                 time_index_name="observation_time",
@@ -358,14 +336,13 @@ def test_update_run_start_finish_and_result_are_catalog_owned(session):
 
 
 def test_update_run_cannot_finish_under_another_update(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     catalog = CatalogRepository(session)
     updates = UpdateRepository(session)
     nodes = []
     for name in ("first", "second"):
         table = catalog.register_table(
             registration(
-                environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name=name,
                 time_index=TimeIndexSpec(
@@ -404,7 +381,6 @@ def test_registration_rejects_unsafe_or_malformed_physical_identity(session, cha
     with pytest.raises(CatalogInvariantError, match=message):
         repo.register_table(
             registration(
-                environment_uid=uuid4(),
                 data_source_uid=uuid4(),
                 **changes,
             )
@@ -413,34 +389,27 @@ def test_registration_rejects_unsafe_or_malformed_physical_identity(session, cha
 
 
 def test_namespace_rename_and_deletion_preserve_assigned_table(session):
-    environment_uid, source_uid = uuid4(), uuid4()
+    source_uid = uuid4()
     repo = CatalogRepository(session)
     namespace, _ = repo.get_or_create_namespace(
-        environment_uid=environment_uid,
         name="Original",
     )
     table = repo.register_table(
         registration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
             namespace_uid=namespace.uid,
         )
     )
     renamed = repo.rename_namespace(
         namespace_uid=namespace.uid,
-        environment_uid=environment_uid,
         name="  New.Name  ",
     )
     assert renamed.name == "new.name"
-    with pytest.raises(CatalogInvariantError, match="requested Environment"):
-        repo.delete_namespace(
-            namespace_uid=namespace.uid,
-            environment_uid=uuid4(),
-        )
+    with pytest.raises(CatalogInvariantError, match="catalog"):
+        repo.delete_namespace(namespace_uid=uuid4())
     assert (
         repo.delete_namespace(
             namespace_uid=namespace.uid,
-            environment_uid=environment_uid,
         )
         == 1
     )

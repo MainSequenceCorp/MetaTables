@@ -29,10 +29,9 @@ def catalog():
     engine.dispose()
 
 
-def register(repo, environment_uid, name, *, namespace_uid=None):
+def register(repo, name, *, namespace_uid=None):
     return repo.register_table(
         TableRegistration(
-            environment_uid=environment_uid,
             data_source_uid=uuid4(),
             physical_table_name=name,
             namespace_uid=namespace_uid,
@@ -43,29 +42,25 @@ def register(repo, environment_uid, name, *, namespace_uid=None):
     )
 
 
-def actor(environment_uid, *, user_uid=None, team_uid=None):
+def actor(*, user_uid=None, team_uid=None):
     return TrustedActorFacts(
         user_uid=user_uid or uuid4(),
-        environment_uid=environment_uid,
         user_active=True,
         active_team_uids=frozenset((team_uid,)) if team_uid else frozenset(),
     )
 
 
 def test_namespace_grant_applies_existing_and_new_tables(catalog):
-    environment_uid = uuid4()
     catalog_repo = CatalogRepository(catalog)
     grant_repo = GrantRepository(catalog)
     namespace, _ = catalog_repo.get_or_create_namespace(
-        environment_uid=environment_uid,
         name="market.data",
     )
-    existing = register(catalog_repo, environment_uid, "existing")
+    existing = register(catalog_repo, "existing")
     catalog_repo.assign_namespace(table_uid=existing.uid, namespace_uid=namespace.uid)
     team_uid = uuid4()
     namespace_grant, table_count = grant_repo.set_namespace_grant(
         namespace_uid=namespace.uid,
-        environment_uid=environment_uid,
         principal_kind="team",
         principal_uid=team_uid,
         can_view=True,
@@ -74,17 +69,15 @@ def test_namespace_grant_applies_existing_and_new_tables(catalog):
     assert table_count == 1
     second = register(
         catalog_repo,
-        environment_uid,
         "second",
         namespace_uid=namespace.uid,
     )
-    person = actor(environment_uid, team_uid=team_uid)
+    person = actor(team_uid=team_uid)
     assert grant_repo.may_access_table(table_uid=existing.uid, actor=person)
     assert grant_repo.may_access_table(table_uid=second.uid, actor=person)
     assert not grant_repo.may_access_table(table_uid=second.uid, actor=person, edit=True)
     same_grant, table_count = grant_repo.set_namespace_grant(
         namespace_uid=namespace.uid,
-        environment_uid=environment_uid,
         principal_kind="team",
         principal_uid=team_uid,
         can_view=True,
@@ -96,30 +89,25 @@ def test_namespace_grant_applies_existing_and_new_tables(catalog):
     assert grant_repo.may_access_table(table_uid=second.uid, actor=person, edit=True)
     assert grant_repo.propagate_namespace_grants(
         namespace_uid=namespace.uid,
-        environment_uid=environment_uid,
     ) == (2, 2)
     assert len(list(catalog.scalars(select(MetaTableInheritedGrant)))) == 2
 
 
 def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
-    environment_uid = uuid4()
     catalog_repo = CatalogRepository(catalog)
     grant_repo = GrantRepository(catalog)
     namespace, _ = catalog_repo.get_or_create_namespace(
-        environment_uid=environment_uid,
         name="market.data",
     )
     table = register(
         catalog_repo,
-        environment_uid,
         "prices",
         namespace_uid=namespace.uid,
     )
     user_uid, team_uid = uuid4(), uuid4()
-    person = actor(environment_uid, user_uid=user_uid, team_uid=team_uid)
+    person = actor(user_uid=user_uid, team_uid=team_uid)
     grant_repo.set_table_grant(
         table_uid=table.uid,
-        environment_uid=environment_uid,
         principal_kind="user",
         principal_uid=user_uid,
         can_view=True,
@@ -127,7 +115,6 @@ def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
     )
     grant_repo.set_namespace_grant(
         namespace_uid=namespace.uid,
-        environment_uid=environment_uid,
         principal_kind="team",
         principal_uid=team_uid,
         can_view=True,
@@ -136,7 +123,6 @@ def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
     assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
     assert grant_repo.revoke_namespace_grant(
         namespace_uid=namespace.uid,
-        environment_uid=environment_uid,
         principal_kind="team",
         principal_uid=team_uid,
     )
@@ -145,43 +131,32 @@ def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
     assert (
         catalog_repo.delete_namespace(
             namespace_uid=namespace.uid,
-            environment_uid=environment_uid,
         )
         == 0
     )
     assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
     assert grant_repo.revoke_table_grant(
         table_uid=table.uid,
-        environment_uid=environment_uid,
         principal_kind="user",
         principal_uid=user_uid,
     )
     assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
     assert not grant_repo.may_access_table(
         table_uid=table.uid,
-        actor=actor(environment_uid, user_uid=user_uid),
+        actor=actor(user_uid=user_uid),
     )
 
 
-def test_cross_environment_namespace_assignment_and_propagation_rejected(catalog):
-    environment_uid, other_environment_uid = uuid4(), uuid4()
+def test_namespace_assignment_uses_catalog_resources(catalog):
     catalog_repo = CatalogRepository(catalog)
     grant_repo = GrantRepository(catalog)
     namespace, _ = catalog_repo.get_or_create_namespace(
-        environment_uid=environment_uid,
         name="market.data",
     )
-    foreign_table = register(catalog_repo, other_environment_uid, "foreign_table")
+    foreign_table = register(catalog_repo, "foreign_table")
+    catalog_repo.assign_namespace(table_uid=foreign_table.uid, namespace_uid=namespace.uid)
+    assert foreign_table.namespace_uid == namespace.uid
+    grant_repo.apply_namespace_grants_to_table(table_uid=foreign_table.uid, namespace_uid=namespace.uid)
+    grant_repo.propagate_namespace_grants(namespace_uid=namespace.uid)
     with pytest.raises(CatalogInvariantError):
-        catalog_repo.assign_namespace(table_uid=foreign_table.uid, namespace_uid=namespace.uid)
-    with pytest.raises(CatalogInvariantError):
-        grant_repo.apply_namespace_grants_to_table(
-            table_uid=foreign_table.uid,
-            namespace_uid=namespace.uid,
-            environment_uid=environment_uid,
-        )
-    with pytest.raises(CatalogInvariantError):
-        grant_repo.propagate_namespace_grants(
-            namespace_uid=namespace.uid,
-            environment_uid=other_environment_uid,
-        )
+        grant_repo.propagate_namespace_grants(namespace_uid=uuid4())

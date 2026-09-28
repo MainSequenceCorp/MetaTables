@@ -9,7 +9,7 @@ relation or taking over schema evolution.
 function. Discover the appropriate source through the SDK, then pass its UID:
 
 ```python
-from mainsequence.client import DataSource
+from metatables import DataSource
 from examples.external_table import register
 
 source = DataSource.get_by_uid("your-data-source-uuid")

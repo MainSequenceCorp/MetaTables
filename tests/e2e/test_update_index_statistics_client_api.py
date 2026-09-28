@@ -33,12 +33,9 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         repository = CatalogRepository(session)
-        repository.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = repository.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
                 management_mode="external_registered",
@@ -54,7 +51,6 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
             can_view=True,
@@ -65,17 +61,14 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
     class SourceProvider:
         calls = 0
 
-        def get(self, uid, *, environment_uid):
-            assert (uid, environment_uid) == (
-                source_uid, globals_environment_uid
-            )
+        def get(self, uid, ):
+            assert uid == source_uid
             self.calls += 1
             return object()
 
         def close(self):
             pass
 
-    globals_environment_uid = environment_uid
     provider = SourceProvider()
 
     def override_session():
@@ -84,7 +77,7 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: provider
     app.dependency_overrides[physical_index_statistics_reader] = lambda: (
@@ -117,7 +110,6 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
                 assert stats["index_progress"]["asset-a"] == "2026-09-27T10:00:00+00:00"
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

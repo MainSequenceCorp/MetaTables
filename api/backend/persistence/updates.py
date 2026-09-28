@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from api.backend.domain.catalog_rules import CatalogInvariantError
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
     MetaTable,
     TimeIndexTable,
@@ -40,7 +40,7 @@ class UpdateRepository:
         table = self.session.get(MetaTable, output_table_uid)
         if table is None or self.session.get(TimeIndexTable, output_table_uid) is None:
             raise CatalogInvariantError("Output must be a registered time-index table")
-        lock_environment(self.session, table.environment_uid)
+        lock_catalog(self.session)
         existing = self.session.scalar(
             select(UpdateNode)
             .where(
@@ -79,7 +79,6 @@ class UpdateRepository:
         if not isinstance(build_configuration, dict):
             raise CatalogInvariantError("build_configuration must be an object")
         update = UpdateNode(
-            environment_uid=table.environment_uid,
             output_table_uid=table.uid,
             code_repository_branch_uid=code_repository_branch_uid,
             update_hash=update_hash,
@@ -98,9 +97,7 @@ class UpdateRepository:
         upstream = self.session.get(UpdateNode, upstream_uid)
         if update is None or upstream is None:
             raise CatalogInvariantError("Both update nodes must exist")
-        if update.environment_uid != upstream.environment_uid:
-            raise CatalogInvariantError("Update dependencies must share one Environment")
-        lock_environment(self.session, update.environment_uid)
+        lock_catalog(self.session)
         if update_uid == upstream_uid or self._reachable(upstream_uid, update_uid):
             raise CatalogInvariantError("Update dependencies must form a directed acyclic graph")
         if self.session.get(UpdateDependency, (update_uid, upstream_uid)) is None:
@@ -115,9 +112,7 @@ class UpdateRepository:
         time_index = self.session.get(TimeIndexTable, table_uid)
         if update is None or table is None or time_index is None:
             raise CatalogInvariantError("Update and upstream time-index table must exist")
-        if update.environment_uid != table.environment_uid:
-            raise CatalogInvariantError("Table dependencies must share one Environment")
-        lock_environment(self.session, update.environment_uid)
+        lock_catalog(self.session)
         if self.session.get(UpdateTableDependency, (update_uid, table_uid)) is None:
             self.session.add(
                 UpdateTableDependency(update_uid=update_uid, upstream_table_uid=table_uid)
@@ -129,7 +124,7 @@ class UpdateRepository:
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
-        lock_environment(self.session, update.environment_uid)
+        lock_catalog(self.session)
         update_count = self.session.scalar(
             select(func.count()).select_from(UpdateDependency).where(
                 UpdateDependency.update_uid == update_uid
@@ -171,7 +166,7 @@ class UpdateRepository:
             trace_id = str(uuid4())
         elif not isinstance(trace_id, str) or len(trace_id) > 255:
             raise CatalogInvariantError("trace_id must be a string with at most 255 characters")
-        lock_environment(self.session, update.environment_uid)
+        lock_catalog(self.session)
         details = self.session.get(UpdateDetails, update_uid, with_for_update=True)
         if details is None:
             raise CatalogInvariantError("Update details do not exist")
@@ -208,7 +203,7 @@ class UpdateRepository:
             raise CatalogInvariantError("Update node does not exist")
         if trace_id is not None and len(trace_id) > 255:
             raise CatalogInvariantError("trace_id must have at most 255 characters")
-        lock_environment(self.session, update.environment_uid)
+        lock_catalog(self.session)
         run = UpdateRun(
             update_uid=update_uid,
             started_at=started_at,
@@ -227,7 +222,7 @@ class UpdateRepository:
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
-        lock_environment(self.session, update.environment_uid)
+        lock_catalog(self.session)
         run = self.session.get(UpdateRun, run_uid, with_for_update=True)
         if run is None or run.update_uid != update_uid:
             raise CatalogInvariantError("Run does not belong to this update")
@@ -269,7 +264,7 @@ class UpdateRepository:
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
-        lock_environment(self.session, update.environment_uid)
+        lock_catalog(self.session)
         details = self.session.get(UpdateDetails, update_uid, with_for_update=True)
         if details is None:
             raise CatalogInvariantError("Update details do not exist")

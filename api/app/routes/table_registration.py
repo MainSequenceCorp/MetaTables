@@ -84,7 +84,7 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
         raise HTTPException(422, 'provisioning.create_table conflicts with schema ownership.')
     if reserve and payload.management_mode != 'platform_managed':
         raise HTTPException(422, 'Reservation requires platform management.')
-    source = sources.get(payload.data_source_uid, environment_uid=actor.environment_uid)
+    source = sources.get(payload.data_source_uid)
     if source.class_type == 'sqlite':
         from api.backend.integrations.sqlite_connection import normalize_schema
         from api.backend.integrations.sqlite_introspection import validate_sqlite_contract
@@ -104,11 +104,7 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
         root_uid = payload.alembic_version_meta_table_uid
         if root_uid is not None:
             root = session.get(MetaTable, root_uid)
-            if (root is None or root.environment_uid != actor.environment_uid
-                or root.data_source_uid != source.uid or root.alembic_version_meta_table_uid is not None
-                or root.schema_management_mode != 'alembic_managed'
-                or root.migration_provider_key != table.migration_provider_key
-                or not GrantRepository(session).may_access_table(table_uid=root_uid, actor=actor, edit=True)):
+            if (root is None or root.data_source_uid != source.uid or root.alembic_version_meta_table_uid is not None or (root.schema_management_mode != 'alembic_managed') or (root.migration_provider_key != table.migration_provider_key) or (not GrantRepository(session).may_access_table(table_uid=root_uid, actor=actor, edit=True))):
                 raise HTTPException(404, 'Alembic version table was not found.')
             if root_uid != table.uid:
                 table.alembic_version_meta_table_uid = root_uid
@@ -116,7 +112,7 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
     operation_uid = None
     if create and table.provisioning_status == 'reserved':
         repo = PhysicalOperationRepository(session)
-        operation, _ = repo.plan(table_uid=table.uid, environment_uid=actor.environment_uid, operation_kind='create_table',
+        operation, _ = repo.plan(table_uid=table.uid, operation_kind='create_table',
             idempotency_key=f'register:{table.uid}', requested_by_user_uid=actor.user_uid)
         if operation.status == 'failed':
             repo.retry_failed(operation_uid=operation.uid)

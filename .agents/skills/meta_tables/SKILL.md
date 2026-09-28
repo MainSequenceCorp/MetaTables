@@ -14,8 +14,8 @@ For actual endpoint support, consult `docs/reference/capabilities.md`. Do not
 infer API support from the presence of an inherited client method. Platform
 identity and Git source facts use SDK imports. Table operations and effective
 DataSource discovery use `METATABLES_API_URL`. Local development runs the same API
-with SQLite behind it; ordinary clients never open local table files. A local
-workspace UID is not a platform Environment or branch UID.
+with SQLite behind it; ordinary clients never open local table files. Local
+workspaces use separate SQLite catalog and table files for each checkout/branch.
 
 ## Authoring decisions
 
@@ -33,7 +33,7 @@ contract. Preserve the user's existing authorization and scope.
 - `backend_managed` is a separate low-level API provisioning intent. Do not use it
   as a substitute for ordinary managed application-table migrations.
 
-A UID is catalog identity. An optional identifier is unique in an Environment.
+A UID is catalog identity. An optional identifier is unique in the connected catalog.
 A physical binding is DataSource + schema + table name. A catalog
 namespace groups resources and grants; it is not a SQL schema. Contract hashes
 are fingerprints, not table identity. See `docs/concepts/identity-and-scope.md`.

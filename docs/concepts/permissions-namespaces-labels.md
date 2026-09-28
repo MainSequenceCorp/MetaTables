@@ -9,12 +9,16 @@ allow view or edit; edit implies view. List, graph, and search operations filter
 out invisible resources. Object operations commonly return 404 for missing or
 invisible records so they do not disclose resource existence.
 
-Hosted requests carry SDK-verified caller identity and Environment scope. Local
-requests use the authenticated SDK User and API-owned workspace. Both modes use
-the same grant predicates. No membership or Environment protection row is needed
-to admit an authenticated caller. Optional Environment protection controls deletion.
+Hosted requests carry SDK-verified caller identity. Local requests use the
+authenticated SDK User. Both modes use the same grant predicates in the connected
+catalog; no additional platform membership or policy row is needed for admission.
 
 ## Namespace propagation
+
+Namespace list/detail reads require a view grant to the namespace or access to
+at least one assigned table in the connected catalog. Namespace
+counts and table pages include only visible tables. A namespace grant can expose
+an empty namespace; a grant to a different resource does not expose it.
 
 Namespace grants can be copied to existing and future member tables. This is
 additive materialization. Revoking a namespace grant does not automatically erase
@@ -38,7 +42,8 @@ API feature; see the [capability reference](../reference/capabilities.md).
 
 Deletion requires edit access, including access to every affected catalog table
 in a cascade. Explicit confirmation and schema-management
-protection overrides do not bypass Environment protection. PostgreSQL cascade
+protection overrides apply only to Alembic-managed tables; ordinary table
+protection remains enforced. PostgreSQL cascade
 can also affect database dependents outside the catalog, so the physical role's
 privileges remain part of the operation's boundary. SQLite rejects a physical
 drop with unselected dependent tables and drops selected children before parents;

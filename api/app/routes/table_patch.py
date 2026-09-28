@@ -20,9 +20,8 @@ from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.labels import LabelRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
-    EnvironmentPolicy,
     MetaTable,
     MetaTableColumn,
     MetaTableForeignKey,
@@ -56,14 +55,10 @@ def patch_meta_table(
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
 ) -> dict:
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     table = session.get(MetaTable, table_uid, with_for_update=True)
     if (
-        table is None
-        or table.environment_uid != actor.environment_uid
-        or not GrantRepository(session).may_access_table(
-            table_uid=table_uid, actor=actor, edit=True
-        )
+        table is None or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True)
     ):
         raise HTTPException(status_code=404, detail="MetaTable not found.")
     fields = payload.model_fields_set
@@ -76,7 +71,6 @@ def patch_meta_table(
             namespace_name = (payload.namespace or "").strip()
             if namespace_name:
                 namespace, _created = CatalogRepository(session).get_or_create_namespace(
-                    environment_uid=actor.environment_uid,
                     name=namespace_name,
                 )
                 namespace_uid = namespace.uid
@@ -141,13 +135,8 @@ def patch_meta_table(
         if "protect_from_deletion" in fields:
             if payload.protect_from_deletion is None:
                 raise CatalogInvariantError("protect_from_deletion must be a boolean")
-            policy = session.get(EnvironmentPolicy, actor.environment_uid)
-            environment_protected = bool(
-                policy and policy.protect_meta_tables_from_deletion
-            )
             table.protect_from_deletion = (
                 payload.protect_from_deletion
-                or environment_protected
                 or table.schema_management_mode == "alembic_managed"
             )
         session.flush()

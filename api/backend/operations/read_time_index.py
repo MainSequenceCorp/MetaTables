@@ -36,7 +36,7 @@ def read_time_index_tail(
         table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor)
         specialization = session.get(TimeIndexTable, table_uid)
         if table is None or specialization is None:
-            raise CatalogInvariantError("Time-index table does not exist in the actor Environment")
+            raise CatalogInvariantError("Time-index table does not exist in the catalog")
         if not authorize_operation(actor, table):
             raise CatalogInvariantError("Time-index tail operation is not authorized")
         if table.provisioning_status != "active":
@@ -54,7 +54,6 @@ def read_time_index_tail(
 
     source = data_source_client.get(
         source_uid,
-        environment_uid=actor.environment_uid,
     )
     return physical_fetch(
         source=source,

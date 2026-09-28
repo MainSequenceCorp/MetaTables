@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import exists, false, func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from api.backend.domain.catalog_rules import CatalogInvariantError
@@ -37,7 +37,7 @@ LIST_FIELDS = {
     "data_source_uids": MetaTable.data_source_uid,
     "data_source__uid__in": MetaTable.data_source_uid,
     "data_source_uid__in": MetaTable.data_source_uid,
-    "environment_uid__in": MetaTable.environment_uid,
+
     "namespace_uids": MetaTable.namespace_uid,
     "namespace_uid__in": MetaTable.namespace_uid,
     "management_modes": MetaTable.management_mode,
@@ -56,7 +56,7 @@ EXACT_FIELDS = {
     "physical_table_name": MetaTable.physical_table_name,
     "data_source__uid": MetaTable.data_source_uid,
     "data_source_uid": MetaTable.data_source_uid,
-    "environment_uid": MetaTable.environment_uid,
+
     "namespace_uid": MetaTable.namespace_uid,
     "management_mode": MetaTable.management_mode,
     "provisioning_status": MetaTable.provisioning_status,
@@ -74,7 +74,7 @@ NAMESPACE_EXACT_FIELDS = {"namespace"}
 NAMESPACE_CONTAINS_FIELDS = {"namespace__contains"}
 LABEL_FIELDS = {"labels", "labels__in", "labels__contains"}
 SPECIAL_FIELDS = {
-    "environment__isnull",
+
     "namespace__isnull",
     "namespace__empty",
     "time_indexed",
@@ -103,7 +103,7 @@ UUID_FIELDS = {
     "uid", "uid__in", "uids",
     "data_source__uid", "data_source_uid", "data_source__uid__in",
     "data_source_uid__in", "data_source_uids",
-    "environment_uid", "environment_uid__in",
+
     "namespace_uid", "namespace_uid__in", "namespace_uids",
 }
 
@@ -148,7 +148,6 @@ def _namespace_match(actor: TrustedActorFacts, *conditions):
     return exists(
         select(Namespace.uid).where(
             Namespace.uid == MetaTable.namespace_uid,
-            Namespace.environment_uid == actor.environment_uid,
             *conditions,
         )
     )
@@ -171,8 +170,6 @@ def filter_visible_tables(
     unknown = set(filters) - FILTER_FIELDS - CONTROL_FIELDS
     if unknown:
         raise CatalogInvariantError(f"Unknown body filters: {', '.join(sorted(unknown))}")
-    if not FILTER_FIELDS.intersection(filters):
-        raise CatalogInvariantError("At least one body filter is required")
     criteria = [GrantRepository.table_access_predicate(actor)]
     if column_q is not None:
         term = _text(column_q, "q").strip().lower()
@@ -223,13 +220,7 @@ def filter_visible_tables(
                 else MetaTable.namespace_uid.is_not(None)
             )
             criteria.append(criterion)
-    if "environment__isnull" in filters:
-        is_null = _bool(
-            filters["environment__isnull"],
-            "environment__isnull",
-        )
-        if is_null:
-            criteria.append(false())
+
     if "time_indexed" in filters:
         indexed = _bool(filters["time_indexed"], "time_indexed")
         criteria.append(MetaTable.kind == ("time_index" if indexed else "relational"))

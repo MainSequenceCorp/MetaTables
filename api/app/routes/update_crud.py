@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -85,7 +85,18 @@ def list_updates(request: Request, actor: TrustedActorFacts = Depends(trusted_ac
     statement = select(UpdateNode).join(MetaTable, MetaTable.uid == UpdateNode.output_table_uid).where(GrantRepository.table_access_predicate(actor))
     exact = {'uid': UpdateNode.uid, 'update_hash': UpdateNode.update_hash, 'output_table__uid': UpdateNode.output_table_uid,
              'output_table__data_source__uid': MetaTable.data_source_uid}
-    controls = {'limit','offset','include_relations_detail','code_repository_branch_uid','current_code_repository_branch_uid'}
+    controls = {'limit','offset','search','include_relations_detail','code_repository_branch_uid','current_code_repository_branch_uid'}
+    term = request.query_params.get('search', '').strip()
+    if term:
+        conditions = [func.lower(column).contains(term.lower(), autoescape=True) for column in (
+            UpdateNode.update_hash, UpdateNode.table_updater_source_code_git_hash,
+            MetaTable.identifier, MetaTable.physical_table_name)]
+        try:
+            uid = UUID(term)
+            conditions.extend((UpdateNode.uid == uid, MetaTable.uid == uid))
+        except ValueError:
+            pass
+        statement = statement.where(or_(*conditions))
     for key, value in request.query_params.items():
         if key in controls:
             continue
@@ -155,8 +166,8 @@ def get_run(run_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_fact
 @router.delete('/time-index-table-updates/{update_uid}/', status_code=204)
 def delete_update(update_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_facts),
                   session: Session = Depends(catalog_session)):
-    from api.backend.persistence.locking import lock_environment
-    lock_environment(session, actor.environment_uid)
+    from api.backend.persistence.locking import lock_catalog
+    lock_catalog(session)
     node = admitted_update(session, actor, update_uid, edit=True)
     details = session.get(UpdateDetails, node.uid)
     if details is not None and details.active_update:
@@ -181,8 +192,8 @@ class UpdatePatchRequest(BaseModel):
 def patch_update(update_uid: UUID, payload: UpdatePatchRequest, request: Request,
                  actor: TrustedActorFacts = Depends(trusted_actor_facts),
                  session: Session = Depends(catalog_session)):
-    from api.backend.persistence.locking import lock_environment
-    lock_environment(session, actor.environment_uid)
+    from api.backend.persistence.locking import lock_catalog
+    lock_catalog(session)
     node = admitted_update(session, actor, update_uid, edit=True)
     values = payload.model_dump(exclude_unset=True)
     for name in ('update_hash', 'build_configuration', 'ogm_dependencies_linked'):

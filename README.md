@@ -3,6 +3,10 @@
 MetaTables is a Python client and API for describing, registering, querying, and
 updating database tables through a governed catalog.
 
+Its PyPI distribution is `mainsequence-metatable`; imports and the command are
+named `metatables`. See [publishing](docs/contributing/releasing.md) for the
+release process and the current published SDK prerequisite.
+
 The **Python client** provides SQLAlchemy table definitions, application-table
 migrations, query objects, time-index readers and update processes,
 and the `metatables` command. The **MetaTables API** stores table identities,
@@ -11,7 +15,7 @@ physical databases.
 
 A catalog record describes a table; the table's rows live in its DataSource.
 The Main Sequence SDK supplies platform authentication, identity, repository
-context, and DataSource access. MetaTables owns its table behavior and storage
+context, and platform Secrets. MetaTables owns its table behavior and storage
 adapters. Local development runs the same API with SQLite catalog and table files.
 
 ## Start here
@@ -44,3 +48,8 @@ mkdocs build --strict
 Physical PostgreSQL checks use explicitly configured disposable databases;
 see [testing](docs/contributing/testing.md). No separate frontend is needed to
 use the Python client or run the API.
+
+## License
+
+MetaTables is licensed under the MIT License. See [LICENSE](LICENSE) for the
+complete terms.

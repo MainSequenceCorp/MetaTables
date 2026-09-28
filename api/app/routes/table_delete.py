@@ -25,7 +25,7 @@ from api.backend.integrations.postgresql_table_delete import (
 )
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, MetaTableForeignKey
 from api.backend.persistence.physical_operations import PhysicalOperationRepository
 
@@ -65,12 +65,10 @@ def destroy_meta_table(
         delete_with_no_table,
         override_protection,
     )
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     table = session.get(MetaTable, table_uid, with_for_update=True)
     if (
-        table is None
-        or table.environment_uid != actor.environment_uid
-        or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True)
+        table is None or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True)
     ):
         raise HTTPException(status_code=404, detail="MetaTable not found.")
     if table.schema_management_mode == "alembic_managed":
@@ -89,7 +87,6 @@ def destroy_meta_table(
     try:
         operation, _created = repository.plan(
             table_uid=table_uid,
-            environment_uid=actor.environment_uid,
             operation_kind="drop_table",
             idempotency_key=f"delete:{table_uid}",
             requested_by_user_uid=actor.user_uid,
@@ -111,7 +108,6 @@ def destroy_meta_table(
     try:
         source = sources.get(
             source_uid,
-            environment_uid=actor.environment_uid,
         )
         physical_drop(
             source=source,
@@ -140,22 +136,10 @@ def destroy_meta_table(
         _journal_reconciliation(session, operation_uid)
         raise HTTPException(status_code=503, detail="Physical table deletion outcome is unknown.") from exc
     try:
-        lock_environment(session, actor.environment_uid)
+        lock_catalog(session)
         current = session.get(MetaTable, table_uid, with_for_update=True)
         if (
-            current is None
-            or current.environment_uid != actor.environment_uid
-            or current.data_source_uid != source_uid
-            or current.physical_schema != physical_schema
-            or current.physical_table_name != physical_table_name
-            or current.protect_from_deletion
-            or current.schema_management_mode == "alembic_managed"
-            or session.scalar(
-                select(MetaTableForeignKey.uid).where(
-                    MetaTableForeignKey.target_table_uid == table_uid,
-                    MetaTableForeignKey.source_table_uid != table_uid,
-                ).limit(1)
-            ) is not None
+            current is None or current.data_source_uid != source_uid or current.physical_schema != physical_schema or (current.physical_table_name != physical_table_name) or current.protect_from_deletion or (current.schema_management_mode == 'alembic_managed') or (session.scalar(select(MetaTableForeignKey.uid).where(MetaTableForeignKey.target_table_uid == table_uid, MetaTableForeignKey.source_table_uid != table_uid).limit(1)) is not None)
         ):
             raise CatalogInvariantError("Catalog binding or deletion protection changed after physical deletion")
         operation = repository.record_applied(operation_uid=operation_uid)

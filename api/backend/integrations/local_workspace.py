@@ -37,7 +37,6 @@ class LocalWorkspace:
     def data_source(self) -> RuntimeDataSource:
         return RuntimeDataSource(
             uid=uuid5(self.uid, "tables"),
-            environment_uid=self.uid,
             class_type="sqlite",
             status="AVAILABLE",
             capabilities=DataSourceCapabilities(

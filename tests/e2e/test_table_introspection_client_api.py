@@ -30,12 +30,9 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = catalog.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
                 management_mode="external_registered",
@@ -46,7 +43,6 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
             can_view=True,
@@ -61,14 +57,11 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
     class Sources:
         calls = 0
 
-        def get(self, uid, *, environment_uid):
+        def get(self, uid, ):
             self.calls += 1
-            assert (uid, environment_uid) == (
-                source_uid, expected_environment_uid
-            )
+            assert uid == source_uid
             return object()
 
-    expected_environment_uid = environment_uid
     sources = Sources()
     physical_calls = []
 
@@ -86,7 +79,7 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
     app.dependency_overrides[catalog_session] = session_override
     app.dependency_overrides[catalog_session_factory] = lambda: sessionmaker(engine)
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: sources
     app.dependency_overrides[physical_introspector] = lambda: inspect_physical
@@ -107,7 +100,6 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
@@ -131,7 +123,6 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
                 ]
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

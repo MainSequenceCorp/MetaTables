@@ -15,7 +15,7 @@ RETIRED_TERMS = (
 )
 SDK_MODULES = frozenset({
     'mainsequence.client', 'mainsequence.client.base', 'mainsequence.client.exceptions',
-    'mainsequence.client.models_data_sources', 'mainsequence.client.models_helpers',
+    'mainsequence.client.models_helpers',
     'mainsequence.client.models_user', 'mainsequence.client.utils', 'mainsequence.client.value_sets',
     'mainsequence.cli.config', 'mainsequence.code_repository_context',
     'mainsequence.instrumentation', 'mainsequence.logconf', 'mainsequence.server.caller_assertions',
@@ -51,6 +51,14 @@ def check(project: Path = PROJECT) -> list[str]:
                 )
                 if identifier and 'organization' in identifier.lower():
                     errors.append(f'{name}:{node.lineno}: platform ownership must not enter application models or policy')
+                # OS configuration and Alembic execution environments are not
+                # platform tenancy. Block domain fields and their former aliases.
+                if identifier and (
+                    re.search(r'(^|_)environment(_|$)', identifier)
+                    and identifier not in {'from_environment', '_setup_execution_environment'}
+                    or identifier in {'EnvironmentPolicy', 'scope_uid', 'scope_kind'}
+                ):
+                    errors.append(f'{name}:{node.lineno}: platform Environment must not enter application models or policy')
             modules = []
             if isinstance(node, ast.Import): modules = [a.name for a in node.names]
             if isinstance(node, ast.ImportFrom) and not node.level and node.module: modules = [node.module]

@@ -12,7 +12,7 @@ from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
 from api.backend.integrations.postgresql_introspection import introspect_postgresql_table
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable
 from api.backend.persistence.table_queries import TableQueryRepository
 
@@ -37,7 +37,6 @@ def introspect_table(
 
     source = data_source_client.get(
         binding[0],
-        environment_uid=actor.environment_uid,
     )
     snapshot = physical_introspect(
         source=source,
@@ -46,7 +45,7 @@ def introspect_table(
     )
 
     with session_factory() as session, session.begin():
-        lock_environment(session, actor.environment_uid)
+        lock_catalog(session)
         table = TableQueryRepository(session).get_visible(
             table_uid=table_uid, actor=actor, edit=True
         )

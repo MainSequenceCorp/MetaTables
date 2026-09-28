@@ -110,6 +110,149 @@
   "python_methods": [
     {
       "model": "DataSource",
+      "method": "build_session",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "check_connection",
+      "defined_by": "DataSource",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/data-sources/{uid}/validate/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "class_name",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "configure",
+      "defined_by": "DataSource",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "create",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "date_to_string",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "delete",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "destroy_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get_app_label",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
       "method": "get_data_by_time_index",
       "defined_by": "DataSource",
       "status": "tested",
@@ -121,6 +264,24 @@
     },
     {
       "model": "DataSource",
+      "method": "get_object_url",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get_or_none",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
       "method": "insert_data_into_table",
       "defined_by": "DataSource",
       "status": "tested",
@@ -129,6 +290,70 @@
       "tests": [
         "tests/e2e/test_sqlite_runtime.py::test_real_tutorial"
       ]
+    },
+    {
+      "model": "DataSource",
+      "method": "iter_filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "patch",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "patch_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "register",
+      "defined_by": "DataSource",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "request_to_datetime",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "serialize_for_json",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
     },
     {
       "model": "MetaTable",

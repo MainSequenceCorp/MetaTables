@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import MetaData, Table, select, update
+from sqlalchemy import MetaData, select, update
 
 from api.backend.integrations.local_workspace import _bind_file, select_local_workspace
 from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
@@ -90,7 +90,6 @@ def adopt_local_storage(legacy_directory: Path, *, source, values=None):
                 old_source_uid, new_source_uid = uuid5(old_uid, "tables"), target.data_source.uid
                 for table in metadata.sorted_tables:
                     for column, old, new in (
-                        ("environment_uid", old_uid, target.uid),
                         ("data_source_uid", old_source_uid, new_source_uid),
                     ):
                         if column not in table.c:
@@ -99,7 +98,7 @@ def adopt_local_storage(legacy_directory: Path, *, source, values=None):
                         existing = set(connection.scalars(select(table.c[column]).distinct()))
                         if existing - {old.hex}:
                             raise RuntimeError(
-                                "Legacy catalog contains another scope or DataSource; adoption stopped"
+                                "Legacy catalog contains another DataSource; adoption stopped"
                             )
                         connection.execute(
                             update(table)

@@ -33,7 +33,7 @@ def read_table_snapshot(
     with session_factory() as session:
         table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor)
         if table is None:
-            raise CatalogInvariantError("MetaTable does not exist in the actor Environment")
+            raise CatalogInvariantError("MetaTable does not exist in the catalog")
         if not authorize_operation(actor, table):
             raise CatalogInvariantError("MetaTable snapshot operation is not authorized")
         if table.provisioning_status != "active":
@@ -43,7 +43,6 @@ def read_table_snapshot(
         table_name = table.physical_table_name
     source = data_source_client.get(
         data_source_uid,
-        environment_uid=actor.environment_uid,
     )
     return physical_fetch(
         source=source,

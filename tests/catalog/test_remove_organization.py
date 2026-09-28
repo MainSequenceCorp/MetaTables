@@ -1,6 +1,7 @@
 """Upgrade populated catalogs without losing references or merging ambiguous keys."""
 
 import os
+from datetime import datetime, timezone
 from importlib.resources import files
 from uuid import uuid4
 
@@ -57,7 +58,11 @@ def old_catalog(request, tmp_path):
 
 def insert_old(connection, table_name, *, organization_uid=None, **values):
     """Use current application defaults, plus the historical required column."""
-    current = Base.metadata.tables[table_name]
+    current = Base.metadata.tables.get(table_name)
+    if current is None:
+        current = sa.Table(table_name, sa.MetaData(),
+            sa.Column("environment_uid", sa.Uuid()),
+            sa.Column("updated_at", sa.DateTime(), default=lambda: datetime.now(timezone.utc)))
     for column in current.c:
         if column.name not in values and column.default is not None:
             default = column.default
@@ -67,6 +72,8 @@ def insert_old(connection, table_name, *, organization_uid=None, **values):
     for column in current.c:
         if isinstance(column.type, sa.Uuid):
             table.c[column.name].type = sa.Uuid()
+    if "environment_uid" in table.c:
+        table.c.environment_uid.type = sa.Uuid()
     if "organization_uid" in table.c:
         table.c.organization_uid.type = sa.Uuid()
         values["organization_uid"] = organization_uid or uuid4()
@@ -164,6 +171,7 @@ def test_upgrade_preserves_rows_links_and_current_constraints(old_catalog):
                 )
             )
             for name in Base.metadata.tables
+            if name in sa.inspect(connection).get_table_names()
         }
     upgrade_catalog(old_catalog)
     inspector = sa.inspect(old_catalog)
@@ -176,7 +184,7 @@ def test_upgrade_preserves_rows_links_and_current_constraints(old_catalog):
                 "organization" not in str(item)
                 for item in inspector.get_indexes(name) + inspector.get_unique_constraints(name)
             )
-            assert connection.scalar(sa.select(sa.func.count()).select_from(model)) == before[name]
+            assert connection.scalar(sa.select(sa.func.count()).select_from(model)) == before.get(name, 0)
         assert (
             connection.scalar(sa.select(Base.metadata.tables["meta_table"].c.namespace_uid))
             == table["namespace_uid"]
@@ -299,7 +307,7 @@ def test_cli_adoption_preserves_catalog_and_physical_data(tmp_path, monkeypatch)
     with engine.connect() as connection:
         table = connection.execute(sa.select(Base.metadata.tables["meta_table"])).mappings().one()
         assert table["uid"] == seed["uid"]
-        assert table["environment_uid"] == workspace.uid
+        assert "environment_uid" not in table
         assert table["data_source_uid"] == workspace.data_source.uid
         assert (
             connection.scalar(
@@ -310,7 +318,7 @@ def test_cli_adoption_preserves_catalog_and_physical_data(tmp_path, monkeypatch)
         assert (
             connection.scalar(
                 sa.select(
-                    Base.metadata.tables["environment_policy"].c.protect_meta_tables_from_deletion
+                    Base.metadata.tables["meta_table"].c.protect_from_deletion
                 )
             )
             is True
@@ -344,3 +352,72 @@ def test_failed_adoption_keeps_originals_and_removes_partial_destination(tmp_pat
     assert directory.is_dir()
     assert not target.catalog_path.parent.exists()
     assert not list(target.catalog_path.parent.parent.glob(".adopt-*"))
+
+
+@pytest.mark.parametrize('collision', ['namespace', 'identifier', 'idempotency'])
+def test_environment_removal_checks_collisions_before_protection_or_schema_changes(old_catalog, collision):
+    seed = seed_catalog(old_catalog)
+    migrate(old_catalog, '0010_remove_organization')
+    with old_catalog.begin() as connection:
+        if collision == 'namespace':
+            insert_old(connection, 'namespace', environment_uid=uuid4(), name='app')
+        elif collision == 'identifier':
+            table = sa.Table('meta_table', sa.MetaData(), autoload_with=connection)
+            connection.execute(table.update().values(identifier='shared'))
+            values = {key: value for key, value in seed.items() if key not in {'uid', 'organization_uid'}}
+            values.update(environment_uid=uuid4(), physical_table_name='other_prices', identifier='shared')
+            insert_old(connection, 'meta_table', **values)
+        else:
+            insert_old(connection, 'physical_operation', environment_uid=uuid4(),
+                       data_source_uid=seed['data_source_uid'], operation_kind='drop_table',
+                       idempotency_key='create')
+    with pytest.raises(RuntimeError, match='Resolve duplicate'):
+        upgrade_catalog(old_catalog)
+    with old_catalog.connect() as connection:
+        assert connection.exec_driver_sql('SELECT version_num FROM alembic_version').scalar() == '0010_remove_organization'
+        assert 'environment_policy' in sa.inspect(connection).get_table_names()
+        assert 'environment_uid' in {c['name'] for c in sa.inspect(connection).get_columns('meta_table')}
+        assert not connection.exec_driver_sql('SELECT protect_from_deletion FROM meta_table LIMIT 1').scalar()
+        if connection.dialect.name == 'sqlite':
+            assert connection.exec_driver_sql('PRAGMA foreign_keys').scalar() == 1
+
+
+def test_environment_removal_preserves_effective_protection_and_allows_empty_identifiers(old_catalog):
+    seed = seed_catalog(old_catalog)
+    migrate(old_catalog, '0010_remove_organization')
+    with old_catalog.begin() as connection:
+        for identifier in (None, None, '', ''):
+            values = {key: value for key, value in seed.items() if key not in {'uid', 'organization_uid'}}
+            values.update(environment_uid=uuid4(), physical_table_name='prices_' + uuid4().hex,
+                          identifier=identifier)
+            insert_old(connection, 'meta_table', **values)
+    upgrade_catalog(old_catalog)
+    with old_catalog.connect() as connection:
+        inspector = sa.inspect(connection)
+        assert 'environment_policy' not in inspector.get_table_names()
+        for name in Base.metadata.tables:
+            assert all('environment' not in item['name'] for item in inspector.get_columns(name))
+            assert all('environment' not in str(item) for item in inspector.get_indexes(name) + inspector.get_unique_constraints(name))
+        table = Base.metadata.tables['meta_table']
+        rows = connection.execute(sa.select(table.c.uid, table.c.protect_from_deletion)).all()
+        assert len(rows) == 5
+        assert dict(rows)[seed['uid']] is True
+        assert sum(bool(protected) for uid, protected in rows) == 1
+        assert connection.scalar(sa.select(sa.func.count()).select_from(Base.metadata.tables['meta_table_grant'])) == 1
+        if connection.dialect.name == 'sqlite':
+            assert connection.exec_driver_sql('PRAGMA foreign_key_check').all() == []
+
+
+def test_current_catalog_rejects_duplicate_nonempty_identifiers_and_names(old_catalog):
+    seed = seed_catalog(old_catalog)
+    upgrade_catalog(old_catalog)
+    with old_catalog.begin() as connection:
+        table = Base.metadata.tables['meta_table']
+        connection.execute(table.update().values(identifier='unique_name'))
+        with pytest.raises(sa.exc.IntegrityError), connection.begin_nested():
+            insert_old(connection, 'namespace', name='app')
+        values = {key: value for key, value in seed.items()
+                  if key not in {'uid', 'organization_uid', 'environment_uid'}}
+        values.update(physical_table_name='new_physical_name', identifier='unique_name')
+        with pytest.raises(sa.exc.IntegrityError), connection.begin_nested():
+            insert_old(connection, 'meta_table', **values)

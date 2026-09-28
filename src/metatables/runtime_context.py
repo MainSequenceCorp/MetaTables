@@ -1,10 +1,9 @@
-"""Effective scope is selected by the API for every MetaTables client."""
+"""Effective storage is selected by the API for every MetaTables client."""
 
 from __future__ import annotations
 
 import json
 from typing import Literal
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -33,26 +32,12 @@ def local_source_header() -> str:
 
 class RuntimeContext(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    scope_kind: Literal["local_workspace", "platform_environment"]
-    scope_uid: UUID
-    environment_uid: UUID | None
     git_source: dict[str, str] | None
     dialect: Literal["sqlite", "postgresql"]
     paramstyle: Literal["named", "pyformat"]
     data_source: dict
     default_schema: str
     capabilities: list[str]
-
-    def validate_table(self, table) -> None:
-        scope_uid = getattr(table, "scope_uid", None) or getattr(
-            table, "environment_uid", None
-        )
-        scope_kind = getattr(table, "scope_kind", None) or "platform_environment"
-        if scope_uid is not None and (str(scope_uid), scope_kind) != (
-            str(self.scope_uid),
-            self.scope_kind,
-        ):
-            raise ValueError("MetaTable belongs to another API scope.")
 
 
 def get_runtime_context() -> RuntimeContext:
@@ -75,7 +60,7 @@ def get_runtime_context() -> RuntimeContext:
     )
     raise_for_response(response)
     context = RuntimeContext.model_validate(response.json())
-    if context.scope_kind == "local_workspace" and context.git_source != local_source_descriptor():
+    if context.git_source is not None and context.git_source != local_source_descriptor():
         raise RuntimeError(
             "Local API Git source changed; restart the API and client for this workspace."
         )

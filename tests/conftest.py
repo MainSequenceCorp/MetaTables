@@ -34,7 +34,6 @@ def stub_source_metadata(monkeypatch):
                 status="AVAILABLE",
                 storage_access_mode="read_write",
                 display_name="Fixture DataSource",
-                environment_name="Fixture Environment",
                 extra_arguments={},
             )
 

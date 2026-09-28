@@ -1,14 +1,13 @@
-"""Serialize catalog mutations that share one Environment."""
+"""Serialize catalog mutations that share one catalog."""
 
 from __future__ import annotations
 
-from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 
-def lock_environment(session: Session, environment_uid: UUID) -> None:
+def lock_catalog(session: Session) -> None:
     """Take a PostgreSQL transaction-scoped lock before reading mutable state.
 
     SQLite serializes catalog transactions with BEGIN IMMEDIATE. This also
@@ -17,7 +16,7 @@ def lock_environment(session: Session, environment_uid: UUID) -> None:
     if session.get_bind().dialect.name == "postgresql":
         session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
-            {"lock_key": f"metatables:environment:{environment_uid}"},
+            {"lock_key": "metatables:catalog"},
         )
     elif session.get_bind().dialect.name == "sqlite":
         connection = session.connection()

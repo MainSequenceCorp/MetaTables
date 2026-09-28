@@ -21,7 +21,7 @@ def _source(actor: TrustedActorFacts) -> RuntimeDataSource:
     uid = uuid4()
     return RuntimeDataSource(
         uid=uid,
-        environment_uid=actor.environment_uid, class_type="postgresql", status="AVAILABLE",
+        class_type="postgresql", status="AVAILABLE",
         capabilities=DataSourceCapabilities(
             uid=uid,
             storage_access_mode="read_write", default_schema="public",
@@ -40,8 +40,7 @@ def test_register_catalog_entry_grants_creator_and_is_idempotent(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     actor = TrustedActorFacts(
-        user_uid=uuid4(), environment_uid=uuid4(),
-        user_active=True, active_team_uids=frozenset(),
+        user_uid=uuid4(), user_active=True, active_team_uids=frozenset(),
     )
     source = _source(actor)
     payload = {
@@ -85,8 +84,7 @@ def test_register_catalog_entry_creates_time_index_specialization(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     actor = TrustedActorFacts(
-        user_uid=uuid4(), environment_uid=uuid4(),
-        user_active=True, active_team_uids=frozenset(),
+        user_uid=uuid4(), user_active=True, active_team_uids=frozenset(),
     )
     source = _source(actor)
     with Session(engine) as session:

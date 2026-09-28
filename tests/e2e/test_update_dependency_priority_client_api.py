@@ -30,10 +30,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
     environment_uid, user_uid, data_source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-            environment_uid=environment_uid,
-            protected=False,
-        )
+        pass
         grants = GrantRepository(session)
         updates = UpdateRepository(session)
         nodes = {}
@@ -41,7 +38,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
         for name in ("root", "first", "hidden", "deep", "behind_hidden"):
             table = catalog.register_table(
                 TableRegistration(
-                    environment_uid=environment_uid,
                     data_source_uid=data_source_uid,
                     physical_table_name=name,
                     management_mode="external_registered",
@@ -67,7 +63,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             if name != "hidden":
                 grants.set_table_grant(
                     table_uid=table.uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
@@ -99,7 +94,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     try:
         with TestClient(app) as client:
@@ -151,7 +146,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["hidden"],
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
@@ -168,7 +162,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=tables["root"],
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )
@@ -194,7 +187,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["root"],
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
@@ -207,7 +199,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["root"],
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
@@ -277,7 +268,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                 for name in ("first", "hidden"):
                     GrantRepository(session).set_table_grant(
                         table_uid=tables[name],
-                        environment_uid=environment_uid,
                         principal_kind="user",
                         principal_uid=user_uid,
                         can_view=True,
@@ -381,7 +371,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["root"],
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,

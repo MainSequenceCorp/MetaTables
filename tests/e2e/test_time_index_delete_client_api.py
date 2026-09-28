@@ -30,12 +30,9 @@ def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path,
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = catalog.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
                 management_mode="external_registered",
@@ -54,7 +51,6 @@ def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path,
         }
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
             can_view=True,
@@ -91,7 +87,7 @@ def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path,
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: sources
     app.dependency_overrides[physical_time_index_deleter] = lambda: physical_delete
@@ -121,7 +117,6 @@ def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path,
                 )
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

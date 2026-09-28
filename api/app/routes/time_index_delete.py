@@ -29,7 +29,7 @@ from api.backend.integrations.postgresql_time_index_delete import (
 from api.backend.integrations.postgresql_time_index_queries import TimeIndexQueryError
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, MetaTableColumn, TimeIndexTable
 
 router = APIRouter(prefix="/time-index-meta-tables", tags=["TimeIndexMetaTables"])
@@ -57,30 +57,23 @@ def delete_after_date(
     sources: DataSourceProvider = Depends(data_source_provider),
     physical_delete: Callable[..., TimeIndexDeleteSnapshot] = Depends(physical_time_index_deleter),
 ) -> dict:
-    """Hold the catalog Environment lock until physical and stats commits finish."""
+    """Hold the catalog lock until physical and stats commits finish."""
     scoped = bool(payload.index_coordinates or payload.dimension_range_map)
     scoped = (
         scoped or any(payload.dimension_filters.values()) if payload.dimension_filters else scoped
     )
     if payload.after_date is None and not scoped:
         raise HTTPException(status_code=422, detail="after_date or a dimension scope is required.")
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     table = session.get(MetaTable, table_uid, with_for_update=True)
     specialization = session.get(TimeIndexTable, table_uid, with_for_update=True)
     if (
-        table is None
-        or specialization is None
-        or table.environment_uid != actor.environment_uid
-        or table.provisioning_status != "active"
-        or not GrantRepository(session).may_access_table(
-            table_uid=table_uid, actor=actor, edit=True
-        )
+        table is None or specialization is None or table.provisioning_status != 'active' or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True))
     ):
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")
     try:
         source = sources.get(
             table.data_source_uid,
-            environment_uid=actor.environment_uid,
         )
         selection = coerce_selection(
             {

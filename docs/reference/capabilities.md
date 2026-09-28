@@ -8,8 +8,28 @@ This inventory records the support status of public resource methods and CLI com
 
 | Method | Status | Routes | Evidence / limitation |
 | --- | --- | --- | --- |
+| `DataSource.build_session` | internal |  | Shared serialization and transport plumbing. |
+| `DataSource.check_connection` | implemented | `POST /data-sources/{uid}/validate/` | Uses the application-owned DataSource registry API. |
+| `DataSource.class_name` | internal |  | Shared serialization and transport plumbing. |
+| `DataSource.configure` | implemented | `PATCH /data-sources/{uid}/` | Uses the application-owned DataSource registry API. |
+| `DataSource.create` | implemented | `POST /data-sources/` | Uses the application-owned DataSource registry API. |
+| `DataSource.date_to_string` | internal |  | Shared serialization and transport plumbing. |
+| `DataSource.delete` | implemented | `DELETE /data-sources/{uid}/` | Uses the application-owned DataSource registry API. |
+| `DataSource.destroy_by_uid` | implemented |  | Uses the application-owned DataSource registry API. |
+| `DataSource.filter` | implemented | `GET /data-sources/` | Uses the application-owned DataSource registry API. |
+| `DataSource.get` | implemented | `GET /data-sources/` | Uses the application-owned DataSource registry API. |
+| `DataSource.get_app_label` | internal |  | Shared serialization and transport plumbing. |
+| `DataSource.get_by_uid` | implemented | `GET /data-sources/{uid}/` | Uses the application-owned DataSource registry API. |
 | `DataSource.get_data_by_time_index` | tested |  | Uses the common MetaTables API path for the effective DataSource in both modes. Tests: `tests/e2e/test_sqlite_runtime.py::test_real_tutorial` |
+| `DataSource.get_object_url` | internal |  | Shared serialization and transport plumbing. |
+| `DataSource.get_or_none` | implemented |  | Uses the application-owned DataSource registry API. |
 | `DataSource.insert_data_into_table` | tested |  | Uses the common MetaTables API path for the effective DataSource in both modes. Tests: `tests/e2e/test_sqlite_runtime.py::test_real_tutorial` |
+| `DataSource.iter_filter` | implemented |  | Uses the application-owned DataSource registry API. |
+| `DataSource.patch` | implemented | `PATCH /data-sources/{uid}/` | Uses the application-owned DataSource registry API. |
+| `DataSource.patch_by_uid` | implemented |  | Uses the application-owned DataSource registry API. |
+| `DataSource.register` | implemented | `POST /data-sources/` | Uses the application-owned DataSource registry API. |
+| `DataSource.request_to_datetime` | internal |  | Shared serialization and transport plumbing. |
+| `DataSource.serialize_for_json` | internal |  | Shared serialization and transport plumbing. |
 | `MetaTable.add_label` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `MetaTable.add_team_to_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `MetaTable.add_team_to_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |

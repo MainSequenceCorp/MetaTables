@@ -16,7 +16,6 @@ class DataSourceMetadata:
     status: str | None = None
     storage_access_mode: str | None = None
     display_name: str | None = None
-    environment_name: str | None = None
 
 
 class DataSourceIntegrationError(RuntimeError):
@@ -52,13 +51,11 @@ class SQLiteConnectionSettings:
 @dataclass(frozen=True, repr=False)
 class RuntimeDataSource:
     uid: UUID
-    environment_uid: UUID
     class_type: str
     status: str
     capabilities: DataSourceCapabilities
     connection: ConnectionSettings | SQLiteConnectionSettings
     display_name: str | None = None
-    environment_name: str | None = None
     extra_arguments: dict | None = None
 
     @property

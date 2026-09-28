@@ -30,26 +30,22 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
     Base.metadata.create_all(engine)
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
-        CatalogRepository(session).set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = CatalogRepository(session).register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="observations",
+             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         table_uid = table.uid
         hidden = CatalogRepository(session).register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="hidden",
+             data_source_uid=source_uid, physical_table_name="hidden",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         hidden_uid = hidden.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+            principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
         session.commit()
@@ -57,14 +53,11 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
     class Sources:
         calls = 0
 
-        def get(self, uid, *, environment_uid):
-            assert (uid, environment_uid) == (
-                source_uid, globals_env
-            )
+        def get(self, uid, ):
+            assert uid == source_uid
             self.calls += 1
             return object()
 
-    globals_env = environment_uid
     sources = Sources()
     drops = []
 
@@ -77,7 +70,7 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: sources
     app.dependency_overrides[physical_table_deleter] = lambda: physical_drop
@@ -87,7 +80,7 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 MetaTable, "_sdk_owned_query_context",
-                classmethod(lambda cls, operation: {"environment_uid": str(environment_uid)}),
+                classmethod(lambda cls, operation: {}),
             )
             monkeypatch.setattr(
                 models, "make_request",
@@ -119,19 +112,16 @@ def test_physical_drop_failure_preserves_catalog(tmp_path):
     Base.metadata.create_all(engine)
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
-        CatalogRepository(session).set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = CatalogRepository(session).register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="observations",
+             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+            principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
         session.commit()
@@ -146,7 +136,7 @@ def test_physical_drop_failure_preserves_catalog(tmp_path):
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: Sources()
     app.dependency_overrides[physical_table_deleter] = lambda: (
@@ -182,19 +172,16 @@ def test_delete_reconciles_if_protection_changes_during_physical_drop(tmp_path):
     Base.metadata.create_all(engine)
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
-        CatalogRepository(session).set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = CatalogRepository(session).register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="observations",
+             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+            principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
         session.commit()
@@ -214,7 +201,7 @@ def test_delete_reconciles_if_protection_changes_during_physical_drop(tmp_path):
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: Sources()
     app.dependency_overrides[physical_table_deleter] = lambda: physical_drop

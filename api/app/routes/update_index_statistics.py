@@ -24,7 +24,7 @@ from api.backend.integrations.postgresql_time_index_stats import (
 )
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, TimeIndexTable
 from api.backend.persistence.table_queries import TableQueryRepository
 
@@ -60,7 +60,6 @@ def set_last_update_index_time(
     try:
         source = sources.get(
             source_uid,
-            environment_uid=actor.environment_uid,
         )
         physical = physical_read(
             source=source,
@@ -76,21 +75,11 @@ def set_last_update_index_time(
     except PhysicalIndexStatisticsError as exc:
         raise HTTPException(status_code=409, detail=exc.code) from exc
 
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     current = session.get(MetaTable, table_uid, with_for_update=True)
     specialization = session.get(TimeIndexTable, table_uid, with_for_update=True)
     if (
-        current is None
-        or specialization is None
-        or current.environment_uid != actor.environment_uid
-        or current.data_source_uid != source_uid
-        or current.physical_schema != physical_schema
-        or current.physical_table_name != physical_table_name
-        or specialization.time_index_name != time_index_name
-        or tuple(specialization.index_names[1:]) != identity_dimensions
-        or not GrantRepository(session).may_access_table(
-            table_uid=table_uid, actor=actor, edit=True
-        )
+        current is None or specialization is None or current.data_source_uid != source_uid or (current.physical_schema != physical_schema) or (current.physical_table_name != physical_table_name) or (specialization.time_index_name != time_index_name) or (tuple(specialization.index_names[1:]) != identity_dimensions) or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True))
     ):
         session.rollback()
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")

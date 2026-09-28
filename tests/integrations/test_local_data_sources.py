@@ -58,18 +58,16 @@ def test_inherited_or_incompatible_storage_is_rejected(scope, setting, value):
         select_local_workspace(source=source, values={**values,setting:value})
 
 
-def test_source_provider_validates_scope_without_sdk_lookup(scope):
+def test_source_provider_resolves_configured_uid_without_sdk_lookup(scope):
     source, values = scope
     workspace = select_local_workspace(source=source, values=values)
     physical = workspace.data_source
     provider = LocalDataSourceClient(sources={physical.uid: physical})
-    assert provider.get(physical.uid, environment_uid=workspace.uid) is physical
+    assert provider.get(physical.uid) is physical
     assert physical.class_type == 'sqlite'
     assert 'supports_postgresql_connection' not in physical.capabilities.enabled_capabilities
-    with pytest.raises(DataSourceIntegrationError, match='scope_mismatch'):
-        provider.get(physical.uid, environment_uid=uuid4())
     with pytest.raises(DataSourceIntegrationError, match='not_available'):
-        provider.get(uuid4(), environment_uid=workspace.uid)
+        provider.get(uuid4())
 
 
 def test_concurrent_workspace_selection_reads_only_complete_scope_markers(scope):

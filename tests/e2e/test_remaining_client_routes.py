@@ -45,10 +45,9 @@ def closed_app(tmp_path, monkeypatch):
     Base.metadata.create_all(engine)
     env, user, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
-        CatalogRepository(session).set_environment_protection(environment_uid=env, protected=False)
+        pass
         session.commit()
-    source = RuntimeDataSource(uid=source_uid, environment_uid=env,
-        class_type='postgresql', status='AVAILABLE',
+    source = RuntimeDataSource(uid=source_uid, class_type='postgresql', status='AVAILABLE',
         capabilities=DataSourceCapabilities(uid=source_uid,
             storage_access_mode='read_write', default_schema='public', enabled_capabilities=CAPABILITIES),
         connection=ConnectionSettings(host='localhost', port=5432, database_name='fixture', database_user='fixture',
@@ -57,7 +56,7 @@ def closed_app(tmp_path, monkeypatch):
     calls = []
     class Sources:
         def get(self, uid, **scope):
-            assert uid == source_uid and scope == {'environment_uid': env}
+            assert uid == source_uid and scope == {}
             calls.append(('source', uid))
             return source
     def session_dep():
@@ -69,7 +68,7 @@ def closed_app(tmp_path, monkeypatch):
                 'columns': [{'name': 'observed_at', 'data_type': 'timestamp with time zone', 'ordinal_position': 1},
                             {'name': 'value', 'data_type': 'bigint', 'ordinal_position': 2}], 'indexes': [], 'constraints': []}
     app.dependency_overrides[catalog_session] = session_dep
-    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, environment_uid=env)
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user)
     app.dependency_overrides[data_source_provider] = lambda: Sources()
     app.dependency_overrides[physical_creator] = lambda: lambda **kw: calls.append(('create', kw))
     app.dependency_overrides[physical_introspector] = lambda: introspect
@@ -121,7 +120,7 @@ def test_public_registration_bulk_and_time_index_get_or_create(closed_app):
     with Session(f.engine) as session:
         assert session.get(TimeIndexTable, UUID(indexed.uid)) is not None
         GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid),
-            environment_uid=f.env, principal_kind='user', principal_uid=f.user)
+            principal_kind='user', principal_uid=f.user)
         session.commit()
     before = len(f.calls)
     denied = f.http.post('/meta-tables/register/', json={'data_source_uid': str(f.source.uid),
@@ -164,7 +163,7 @@ def test_public_sql_and_migration_connection_check_local_scope(closed_app):
     assert response.headers['cache-control'] == 'no-store'
     with Session(f.engine) as session:
         GrantRepository(session).revoke_table_grant(table_uid=UUID(reserved.uid),
-            environment_uid=f.env, principal_kind='user', principal_uid=f.user)
+            principal_kind='user', principal_uid=f.user)
         session.commit()
     before = len(f.calls)
     assert f.http.post(f'/meta-tables/{reserved.uid}/migration-connection/', json={}).status_code == 404
@@ -226,7 +225,7 @@ def test_real_client_registration_sql_and_cascade_in_disposable_database(closed_
     class Sources:
         def get(self, uid, **scope):
             assert uid == source.uid
-            assert scope == {'environment_uid': f.env}
+            assert scope == {}
             return source
     app.dependency_overrides[data_source_provider] = lambda: Sources()
     app.dependency_overrides[physical_creator] = lambda: create_physical_table
@@ -277,7 +276,7 @@ def test_response_hydration_looks_up_only_visible_sources_and_preserves_orphans(
     assert calls == [f.source.uid]
     with Session(f.engine) as session:
         GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid),
-            environment_uid=f.env, principal_kind='user', principal_uid=f.user)
+            principal_kind='user', principal_uid=f.user)
         session.commit()
     calls.clear()
     assert f.http.post('/meta-tables/filter/', json={'uids': [table.uid]}).json()['count'] == 0
@@ -313,7 +312,7 @@ def test_inherited_update_and_run_reads_use_output_grants(closed_app, monkeypatc
     assert TimeIndexTableUpdateDetails.get(pk=node_uid).table_update_uid == node_uid
     with Session(f.engine) as session:
         GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid),
-            environment_uid=f.env, principal_kind='user', principal_uid=f.user)
+            principal_kind='user', principal_uid=f.user)
         session.commit()
     assert f.http.get(f'/table-update-runs/{run_uid}/').status_code == 404
     assert f.http.get('/time-index-table-updates/').json()['count'] == 0

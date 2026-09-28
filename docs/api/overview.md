@@ -7,6 +7,7 @@ nodes, current update details, and run history.
 | Resource | Base path | Purpose |
 | --- | --- | --- |
 | MetaTable | `/meta-tables` | Contracts, metadata, registration, physical operations, SQL, and migration connections. |
+| Namespace | `/namespaces` | Permission-filtered list, detail, and assigned table reads. |
 | TimeIndexMetaTable | `/time-index-meta-tables` | Time-index metadata, scoped reads/deletes, statistics, and inherited table operations. |
 | TimeIndexTableUpdate | `/time-index-table-updates` | Configured producers, dependencies, execution state, and chunk ingestion. |
 | Update details | `/time-index-table-update-details` | Current update state and batch changes. |

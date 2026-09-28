@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.backend.domain.catalog_rules import CatalogInvariantError
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, PhysicalOperation, utc_now
 
 OperationKind = Literal["create_table", "drop_table", "clear_table", "schema_migration"]
@@ -27,7 +27,6 @@ class PhysicalOperationRepository:
         self,
         *,
         table_uid: UUID,
-        environment_uid: UUID,
         operation_kind: OperationKind,
         idempotency_key: str,
         requested_by_user_uid: UUID | None = None,
@@ -40,16 +39,14 @@ class PhysicalOperationRepository:
             or idempotency_key.strip() != idempotency_key
         ):
             raise CatalogInvariantError("idempotency_key must be 1–128 non-space-padded characters")
-        lock_environment(self.session, environment_uid)
+        lock_catalog(self.session)
         table = self.session.get(MetaTable, table_uid)
         if (
             table is None
-            or table.environment_uid != environment_uid
         ):
-            raise CatalogInvariantError("MetaTable does not exist in the requested Environment")
+            raise CatalogInvariantError("MetaTable does not exist in the catalog")
         existing = self.session.scalar(
             select(PhysicalOperation).where(
-                PhysicalOperation.environment_uid == environment_uid,
                 PhysicalOperation.idempotency_key == idempotency_key,
             )
         )
@@ -58,7 +55,6 @@ class PhysicalOperationRepository:
                 raise CatalogInvariantError("Idempotency key is already bound to another operation")
             return existing, False
         operation = PhysicalOperation(
-            environment_uid=environment_uid,
             data_source_uid=table.data_source_uid,
             meta_table_uid=table_uid,
             operation_kind=operation_kind,
@@ -75,7 +71,7 @@ class PhysicalOperationRepository:
         operation = self.session.get(PhysicalOperation, operation_uid)
         if operation is None:
             raise CatalogInvariantError("Physical operation does not exist")
-        lock_environment(self.session, operation.environment_uid)
+        lock_catalog(self.session)
         return self.session.get(PhysicalOperation, operation_uid, with_for_update=True)
 
     def retry_failed(self, *, operation_uid: UUID) -> PhysicalOperation:

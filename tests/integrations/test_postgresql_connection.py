@@ -21,7 +21,7 @@ from api.backend.integrations.runtime_data_sources import ConnectionSettings, Ru
 def _source(*, access_mode="read_write"):
     uid = uuid4()
     return RuntimeDataSource(
-        uid=uid, environment_uid=uuid4(), class_type="postgresql", status="AVAILABLE",
+        uid=uid, class_type="postgresql", status="AVAILABLE",
         capabilities=DataSourceCapabilities(uid, access_mode, "public", CAPABILITIES),
         connection=ConnectionSettings(
             host="db.example.test", port=5432, database_name="analytics",

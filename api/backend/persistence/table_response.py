@@ -151,6 +151,7 @@ def project_meta_tables(
             "data_source_uid": str(table.data_source_uid),
             "identifier": table.identifier,
             "namespace": namespaces.get(table.namespace_uid),
+            "namespace_uid": str(table.namespace_uid) if table.namespace_uid else None,
             "description": table.description,
             "labels": labels[table.uid],
             "management_mode": table.management_mode,
@@ -178,10 +179,6 @@ def project_meta_tables(
             "foreign_keys": [foreign_key_payload(key) for key in foreign_keys[table.uid]],
             "incoming_fks": [foreign_key_payload(key) for key in incoming[table.uid]],
             "creation_date": table.created_at,
-            "scope_kind": actor.scope_kind,
-            "scope_uid": str(table.environment_uid),
-            "environment_uid": str(table.environment_uid) if actor.scope_kind == "platform_environment" else None,
-            "environment_name": None,
         }
         source = sources.get(table.data_source_uid)
         if source is not None:
@@ -190,7 +187,6 @@ def project_meta_tables(
                 storage_access_mode=source.storage_access_mode,
                 display_name=getattr(source, 'display_name', None),
             )
-            item['environment_name'] = getattr(source, 'environment_name', None)
         time_table = time_tables.get(table.uid)
         if time_table is not None:
             item.update(

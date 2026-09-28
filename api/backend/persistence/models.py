@@ -30,18 +30,26 @@ class Base(DeclarativeBase):
     pass
 
 
-class EnvironmentPolicy(Base):
-    """Application-owned protection gate keyed by Environment UID."""
+class DataSource(Base):
+    """Application connection registration; credentials are platform Secret references."""
 
-    __tablename__ = "environment_policy"
+    __tablename__ = "data_source"
+    __table_args__ = (
+        CheckConstraint("class_type IN ('sqlite', 'postgresql', 'timescale_db')", name="ck_source_engine"),
+        CheckConstraint("storage_access_mode IN ('read_write', 'read_only', 'disabled')", name="ck_source_access"),
+        Index("uq_source_default", "is_default", unique=True,
+              postgresql_where=text("is_default = true"), sqlite_where=text("is_default = 1")),
+    )
 
-    environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    protect_meta_tables_from_deletion: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
+    uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    created_by_user_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    class_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    configuration: Mapped[dict] = mapped_column(JSON, nullable=False)
+    storage_access_mode: Mapped[str] = mapped_column(String(16), default="read_write", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="AVAILABLE", nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class ApplicationTeam(Base):
@@ -68,11 +76,10 @@ class ApplicationTeamMember(Base):
 class Namespace(Base):
     __tablename__ = "namespace"
     __table_args__ = (
-        UniqueConstraint("environment_uid", "name", name="uq_namespace_environment_name"),
+        UniqueConstraint("name", name="uq_namespace_name"),
         CheckConstraint("length(name) > 0", name="ck_namespace_name_nonempty"),
     )
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
@@ -120,12 +127,10 @@ class MetaTable(Base):
             name="ck_metatable_external_active",
         ),
         CheckConstraint("length(physical_table_name) > 0", name="ck_metatable_name_nonempty"),
-        Index("ix_metatable_environment", "environment_uid"),
         Index("ix_metatable_namespace", "namespace_uid"),
         Index("ix_metatable_data_source", "data_source_uid"),
         Index(
-            "uq_metatable_environment_identifier",
-            "environment_uid",
+            "uq_metatable_identifier",
             "identifier",
             unique=True,
             postgresql_where=text("identifier IS NOT NULL AND identifier <> ''"),
@@ -134,7 +139,6 @@ class MetaTable(Base):
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     namespace_uid: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("namespace.uid", ondelete="SET NULL")
@@ -277,7 +281,6 @@ class PhysicalOperation(Base):
     __tablename__ = "physical_operation"
     __table_args__ = (
         UniqueConstraint(
-            "environment_uid",
             "idempotency_key",
             name="uq_physical_operation_idempotency",
         ),
@@ -294,7 +297,6 @@ class PhysicalOperation(Base):
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     meta_table_uid: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("meta_table.uid", ondelete="SET NULL")
@@ -433,11 +435,9 @@ class UpdateNode(Base):
     __table_args__ = (
         UniqueConstraint("update_hash", "output_table_uid", name="uq_update_hash_output_table"),
         Index("ix_update_node_branch", "code_repository_branch_uid"),
-        Index("ix_update_node_environment", "environment_uid"),
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     output_table_uid: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("time_index_table.meta_table_uid", ondelete="CASCADE"),

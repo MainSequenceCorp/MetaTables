@@ -37,7 +37,6 @@ class TimeIndexSpec:
 
 @dataclass(frozen=True)
 class TableRegistration:
-    environment_uid: UUID
     data_source_uid: UUID
     physical_table_name: str
     management_mode: Literal["platform_managed", "external_registered"]

@@ -34,9 +34,8 @@ def session():
     engine.dispose()
 
 
-def _registration(*, environment_uid, data_source_uid, name, contract):
+def _registration(*, data_source_uid, name, contract):
     return TableRegistration(
-        environment_uid=environment_uid,
         data_source_uid=data_source_uid,
         physical_table_name=name,
         management_mode="external_registered",
@@ -59,11 +58,10 @@ def _contract(name, *, foreign_keys=None, unique_uid=True):
 
 
 def test_registration_persists_normalized_contract_and_projections(session):
-    environment_uid, data_source_uid = uuid4(), uuid4()
+    data_source_uid = uuid4()
     repo = CatalogRepository(session)
     target = repo.register_table(
         _registration(
-            environment_uid=environment_uid,
             data_source_uid=data_source_uid,
             name="target",
             contract=_contract("target"),
@@ -71,7 +69,6 @@ def test_registration_persists_normalized_contract_and_projections(session):
     )
     source = repo.register_table(
         _registration(
-            environment_uid=environment_uid,
             data_source_uid=data_source_uid,
             name="source",
             contract=_contract(
@@ -118,11 +115,10 @@ def test_registration_persists_normalized_contract_and_projections(session):
     ],
 )
 def test_invalid_target_rejected_before_source_registration(session, target_mode, expected_code):
-    environment_uid, data_source_uid = uuid4(), uuid4()
+    data_source_uid = uuid4()
     repo = CatalogRepository(session)
     target = repo.register_table(
         _registration(
-            environment_uid=environment_uid,
             data_source_uid=uuid4() if target_mode == "other_data_source" else data_source_uid,
             name="target",
             contract=_contract("target", unique_uid=target_mode != "not_unique"),
@@ -132,7 +128,6 @@ def test_invalid_target_rejected_before_source_registration(session, target_mode
     with pytest.raises(ContractValidationError) as captured:
         repo.register_table(
             _registration(
-                environment_uid=environment_uid,
                 data_source_uid=data_source_uid,
                 name="source",
                 contract=_contract(

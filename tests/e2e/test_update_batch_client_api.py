@@ -29,15 +29,12 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         update_uids = []
         table_uids = []
         for name in ("alpha", "beta"):
             table = catalog.register_table(
                 TableRegistration(
-                    environment_uid=environment_uid,
                     data_source_uid=source_uid,
                     physical_table_name=name,
                     management_mode="external_registered",
@@ -62,7 +59,6 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
             )
             GrantRepository(session).set_table_grant(
                 table_uid=table.uid,
-                environment_uid=environment_uid,
                 principal_kind="user",
                 principal_uid=user_uid,
                 can_view=True,
@@ -78,7 +74,7 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     nodes = [
         {"uid": str(uid), "node_type": "time_index_table_update", "update_hash": name,
@@ -110,7 +106,6 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uids[1],
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

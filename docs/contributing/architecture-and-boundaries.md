@@ -18,7 +18,7 @@ operations. Client applications import `metatables`.
 
 ## SDK boundary
 
-Use SDK imports for identity, repository/Environment context, sessions and token
+Use SDK imports for identity, independent Git source facts, sessions and token
 refresh, DataSource directory/runtime access, and caller-proof verification.
 Do not implement platform HTTP routes, token exchange, or signing-key retrieval
 inside this project. A DataSource display lookup uses directory metadata; it must

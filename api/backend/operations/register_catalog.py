@@ -16,8 +16,8 @@ from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.labels import LabelRepository
-from api.backend.persistence.locking import lock_environment
-from api.backend.persistence.models import EnvironmentPolicy, MetaTable, TimeIndexTable
+from api.backend.persistence.locking import lock_catalog
+from api.backend.persistence.models import MetaTable, TimeIndexTable
 
 
 @dataclass(frozen=True)
@@ -73,8 +73,6 @@ def register_catalog_entry(
     ``allow_new``. Existing rows always require the local edit grant. This
     function never replaces or drops an existing physical table.
     """
-    if source.environment_uid != actor.environment_uid:
-        raise CatalogInvariantError("DataSource is outside the actor Environment")
     try:
         requested_source_uid = UUID(str(payload.get("data_source_uid")))
     except (TypeError, ValueError, AttributeError) as exc:
@@ -108,7 +106,6 @@ def register_catalog_entry(
     if not name and management_mode == 'platform_managed':
         identifier = payload.get('identifier')
         existing_identifier = session.scalar(select(MetaTable).where(
-            MetaTable.environment_uid == actor.environment_uid,
             MetaTable.identifier == identifier,
         )) if identifier else None
         if existing_identifier is not None:
@@ -133,15 +130,13 @@ def register_catalog_entry(
     time_index_spec = (
         time_index_spec_from_contract(payload, contract) if time_indexed else None
     )
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     existing = session.scalar(select(MetaTable).where(
         MetaTable.data_source_uid == source.uid,
         MetaTable.physical_schema == schema,
         MetaTable.physical_table_name == name,
     ).with_for_update())
     if existing is not None:
-        if existing.environment_uid != actor.environment_uid:
-            raise CatalogInvariantError("Physical table is registered in another Environment")
         if not GrantRepository(session).may_access_table(table_uid=existing.uid, actor=actor, edit=True):
             raise CatalogInvariantError("MetaTable is not editable")
         if existing.management_mode != management_mode or (existing.kind == "time_index") != time_indexed:
@@ -160,7 +155,6 @@ def register_catalog_entry(
     repository = CatalogRepository(session)
     if isinstance(namespace_name, str) and namespace_name.strip():
         namespace, _ = repository.get_or_create_namespace(
-            environment_uid=actor.environment_uid,
             name=namespace_name,
         )
         namespace_uid = namespace.uid
@@ -168,7 +162,6 @@ def register_catalog_entry(
     if not isinstance(alembic, Mapping):
         raise CatalogInvariantError("schema_management.alembic must be an object")
     registration = TableRegistration(
-        environment_uid=actor.environment_uid,
         data_source_uid=source.uid,
         physical_table_name=name,
         physical_schema=schema,
@@ -185,10 +178,8 @@ def register_catalog_entry(
         time_index=time_index_spec,
     )
     table = repository.register_table(registration)
-    policy = session.get(EnvironmentPolicy, actor.environment_uid)
     table.protect_from_deletion = (
         table.protect_from_deletion
-        or bool(policy and policy.protect_meta_tables_from_deletion)
         or bool(payload.get("protect_from_deletion", False))
     )
     if time_indexed:
@@ -197,7 +188,6 @@ def register_catalog_entry(
             specialization.partition_strategy = payload.get("partition_strategy") or "backend_default"
     GrantRepository(session).set_table_grant(
         table_uid=table.uid,
-        environment_uid=actor.environment_uid,
         principal_kind="user",
         principal_uid=actor.user_uid,
         can_view=True,

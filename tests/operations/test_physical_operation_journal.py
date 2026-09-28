@@ -27,7 +27,6 @@ def journal():
         environment_uid, data_source_uid = uuid4(), uuid4()
         table = CatalogRepository(session).register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=data_source_uid,
                 physical_table_name="journal_test",
                 management_mode="external_registered",
@@ -40,10 +39,9 @@ def journal():
     engine.dispose()
 
 
-def plan(repo, table_uid, environment_uid, *, key="one", kind="create_table"):
+def plan(repo, table_uid, *, key="one", kind="create_table"):
     return repo.plan(
         table_uid=table_uid,
-        environment_uid=environment_uid,
         operation_kind=kind,
         idempotency_key=key,
     )
@@ -52,12 +50,12 @@ def plan(repo, table_uid, environment_uid, *, key="one", kind="create_table"):
 def test_idempotent_plan_and_applied_outcome_survive_table_delete(journal):
     session, table_uid, environment_uid, data_source_uid = journal
     repo = PhysicalOperationRepository(session)
-    operation, created = plan(repo, table_uid, environment_uid)
+    operation, created = plan(repo, table_uid)
     assert created and operation.status == "planned" and operation.attempt_count == 0
-    same, created = plan(repo, table_uid, environment_uid)
+    same, created = plan(repo, table_uid)
     assert not created and same.uid == operation.uid
     with pytest.raises(CatalogInvariantError, match="bound"):
-        plan(repo, table_uid, environment_uid, kind="drop_table")
+        plan(repo, table_uid, kind="drop_table")
     with pytest.raises(CatalogInvariantError):
         repo.record_applied(operation_uid=operation.uid)
     repo.start(operation_uid=operation.uid)
@@ -77,7 +75,7 @@ def test_idempotent_plan_and_applied_outcome_survive_table_delete(journal):
 def test_unknown_outcome_requires_reconciliation_before_resolution(journal):
     session, table_uid, environment_uid, _ = journal
     repo = PhysicalOperationRepository(session)
-    operation, _ = plan(repo, table_uid, environment_uid)
+    operation, _ = plan(repo, table_uid)
     repo.start(operation_uid=operation.uid)
     assert (
         repo.require_reconciliation(operation_uid=operation.uid).status == "reconciliation_required"
@@ -99,7 +97,7 @@ def test_unknown_outcome_requires_reconciliation_before_resolution(journal):
 def test_definite_failure_requires_safe_code_and_no_blind_retry(journal):
     session, table_uid, environment_uid, _ = journal
     repo = PhysicalOperationRepository(session)
-    operation, _ = plan(repo, table_uid, environment_uid)
+    operation, _ = plan(repo, table_uid)
     repo.start(operation_uid=operation.uid)
     with pytest.raises(CatalogInvariantError, match="machine code"):
         repo.record_failed(operation_uid=operation.uid, safe_error_code="password=secret")
@@ -119,10 +117,10 @@ def test_definite_failure_requires_safe_code_and_no_blind_retry(journal):
         repo.record_failed(operation_uid=operation.uid, safe_error_code="another_error")
 
 
-def test_wrong_scope_and_bad_key_rejected_before_plan(journal):
+def test_missing_table_and_bad_key_rejected_before_plan(journal):
     session, table_uid, environment_uid, _ = journal
     repo = PhysicalOperationRepository(session)
     with pytest.raises(CatalogInvariantError):
-        plan(repo, table_uid, uuid4())
+        plan(repo, uuid4())
     with pytest.raises(CatalogInvariantError):
-        plan(repo, table_uid, environment_uid, key=" ")
+        plan(repo, table_uid, key=" ")

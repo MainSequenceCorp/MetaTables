@@ -30,7 +30,7 @@ from api.backend.integrations.postgresql_time_index_write import (
 )
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, MetaTableColumn, TimeIndexTable, UpdateNode
 
 router = APIRouter(prefix="/time-index-table-updates", tags=["TimeIndexTableUpdates"])
@@ -84,21 +84,15 @@ def insert_data_into_table(
     sources: DataSourceProvider = Depends(data_source_provider),
     physical_write: Callable[..., TimeIndexWriteSnapshot] = Depends(physical_chunk_writer),
 ) -> Response:
-    """Serialize catalog and physical writes per Environment; ignore untrusted client statistics."""
+    """Serialize catalog and physical writes in the catalog; ignore untrusted client statistics."""
     if payload.chunk_index >= payload.total_chunks:
         raise HTTPException(status_code=422, detail="Invalid chunk index.")
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     update = session.get(UpdateNode, update_uid)
     table = session.get(MetaTable, update.output_table_uid, with_for_update=True) if update else None
     specialization = session.get(TimeIndexTable, table.uid, with_for_update=True) if table else None
     if (
-        update is None or table is None or specialization is None
-        or update.environment_uid != actor.environment_uid
-        or table.environment_uid != actor.environment_uid
-        or table.provisioning_status != "active"
-        or not GrantRepository(session).may_access_table(
-            table_uid=table.uid, actor=actor, edit=True
-        )
+        update is None or table is None or specialization is None or (table.provisioning_status != 'active') or (not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, edit=True))
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     records = _decode_chunk(payload.data)
@@ -108,7 +102,6 @@ def insert_data_into_table(
     try:
         source = sources.get(
             table.data_source_uid,
-            environment_uid=actor.environment_uid,
         )
         from api.backend.contracts.values import coerce_record
         column_types = dict(session.execute(select(MetaTableColumn.name, MetaTableColumn.data_type).where(MetaTableColumn.meta_table_uid == table.uid)).all())

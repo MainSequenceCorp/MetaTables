@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from api.app.auth.caller_assertions import (
     ASSERTION_HEADER,
-    AuthenticatedCaller,
     CallerAssertionUnavailable,
     InvalidCallerAssertion,
     configured_verifier,
@@ -25,8 +24,6 @@ from api.backend.persistence.actor_membership import ActorMembershipRepository
 @dataclass(frozen=True)
 class AdmittedCaller:
     user_uid: UUID
-    environment_uid: UUID
-    hosted_assertion: AuthenticatedCaller | None = None
 
 
 def admit_request(request: Request) -> AdmittedCaller:
@@ -36,7 +33,6 @@ def admit_request(request: Request) -> AdmittedCaller:
             raise HTTPException(status_code=503, detail="Local SDK identity is unavailable.")
         return AdmittedCaller(
             user_uid=state.identity.user_uid,
-            environment_uid=state.identity.environment_uid,
         )
     assertion = request.headers.get(ASSERTION_HEADER)
     if assertion is None:
@@ -49,8 +45,6 @@ def admit_request(request: Request) -> AdmittedCaller:
         raise HTTPException(status_code=503, detail="Caller authentication is unavailable.") from exc
     return AdmittedCaller(
         user_uid=UUID(caller.user_uid),
-        environment_uid=UUID(caller.environment_uid),
-        hosted_assertion=caller,
     )
 
 
@@ -59,12 +53,11 @@ def trusted_actor_facts(
     caller: AdmittedCaller = Depends(admit_request),
     session: Session = Depends(catalog_session),
 ) -> TrustedActorFacts:
-    """Resolve application grants for an authenticated caller in its API scope."""
-    state: RuntimeState = request.app.state.runtime
+    """Resolve application grants for an authenticated caller in the connected catalog."""
     try:
         actor = ActorMembershipRepository(session).resolve_actor(
-            environment_uid=caller.environment_uid, user_uid=caller.user_uid,
+            user_uid=caller.user_uid,
         )
     except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
-    return replace(actor, scope_kind="local_workspace") if state.workspace is not None else actor
+    return actor

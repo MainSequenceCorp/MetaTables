@@ -16,7 +16,7 @@ from api.app.routes.update_details import UpdateDetailsPatch
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, TimeIndexTable, UpdateDetails, UpdateNode
 from api.backend.persistence.table_response import project_meta_tables
 from api.backend.persistence.updates import UpdateRepository
@@ -92,14 +92,13 @@ def get_table_updates_and_set_updates(
             raise HTTPException(status_code=422, detail="Update priority target is not selected.")
         priority_by_uid[uid] = priority
 
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     updates = {
         update.uid: update
         for update in session.scalars(select(UpdateNode).where(UpdateNode.uid.in_(requested)))
     }
     if len(updates) != len(requested) or any(
-        update.environment_uid != actor.environment_uid
-        or not GrantRepository(session).may_access_table(
+        not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True
         )
         for update in updates.values()

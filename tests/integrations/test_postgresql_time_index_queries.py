@@ -42,7 +42,6 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
     source_uid, environment_uid = (uuid4() for _ in range(2))
     source = RuntimeDataSource(
         uid=source_uid,
-        environment_uid=environment_uid,
         class_type="postgresql",
         status="AVAILABLE",
         capabilities=DataSourceCapabilities(

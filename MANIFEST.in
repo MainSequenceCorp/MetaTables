@@ -1,4 +1,4 @@
-include alembic.ini mkdocs.yml
+include alembic.ini mkdocs.yml uv.lock
 recursive-include docs *.md *.json *.py *.csv *.mako
 recursive-include examples *.md *.json *.py *.csv *.mako
 recursive-include scripts *.py

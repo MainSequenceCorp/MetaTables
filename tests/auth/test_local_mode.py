@@ -22,7 +22,7 @@ from api.backend.domain.catalog_rules import TableRegistration
 from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, EnvironmentPolicy
+from api.backend.persistence.models import Base
 
 TOKEN = "t" * 48
 BASE_URL = "http://127.0.0.1:8001"
@@ -47,14 +47,13 @@ def make_local_identity(monkeypatch, tmp_path):
     source = get_git_source_context()
     def make(user, scope):
         workspace = LocalWorkspace(scope, source, tmp_path / "runtime-catalog.sqlite", tmp_path / "tables.sqlite")
-        return LocalIdentity(user, scope, workspace)
+        return LocalIdentity(user, workspace)
     return make
 
 
 def local_config(**changes: str) -> RuntimeConfig:
     values = {
-        "LOCAL_MODE": "true",
-        "METATABLES_RUNTIME_PROFILE": "local",
+        "METATABLES_LOCAL_RUNTIME": "true",
         "METATABLES_LOCAL_BIND_HOST": "127.0.0.1",
         "METATABLES_LOCAL_BIND_PORT": "8001",
         "METATABLES_LOCAL_LISTENER_FD": "9",
@@ -65,12 +64,29 @@ def local_config(**changes: str) -> RuntimeConfig:
     return RuntimeConfig.from_environment(values)
 
 
+def test_single_local_runtime_switch_and_derived_profile():
+    default = RuntimeConfig.from_environment({})
+    assert default.local_mode is False
+    assert default.profile == "hosted"
+    hosted = RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": "false"})
+    assert hosted == default
+    local = local_config()
+    assert local.local_mode is True
+    assert local.profile == "local"
+
+
+@pytest.mark.parametrize("value", ["", "TRUE", "False", "1", "yes", "local"])
+def test_runtime_switch_rejects_values_other_than_true_and_false(value):
+    with pytest.raises(RuntimeError, match="METATABLES_LOCAL_RUNTIME must be true or false"):
+        RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": value})
+
+
 def local_client(config: RuntimeConfig) -> TestClient:
     return TestClient(
         create_app(config),
         base_url=BASE_URL,
         client=("127.0.0.1", 52000),
-        headers={"X-MetaTables-Local-Token": TOKEN, "X-MetaTables-Git-Source": __import__("metatables.runtime_context", fromlist=["local_source_header"]).local_source_header()},
+        headers={"X-MetaTables-Local-Token": TOKEN},
     )
 
 
@@ -117,6 +133,104 @@ def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monke
         ).status_code == 422  # admitted; the contract itself is invalid
 
 
+def test_browser_uses_api_workspace_without_git_header(monkeypatch, make_local_identity):
+    from api.backend.integrations.local_workspace import source_descriptor
+
+    identity = make_local_identity(uuid4(), uuid4())
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
+    with local_client(local_config()) as client:
+        response = client.get("/runtime-context/", headers={"Sec-Fetch-Site": "same-origin"})
+        assert response.status_code == 200
+        assert response.json()["git_source"] == source_descriptor(identity.workspace.source)
+        assert response.json()["git_source"]["repository_branch"] == identity.workspace.source.repository_branch
+
+
+def test_optional_native_client_source_still_rejects_other_checkouts(monkeypatch, make_local_identity):
+    import json
+
+    from api.backend.integrations.local_workspace import source_descriptor
+
+    identity = make_local_identity(uuid4(), uuid4())
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
+    descriptor = source_descriptor(identity.workspace.source)
+    with local_client(local_config()) as client:
+        assert client.get("/runtime-context/", headers={"X-MetaTables-Git-Source": json.dumps(descriptor)}).status_code == 200
+        for supplied in (json.dumps({**descriptor, "repository_branch": "another-branch"}), "invalid-json", "null"):
+            response = client.get("/runtime-context/", headers={"X-MetaTables-Git-Source": supplied})
+            assert response.status_code == 409
+            assert response.json()["detail"] == "Local client Git source does not match the API workspace."
+
+
+def test_api_git_drift_is_rejected_without_client_git_header(monkeypatch, make_local_identity):
+    from dataclasses import replace
+
+    from mainsequence import code_repository_context
+
+    identity = make_local_identity(uuid4(), uuid4())
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
+    with local_client(local_config()) as client:
+        assert client.get("/runtime-context/").status_code == 200
+        monkeypatch.setattr(code_repository_context, "validate_git_source_context",
+                            lambda: replace(identity.workspace.source, commit_sha="b" * 40))
+        response = client.get("/runtime-context/")
+        assert response.status_code == 409
+        assert response.json()["detail"] == "Local API Git source changed; restart the API."
+
+
+def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(monkeypatch, make_local_identity):
+    from api.backend.persistence.models import Namespace, NamespaceGrant
+
+    identity = make_local_identity(uuid4(), uuid4())
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
+    with local_client(local_config()) as client:
+        engine = create_engine(identity.workspace.catalog_url)
+        try:
+            with Session(engine) as session:
+                shown, empty, hidden, foreign = [Namespace(
+                    name=name,
+                ) for name in ("Shown", "Empty", "Hidden", "Foreign")]
+                session.add_all((shown, empty, hidden, foreign))
+                session.flush()
+                session.add_all(NamespaceGrant(namespace_uid=row.uid, principal_kind="user",
+                    principal_uid=identity.user_uid, can_view=True, can_edit=False) for row in (empty,))
+                namespace_uid, hidden_uid, foreign_uid = shown.uid, hidden.uid, foreign.uid
+                for name, granted in (("visible", True), ("inaccessible", False)):
+                    table = CatalogRepository(session).register_table(TableRegistration(
+                         data_source_uid=identity.workspace.data_source.uid, physical_table_name=name,
+                        namespace_uid=shown.uid, identifier=name,
+                        management_mode="external_registered", schema_management_mode="external_registered",
+                        provisioning_status="active", table_contract={"version": "relational-table.v1",
+                            "physical": {"schema": "public", "table_name": name},
+                            "columns": [{"name": "uid", "data_type": "uuid", "primary_key": True}]},
+                    ))
+                    if granted:
+                        GrantRepository(session).set_table_grant(table_uid=table.uid,
+                             principal_kind="user", principal_uid=identity.user_uid, can_view=True, can_edit=False)
+                session.commit()
+            page = client.get("/namespaces/?limit=200&offset=0").json()
+            assert page["count"] == 2
+            assert {row["name"] for row in page["results"]} == {"Empty", "Shown"}
+            assert client.get("/namespaces/?limit=1").json()["next"] is not None
+            assert client.get(f"/namespaces/?search={namespace_uid}").json()["count"] == 1
+            assert client.get(f"/namespaces/{hidden_uid}/").status_code == 404
+            assert client.get(f"/namespaces/{foreign_uid}/tables/").status_code == 404
+            detail = client.get(f"/namespaces/{namespace_uid}/").json()
+            assert detail["relational_table_count"] == 1  # The other table must not leak into counts.
+            assert detail["time_index_table_count"] == 0
+            tables = client.get(f"/namespaces/{namespace_uid}/tables/?search=visible&kind=relational").json()
+            assert tables["count"] == 1
+            assert tables["results"][0]["identifier"] == "visible"
+            assert client.get(f"/namespaces/{namespace_uid}/tables/?kind=time_index").json()["count"] == 0
+            response = client.get("/meta-tables/?limit=25&offset=0&ordering=physical_table_name&q=visible")
+            assert response.status_code == 200
+            assert response.json()["count"] == 1
+            response = client.get("/time-index-table-updates/?limit=25&offset=0&search=visible")
+            assert response.status_code == 200
+            assert response.json()["count"] == 0
+        finally:
+            engine.dispose()
+
+
 def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monkeypatch, tmp_path, make_local_identity):
     environment_uid, user_uid = uuid4(), uuid4()
     identity = make_local_identity(user_uid, environment_uid)
@@ -131,7 +245,6 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
     with Session(engine) as session:
         table = CatalogRepository(session).register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=uuid4(),
                 physical_table_name="orders",
                 management_mode="external_registered",
@@ -142,7 +255,6 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
         )
         GrantRepository(session).set_table_grant(
             table_uid=table.uid,
-            environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
             can_view=True,
@@ -159,16 +271,15 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
             assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
             response = client.post(
                 "/meta-tables/filter/",
-                json={"environment_uid": str(environment_uid), "limit": 10},
+                json={ "limit": 10},
                 headers=headers,
             )
             assert response.status_code == 200
             assert response.json()["count"] == 1
             with Session(engine) as session:
-                assert session.get(EnvironmentPolicy, environment_uid) is None
+
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )
@@ -177,34 +288,27 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
                     can_edit=False,
                 )
-                CatalogRepository(session).set_environment_protection(
-                     environment_uid=environment_uid, protected=False
-                )
+                pass
                 session.commit()
             assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
-            with Session(engine) as session:
-                session.delete(session.get(EnvironmentPolicy, environment_uid))
-                session.commit()
             assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
     finally:
         engine.dispose()
 
 
 def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatch, tmp_path):
-    user_uid, environment_uid = uuid4(), uuid4()
+    user_uid = uuid4()
 
     class Verifier:
         def verify(self, assertion):
-            return AuthenticatedCaller(
+            return SimpleNamespace(
                 user_uid=str(user_uid),
                 release_uid=str(uuid4()),
-                environment_uid=str(environment_uid),
                 issued_at=1,
                 expires_at=2,
             )
@@ -218,12 +322,10 @@ def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatc
     try:
         with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
             headers = {"X-MainSequence-Caller-Assertion": "verified"}
-            filters = {"environment_uid": str(environment_uid), "limit": 10}
+            filters = { "limit": 10}
             assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 200
             with Session(engine) as session, session.begin():
-                CatalogRepository(session).set_environment_protection(
-                     environment_uid=environment_uid, protected=False
-                )
+                pass
             assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 200
             with Session(engine) as session, session.begin():
                 pass
@@ -238,9 +340,9 @@ def test_local_startup_and_listener_configuration_fail_closed(monkeypatch):
     with pytest.raises(RuntimeError):
         local_config(METATABLES_LOCAL_BIND_HOST="0.0.0.0")
     with pytest.raises(RuntimeError):
-        RuntimeConfig.from_environment({"LOCAL_MODE": "true"})
-    with pytest.raises(RuntimeError):
-        RuntimeConfig.from_environment({"LOCAL_MODE": "yes"})
+        RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": "true"})
+    with pytest.raises(RuntimeError, match="METATABLES_LOCAL_RUNTIME must be true or false"):
+        RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": "yes"})
     with pytest.raises(RuntimeError, match="listener configuration"):
         local_config(METATABLES_LOCAL_LISTENER_FD="")
     with pytest.raises(RuntimeError, match="Hosted runtime credentials"):
@@ -280,16 +382,15 @@ def test_hosted_does_not_use_local_sdk_or_accept_unsigned_uid(monkeypatch):
 
 
 def test_hosted_route_uses_verifier_without_local_fallback(monkeypatch):
-    user_uid, environment_uid = uuid4(), uuid4()
+    user_uid = uuid4()
 
     class Verifier:
         def verify(self, assertion):
             if assertion != "verified":
                 raise InvalidCallerAssertion("invalid")
-            return AuthenticatedCaller(
+            return SimpleNamespace(
                 user_uid=str(user_uid),
                 release_uid=str(uuid4()),
-                environment_uid=str(environment_uid),
                 issued_at=1,
                 expires_at=2,
             )
@@ -327,7 +428,7 @@ def test_sdk_identity_comes_from_authenticated_user_and_git_source(monkeypatch):
     result = runtime.resolve_sdk_identity()
     assert result.user_uid == user_uid
     assert not hasattr(result, "organization_uid")
-    assert result.environment_uid == result.workspace.uid
+    assert not hasattr(result, "environment_uid")
     assert result.workspace.source == code_repository_context.get_git_source_context()
 
 

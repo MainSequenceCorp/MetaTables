@@ -73,6 +73,10 @@ both catalog migrations and application revision templates are packaged.
 A compatible public SDK release or immutable revision is still a release
 prerequisite; the current development setup intentionally uses the local SDK.
 
+The [publishing workflows](releasing.md) install the locked public dependencies
+and run the installed wheel smoke tests from outside the checkout. Both
+development and stable uploads require the shared suite and PostgreSQL checks.
+
 ## Shared storage behavior
 
 `tests/e2e/test_sqlite_runtime.py` runs the real client over loopback HTTP against

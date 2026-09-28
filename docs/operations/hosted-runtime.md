@@ -1,17 +1,20 @@
 # Operate a hosted API
 
-Serve `api.app.main:app` with the hosted runtime profile and a configured PostgreSQL
+Serve `api.app.main:app` with hosted execution and a configured PostgreSQL
 catalog. The distribution includes the API package and catalog migrations.
-Configure trusted platform ingress, the SDK's caller verifier and workload session,
-and the runtime's source grants before enabling storage traffic.
+Configure trusted platform ingress, the SDK caller verifier, and the API’s SDK
+session for platform Secret access before enabling storage traffic.
 
 ```bash
-export LOCAL_MODE=false
-export METATABLES_RUNTIME_PROFILE=hosted
+export METATABLES_LOCAL_RUNTIME=false
 # Configure METATABLES_CATALOG_DATABASE_URL and the SDK using deployment secrets.
-export METATABLES_DATA_SOURCE_UID=your-platform-data-source-uuid
+# Optional: override the catalog default after registering a source.
+# export METATABLES_DATA_SOURCE_UID=your-metatables-data-source-uuid
 uvicorn api.app.main:app --host 0.0.0.0 --port 8001
 ```
+
+Leaving `METATABLES_LOCAL_RUNTIME` unset also selects hosted execution. No separate
+runtime profile setting is required.
 
 The ingress must provide signed caller assertions. Unsigned User UIDs and the
 runtime's own workload token cannot identify the human requesting a table
@@ -19,9 +22,9 @@ operation. The SDK verifies caller proof; MetaTables applies local resource poli
 
 ## Application grants
 
-Provision application Team membership and optional deletion protection through a
-trusted server-side administration process using `ActorMembershipRepository` and
-`CatalogRepository`. The service has no public Team membership provisioning
+Provision application Team membership through a trusted server-side
+administration process using `ActorMembershipRepository`. Configure deletion
+protection on individual tables. The service has no public Team membership provisioning
 endpoint. Authenticated callers need no separate membership admission row.
 
 Table and namespace grants are also API-owned catalog facts. The internal
@@ -32,11 +35,14 @@ and revocation behavior.
 
 ## Source and physical operation readiness
 
-Set `METATABLES_DATA_SOURCE_UID` to the effective platform source. The authenticated
-runtime descriptor obtains backend-authorized connection material through the SDK
-and checks that the source belongs to the caller's effective Environment and supplies client authoring defaults.
+Register a [DataSource](../concepts/data-sources.md) through the API and mark it as
+default, or set `METATABLES_DATA_SOURCE_UID` to a registered source UID. The runtime
+descriptor supplies client authoring defaults. MetaTables owns the source
+configuration, capabilities, and catalog grants; platform Secrets supply credential
+values through the ordinary SDK resource API. Secret access requires a registered
+repository branch with an Environment, as it does for other SDK Secret operations.
 
-Runtime DataSource access goes through SDK methods. Current material is fetched
+DataSources are resolved from the application catalog. Platform Secret values are fetched
 for each physical operation after resource authorization; it is not cached across
 operations by MetaTables. TLS settings and keys are passed to the physical adapter,
 with temporary files restricted to the operation's lifetime.

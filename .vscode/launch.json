@@ -1,16 +1,20 @@
 {
-  "version": "0.0.1",
+  "version": "0.2.0",
   "configurations": [
     {
-      "name": "Example Script",
-      "type": "python",
+      "name": "MetaTables: API (8001) + Admin (5175)",
+      "type": "debugpy",
       "request": "launch",
-      "program": "${workspaceFolder}/scripts/test_script.py",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "program": "${workspaceFolder}/${config:metatables.adminPath}/scripts/dev.py",
+      "cwd": "${workspaceFolder}",
+      "args": ["--sdk-session-source", "vscode", "--backend-dir", "${workspaceFolder}", "--api-port", "8001", "--admin-port", "5175"],
       "console": "integratedTerminal",
-      "envFile": "${workspaceFolder}/.env",
+      "envFile": "${workspaceFolder}/${config:metatables.adminPath}/.vscode/local-debug.env",
       "env": {
-        "PYTHONPATH": "${workspaceFolder}"
+        "PYTHONPATH": "${workspaceFolder}/src:${workspaceFolder}"
       },
+      "subProcess": true,
       "justMyCode": true
     }
   ]

@@ -4,12 +4,12 @@
 
 The API's request boundary calls the verifier from `mainsequence[server]` for
 platform-signed caller assertions. The SDK owns issuer, key discovery, claim,
-release, Environment, signature, and expiry verification. MetaTables only maps
+request-target, signature, and expiry verification. MetaTables only maps
 its verified identity and exceptions into request context and HTTP responses.
 Unsigned user headers are not identity evidence.
 
 After verification, MetaTables resolves active application Team membership and
-evaluates current table/namespace grants in the verified Environment. Platform
+evaluates current table/namespace grants in the connected catalog. Platform
 ownership and membership authorization belongs to the platform backend. An
 unavailable catalog fails closed; no replicated membership row is required. Source access uses a separate
 SDK workload identity after the caller's resource operation is authorized.

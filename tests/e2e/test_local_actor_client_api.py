@@ -34,10 +34,7 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
     }
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-            environment_uid=environment_uid,
-            protected=False,
-        )
+        pass
         members = ActorMembershipRepository(session)
         members.set_team(
              team_uid=team_uid, active=True
@@ -49,7 +46,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
         )
         table = catalog.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=data_source_uid,
                 physical_table_name="orders",
                 management_mode="external_registered",
@@ -61,7 +57,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
         table_uid = table.uid
         hidden_source = catalog.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=data_source_uid,
                 physical_table_name="order_lines",
                 management_mode="external_registered",
@@ -83,7 +78,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
         )
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid,
             principal_kind="team",
             principal_uid=team_uid,
             can_view=True,
@@ -98,7 +92,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
         user_uid=user_uid,
-        environment_uid=environment_uid,
     )
     try:
         with TestClient(app) as client:
@@ -131,7 +124,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=hidden_source_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
@@ -147,7 +139,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=hidden_source_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

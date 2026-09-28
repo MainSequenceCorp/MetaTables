@@ -37,7 +37,7 @@ class SchemaGraphRepository:
             raise CatalogInvariantError("include_incoming must be a boolean")
         root = TableQueryRepository(self.session).get_visible(table_uid=root_uid, actor=actor)
         if root is None:
-            raise CatalogInvariantError("MetaTable does not exist in the actor Environment")
+            raise CatalogInvariantError("MetaTable does not exist in the catalog")
 
         visible: dict[UUID, MetaTable] = {root.uid: root}
         frontier: set[UUID] = {root.uid}

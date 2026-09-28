@@ -20,7 +20,7 @@ from api.backend.persistence.models import Base, MetaTableColumn
 from metatables import MetaTable
 
 
-def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_path, monkeypatch):
+def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_path, monkeypatch, stub_source_metadata):
     from metatables import models
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
@@ -28,15 +28,12 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         grants = GrantRepository(session)
         table_uids = {}
         for name in ("alpha_first", "alpha_second", "alpha_hidden"):
             table = catalog.register_table(
                 TableRegistration(
-                    environment_uid=environment_uid,
                     data_source_uid=source_uid,
                     physical_table_name=name,
                     identifier=name,
@@ -49,7 +46,6 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
             if name != "alpha_hidden":
                 grants.set_table_grant(
                     table_uid=table.uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                     can_view=True,
@@ -75,7 +71,7 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     try:
         with TestClient(app) as client:
@@ -85,7 +81,7 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
                 MetaTable,
                 "_sdk_owned_query_context",
                 classmethod(
-                    lambda cls, operation: {"environment_uid": str(environment_uid)}
+                    lambda cls, operation: {}
                 ),
             )
             monkeypatch.setattr(
@@ -104,7 +100,7 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
             assert results[0].uid == str(table_uids["alpha_first"])
             assert results[0].data_source_uid == str(source_uid)
             assert results[0].data_source.uid == str(source_uid)
-            assert results[0].environment_uid == str(environment_uid)
+            assert "environment_uid" not in results[0].model_dump()
             assert results[0].time_indexed is False
             column_results = MetaTable.column_search("temp")
             assert column_results["count"] == 1
@@ -121,15 +117,11 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
             assert page.json()["results"][0]["uid"] == str(table_uids["alpha_second"])
             assert client.post(
                 "/meta-tables/filter/",
-                json={
-                    "identifier__contains": "alpha",
-                    "environment_uid": str(uuid4()),
-                },
-            ).status_code == 404
+                json={"environment_uid": str(uuid4()), "identifier__contains": "alpha"},
+            ).status_code == 422
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uids["alpha_second"],
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

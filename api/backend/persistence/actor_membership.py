@@ -42,7 +42,7 @@ class ActorMembershipRepository:
             return True
         return False
 
-    def resolve_actor(self, *, environment_uid: UUID, user_uid: UUID) -> TrustedActorFacts:
+    def resolve_actor(self, *, user_uid: UUID) -> TrustedActorFacts:
         team_uids = frozenset(
             self.session.scalars(
                 select(ApplicationTeam.uid)
@@ -54,7 +54,6 @@ class ActorMembershipRepository:
         )
         return TrustedActorFacts(
             user_uid=user_uid,
-            environment_uid=environment_uid,
             user_active=True,
             active_team_uids=team_uids,
         )

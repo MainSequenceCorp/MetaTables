@@ -26,9 +26,6 @@ def filter_meta_tables(
 ) -> dict:
     if request.url.path.startswith("/time-index-meta-tables"):
         filters = {**filters, "time_indexed": True}
-    requested_environment = filters.get("environment_uid")
-    if requested_environment is not None and str(requested_environment) != str(actor.environment_uid):
-        raise HTTPException(status_code=404, detail="Environment not found.")
     try:
         page = filter_visible_tables(session, actor=actor, filters=filters)
     except CatalogInvariantError as exc:

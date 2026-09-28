@@ -19,10 +19,9 @@ from mainsequence.server.caller_assertions import ASSERTION_HEADER
 
 from api.backend.integrations.data_source_provider import (
     DataSourceProvider,
-    LocalDataSourceClient,
 )
 from api.backend.integrations.local_workspace import LocalWorkspace, select_local_workspace
-from api.backend.integrations.sdk_data_sources import SDKDataSourceProvider
+from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
 
 LOCAL_TOKEN_HEADER = "X-MetaTables-Local-Token"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -31,14 +30,12 @@ UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 @dataclass(frozen=True)
 class LocalIdentity:
     user_uid: UUID
-    environment_uid: UUID
     workspace: LocalWorkspace | None = None
 
 
 @dataclass(frozen=True)
 class RuntimeConfig:
     local_mode: bool
-    profile: str
     bind_host: str = ""
     bind_port: int = 0
     listener_fd: int = -1
@@ -48,15 +45,12 @@ class RuntimeConfig:
     @classmethod
     def from_environment(cls, env: Mapping[str, str] | None = None) -> RuntimeConfig:
         values = os.environ if env is None else env
-        raw_mode = values.get("LOCAL_MODE")
+        raw_mode = values.get("METATABLES_LOCAL_RUNTIME")
         if raw_mode not in (None, "true", "false"):
-            raise RuntimeError("LOCAL_MODE must be true or false")
+            raise RuntimeError("METATABLES_LOCAL_RUNTIME must be true or false")
         local_mode = raw_mode == "true"
-        profile = values.get("METATABLES_RUNTIME_PROFILE", "hosted")
-        if profile not in ("local", "hosted") or local_mode != (profile == "local"):
-            raise RuntimeError("LOCAL_MODE requires the matching runtime profile")
         if not local_mode:
-            return cls(local_mode=False, profile="hosted")
+            return cls(local_mode=False)
         if values.get("MAINSEQUENCE_AUTH_MODE", "").strip() == "runtime_credential":
             raise RuntimeError("Hosted runtime credentials cannot enable local mode")
         host = values.get("METATABLES_LOCAL_BIND_HOST", "")
@@ -89,13 +83,16 @@ class RuntimeConfig:
                 raise RuntimeError("Local allowed origins must be exact loopback HTTP origins with ports")
         return cls(
             local_mode=True,
-            profile="local",
             bind_host=host,
             bind_port=port,
             listener_fd=listener_fd,
             local_token=token,
             allowed_origins=origins,
         )
+
+    @property
+    def profile(self) -> str:
+        return "local" if self.local_mode else "hosted"
 
     @property
     def expected_host(self) -> str:
@@ -131,9 +128,6 @@ def resolve_sdk_identity() -> LocalIdentity:
     workspace = select_local_workspace(source=source)
     return LocalIdentity(
         user_uid=user_uid,
-        # Existing catalog scope columns hold this local workspace identity.
-        # Public descriptors distinguish it from a platform Environment.
-        environment_uid=workspace.uid,
         workspace=workspace,
     )
 
@@ -186,18 +180,36 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
     from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
 
     engine = create_catalog_engine(identity.workspace.catalog_url, allow_sqlite=True)
-    try:
-        upgrade_catalog(engine)
-    finally:
-        engine.dispose()
+    upgrade_catalog(engine)
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy import select
+    from api.backend.persistence.models import DataSource
+    from api.backend.persistence.locking import lock_catalog
+    factory = sessionmaker(engine, expire_on_commit=False)
     source = identity.workspace.data_source
-    sources = LocalDataSourceClient(sources={source.uid: source})
+    with factory() as session:
+        lock_catalog(session)
+        if session.get(DataSource, source.uid) is None:
+            has_default = session.scalar(select(DataSource.uid).where(DataSource.is_default.is_(True)))
+            session.add(DataSource(uid=source.uid, created_by_user_uid=identity.user_uid,
+                display_name=source.display_name, class_type="sqlite", status="AVAILABLE",
+                storage_access_mode="read_write", is_default=has_default is None,
+                configuration={"path": str(identity.workspace.tables_path)}))
+            session.commit()
+    # Registry reads must not acquire a second SQLite write lock while a table
+    # request already owns the catalog transaction.
+    from sqlalchemy import create_engine
+    engine.dispose()
+    reader = create_engine(identity.workspace.catalog_url,
+                           connect_args={"check_same_thread": False, "timeout": 30})
+    sources = CatalogDataSourceProvider(sessionmaker(reader, expire_on_commit=False))
     return RuntimeState(config=config, identity=identity, data_sources=sources)
 
 
 @lru_cache(maxsize=1)
-def _hosted_data_sources() -> SDKDataSourceProvider:
-    return SDKDataSourceProvider()
+def _hosted_data_sources() -> CatalogDataSourceProvider:
+    from api.app.auth.local_actor import catalog_session_factory
+    return CatalogDataSourceProvider(catalog_session_factory())
 
 
 def data_source_provider(state: RuntimeState) -> DataSourceProvider:
@@ -231,11 +243,19 @@ def check_local_request(request: Request, state: RuntimeState) -> None:
         from api.backend.integrations.local_workspace import source_descriptor
         try:
             current = validate_git_source_context()
-            supplied = json.loads(request.headers.get("X-MetaTables-Git-Source", "null"))
-            if current != state.workspace.source or supplied != source_descriptor(state.workspace.source):
-                raise ValueError("source mismatch")
+            if current != state.workspace.source:
+                raise ValueError("API source changed")
         except Exception as exc:
-            raise HTTPException(409, "Local API source does not match; restart the API and client.") from exc
+            raise HTTPException(409, "Local API Git source changed; restart the API.") from exc
+        # The API owns the browser's workspace. Native Python clients supply
+        # their own Git facts to detect a client using another checkout.
+        sources = request.headers.getlist("X-MetaTables-Git-Source")
+        if sources:
+            try:
+                if len(sources) != 1 or json.loads(sources[0]) != source_descriptor(state.workspace.source):
+                    raise ValueError("client source mismatch")
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(409, "Local client Git source does not match the API workspace.") from exc
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(status_code=403, detail="Cross-site requests are rejected.")
     if request.method in UNSAFE_METHODS:

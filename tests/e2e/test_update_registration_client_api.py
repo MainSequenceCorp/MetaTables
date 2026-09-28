@@ -30,12 +30,9 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
     )
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = catalog.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
                 management_mode="external_registered",
@@ -51,7 +48,6 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
             can_view=True,
@@ -65,7 +61,7 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     try:
         with TestClient(app) as client:
@@ -107,7 +103,6 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
                 assert nodes[0].code_repository_branch_uid is None
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

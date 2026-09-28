@@ -16,32 +16,28 @@ from api.backend.integrations.runtime_data_sources import (
 
 class DataSourceProvider(Protocol):
     def get(
-        self, uid: UUID, *, environment_uid: UUID
-    ) -> RuntimeDataSource: ...
+        self, uid: UUID) -> RuntimeDataSource: ...
 
-    def metadata(self, uid: UUID, *, environment_uid: UUID): ...
+    def metadata(self, uid: UUID): ...
 
 
 @dataclass(frozen=True)
 class LocalDataSourceClient:
     sources: Mapping[UUID, RuntimeDataSource] = field(repr=False)
 
-    def metadata(self, uid: UUID, *, environment_uid: UUID):
+    def metadata(self, uid: UUID):
         source = self.sources.get(uid)
-        if source is None or source.environment_uid != environment_uid:
+        if source is None:
             return None
         return DataSourceMetadata(
             uid=uid, class_type=source.class_type, status=source.status,
             storage_access_mode=source.capabilities.storage_access_mode,
-            display_name=source.display_name, environment_name=source.environment_name,
+            display_name=source.display_name,
         )
 
     def get(
-        self, uid: UUID, *, environment_uid: UUID
-    ) -> RuntimeDataSource:
+        self, uid: UUID) -> RuntimeDataSource:
         source = self.sources.get(uid)
         if source is None:
             raise DataSourceIntegrationError("data_source_not_available")
-        if source.environment_uid != environment_uid:
-            raise DataSourceIntegrationError("local_data_source_scope_mismatch")
         return source

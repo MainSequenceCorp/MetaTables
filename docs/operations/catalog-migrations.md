@@ -30,3 +30,18 @@ Add a new revision for a catalog schema change. Preserve revision IDs and applie
 revision files. Test both a fresh catalog and the intended upgrade path. Catalog
 migration success does not migrate a user's physical tables; those use the
 [application provider workflow](../client/define-and-migrate-tables.md).
+
+## Upgrade to catalog-wide identities
+
+Revision `0011_remove_environment` removes the former platform scope columns and
+policy table. Namespace names, nonempty table identifiers, and operation
+idempotency keys become unique in the connected catalog. Before any mutation,
+the migration checks each stronger key. If it reports duplicates, explicitly
+resolve their identities or separate the catalogs, then retry; records and grants
+are never merged automatically. Back up the catalog before resolving conflicts.
+
+Effective deletion protection is preserved on each affected table. Existing
+resource UIDs, grants, links, physical data and operation history remain intact.
+The migration is transactional on PostgreSQL and SQLite. Use the packaged
+migration entry point so SQLite table rebuilds cannot cascade into child rows.
+Reversal cannot reconstruct the removed scope and is deliberately unsupported.

@@ -26,12 +26,12 @@ ENVIRONMENT_UID = "10cb3f65-912f-4597-9ee8-abacb681e106"
 
 
 def test_standalone_local_cli_serves_the_python_library_without_browser_headers(monkeypatch, tmp_path):
-    from sqlalchemy import select
+    from sqlalchemy import inspect
     from sqlalchemy.orm import Session
 
     from api.app import runtime
     from api.backend.persistence import database
-    from api.backend.persistence.models import EnvironmentPolicy
+
     from metatables.cli.app import app as cli
 
     catalog_url = f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}"
@@ -43,7 +43,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
         port = probe.getsockname()[1]
     token = "native-private-token" * 3
     for name in (
-        "LOCAL_MODE", "METATABLES_RUNTIME_PROFILE", "METATABLES_LOCAL_BIND_HOST",
+        "METATABLES_LOCAL_RUNTIME", "METATABLES_LOCAL_BIND_HOST",
         "METATABLES_LOCAL_BIND_PORT", "METATABLES_LOCAL_LISTENER_FD",
     ):
         monkeypatch.setenv(name, "")
@@ -58,7 +58,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
     from metatables.runtime_context import local_source_header
     workspace = select_local_workspace(source=get_git_source_context(),
         values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path), "METATABLES_CATALOG_DATABASE_URL": catalog_url})
-    identity = runtime.LocalIdentity(uuid4(), workspace.uid, workspace)
+    identity = runtime.LocalIdentity(uuid4(), workspace)
 
     sdk_calls = []
 
@@ -97,8 +97,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
         )
         assert response.status_code == 200
         assert response.json()["count"] == 0
-        with Session(catalog_engine) as session:
-            assert session.scalar(select(EnvironmentPolicy)) is None
+        assert "environment_policy" not in inspect(catalog_engine).get_table_names()
         assert sdk_calls == [1]
         assert requests.get(f"http://127.0.0.1:{port}/", timeout=2).status_code == 401
     finally:
@@ -115,7 +114,6 @@ def asgi_client():
     # The bypass is local to this test fixture. The signed-proof tests do not use it.
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
         user_uid=UUID(ACTOR_UID),
-        environment_uid=UUID(ENVIRONMENT_UID),
     )
     try:
         with TestClient(app) as client:
@@ -176,7 +174,6 @@ def test_public_client_uses_real_http_transport_to_fastapi(monkeypatch):
     port = listener.getsockname()[1]
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
         user_uid=UUID(ACTOR_UID),
-        environment_uid=UUID(ENVIRONMENT_UID),
     )
     server = uvicorn.Server(
         uvicorn.Config(app, log_config=None, access_log=False, lifespan="off")

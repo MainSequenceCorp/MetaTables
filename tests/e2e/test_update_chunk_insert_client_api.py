@@ -33,11 +33,8 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         repository = CatalogRepository(session)
-        repository.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = repository.register_table(TableRegistration(
-            environment_uid=environment_uid,
             data_source_uid=source_uid,
             physical_table_name="observations",
             management_mode="external_registered",
@@ -55,7 +52,7 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
         table_uid, update_uid = table.uid, update.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid, principal_kind="user",
+            principal_kind="user",
             principal_uid=user_uid, can_view=True, can_edit=True,
         )
         session.commit()
@@ -63,14 +60,11 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
     class Sources:
         calls = 0
 
-        def get(self, uid, *, environment_uid):
-            assert (uid, environment_uid) == (
-                source_uid, globals_environment_uid
-            )
+        def get(self, uid, ):
+            assert uid == source_uid
             self.calls += 1
             return object()
 
-    globals_environment_uid = environment_uid
     sources = Sources()
     written = []
 
@@ -91,7 +85,7 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: sources
     app.dependency_overrides[physical_chunk_writer] = lambda: physical_write
@@ -119,7 +113,7 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
                 assert session.get(TimeIndexTable, table_uid).index_stats["_GLOBAL_"]["max"] == "2026-09-27T10:00:00+00:00"
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+                    principal_kind="user", principal_uid=user_uid,
                 )
                 session.commit()
             denied = client.post(f"/time-index-table-updates/{update_uid}/insert-data-into-table/", json={"data": "invalid"})

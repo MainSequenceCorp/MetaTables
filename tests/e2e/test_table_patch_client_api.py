@@ -21,7 +21,7 @@ from api.backend.persistence.models import MetaTable as StoredTable
 from metatables import MetaTable
 
 
-def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, monkeypatch):
+def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, monkeypatch, stub_source_metadata):
     from metatables import models
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
@@ -29,12 +29,9 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        catalog.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = catalog.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
                 management_mode="external_registered",
@@ -45,7 +42,6 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
             can_view=True,
@@ -59,7 +55,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     try:
         with TestClient(app) as client:
@@ -68,7 +64,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
             monkeypatch.setattr(
                 MetaTable,
                 "_sdk_owned_query_context",
-                classmethod(lambda cls, operation: {"environment_uid": str(environment_uid)}),
+                classmethod(lambda cls, operation: {}),
             )
             monkeypatch.setattr(
                 models,
@@ -116,7 +112,6 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                 assert stored.protect_from_deletion is True
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
                 )

@@ -33,8 +33,8 @@ def test_metatables_cli_imports_and_shows_commands_without_credentials():
 def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkeypatch, stub_git_source):
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:8001")
     monkeypatch.setenv("METATABLES_LOCAL_TOKEN", "local-private-token" * 3)
-    from mainsequence.client import DataSource as SDKDataSource
-    platform_session = SDKDataSource.build_session()
+    from mainsequence.client import Secret as PlatformSecret
+    platform_session = PlatformSecret.build_session()
     with MetaTable.build_session() as session:
         assert session is not platform_session
         assert session.headers["X-MetaTables-Local-Token"] == "local-private-token" * 3
@@ -67,8 +67,8 @@ def test_named_update_run_lookup_uses_metatables_origin(monkeypatch):
 
 
 def test_effective_data_source_is_an_api_owned_projection():
-    from mainsequence.client import DataSource as SDKDataSource
-    assert not issubclass(DataSource, SDKDataSource)
+    from mainsequence.client import Secret as PlatformSecret
+    assert not issubclass(DataSource, PlatformSecret)
     assert not hasattr(DataSource, "get_runtime_connection")
     assert "organization_uid" not in DataSource.model_fields
 
@@ -87,8 +87,8 @@ def test_release_url_configures_all_metatables_models(monkeypatch):
     assert TimeIndexTableUpdate.get_object_url("TableUpdateRun") == (
         "https://release-uid.fapi.example.test/table-update-runs"
     )
-    from mainsequence.client import DataSource as SDKDataSource
-    assert not issubclass(DataSource, SDKDataSource)
+    from mainsequence.client import Secret as PlatformSecret
+    assert not issubclass(DataSource, PlatformSecret)
     assert not hasattr(DataSource, "get_runtime_connection")
     assert "organization_uid" not in DataSource.model_fields
 
@@ -128,12 +128,9 @@ def test_client_has_no_database_storage_factories():
     assert not hasattr(DataSource, 'create_duckdb')
     assert not hasattr(DataSource, 'get_or_create_duck_db')
     assert not hasattr(SessionDataSource, 'set_local_db')
-def test_sdk_compatibility_rejects_old_required_ownership_arguments(monkeypatch):
-    from mainsequence.client import DataSource as SDKDataSource
-
+def test_sdk_compatibility_requires_platform_secrets(monkeypatch):
+    from mainsequence.client import Secret
     from metatables.sdk_compat import require_sdk_capabilities
-    def old_connection(uid, *, required_owner):
-        pytest.fail("Compatibility checks must not access the network")
-    monkeypatch.setattr(SDKDataSource, "get_runtime_connection", old_connection)
+    monkeypatch.setattr(Secret, "get_by_uid", None)
     with pytest.raises(ImportError, match="compatible mainsequence SDK"):
         require_sdk_capabilities()

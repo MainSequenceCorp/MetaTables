@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
     MetaTable,
     MetaTableGrant,
@@ -28,22 +28,20 @@ class GrantRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def _scoped_table(
-        self, *, table_uid: UUID, environment_uid: UUID
+    def _table(
+        self, *, table_uid: UUID
     ) -> MetaTable:
         table = self.session.get(MetaTable, table_uid)
         if (
             table is None
-            or table.environment_uid != environment_uid
         ):
-            raise CatalogInvariantError("MetaTable does not exist in the requested Environment")
+            raise CatalogInvariantError("MetaTable does not exist in the catalog")
         return table
 
     def set_table_grant(
         self,
         *,
         table_uid: UUID,
-        environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
         can_view: bool,
@@ -60,10 +58,9 @@ class GrantRepository:
             raise CatalogInvariantError("An edit grant must include view")
         if not can_view:
             raise CatalogInvariantError("An empty grant must be revoked")
-        lock_environment(self.session, environment_uid)
-        self._scoped_table(
+        lock_catalog(self.session)
+        self._table(
             table_uid=table_uid,
-            environment_uid=environment_uid,
         )
         grant = self.session.scalar(
             select(MetaTableGrant)
@@ -95,16 +92,14 @@ class GrantRepository:
         self,
         *,
         table_uid: UUID,
-        environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
     ) -> bool:
         if principal_kind not in ("user", "team") or not isinstance(principal_uid, UUID):
             raise CatalogInvariantError("Invalid grant principal")
-        lock_environment(self.session, environment_uid)
-        self._scoped_table(
+        lock_catalog(self.session)
+        self._table(
             table_uid=table_uid,
-            environment_uid=environment_uid,
         )
         grant = self.session.scalar(
             select(MetaTableGrant)
@@ -121,22 +116,20 @@ class GrantRepository:
         self.session.flush()
         return True
 
-    def _scoped_namespace(
-        self, *, namespace_uid: UUID, environment_uid: UUID
+    def _namespace(
+        self, *, namespace_uid: UUID
     ) -> Namespace:
         namespace = self.session.get(Namespace, namespace_uid)
         if (
             namespace is None
-            or namespace.environment_uid != environment_uid
         ):
-            raise CatalogInvariantError("Namespace does not exist in the requested Environment")
+            raise CatalogInvariantError("Namespace does not exist in the catalog")
         return namespace
 
     def set_namespace_grant(
         self,
         *,
         namespace_uid: UUID,
-        environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
         can_view: bool,
@@ -152,10 +145,9 @@ class GrantRepository:
             raise CatalogInvariantError("An edit grant must include view")
         if not can_view:
             raise CatalogInvariantError("An empty grant must be revoked")
-        lock_environment(self.session, environment_uid)
-        self._scoped_namespace(
+        lock_catalog(self.session)
+        self._namespace(
             namespace_uid=namespace_uid,
-            environment_uid=environment_uid,
         )
         grant = self.session.scalar(
             select(NamespaceGrant)
@@ -184,7 +176,6 @@ class GrantRepository:
         table_uids = self.session.scalars(
             select(MetaTable.uid).where(
                 MetaTable.namespace_uid == namespace_uid,
-                MetaTable.environment_uid == environment_uid,
             )
         ).all()
         for table_uid in table_uids:
@@ -196,17 +187,15 @@ class GrantRepository:
         self,
         *,
         namespace_uid: UUID,
-        environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
     ) -> bool:
         """Stop future propagation; already copied table grants remain."""
         if principal_kind not in ("user", "team") or not isinstance(principal_uid, UUID):
             raise CatalogInvariantError("Invalid grant principal")
-        lock_environment(self.session, environment_uid)
-        self._scoped_namespace(
+        lock_catalog(self.session)
+        self._namespace(
             namespace_uid=namespace_uid,
-            environment_uid=environment_uid,
         )
         grant = self.session.scalar(
             select(NamespaceGrant)
@@ -252,17 +241,14 @@ class GrantRepository:
         *,
         table_uid: UUID,
         namespace_uid: UUID,
-        environment_uid: UUID,
     ) -> int:
         """Apply current grants after assignment, retaining earlier copied grants."""
-        lock_environment(self.session, environment_uid)
-        table = self._scoped_table(
+        lock_catalog(self.session)
+        table = self._table(
             table_uid=table_uid,
-            environment_uid=environment_uid,
         )
-        self._scoped_namespace(
+        self._namespace(
             namespace_uid=namespace_uid,
-            environment_uid=environment_uid,
         )
         if table.namespace_uid != namespace_uid:
             raise CatalogInvariantError("MetaTable is not assigned to this Namespace")
@@ -274,18 +260,16 @@ class GrantRepository:
         return len(grants)
 
     def propagate_namespace_grants(
-        self, *, namespace_uid: UUID, environment_uid: UUID
+        self, *, namespace_uid: UUID
     ) -> tuple[int, int]:
         """Return (table count, copied grant count) for explicit reapplication."""
-        lock_environment(self.session, environment_uid)
-        self._scoped_namespace(
+        lock_catalog(self.session)
+        self._namespace(
             namespace_uid=namespace_uid,
-            environment_uid=environment_uid,
         )
         table_uids = self.session.scalars(
             select(MetaTable.uid).where(
                 MetaTable.namespace_uid == namespace_uid,
-                MetaTable.environment_uid == environment_uid,
             )
         ).all()
         grants = self.session.scalars(
@@ -295,6 +279,27 @@ class GrantRepository:
             for grant in grants:
                 self._materialize_grant(table_uid=table_uid, grant=grant)
         return len(table_uids), len(table_uids) * len(grants)
+
+    @staticmethod
+    def namespace_view_predicate(actor: TrustedActorFacts):
+        """Expose only granted namespaces or those containing visible tables."""
+        if not actor.user_active:
+            return false()
+        principal = or_(
+            and_(NamespaceGrant.principal_kind == "user", NamespaceGrant.principal_uid == actor.user_uid),
+            and_(NamespaceGrant.principal_kind == "team", NamespaceGrant.principal_uid.in_(actor.active_team_uids)),
+        )
+        granted = exists(select(NamespaceGrant.uid).where(
+            NamespaceGrant.namespace_uid == Namespace.uid,
+            NamespaceGrant.can_view.is_(True), principal,
+        ))
+        visible_tables = exists(select(MetaTable.uid).where(
+            MetaTable.namespace_uid == Namespace.uid,
+            GrantRepository.table_access_predicate(actor),
+        ))
+        return and_(
+            or_(granted, visible_tables),
+        )
 
     @staticmethod
     def table_access_predicate(actor: TrustedActorFacts, *, edit: bool = False):
@@ -333,7 +338,6 @@ class GrantRepository:
                 )
             )
         return and_(
-            MetaTable.environment_uid == actor.environment_uid,
             or_(*matching_grants),
         )
 

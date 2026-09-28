@@ -91,8 +91,7 @@ def serve(
         listener.bind(("127.0.0.1", port))
         listener.listen(128)
         os.environ.update({
-            "LOCAL_MODE": "true",
-            "METATABLES_RUNTIME_PROFILE": "local",
+            "METATABLES_LOCAL_RUNTIME": "true",
             "METATABLES_LOCAL_BIND_HOST": "127.0.0.1",
             "METATABLES_LOCAL_BIND_PORT": str(port),
             "METATABLES_LOCAL_LISTENER_FD": str(listener.fileno()),

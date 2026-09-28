@@ -1,15 +1,15 @@
 # Install and connect
 
-MetaTables requires Python 3.13 or newer. The distribution installs both the
+MetaTables requires Python 3.13 or newer. Its PyPI distribution is named
+`mainsequence-metatable`; Python imports and the CLI are named `metatables`.
+The distribution installs both the
 `metatables` Python client and the API's `api` package. Using a remote API does not
 require running another service locally.
 
 ## Current SDK prerequisite
 
-This development version needs SDK DataSource directory/runtime access, independent
-Git source context from SDK ADR 0035, backend-owned authorization without expected
-ownership arguments, neutral DataSource Environment metadata, and the optional
-caller-assertion verifier. These interfaces currently live in the
+This development version needs platform Secrets, independent Git source context,
+and the SDK caller-assertion verifier. These interfaces currently live in the
 local SDK checkout on `metatables_removal`; no compatible published release or immutable revision has
 been selected yet. A version number alone does not establish compatibility.
 
@@ -52,25 +52,25 @@ cannot replace that proof with an unsigned user UID.
 For a [local API](../operations/local-runtime.md), use a loopback HTTP URL and the
 same `METATABLES_LOCAL_TOKEN` in the server and client processes. The client sends
 that token only to a loopback HTTP target. SDK authentication and
-Git source facts are required locally, while a registered platform branch or
-Environment is unnecessary for local table operations.
+Git source facts are required locally, while platform branch
+registration is unnecessary for local table operations.
 
 ## Keep the scopes explicit
 
 Use SDK configuration for platform authentication and repository identity. Use
-`METATABLES_API_URL` for table operations. The API selects the effective DataSource. The client discovers its scope and
+`METATABLES_API_URL` for table operations. The API selects the effective DataSource. The client discovers its storage capabilities and
 dialect through `/runtime-context/`. Never point the SDK session
 at the MetaTables URL to make table requests work.
 
 ## Response and DataSource compatibility
 
-This branch exposes `environment_uid` and `environment_name` in MetaTables
-responses. Local resources use `scope_kind="local_workspace"` and their stable
-`scope_uid`; their platform `environment_uid` is null. Update response consumers
+MetaTables responses contain resource and DataSource identity without platform
+Environment or generic scope fields. Local runtime context carries Git provenance
+for workspace validation. Update response consumers
 together with the API and client.
 
-`metatables.DataSource` describes the effective API source and provides table
-operations through that API. Use `mainsequence.client.DataSource` for platform
-directory or workload connection calls. The two resources have separate APIs.
+`metatables.DataSource` registers and manages sources through this API and provides
+table operations. Connection configuration references ordinary platform Secrets
+by UID; the API resolves their values through the SDK. See [DataSources](../concepts/data-sources.md).
 For existing local catalogs, follow [local-store adoption](../operations/local-runtime.md#adopt-an-existing-local-store)
 before restarting the local API.

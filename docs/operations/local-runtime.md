@@ -5,6 +5,12 @@ stores the catalog and application tables in two separate SQLite files. An SDK
 login and a Git checkout are required; the current branch does not need to be
 registered in Main Sequence. No PostgreSQL service is needed.
 
+`METATABLES_LOCAL_RUNTIME` is the only runtime switch: `true` selects local
+execution; `false` or unset selects hosted execution. `metatables serve --local`
+and the Vite site's VS Code launcher set it to `true` and supply the loopback
+listener configuration automatically. Setting the switch alone does not replace
+the SDK login, listener, or private-token requirements.
+
 Install the [compatible SDK and MetaTables](../client/installation-and-connection.md),
 then run these commands from the checkout you want to develop:
 
@@ -54,10 +60,13 @@ those settings before launching locally. There is no fallback to platform storag
 
 ## Context changes and access
 
-The API freezes its SDK Git source at startup. Every local client request carries
-its own SDK source facts. Changing branch or HEAD requires stopping the API and
-client, then restarting both from the selected checkout. A mismatch returns 409
-instead of silently switching a running producer's database.
+The API freezes its SDK Git source at startup and validates its checkout on each
+local request. Changing branch or HEAD requires restarting the API from the
+selected checkout. A mismatch returns 409 instead of silently switching storage.
+Native Python clients also send their SDK source facts in `X-MetaTables-Git-Source`
+to detect a client using another checkout. That header is optional at the API
+boundary, but validated when supplied. The Vite browser connection uses the
+API-selected workspace and the launcher's private token; it needs no Git header.
 
 `GET /runtime-context/` returns the authenticated `local_workspace` scope,
 effective DataSource UID, Git provenance, SQL dialect, and capabilities. It does

@@ -4,6 +4,8 @@ Date: 2026-09-28
 
 Status: Accepted.
 
+Updated 2026-09-28: application Environment policy and relationships are removed.
+
 Companion decision: [Main Sequence SDK ADR 0035: Independent Git source and platform execution context](https://github.com/mainsequence-sdk/mainsequence-sdk/blob/metatables_removal/docs/adr/0035-independent-git-source-and-platform-context.md).
 The SDK prerequisite is implemented on `metatables_removal`; the current local
 checkout includes the authorization-boundary correction and remains the development
@@ -33,6 +35,36 @@ This decision replaces client-side local storage and the PostgreSQL-only local
 API requirement. The guides and examples describe the implemented shared path.
 
 ## Decision
+
+### Application-owned DataSources (amended 2026-09-28)
+
+The owner approved a breaking extraction of DataSource registration and connection
+configuration into MetaTables. This supersedes every earlier requirement for SDK
+DataSource lookup or a platform runtime-connection endpoint in this decision.
+
+The catalog stores source identity, engine, public connection configuration,
+credential Secret references, creator User UID, storage access mode and default
+selection. Source management belongs to its creator; table access continues to use
+existing table/namespace grants. No Organization or Environment column, constraint,
+selector or policy is introduced. Sources referenced by tables or migration state
+cannot be deleted. Deleting a source never deletes a platform Secret or physical database.
+
+Passwords and private TLS material use ordinary platform Secrets through the SDK.
+The API resolves values in its own SDK context when opening a connection. Secret
+operations retain their existing Environment requirement. Local SQLite uses no
+platform Secret and works on an unregistered branch. Credentials are neither
+returned in source responses nor persisted as plaintext in the catalog.
+
+Local startup registers its SQLite source in the same catalog registry used for
+remote sources. Both use the same source resolver and table operations. SQLite,
+PostgreSQL and TimescaleDB are supported; MySQL, SQL Server and DuckDB are not
+advertised or imported as implemented engines.
+
+Hosted database provisioning is discontinued. No allocation, billing, provider
+lifecycle or special DataSource credential service is ported into MetaTables.
+Legacy platform table APIs impose no backwards-compatibility requirement on this
+extraction. Platform Secrets and their generic infrastructure remain supported.
+
 
 ### One execution path
 
@@ -67,8 +99,8 @@ is defined below; it applies to both databases.
 
 | Owner | Responsibility |
 | --- | --- |
-| Main Sequence SDK | Authentication, platform identity and selected Environment context, generic Git source context, optional platform branch resolution, and platform DataSource access. |
-| MetaTables API | Effective DataSource selection, local workspace scope, catalog, grants, contracts, lifecycle, physical execution, and database adapters. |
+| Main Sequence SDK | Authentication, authenticated identity, generic Git source context, optional platform branch resolution, and platform Secrets. |
+| MetaTables API | Effective DataSource selection, local storage binding, catalog, grants, contracts, lifecycle, physical execution, and database adapters. |
 | MetaTables client | Authoring, common HTTP resources, producer logic, readers, and the common Alembic command workflow. |
 
 SDK ADR 0035 is an implementation prerequisite. MetaTables consumes those public
@@ -85,20 +117,47 @@ constraint, request context, or runtime requirement. SDK backend resource fields
 remain response data; MetaTables does not copy them into its own models.
 
 MetaTables authorizes its own table and namespace operations using authenticated
-User/Team identities, explicit resource grants, and the effective API scope.
-Environment/workspace isolation and deletion protection remain independent of
-platform ownership. Missing membership rows are not an application admission gate.
+User/Team identities, explicit resource grants in the connected catalog.
+Local workspaces use separate SQLite files. Per-table deletion protection remains. Missing membership rows are not an application admission gate.
 
-Catalog uniqueness uses DataSource/schema/table physical identity, scope plus
+Catalog uniqueness uses DataSource/schema/table physical identity, catalog-wide
 idempotency key, and catalog-wide label names/slugs. An additive catalog migration
 checks collisions before dropping retired ownership columns and membership state.
 Applied historical revisions remain immutable migration inputs, not current models.
 Local storage adoption copies an explicitly selected old workspace, upgrades its
-catalog, and rebinds scope/source IDs and markers without deleting original files.
+catalog, and rebinds source IDs and markers without deleting original files.
 This corrects the earlier Organization requirements in this ADR in place, while
 preserving independent SDK Git discovery and unregistered-branch development.
 
-### Local defaults and scope
+### Catalog identity without platform Environment policy
+
+MetaTables has no Environment model, relationship, selection, authorization
+predicate, deletion policy, or public scope field. This supersedes the earlier
+Environment requirements in this decision. No replacement tenant/scope model is
+introduced. SDK identity and Secrets remain opaque integration
+boundaries; MetaTables does not inspect their platform policy metadata. This
+change requires no SDK implementation changes.
+
+Namespace names, nonempty table identifiers, and operation idempotency keys are
+unique in the connected catalog. Physical identity remains DataSource/schema/table.
+Catalog transactions serialize mutations using a catalog lock. Authenticated
+user/team grants authorize resources directly. Local Git discovery and support
+for unregistered branches are preserved, with branch isolation provided by files.
+
+A forward migration checks the stronger keys before any changes, preserves
+existing Environment protection as table protection, then removes the policy and
+all Environment columns, constraints and indexes. It preserves UIDs, grants,
+relationships and operation history; collisions require explicit operator
+resolution. Historical migrations remain immutable inputs.
+
+### Local defaults and storage
+
+`METATABLES_LOCAL_RUNTIME` is the sole environment switch. Exact `true` selects
+local execution; `false` or an unset variable selects hosted execution. The
+runtime profile is derived internally, with no independently configured profile.
+The CLI and Vite development launchers set this switch and provide the local
+listener and private token. SDK identity, loopback admission, and object grants
+remain required.
 
 The existing local launcher selects two separate persistent files,
 `catalog.sqlite` and `tables.sqlite`, in an application-owned directory scoped to
@@ -114,12 +173,10 @@ it does not silently fall back to a platform source when a file or capability is
 unavailable. Incompatible inherited database URLs cause an explicit startup
 configuration error rather than selecting a remote database.
 
-The API owns a stable local workspace UID and local DataSource UID. They are
-identified as local scope, never presented as registered platform Environment or
-CodeRepositoryBranch UIDs, and never registered through platform APIs. SDK login
-and authenticated User identity remain required. A platform Environment
-is needed only for operations that actually use its resources, not for storing
-local MetaTables data.
+The API owns a stable local workspace UID for file binding and a local DataSource
+UID for storage identity. Neither is registered through platform APIs. SDK login
+and authenticated User identity remain required. MetaTables operations do not
+select or require a platform Environment.
 
 A local API process is bound to its selected workspace and source snapshot.
 Clients must match that context. Branch/source changes require the documented
@@ -130,7 +187,7 @@ and catalog authorization remain in force.
 ### Effective runtime context
 
 Provide one authenticated API runtime-context descriptor for both modes. It
-contains scope kind and identity, Git provenance when applicable, effective
+contains Git provenance when applicable, effective
 DataSource metadata, dialect, and supported capabilities. It excludes database
 secrets. Hosted configuration obtains platform-owned values through the SDK;
 local configuration supplies its own storage binding using SDK identity/source
@@ -141,7 +198,7 @@ and readers use this same effective context. A local-only source UID must never
 trigger an SDK directory lookup. A missing platform branch or its missing
 `metatables_data_source_uid` must not block the local workflow. Explicit source
 selection is validated against the active API context. Cache keys include API
-and effective scope identity, not only the process ID.
+and storage identity, not only the process ID.
 
 ### Thin database adapters
 
@@ -260,9 +317,9 @@ platform resources without their required context.
 - SDK access decisions come only from backend responses; no ownership preflight
   or expected-Organization argument is required by MetaTables.
 - Current catalog models, constraints, API responses, client models, workspace
-  identity and migration roles have no platform ownership dimension.
+  identity and migration roles have no platform ownership or Environment dimension.
 - Fresh and upgraded catalogs have the same schema. Conflicting physical keys,
-  label keys or idempotency keys fail preflight without partially migrating.
+  label keys, namespace names, table identifiers or idempotency keys fail preflight without partially migrating.
 - Existing local stores can be explicitly adopted with rows, grants and migration
   history preserved; different branches remain isolated.
 
@@ -291,9 +348,9 @@ platform resources without their required context.
 ## Implementation and verification
 
 The authenticated `/runtime-context/` endpoint supplies both clients with their
-effective scope and DataSource. Local mode uses SDK Git source facts and does not
+effective DataSource. Local mode uses SDK Git source facts and does not
 resolve or register a platform branch. The client does not cache effective
-context globally, so changing API or scope cannot reuse an old source binding.
+context globally, so changing API or storage cannot reuse an old source binding.
 
 `METATABLES_LOCAL_STORAGE_DIR` selects the parent directory;
 `METATABLES_LOCAL_TABLES_FILE` overrides the table file; an absolute SQLite
@@ -321,11 +378,11 @@ local API and its effective DataSource instead.
 The authorization correction removes Organization fields and membership admission
 from current catalog models, request context, providers, and client responses.
 `DataSource` is a MetaTables API projection, without inherited SDK directory or
-runtime-connection methods. Platform directory calls use `mainsequence.client.DataSource`.
-Responses expose neutral `environment_uid` and `environment_name` fields; local
-workspaces retain their separate `scope_kind`/`scope_uid` identity.
+runtime-connection methods. DataSource registration and connection resolution belong exclusively to this API.
+Environment fields and `scope_kind`/`scope_uid` are removed from API and client
+models. Git provenance is present only for local workspace validation.
 
-Catalog revision `0010_remove_organization` upgrades existing installations with
+Catalog revisions `0010_remove_organization` and `0011_remove_environment` upgrade existing installations with
 collision preflight. SQLite migrations suspend foreign-key enforcement outside
 the transaction while rebuilding tables, validate references before commit, and
 restore enforcement afterward. This avoids cascading data loss during a table
@@ -359,3 +416,6 @@ required test run.
 - [Migration workflow](../client/define-and-migrate-tables.md)
 - [Executable tutorial](../client/tutorial.md)
 - [SDK ADR 0034: SDK ownership boundary](https://github.com/mainsequence-sdk/mainsequence-sdk/blob/metatables_removal/docs/adr/0034-remove-metatables-from-sdk.md)
+
+The source registry advertises only the implemented SQLite, PostgreSQL and
+TimescaleDB adapters. Unsupported historical engine types are rejected at registration.

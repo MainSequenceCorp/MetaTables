@@ -39,6 +39,7 @@ journey that matches your role.
 - [Python exports](reference/python.md), [CLI](reference/cli.md), and [capabilities](reference/capabilities.md)
 - [Architecture and dependency boundaries](contributing/architecture-and-boundaries.md)
 - [Testing](contributing/testing.md) and [documentation maintenance](contributing/documentation.md)
+- [Publishing and releases](contributing/releasing.md)
 - [Executable examples](examples/README.md)
 
 Architecture choices and breaking storage changes are recorded in [the ADR index](adr/index.md).

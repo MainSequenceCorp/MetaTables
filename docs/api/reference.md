@@ -7,6 +7,12 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | Method | Path | Operation | Success responses |
 | --- | --- | --- | --- |
 | GET | `/` | Hello | 200 |
+| GET | `/data-sources/` | List Sources | 200 |
+| POST | `/data-sources/` | Create Source | 201 |
+| DELETE | `/data-sources/{uid}/` | Delete Source | 204 |
+| GET | `/data-sources/{uid}/` | Retrieve Source | 200 |
+| PATCH | `/data-sources/{uid}/` | Update Source | 200 |
+| POST | `/data-sources/{uid}/validate/` | Validate Source | 200 |
 | GET | `/meta-tables/` | List Tables | 200 |
 | POST | `/meta-tables/` | Reserve Tables | 201 |
 | GET | `/meta-tables/column-search/` | Column Search | 200 |
@@ -24,6 +30,9 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/{table_uid}/run-query/` | Run Query | 200 |
 | GET | `/meta-tables/{table_uid}/schema-graph` | Get Schema Graph | 200 |
 | POST | `/meta-tables/{table_uid}/validate-contract` | Validate Existing Contract | 200 |
+| GET | `/namespaces/` | List Namespaces | 200 |
+| GET | `/namespaces/{namespace_uid}/` | Retrieve Namespace | 200 |
+| GET | `/namespaces/{namespace_uid}/tables/` | Namespace Tables | 200 |
 | GET | `/runtime-context/` | Runtime Context | 200 |
 | GET | `/table-update-runs/` | List Runs | 200 |
 | POST | `/table-update-runs/` | Create Update Run | 201 |

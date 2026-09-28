@@ -85,7 +85,6 @@ def _read(
     try:
         source = sources.get(
             table.data_source_uid,
-            environment_uid=actor.environment_uid,
         )
         params: dict[str, Any] = {
             "source": source,
@@ -168,7 +167,6 @@ def get_data_between_dates_from_table_update(
     update = session.get(UpdateNode, payload.table_update_uid)
     if (
         update is None
-        or update.environment_uid != actor.environment_uid
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     table, _specialization, _columns = _visible_table(

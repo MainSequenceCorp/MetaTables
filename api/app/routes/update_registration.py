@@ -44,12 +44,7 @@ def get_or_create_update(
 ) -> dict:
     table = session.get(MetaTable, payload.output_table_uid)
     if (
-        table is None
-        or table.environment_uid != actor.environment_uid
-        or session.get(TimeIndexTable, payload.output_table_uid) is None
-        or not GrantRepository(session).may_access_table(
-            table_uid=payload.output_table_uid, actor=actor, edit=True
-        )
+        table is None or session.get(TimeIndexTable, payload.output_table_uid) is None or (not GrantRepository(session).may_access_table(table_uid=payload.output_table_uid, actor=actor, edit=True))
     ):
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")
     try:

@@ -1,4 +1,4 @@
-"""Authenticated, secret-free effective MetaTables scope and storage selection."""
+"""Authenticated, secret-free effective MetaTables storage selection."""
 
 import os
 from uuid import UUID
@@ -21,15 +21,10 @@ def runtime_context(
     state = request.app.state.runtime
     workspace = state.workspace
     try:
-        uid = (
-            workspace.data_source.uid
-            if workspace
-            else UUID(os.environ["METATABLES_DATA_SOURCE_UID"])
-        )
-        source = data_source_provider(state).get(
-            uid,
-            environment_uid=actor.environment_uid,
-        )
+        provider = data_source_provider(state)
+        override = os.environ.get("METATABLES_DATA_SOURCE_UID") if not workspace else None
+        uid = UUID(override) if override else provider.default_uid()
+        source = provider.get(uid)
     except (KeyError, ValueError, DataSourceIntegrationError) as exc:
         raise HTTPException(503, "Effective MetaTables DataSource is unavailable.") from exc
     if source.status != "AVAILABLE":
@@ -37,9 +32,6 @@ def runtime_context(
     dialect = "sqlite" if source.class_type == "sqlite" else "postgresql"
     response.headers["Cache-Control"] = "no-store"
     return {
-        "scope_kind": actor.scope_kind,
-        "scope_uid": str(actor.environment_uid),
-        "environment_uid": None if workspace else str(actor.environment_uid),
         "git_source": source_descriptor(workspace.source) if workspace else None,
         "dialect": dialect,
         "paramstyle": "named" if dialect == "sqlite" else "pyformat",
@@ -49,7 +41,6 @@ def runtime_context(
             "status": source.status,
             "display_name": source.display_name,
             "storage_access_mode": source.storage_access_mode,
-            "environment_uid": None if workspace else str(actor.environment_uid),
         },
         "default_schema": source.connection.default_schema,
         "capabilities": sorted(source.capabilities.enabled_capabilities),

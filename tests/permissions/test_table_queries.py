@@ -31,10 +31,8 @@ def catalog():
 
 
 def test_visibility_precedes_search_count_and_page(catalog):
-    environment_uid = uuid4()
     actor = TrustedActorFacts(
         user_uid=uuid4(),
-        environment_uid=environment_uid,
         user_active=True,
         active_team_uids=frozenset(),
     )
@@ -49,7 +47,6 @@ def test_visibility_precedes_search_count_and_page(catalog):
     ):
         table = catalog_repo.register_table(
             TableRegistration(
-                environment_uid=environment_uid,
                 data_source_uid=uuid4(),
                 physical_table_name=name,
                 identifier="Percent%Table" if name == "percent_table" else None,
@@ -62,7 +59,6 @@ def test_visibility_precedes_search_count_and_page(catalog):
             visible.append(table.uid)
             grant_repo.set_table_grant(
                 table_uid=table.uid,
-                environment_uid=environment_uid,
                 principal_kind="user",
                 principal_uid=actor.user_uid,
                 can_view=True,
@@ -89,7 +85,6 @@ def test_visibility_precedes_search_count_and_page(catalog):
 def test_invalid_pagination_and_inactive_actor(catalog):
     actor = TrustedActorFacts(
         user_uid=uuid4(),
-        environment_uid=uuid4(),
         user_active=False,
         active_team_uids=frozenset(),
     )

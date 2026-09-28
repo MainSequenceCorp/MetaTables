@@ -30,12 +30,9 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         repo = CatalogRepository(session)
-        repo.set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = repo.register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="observations",
+             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="platform_managed", schema_management_mode="alembic_managed",
             provisioning_status="reserved", migration_package="example",
             migration_namespace="data", migration_provider_key="example:data",
@@ -48,7 +45,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+            principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
         session.commit()
@@ -85,7 +82,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: sources
     app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
@@ -124,7 +121,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
                 ))] == ["uid", "value"]
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+                    principal_kind="user", principal_uid=user_uid,
                 )
                 session.commit()
             denied = client.post("/meta-tables/finalize-managed/", json={
@@ -147,8 +144,7 @@ def test_physical_finalization_resolves_fk_to_default_schema_catalog_binding(tmp
     with Session(engine) as session:
         repository = CatalogRepository(session)
         target = repository.register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="parents",
+             data_source_uid=source_uid, physical_table_name="parents",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
             table_contract={
@@ -158,8 +154,7 @@ def test_physical_finalization_resolves_fk_to_default_schema_catalog_binding(tmp
             },
         ))
         child = repository.register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="children",
+             data_source_uid=source_uid, physical_table_name="children",
             management_mode="platform_managed", schema_management_mode="alembic_managed",
             provisioning_status="reserved", migration_package="example",
             migration_namespace="data", migration_provider_key="example:data",
@@ -190,12 +185,9 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
     Base.metadata.create_all(engine)
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
-        CatalogRepository(session).set_environment_protection(
-             environment_uid=environment_uid, protected=False
-        )
+        pass
         table = CatalogRepository(session).register_table(TableRegistration(
-             environment_uid=environment_uid,
-            data_source_uid=source_uid, physical_table_name="events",
+             data_source_uid=source_uid, physical_table_name="events",
             management_mode="platform_managed", schema_management_mode="alembic_managed",
             provisioning_status="reserved", migration_package="example",
             migration_namespace="events", migration_provider_key="example:events",
@@ -210,7 +202,7 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
+            principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
         session.commit()
@@ -234,7 +226,7 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid, environment_uid=environment_uid
+        user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: Sources()
     app.dependency_overrides[physical_finalization_introspector] = lambda: introspect

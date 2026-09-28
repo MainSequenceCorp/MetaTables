@@ -61,3 +61,11 @@ def test_boundary_guard_rejects_replicated_ownership_policy(tmp_path):
         '    return source.organization_uid == organization_uid\n'
     )
     assert any('platform ownership' in error for error in check_boundaries(tmp_path))
+
+
+def test_boundary_guard_rejects_platform_environment_fields_and_scope_aliases(tmp_path):
+    source = tmp_path / 'api/backend'
+    source.mkdir(parents=True)
+    for field in ('environment_uid', 'environment_name', 'scope_uid', 'scope_kind'):
+        (source / 'bad_scope.py').write_text(f'def check(source, {field}):\n    return source.{field}\n')
+        assert any('platform Environment' in error for error in check_boundaries(tmp_path))

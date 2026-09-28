@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,7 @@ from api.backend.integrations.runtime_data_sources import DataSourceIntegrationE
 from api.backend.operations.finalize_managed import contract_from_physical_snapshot
 from api.backend.operations.register_catalog import time_index_spec_from_contract
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
     MetaTable,
     MetaTableColumn,
@@ -100,7 +100,7 @@ def finalize_managed(
 ) -> dict:
     """Reconcile each requested row and return a per-table result envelope."""
     requested = list(dict.fromkeys(payload.meta_table_uids))
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     guards = {
         "migration_package": payload.migration_package,
         "migration_namespace": payload.migration_namespace,
@@ -111,29 +111,14 @@ def finalize_managed(
     }
     version_root = payload.alembic_version_meta_table_uid
     root_table = session.get(MetaTable, version_root) if version_root is not None else None
-    if version_root is not None and (
-        root_table is None
-        or root_table.environment_uid != actor.environment_uid
-        or root_table.management_mode != "platform_managed"
-        or root_table.schema_management_mode != "alembic_managed"
-        or root_table.alembic_version_meta_table_uid is not None
-        or any(
-            value is not None and getattr(root_table, field) != value
-            for field, value in guards.items()
-        )
-        or not GrantRepository(session).may_access_table(
-            table_uid=version_root, actor=actor, edit=True
-        )
-    ):
+    if version_root is not None and (root_table is None or root_table.management_mode != 'platform_managed' or root_table.schema_management_mode != 'alembic_managed' or (root_table.alembic_version_meta_table_uid is not None) or any((value is not None and getattr(root_table, field) != value for field, value in guards.items())) or (not GrantRepository(session).may_access_table(table_uid=version_root, actor=actor, edit=True))):
         raise HTTPException(status_code=404, detail="Alembic version MetaTable was not found.")
     rows = []
     source_uid = None
     for uid in requested:
         table = session.get(MetaTable, uid, with_for_update=True)
         if (
-            table is None
-            or table.environment_uid != actor.environment_uid
-            or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, edit=True)
+            table is None or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, edit=True)
         ):
             rows.append(_row(None, uid, error={"code": "meta_table_not_found", "detail": "MetaTable was not found."}))
             continue
@@ -156,7 +141,7 @@ def finalize_managed(
                              error={"code": "provider_mismatch", "detail": "MetaTable belongs to another Alembic provider."}))
             continue
         try:
-            source = sources.get(table.data_source_uid, environment_uid=actor.environment_uid)
+            source = sources.get(table.data_source_uid)
             snapshot = physical_introspect(
                 source=source, physical_schema=table.physical_schema,
                 physical_table_name=table.physical_table_name,

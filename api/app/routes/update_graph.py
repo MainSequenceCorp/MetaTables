@@ -13,7 +13,7 @@ from api.app.auth.local_actor import catalog_session
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, TimeIndexTable, UpdateNode
 from api.backend.persistence.update_graph import dependency_priority_rows
 from api.backend.persistence.updates import UpdateRepository
@@ -34,11 +34,7 @@ def _editable_update(
 ) -> UpdateNode:
     update = session.get(UpdateNode, update_uid)
     if (
-        update is None
-        or update.environment_uid != actor.environment_uid
-        or not GrantRepository(session).may_access_table(
-            table_uid=update.output_table_uid, actor=actor, edit=True
-        )
+        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True)
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     return update
@@ -66,7 +62,7 @@ def clear_dependencies(
     session: Session = Depends(catalog_session),
 ) -> dict:
     """Clear both dependency kinds under the existing output-table edit grant."""
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     _editable_update(session, update_uid=update_uid, actor=actor)
     try:
         result = UpdateRepository(session).clear_dependencies(update_uid=update_uid)
@@ -84,7 +80,7 @@ def connect_update_dependency(
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
 ) -> Response:
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     _editable_update(session, update_uid=update_uid, actor=actor)
     _editable_update(session, update_uid=payload.upstream_update_uid, actor=actor)
     try:
@@ -105,17 +101,12 @@ def connect_table_dependency(
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
 ) -> Response:
-    lock_environment(session, actor.environment_uid)
+    lock_catalog(session)
     _editable_update(session, update_uid=update_uid, actor=actor)
     table_uid = payload.time_index_meta_table_uid
     table = session.get(MetaTable, table_uid)
     if (
-        table is None
-        or table.environment_uid != actor.environment_uid
-        or session.get(TimeIndexTable, table_uid) is None
-        or not GrantRepository(session).may_access_table(
-            table_uid=table_uid, actor=actor, edit=True
-        )
+        table is None or session.get(TimeIndexTable, table_uid) is None or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True))
     ):
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")
     try:

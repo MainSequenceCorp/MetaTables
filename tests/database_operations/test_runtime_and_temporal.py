@@ -27,9 +27,9 @@ from api.backend.integrations.runtime_data_sources import ConnectionSettings, Ru
 
 
 def make_source(*, kind="postgresql", access="read_write", capabilities=CAPABILITIES):
-    uid, env = uuid4(), uuid4()
+    uid = uuid4()
     return RuntimeDataSource(
-        uid=uid, environment_uid=env, class_type=kind, status="AVAILABLE",
+        uid=uid, class_type=kind, status="AVAILABLE",
         capabilities=DataSourceCapabilities(
             uid=uid, storage_access_mode=access,
             default_schema="public", enabled_capabilities=frozenset(capabilities),

@@ -31,9 +31,8 @@ def catalog():
     engine.dispose()
 
 
-def _table(catalog, *, environment_uid, data_source_uid, name, identifier):
+def _table(catalog, *, data_source_uid, name, identifier):
     return CatalogRepository(catalog).register_table(TableRegistration(
-        environment_uid=environment_uid,
         data_source_uid=data_source_uid,
         physical_table_name=name,
         identifier=identifier,
@@ -45,21 +44,18 @@ def _table(catalog, *, environment_uid, data_source_uid, name, identifier):
 
 def test_body_filter_scopes_before_count_and_pagination(catalog):
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
-    actor = TrustedActorFacts(user_uid, environment_uid, True, frozenset())
+    actor = TrustedActorFacts(user_uid, True, frozenset())
     namespace, _ = CatalogRepository(catalog).get_or_create_namespace(
-         environment_uid=environment_uid, name=" Analytics "
+         name=" Analytics "
     )
-    visible = _table(catalog, environment_uid=environment_uid,
-                     data_source_uid=source_uid, name="alpha_orders", identifier="alpha")
-    hidden = _table(catalog, environment_uid=environment_uid,
-                    data_source_uid=source_uid, name="alpha_private", identifier="private")
-    other_environment = _table(catalog, environment_uid=uuid4(),
-                               data_source_uid=source_uid, name="alpha_elsewhere", identifier="elsewhere")
+    visible = _table(catalog, data_source_uid=source_uid, name="alpha_orders", identifier="alpha")
+    hidden = _table(catalog, data_source_uid=source_uid, name="alpha_private", identifier="private")
+    other_environment = _table(catalog, data_source_uid=source_uid, name="alpha_elsewhere", identifier="elsewhere")
     CatalogRepository(catalog).assign_namespace(table_uid=visible.uid, namespace_uid=namespace.uid)
-    for table in (visible, other_environment):
+    for table in (visible,):
         GrantRepository(catalog).set_table_grant(
             table_uid=table.uid,
-            environment_uid=table.environment_uid, principal_kind="user", principal_uid=user_uid,
+            principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=False,
         )
     LabelRepository(catalog).mutate_target(
@@ -76,7 +72,6 @@ def test_body_filter_scopes_before_count_and_pagination(catalog):
         {"labels": "Revenue"},
         {"labels__contains": "VEN"},
         {"physical_table_name__contains": "orders"},
-        {"environment_uid__in": [str(environment_uid), str(other_environment.environment_uid)]},
     ):
         page = filter_visible_tables(catalog, actor=actor, filters=filters)
         assert page.count == 1, filters
@@ -84,15 +79,16 @@ def test_body_filter_scopes_before_count_and_pagination(catalog):
 
     assert filter_visible_tables(catalog, actor=actor, filters={"uids": [str(hidden.uid)]}).count == 0
     assert filter_visible_tables(catalog, actor=actor, filters={"namespace__isnull": True}).count == 0
-    assert filter_visible_tables(catalog, actor=actor, filters={"environment__isnull": True}).count == 0
+    with pytest.raises(CatalogInvariantError, match="Unknown body filters"):
+        filter_visible_tables(catalog, actor=actor, filters={"environment__isnull": True})
     assert filter_visible_tables(catalog, actor=actor, filters={"q": "alpha", "offset": 1}).results == ()
     assert filter_visible_tables(catalog, actor=actor, filters={"q": "alpha", "offset": 1}).count == 1
 
 
 def test_body_filter_rejects_unknown_or_invalid_controls(catalog):
-    actor = TrustedActorFacts(uuid4(), uuid4(), True, frozenset())
+    actor = TrustedActorFacts(uuid4(), True, frozenset())
     for filters in (
-        {}, {"limit": 1}, {"unexpected": "x", "q": "x"},
+        {"environment_uid": str(uuid4())}, {"unexpected": "x", "q": "x"},
         {"uid__in": []}, {"uids": ["not-a-uid"]},
         {"q": "x", "limit": 5001}, {"q": "x", "offset": -1},
         {"q": "x", "ordering": ["hidden_field"]},

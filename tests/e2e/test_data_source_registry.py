@@ -1,0 +1,154 @@
+"""Exercise registry ownership, deletion protection and lazy platform Secret resolution."""
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from api.app.auth.boundary import AdmittedCaller, admit_request
+from api.app.auth.local_actor import catalog_session
+from api.app.main import create_app
+from api.app.runtime import RuntimeConfig
+from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
+from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
+from api.backend.persistence.models import DataSource, MetaTable
+
+
+@pytest.fixture
+def registry(tmp_path):
+    engine = create_catalog_engine(f"sqlite:///{tmp_path / 'catalog.sqlite'}", allow_sqlite=True)
+    upgrade_catalog(engine)
+    user = uuid4()
+    factory = sessionmaker(engine, expire_on_commit=False)
+    def sessions():
+        with factory() as session:
+            yield session
+    app = create_app(RuntimeConfig.from_environment({}))
+    app.dependency_overrides[catalog_session] = sessions
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user)
+    with TestClient(app) as http:
+        yield SimpleNamespace(http=http, app=app, user=user, factory=factory)
+    engine.dispose()
+
+
+def registration(**values):
+    return dict(display_name="Analytics", class_type="postgresql", configuration={
+        "host": "database.example.test", "database_name": "analytics", "database_user": "tables",
+        "password_secret_uid": str(uuid4()),
+    }, **values)
+
+
+def test_registry_crud_secret_rotation_and_default_protection(registry, monkeypatch):
+    from mainsequence.client import Secret
+    f = registry
+    values = registration(is_default=True)
+    response = f.http.post('/data-sources/', json=values)
+    assert response.status_code == 201, response.text
+    source = response.json()
+    uid = source['uid']
+    assert source['can_manage'] and source['is_default']
+    calls = []
+    def secret_lookup(uid):
+        calls.append(uid)
+        return SimpleNamespace(value=SecretStr(f"password-{len(calls)}"))
+    monkeypatch.setattr(Secret, 'get_by_uid', secret_lookup)
+    provider = CatalogDataSourceProvider(f.factory)
+    assert str(provider.default_uid()) == uid
+    assert provider.metadata(provider.default_uid()).display_name == 'Analytics'
+    assert not calls
+    assert provider.get(provider.default_uid()).connection.password == 'password-1'
+    assert provider.get(provider.default_uid()).connection.password == 'password-2'
+    assert 'password-2' not in f.http.get(f'/data-sources/{uid}/').text
+    assert f.http.delete(f'/data-sources/{uid}/').status_code == 409
+    response = f.http.patch(f'/data-sources/{uid}/', json={'storage_access_mode': 'disabled'})
+    assert response.status_code == 200
+    with pytest.raises(DataSourceIntegrationError, match='disabled'):
+        provider.get(provider.default_uid())
+    assert len(calls) == 2
+    assert f.http.patch(f'/data-sources/{uid}/', json={'is_default': False}).status_code == 200
+    assert f.http.delete(f'/data-sources/{uid}/').status_code == 204
+    assert len(calls) == 2
+
+
+def test_management_is_creator_only_and_no_plaintext_configuration(registry):
+    f = registry
+    values = registration()
+    values['configuration']['password'] = 'do-not-store'
+    assert f.http.post('/data-sources/', json=values).status_code == 422
+    response = f.http.post('/data-sources/', json=registration())
+    uid = response.json()['uid']
+    f.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4())
+    result = f.http.get(f'/data-sources/{uid}/').json()
+    assert result['configuration'] is None and not result['can_manage']
+    assert f.http.patch(f'/data-sources/{uid}/', json={'display_name': 'stolen'}).status_code == 403
+    assert f.http.delete(f'/data-sources/{uid}/').status_code == 403
+
+
+def test_sqlite_validation_does_not_use_platform_secrets(registry, tmp_path, monkeypatch):
+    from mainsequence.client import Secret
+    f = registry
+    uid = uuid4()
+    import sqlite3
+    sqlite3.connect(tmp_path / "tables.sqlite").close()
+    with f.factory() as session:
+        session.add(DataSource(uid=uid, created_by_user_uid=f.user, display_name='Local', class_type='sqlite',
+            configuration={'path': str(tmp_path / 'tables.sqlite')}, storage_access_mode='read_write',
+            status='AVAILABLE', is_default=True))
+        session.commit()
+    monkeypatch.setattr(Secret, 'get_by_uid', lambda *a: pytest.fail('SQLite requested a Secret'))
+    assert f.http.post(f'/data-sources/{uid}/validate/').status_code == 200
+    assert f.http.get(f'/data-sources/{uid}/').json()['configuration'] is None
+
+
+def test_unknown_engines_are_rejected(registry):
+    for engine in ('duck_db', 'mysql', 'mssql', 'sqlite'):
+        values = registration()
+        values['class_type'] = engine
+        assert registry.http.post('/data-sources/', json=values).status_code == 422
+
+
+def test_python_client_uses_registry_http_contract(registry, monkeypatch):
+    from urllib.parse import urlsplit
+
+    from mainsequence.client import base
+
+    from metatables import DataSource as ClientSource
+    from metatables import models
+
+    def request(*, r_type, url, payload=None, **kwargs):
+        return registry.http.request(r_type, urlsplit(url).path, **(payload or {}))
+
+    monkeypatch.setattr(ClientSource, 'ROOT_URL', 'https://registry.test')
+    monkeypatch.setattr(ClientSource, 'build_session', classmethod(lambda cls: object()))
+    monkeypatch.setattr(base, 'make_request', request)
+    monkeypatch.setattr(models, 'make_request', request)
+    source = ClientSource.register(**registration())
+    assert ClientSource.get_by_uid(source.uid).display_name == 'Analytics'
+    assert [s.uid for s in ClientSource.filter(search='Analytics')] == [source.uid]
+    updated = source.configure(display_name='Renamed')
+    assert updated.display_name == 'Renamed'
+    updated.delete()
+    assert ClientSource.filter(search='Renamed') == []
+
+
+def test_unresolved_operations_block_source_deletion(registry):
+    from uuid import UUID
+
+    from api.backend.persistence.models import PhysicalOperation
+    uid = registry.http.post('/data-sources/', json=registration()).json()['uid']
+    with registry.factory() as session:
+        operation = PhysicalOperation(data_source_uid=UUID(uid), operation_kind='create_table',
+            idempotency_key='test',
+            status='reconciliation_required')
+        session.add(operation)
+        session.commit()
+    assert registry.http.delete(f'/data-sources/{uid}/').status_code == 409
+    with registry.factory() as session:
+        operation = session.scalar(select(PhysicalOperation))
+        operation.status = 'applied'
+        session.commit()
+    assert registry.http.delete(f'/data-sources/{uid}/').status_code == 204

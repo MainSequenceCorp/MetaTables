@@ -12,7 +12,6 @@ from mainsequence.logconf import logger
 
 from metatables.dtype_codec import TIMESTAMP_TZ, token_to_pandas_series
 from metatables.models import MetaTable, TimeIndexMetaTable, TimeIndexTableUpdate
-from metatables.runtime_context import get_runtime_context
 
 
 def _required_uid(value: Any, *, context: str) -> str:
@@ -45,9 +44,6 @@ def _data_source_uid(value: Any, *, context: str) -> str:
     return str(uid)
 
 
-def _validate_environment(value: TimeIndexMetaTable, *, context: str) -> None:
-    get_runtime_context().validate_table(value)
-
 
 class TimeIndexTableReader:
     """Read operations for one already-resolved time-index table."""
@@ -60,7 +56,6 @@ class TimeIndexTableReader:
             )
         _required_uid(output_table, context="TimeIndexTableReader")
         _data_source_uid(output_table, context="TimeIndexTableReader")
-        _validate_environment(output_table, context="TimeIndexTableReader")
         self.output_table = output_table
 
     def get_last_observation(

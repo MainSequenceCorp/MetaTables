@@ -2,6 +2,7 @@
 
 import os
 import socket
+import subprocess
 import threading
 import time
 from types import SimpleNamespace
@@ -11,6 +12,55 @@ import pytest
 import requests
 import uvicorn
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_vite_registries_through_real_local_api(api_runtime, tmp_path):
+    """Exercise browser URLs, proxy redirects and the API boundary together."""
+    from pathlib import Path
+
+    admin_directory = os.environ.get("METATABLES_TEST_ADMIN_DIR")
+    if not admin_directory:
+        pytest.skip("Set METATABLES_TEST_ADMIN_DIR to the adjacent Vite checkout")
+    admin = Path(admin_directory)
+    vite = admin / "node_modules/vite/bin/vite.js"
+    assert vite.is_file()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    proxy_url = f"http://127.0.0.1:{port}"
+    with (tmp_path / "vite.log").open("w+") as log:
+        process = subprocess.Popen(
+            ["node", str(vite), "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
+            cwd=admin, stdout=log, stderr=subprocess.STDOUT,
+            env={"PATH": os.environ["PATH"], "HOME": str(tmp_path),
+                 "METATABLES_API_TARGET": api_runtime.url, "METATABLES_LOCAL_TOKEN": api_runtime.token},
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                assert process.poll() is None, "Vite exited during startup"
+                try:
+                    response = requests.get(proxy_url + "/api/meta-tables?limit=25&offset=0&ordering=physical_table_name", timeout=1)
+                    break
+                except requests.ConnectionError:
+                    assert time.monotonic() < deadline, "Vite did not start"
+                    time.sleep(0.05)
+            assert response.status_code == 200, response.text
+            assert response.history[0].status_code == 307
+            assert response.url.startswith(proxy_url + "/api/meta-tables/")
+            assert response.json()["count"] == 0
+            for path in ("namespaces/?limit=200&offset=0", "time-index-table-updates/?limit=25&offset=0&search=prices"):
+                response = requests.get(proxy_url + "/api/" + path, timeout=3)
+                assert response.status_code == 200, response.text
+                assert response.json()["results"] == []
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 @pytest.fixture(params=["sqlite", "sqlite_override", "postgresql"])
@@ -30,7 +80,7 @@ def api_runtime(request, tmp_path, monkeypatch):
             monkeypatch.setattr(model, attribute, None, raising=False)
     import mainsequence.code_repository_context as sdk_context
     import psycopg2
-    from mainsequence.client import DataSource
+    from mainsequence.client import Secret
     from mainsequence.client.models_user import User
 
     from api.app.main import create_app
@@ -61,20 +111,7 @@ def api_runtime(request, tmp_path, monkeypatch):
         ),
     )
     if request.param.startswith("sqlite"):
-        monkeypatch.setattr(
-            DataSource,
-            "get_by_uid",
-            classmethod(
-                lambda *a, **kw: pytest.fail("Local source UID must never use the SDK directory")
-            ),
-        )
-        monkeypatch.setattr(
-            DataSource,
-            "get_runtime_connection",
-            classmethod(
-                lambda *a, **kw: pytest.fail("Platform physical credentials are forbidden locally")
-            ),
-        )
+        monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("SQLite must not request Secrets"))
         monkeypatch.setattr(
             psycopg2, "connect", lambda *a, **kw: pytest.fail("PostgreSQL is forbidden locally")
         )
@@ -88,7 +125,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     from metatables.models import _MetaTablesBaseObjectOrm
 
     monkeypatch.setattr(_MetaTablesBaseObjectOrm, "LOADERS", None)
-    env, user = uuid4(), uuid4()
+    user = uuid4()
     token = "test-" + "x" * 48
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -98,7 +135,6 @@ def api_runtime(request, tmp_path, monkeypatch):
     if request.param.startswith("sqlite"):
         config = RuntimeConfig(
             local_mode=True,
-            profile="local",
             bind_host="127.0.0.1",
             bind_port=port,
             listener_fd=listener.fileno(),
@@ -156,7 +192,7 @@ def api_runtime(request, tmp_path, monkeypatch):
             tls_client_key=None,
         )
         physical = RuntimeDataSource(
-            uid, env, "postgresql", "AVAILABLE", capabilities, settings
+            uid, "postgresql", "AVAILABLE", capabilities, settings
         )
         monkeypatch.setattr(
             runtime, "_hosted_data_sources", lambda: LocalDataSourceClient({uid: physical})
@@ -166,18 +202,15 @@ def api_runtime(request, tmp_path, monkeypatch):
         engine = create_catalog_engine(catalog_url)
         upgrade_catalog(engine)
         with Session(engine) as session:
-            CatalogRepository(session).set_environment_protection(
-                 environment_uid=env, protected=False
-            )
+            pass
             session.commit()
         engine.dispose()
         monkeypatch.setattr(
             boundary,
             "configured_verifier",
             lambda: SimpleNamespace(
-                verify=lambda assertion: AuthenticatedCaller(
+                verify=lambda assertion: SimpleNamespace(
                     user_uid=str(user),
-                    environment_uid=str(env),
                     release_uid=str(uuid4()),
                     issued_at=1,
                     expires_at=2,
@@ -191,7 +224,7 @@ def api_runtime(request, tmp_path, monkeypatch):
             return session
 
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
-        config = RuntimeConfig(local_mode=False, profile="hosted")
+        config = RuntimeConfig(local_mode=False)
     app = create_app(config)
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     thread = threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True)
@@ -280,16 +313,14 @@ def test_real_tutorial(api_runtime):
 
     context = get_runtime_context()
     if context.dialect == "sqlite":
-        assert context.scope_kind == "local_workspace"
-        assert context.environment_uid is None
+        assert context.git_source is not None
         assert not any("postgresql" in name or "timescale" in name for name in context.capabilities)
     else:
-        assert context.scope_kind == "platform_environment"
-        assert context.environment_uid is not None
+        assert context.git_source is None
     for iteration in range(2):
         if iteration:
             api_runtime.restart()
-            assert get_runtime_context().scope_uid == context.scope_uid
+            assert get_runtime_context().data_source["uid"] == context.data_source["uid"]
         upgrade(
             target_revision="head",
             provider="examples.tutorial.migrations:migration",
@@ -352,7 +383,7 @@ def test_real_tutorial(api_runtime):
         original_source = context.data_source["uid"]
         api_runtime.restart(branch="another-unregistered-branch")
         isolated = get_runtime_context()
-        assert isolated.scope_uid != context.scope_uid
+        assert isolated.git_source != context.git_source
         assert isolated.data_source["uid"] != original_source
         assert MetaTable.filter(identifier=Asset.__metatable_identifier__) == []
         api_runtime.restart(branch="test")
@@ -379,7 +410,7 @@ def test_local_runtime_rejects_wrong_source_and_keeps_descriptor_secret_free(api
     assert str(workspace.catalog_path) not in response.text
     assert str(workspace.tables_path) not in response.text
     assert "connection" not in payload["data_source"]
-    assert payload["environment_uid"] is None
+    assert not {"environment_uid", "environment_name", "scope_uid", "scope_kind"}.intersection(payload)
     for changed in ("repository_branch", "commit_sha", "repository_root"):
         wrong = {**local_source_descriptor(), changed: "wrong-source"}
         result = requests.get(

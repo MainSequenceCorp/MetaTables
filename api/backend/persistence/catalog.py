@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.backend.contracts.table_contracts import normalize_table_contract
@@ -14,13 +14,11 @@ from api.backend.domain.catalog_rules import (
     normalize_namespace_name,
 )
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_environment
+from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
-    EnvironmentPolicy,
     MetaTable,
     Namespace,
     TimeIndexTable,
-    utc_now,
 )
 from api.backend.persistence.projections import (
     materialize_contract_projection,
@@ -41,22 +39,19 @@ class CatalogRepository:
     def get_or_create_namespace(
         self,
         *,
-        environment_uid: UUID,
         name: str,
         description: str | None = None,
     ) -> tuple[Namespace, bool]:
         normalized = normalize_namespace_name(name)
-        lock_environment(self.session, environment_uid)
+        lock_catalog(self.session)
         existing = self.session.scalar(
             select(Namespace).where(
-                Namespace.environment_uid == environment_uid,
                 Namespace.name == normalized,
             )
         )
         if existing is not None:
             return existing, False
         namespace = Namespace(
-            environment_uid=environment_uid,
             name=normalized,
             description=description,
         )
@@ -65,30 +60,28 @@ class CatalogRepository:
         return namespace, True
 
     def rename_namespace(
-        self, *, namespace_uid: UUID, environment_uid: UUID, name: str
+        self, *, namespace_uid: UUID, name: str
     ) -> Namespace:
-        lock_environment(self.session, environment_uid)
+        lock_catalog(self.session)
         namespace = self.session.get(Namespace, namespace_uid, with_for_update=True)
         if (
             namespace is None
-            or namespace.environment_uid != environment_uid
         ):
-            raise CatalogInvariantError("Namespace does not exist in the requested Environment")
+            raise CatalogInvariantError("Namespace does not exist in the catalog")
         namespace.name = normalize_namespace_name(name)
         self.session.flush()
         return namespace
 
     def delete_namespace(
-        self, *, namespace_uid: UUID, environment_uid: UUID
+        self, *, namespace_uid: UUID
     ) -> int:
         """Remove a Namespace; the catalog FK unassigns its tables, not their data."""
-        lock_environment(self.session, environment_uid)
+        lock_catalog(self.session)
         namespace = self.session.get(Namespace, namespace_uid, with_for_update=True)
         if (
             namespace is None
-            or namespace.environment_uid != environment_uid
         ):
-            raise CatalogInvariantError("Namespace does not exist in the requested Environment")
+            raise CatalogInvariantError("Namespace does not exist in the catalog")
         assigned_count = len(
             list(
                 self.session.scalars(
@@ -102,7 +95,7 @@ class CatalogRepository:
 
     def register_table(self, registration: TableRegistration) -> MetaTable:
         registration.validate()
-        lock_environment(self.session, registration.environment_uid)
+        lock_catalog(self.session)
         normalized_contract = None
         foreign_key_targets = []
         if registration.table_contract:
@@ -119,15 +112,9 @@ class CatalogRepository:
             namespace = self.session.get(Namespace, registration.namespace_uid)
             if namespace is None:
                 raise CatalogInvariantError("Namespace does not exist")
-            if namespace.environment_uid != registration.environment_uid:
-                raise CatalogInvariantError("Namespace must belong to the table Environment")
 
-        environment_policy = self.session.get(EnvironmentPolicy, registration.environment_uid)
-        protected = registration.schema_management_mode == "alembic_managed" or bool(
-            environment_policy and environment_policy.protect_meta_tables_from_deletion
-        )
+        protected = registration.schema_management_mode == "alembic_managed"
         table = MetaTable(
-            environment_uid=registration.environment_uid,
             data_source_uid=registration.data_source_uid,
             namespace_uid=registration.namespace_uid,
             identifier=registration.normalized_identifier(),
@@ -157,7 +144,6 @@ class CatalogRepository:
             GrantRepository(self.session).apply_namespace_grants_to_table(
                 table_uid=table.uid,
                 namespace_uid=registration.namespace_uid,
-                environment_uid=registration.environment_uid,
             )
         if registration.time_index is not None:
             time_index = registration.time_index
@@ -181,46 +167,12 @@ class CatalogRepository:
             namespace = self.session.get(Namespace, namespace_uid)
             if namespace is None:
                 raise CatalogInvariantError("Namespace does not exist")
-            if namespace.environment_uid != table.environment_uid:
-                raise CatalogInvariantError("Namespace must belong to the table Environment")
-        lock_environment(self.session, table.environment_uid)
+        lock_catalog(self.session)
         table.namespace_uid = namespace_uid
         self.session.flush()
         if namespace_uid is not None:
             GrantRepository(self.session).apply_namespace_grants_to_table(
                 table_uid=table_uid,
                 namespace_uid=namespace_uid,
-                environment_uid=table.environment_uid,
             )
         return table
-
-    def set_environment_protection(
-        self,
-        *,
-        environment_uid: UUID,
-        protected: bool,
-    ) -> EnvironmentPolicy:
-        lock_environment(self.session, environment_uid)
-        policy = self.session.get(EnvironmentPolicy, environment_uid, with_for_update=True)
-        if policy is None:
-            policy = EnvironmentPolicy(
-                environment_uid=environment_uid,
-                protect_meta_tables_from_deletion=protected,
-            )
-            self.session.add(policy)
-            self.session.flush()
-            was_protected = False
-        else:
-            was_protected = policy.protect_meta_tables_from_deletion
-            policy.protect_meta_tables_from_deletion = protected
-            policy.updated_at = utc_now()
-        if protected and not was_protected:
-            self.session.execute(
-                update(MetaTable)
-                .where(
-                    MetaTable.environment_uid == environment_uid,
-                )
-                .values(protect_from_deletion=True)
-            )
-        self.session.flush()
-        return policy
