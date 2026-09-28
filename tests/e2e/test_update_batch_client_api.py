@@ -26,21 +26,17 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
         catalog.set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
-        )
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
+             environment_uid=environment_uid, protected=False
         )
         update_uids = []
         table_uids = []
         for name in ("alpha", "beta"):
             table = catalog.register_table(
                 TableRegistration(
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     data_source_uid=source_uid,
                     physical_table_name=name,
@@ -66,7 +62,6 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
             )
             GrantRepository(session).set_table_grant(
                 table_uid=table.uid,
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 principal_kind="user",
                 principal_uid=user_uid,
@@ -115,7 +110,6 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uids[1],
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,

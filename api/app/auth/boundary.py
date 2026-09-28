@@ -18,12 +18,8 @@ from api.app.auth.caller_assertions import (
 )
 from api.app.auth.local_actor import catalog_session
 from api.app.runtime import RuntimeState
-from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.persistence.actor_membership import (
-    ActorMembershipRepository,
-    MissingEnvironmentPolicy,
-)
+from api.backend.persistence.actor_membership import ActorMembershipRepository
 
 
 @dataclass(frozen=True)
@@ -63,23 +59,12 @@ def trusted_actor_facts(
     caller: AdmittedCaller = Depends(admit_request),
     session: Session = Depends(catalog_session),
 ) -> TrustedActorFacts:
-    """Use authenticated SDK scope locally and catalog admission when hosted."""
+    """Resolve application grants for an authenticated caller in its API scope."""
     state: RuntimeState = request.app.state.runtime
-    organization_uid = None
-    if state.config.local_mode:
-        if state.identity is None:
-            raise HTTPException(status_code=503, detail="Local SDK identity is unavailable.")
-        organization_uid = state.identity.organization_uid
     try:
         actor = ActorMembershipRepository(session).resolve_actor(
-            environment_uid=caller.environment_uid,
-            user_uid=caller.user_uid,
-            authenticated_organization_uid=organization_uid,
+            environment_uid=caller.environment_uid, user_uid=caller.user_uid,
         )
-    except CatalogInvariantError as exc:
-        raise HTTPException(status_code=403, detail="Local SDK Organization does not match catalog.") from exc
-    except (MissingEnvironmentPolicy, SQLAlchemyError) as exc:
+    except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
-    if actor is None:
-        raise HTTPException(status_code=403, detail="No MetaTables access in this Organization.")
     return replace(actor, scope_kind="local_workspace") if state.workspace is not None else actor

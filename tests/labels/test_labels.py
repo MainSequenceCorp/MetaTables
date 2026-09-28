@@ -31,10 +31,9 @@ def catalog():
     engine.dispose()
 
 
-def register_table(session, organization_uid, *, time_index=False):
+def register_table(session, *, time_index=False):
     return CatalogRepository(session).register_table(
         TableRegistration(
-            organization_uid=organization_uid,
             environment_uid=uuid4(),
             data_source_uid=uuid4(),
             physical_table_name="labeled_table",
@@ -52,24 +51,22 @@ def register_table(session, organization_uid, *, time_index=False):
     )
 
 
-def test_normalization_and_organization_label_identity(catalog):
+def test_normalization_and_catalog_label_identity(catalog):
     repo = LabelRepository(catalog)
-    organization_uid = uuid4()
     assert normalize_label_name("  Café\t prices  ") == "Café prices"
     assert label_slug("Café prices") == "cafe-prices"
-    first, created = repo.get_or_create(organization_uid=organization_uid, name="  Café\t prices  ")
+    first, created = repo.get_or_create(name="  Café\t prices  ")
     assert created
-    same, created = repo.get_or_create(organization_uid=organization_uid, name="Cafe prices")
+    same, created = repo.get_or_create(name="Cafe prices")
     assert not created and same.uid == first.uid
-    other, created = repo.get_or_create(organization_uid=uuid4(), name="Cafe prices")
-    assert created and other.uid != first.uid
+    other, created = repo.get_or_create(name="Cafe prices")
+    assert not created and other.uid == first.uid
     with pytest.raises(LabelInvariantError):
-        repo.get_or_create(organization_uid=organization_uid, name="🙂")
+        repo.get_or_create(name="🙂")
     with pytest.raises(IntegrityError):
         with catalog.begin_nested():
             catalog.add(
                 Label(
-                    organization_uid=organization_uid,
                     name="Café prices",
                     slug="cafe-prices",
                 )
@@ -77,14 +74,12 @@ def test_normalization_and_organization_label_identity(catalog):
             catalog.flush()
 
 
-def test_add_remove_replace_idempotent_and_cross_organization_rejected(catalog):
-    organization_uid = uuid4()
-    table = register_table(catalog, organization_uid)
+def test_add_remove_replace_idempotent_and_unknown_target_rejected(catalog):
+    table = register_table(catalog)
     repo = LabelRepository(catalog)
     kwargs = {
         "kind": "meta_table",
         "target_uid": table.uid,
-        "organization_uid": organization_uid,
     }
     labels = repo.mutate_target(**kwargs, mode="add", names=[" Equities ", "equities", ""])
     assert [label.name for label in labels] == ["Equities"]
@@ -102,7 +97,7 @@ def test_add_remove_replace_idempotent_and_cross_organization_rejected(catalog):
         label.name for label in repo.mutate_target(**kwargs, mode="replace", names=["Equities"])
     ] == ["Equities"]
     with pytest.raises(LabelInvariantError):
-        repo.mutate_target(**{**kwargs, "organization_uid": uuid4()}, mode="add", names=["X"])
+        repo.mutate_target(**{**kwargs, "target_uid": uuid4()}, mode="add", names=["X"])
     with pytest.raises(LabelInvariantError):
         repo.mutate_target(**kwargs, mode="add", label_uids=[uuid4()])
     catalog.delete(catalog.get(MetaTable, table.uid))
@@ -111,8 +106,7 @@ def test_add_remove_replace_idempotent_and_cross_organization_rejected(catalog):
 
 
 def test_update_node_labels_use_local_update_uid(catalog):
-    organization_uid = uuid4()
-    table = register_table(catalog, organization_uid, time_index=True)
+    table = register_table(catalog, time_index=True)
     update = UpdateRepository(catalog).register_update(
         output_table_uid=table.uid,
         update_hash="labeled_update",
@@ -122,7 +116,6 @@ def test_update_node_labels_use_local_update_uid(catalog):
     labels = repo.mutate_target(
         kind="update_node",
         target_uid=update.uid,
-        organization_uid=organization_uid,
         mode="replace",
         names=["Freshness"],
     )

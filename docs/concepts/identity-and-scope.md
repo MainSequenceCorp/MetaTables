@@ -7,20 +7,20 @@ migrating, or deleting a resource.
 | --- | --- |
 | `MetaTable.uid` | Public catalog UUID, used by HTTP resources and grants. |
 | `identifier` | Optional logical name, unique within the effective API scope when non-empty. |
-| Physical binding | Organization + DataSource UID + SQL schema + table name identify one physical relation in the catalog. |
+| Physical binding | DataSource UID + SQL schema + table name identify one physical relation in the catalog. |
 | Update identity | Update hash + output table UID identify a configured producer record. |
 | Contract fingerprint | Optional deterministic utility output; it is not a table UID or an automatic table name. |
 
-An Organization is the owning scope. The authenticated `/runtime-context/`
-descriptor selects a `platform_environment` scope when hosted or a
-`local_workspace` scope when local. Both carry an explicit `scope_uid` and the
-same effective DataSource metadata. A local workspace belongs to an Organization,
-checkout, and Git branch; it is not a registered platform Environment, and its
-`organization_environment_uid` is null.
+The authenticated `/runtime-context/` descriptor selects a `platform_environment`
+scope when hosted or a `local_workspace` scope when local. Both carry an explicit
+`scope_uid` and the same effective DataSource metadata. A local workspace is
+identified by canonical repository, checkout, and Git branch. It is not a
+registered platform Environment, so its `environment_uid` is null.
 
-The SDK supplies platform identity and Git source facts. The API owns the local
-workspace identity and checks its own membership and resource grants before
-acting. Merely knowing a UID provides no access.
+The SDK supplies authenticated User identity and independent Git source facts.
+The API owns workspace identity, table/namespace grants, and application Team
+membership. Merely knowing a UID provides no access. Platform ownership policy
+is enforced by the platform backend, never replicated into this catalog.
 
 ## Namespaces are not schemas
 

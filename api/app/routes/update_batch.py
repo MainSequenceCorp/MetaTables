@@ -98,8 +98,7 @@ def get_table_updates_and_set_updates(
         for update in session.scalars(select(UpdateNode).where(UpdateNode.uid.in_(requested)))
     }
     if len(updates) != len(requested) or any(
-        update.organization_uid != actor.organization_uid
-        or update.environment_uid != actor.environment_uid
+        update.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True
         )

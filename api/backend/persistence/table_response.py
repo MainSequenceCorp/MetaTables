@@ -147,7 +147,6 @@ def project_meta_tables(
             "data_source": {
                 "uid": str(table.data_source_uid),
                 "data_source_uid": str(table.data_source_uid),
-                "organization_uid": str(table.organization_uid),
             },
             "data_source_uid": str(table.data_source_uid),
             "identifier": table.identifier,
@@ -179,11 +178,10 @@ def project_meta_tables(
             "foreign_keys": [foreign_key_payload(key) for key in foreign_keys[table.uid]],
             "incoming_fks": [foreign_key_payload(key) for key in incoming[table.uid]],
             "creation_date": table.created_at,
-            "organization_owner_uid": str(table.organization_uid),
             "scope_kind": actor.scope_kind,
             "scope_uid": str(table.environment_uid),
-            "organization_environment_uid": str(table.environment_uid) if actor.scope_kind == "platform_environment" else None,
-            "organization_environment_name": None,
+            "environment_uid": str(table.environment_uid) if actor.scope_kind == "platform_environment" else None,
+            "environment_name": None,
         }
         source = sources.get(table.data_source_uid)
         if source is not None:
@@ -192,7 +190,7 @@ def project_meta_tables(
                 storage_access_mode=source.storage_access_mode,
                 display_name=getattr(source, 'display_name', None),
             )
-            item['organization_environment_name'] = getattr(source, 'environment_name', None)
+            item['environment_name'] = getattr(source, 'environment_name', None)
         time_table = time_tables.get(table.uid)
         if time_table is not None:
             item.update(

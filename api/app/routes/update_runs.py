@@ -72,7 +72,6 @@ def create_update_run(
     update = session.get(UpdateNode, payload.time_index_table_update_uid)
     if (
         update is None
-        or update.organization_uid != actor.organization_uid
         or update.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True
@@ -106,7 +105,6 @@ def start_execution(
     update = session.get(UpdateNode, update_uid)
     if (
         update is None
-        or update.organization_uid != actor.organization_uid
         or update.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True
@@ -159,7 +157,6 @@ def finish_execution(
     update = session.get(UpdateNode, update_uid)
     if (
         update is None
-        or update.organization_uid != actor.organization_uid
         or update.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True

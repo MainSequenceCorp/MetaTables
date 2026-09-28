@@ -29,12 +29,11 @@ class GrantRepository:
         self.session = session
 
     def _scoped_table(
-        self, *, table_uid: UUID, organization_uid: UUID, environment_uid: UUID
+        self, *, table_uid: UUID, environment_uid: UUID
     ) -> MetaTable:
         table = self.session.get(MetaTable, table_uid)
         if (
             table is None
-            or table.organization_uid != organization_uid
             or table.environment_uid != environment_uid
         ):
             raise CatalogInvariantError("MetaTable does not exist in the requested Environment")
@@ -44,7 +43,6 @@ class GrantRepository:
         self,
         *,
         table_uid: UUID,
-        organization_uid: UUID,
         environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
@@ -65,7 +63,6 @@ class GrantRepository:
         lock_environment(self.session, environment_uid)
         self._scoped_table(
             table_uid=table_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         grant = self.session.scalar(
@@ -98,7 +95,6 @@ class GrantRepository:
         self,
         *,
         table_uid: UUID,
-        organization_uid: UUID,
         environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
@@ -108,7 +104,6 @@ class GrantRepository:
         lock_environment(self.session, environment_uid)
         self._scoped_table(
             table_uid=table_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         grant = self.session.scalar(
@@ -127,12 +122,11 @@ class GrantRepository:
         return True
 
     def _scoped_namespace(
-        self, *, namespace_uid: UUID, organization_uid: UUID, environment_uid: UUID
+        self, *, namespace_uid: UUID, environment_uid: UUID
     ) -> Namespace:
         namespace = self.session.get(Namespace, namespace_uid)
         if (
             namespace is None
-            or namespace.organization_uid != organization_uid
             or namespace.environment_uid != environment_uid
         ):
             raise CatalogInvariantError("Namespace does not exist in the requested Environment")
@@ -142,7 +136,6 @@ class GrantRepository:
         self,
         *,
         namespace_uid: UUID,
-        organization_uid: UUID,
         environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
@@ -162,7 +155,6 @@ class GrantRepository:
         lock_environment(self.session, environment_uid)
         self._scoped_namespace(
             namespace_uid=namespace_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         grant = self.session.scalar(
@@ -192,7 +184,6 @@ class GrantRepository:
         table_uids = self.session.scalars(
             select(MetaTable.uid).where(
                 MetaTable.namespace_uid == namespace_uid,
-                MetaTable.organization_uid == organization_uid,
                 MetaTable.environment_uid == environment_uid,
             )
         ).all()
@@ -205,7 +196,6 @@ class GrantRepository:
         self,
         *,
         namespace_uid: UUID,
-        organization_uid: UUID,
         environment_uid: UUID,
         principal_kind: PrincipalKind,
         principal_uid: UUID,
@@ -216,7 +206,6 @@ class GrantRepository:
         lock_environment(self.session, environment_uid)
         self._scoped_namespace(
             namespace_uid=namespace_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         grant = self.session.scalar(
@@ -263,19 +252,16 @@ class GrantRepository:
         *,
         table_uid: UUID,
         namespace_uid: UUID,
-        organization_uid: UUID,
         environment_uid: UUID,
     ) -> int:
         """Apply current grants after assignment, retaining earlier copied grants."""
         lock_environment(self.session, environment_uid)
         table = self._scoped_table(
             table_uid=table_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         self._scoped_namespace(
             namespace_uid=namespace_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         if table.namespace_uid != namespace_uid:
@@ -288,19 +274,17 @@ class GrantRepository:
         return len(grants)
 
     def propagate_namespace_grants(
-        self, *, namespace_uid: UUID, organization_uid: UUID, environment_uid: UUID
+        self, *, namespace_uid: UUID, environment_uid: UUID
     ) -> tuple[int, int]:
         """Return (table count, copied grant count) for explicit reapplication."""
         lock_environment(self.session, environment_uid)
         self._scoped_namespace(
             namespace_uid=namespace_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         table_uids = self.session.scalars(
             select(MetaTable.uid).where(
                 MetaTable.namespace_uid == namespace_uid,
-                MetaTable.organization_uid == organization_uid,
                 MetaTable.environment_uid == environment_uid,
             )
         ).all()
@@ -349,7 +333,6 @@ class GrantRepository:
                 )
             )
         return and_(
-            MetaTable.organization_uid == actor.organization_uid,
             MetaTable.environment_uid == actor.environment_uid,
             or_(*matching_grants),
         )

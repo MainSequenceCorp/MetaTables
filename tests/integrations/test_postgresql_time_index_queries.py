@@ -39,16 +39,14 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
         or parsed.path != "/metatables_test_physical"
     ):
         pytest.fail("Physical test requires the dedicated local MetaTables database")
-    source_uid, organization_uid, environment_uid = (uuid4() for _ in range(3))
+    source_uid, environment_uid = (uuid4() for _ in range(2))
     source = RuntimeDataSource(
         uid=source_uid,
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         class_type="postgresql",
         status="AVAILABLE",
         capabilities=DataSourceCapabilities(
             uid=source_uid,
-            organization_uid=organization_uid,
             storage_access_mode="read_write",
             default_schema="public",
             enabled_capabilities=CAPABILITIES,

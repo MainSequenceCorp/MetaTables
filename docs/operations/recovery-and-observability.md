@@ -33,8 +33,7 @@ Cascade requires `confirm_cascade_delete=True`, edit access to every affected
 catalog table, and explicit permission to include referencing table kinds.
 Alembic-managed teardown additionally needs
 `override_schema_management_protection=True`. Environment protection still blocks
-it. The current policy is edit-based; it does not contain an extra organization-admin
-role gate.
+it. The current policy requires edit access to all affected catalog tables.
 
 Physical `DROP ... CASCADE` can remove dependent database objects that are not in
 the catalog. Review the physical dependency graph and role privileges. Separate

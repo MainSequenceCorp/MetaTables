@@ -84,7 +84,7 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
         raise HTTPException(422, 'provisioning.create_table conflicts with schema ownership.')
     if reserve and payload.management_mode != 'platform_managed':
         raise HTTPException(422, 'Reservation requires platform management.')
-    source = sources.get(payload.data_source_uid, organization_uid=actor.organization_uid, environment_uid=actor.environment_uid)
+    source = sources.get(payload.data_source_uid, environment_uid=actor.environment_uid)
     if source.class_type == 'sqlite':
         from api.backend.integrations.sqlite_connection import normalize_schema
         from api.backend.integrations.sqlite_introspection import validate_sqlite_contract
@@ -116,8 +116,7 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
     operation_uid = None
     if create and table.provisioning_status == 'reserved':
         repo = PhysicalOperationRepository(session)
-        operation, _ = repo.plan(table_uid=table.uid, organization_uid=actor.organization_uid,
-            environment_uid=actor.environment_uid, operation_kind='create_table',
+        operation, _ = repo.plan(table_uid=table.uid, environment_uid=actor.environment_uid, operation_kind='create_table',
             idempotency_key=f'register:{table.uid}', requested_by_user_uid=actor.user_uid)
         if operation.status == 'failed':
             repo.retry_failed(operation_uid=operation.uid)

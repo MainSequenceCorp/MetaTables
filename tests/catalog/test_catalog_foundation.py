@@ -38,9 +38,8 @@ def session():
     engine.dispose()
 
 
-def registration(*, organization_uid, environment_uid, data_source_uid, **changes):
+def registration(*, environment_uid, data_source_uid, **changes):
     values = {
-        "organization_uid": organization_uid,
         "environment_uid": environment_uid,
         "data_source_uid": data_source_uid,
         "physical_table_name": "prices",
@@ -53,20 +52,13 @@ def registration(*, organization_uid, environment_uid, data_source_uid, **change
 
 
 def test_namespace_identity_and_cross_environment_assignment(session):
-    organization_uid, environment_uid, other_environment_uid, source_uid = (
-        uuid4(),
-        uuid4(),
-        uuid4(),
-        uuid4(),
-    )
+    environment_uid, other_environment_uid, source_uid = uuid4(), uuid4(), uuid4()
     repo = CatalogRepository(session)
     namespace, created = repo.get_or_create_namespace(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         name="  Prices.Equities  ",
     )
     repeated, created_again = repo.get_or_create_namespace(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         name="prices.equities",
     )
@@ -75,13 +67,11 @@ def test_namespace_identity_and_cross_environment_assignment(session):
     assert namespace.name == "prices.equities"
 
     other_namespace, _ = repo.get_or_create_namespace(
-        organization_uid=organization_uid,
         environment_uid=other_environment_uid,
         name="prices.equities",
     )
     table = repo.register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
             namespace_uid=namespace.uid,
@@ -93,11 +83,10 @@ def test_namespace_identity_and_cross_environment_assignment(session):
 
 
 def test_physical_identity_is_unique_even_when_schema_is_default(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     repo = CatalogRepository(session)
     first = repo.register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
             physical_schema=None,
@@ -108,7 +97,6 @@ def test_physical_identity_is_unique_even_when_schema_is_default(session):
     with pytest.raises(IntegrityError):
         repo.register_table(
             registration(
-                organization_uid=organization_uid,
                 environment_uid=uuid4(),
                 data_source_uid=source_uid,
                 physical_schema="",
@@ -119,10 +107,9 @@ def test_physical_identity_is_unique_even_when_schema_is_default(session):
 
 
 def test_database_rejects_reserved_external_table_even_when_repository_is_bypassed(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     table = CatalogRepository(session).register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
         )
@@ -137,25 +124,22 @@ def test_database_rejects_reserved_external_table_even_when_repository_is_bypass
 
 
 def test_environment_gate_marks_existing_tables_but_disabling_does_not_unmark(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     repo = CatalogRepository(session)
     first = repo.register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
         )
     )
     assert not first.protect_from_deletion
     repo.set_environment_protection(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         protected=True,
     )
     session.refresh(first)
     assert first.protect_from_deletion
     repo.set_environment_protection(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         protected=False,
     )
@@ -163,7 +147,6 @@ def test_environment_gate_marks_existing_tables_but_disabling_does_not_unmark(se
     assert first.protect_from_deletion
     second = repo.register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
             physical_table_name="new_prices",
@@ -173,10 +156,9 @@ def test_environment_gate_marks_existing_tables_but_disabling_does_not_unmark(se
 
 
 def test_alembic_reservation_requires_migration_identity_and_stays_protected(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     repo = CatalogRepository(session)
     base = dict(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         data_source_uid=source_uid,
         management_mode="platform_managed",
@@ -200,11 +182,10 @@ def test_alembic_reservation_requires_migration_identity_and_stays_protected(ses
 
 
 def test_time_index_registration_persists_validated_layout(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     repo = CatalogRepository(session)
     table = repo.register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
             time_index=TimeIndexSpec(
@@ -221,14 +202,13 @@ def test_time_index_registration_persists_validated_layout(session):
 
 
 def test_update_dependencies_are_environment_scoped_and_acyclic(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     catalog = CatalogRepository(session)
     updates = UpdateRepository(session)
 
     def create_update(name, environment):
         table = catalog.register_table(
             registration(
-                organization_uid=organization_uid,
                 environment_uid=environment,
                 data_source_uid=source_uid,
                 physical_table_name=name,
@@ -265,14 +245,13 @@ def test_update_dependencies_are_environment_scoped_and_acyclic(session):
 
 
 def test_clearing_update_dependencies_resets_edges_and_cached_state(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     catalog = CatalogRepository(session)
     updates = UpdateRepository(session)
 
     def registered(name):
         return catalog.register_table(
             registration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name=name,
@@ -316,11 +295,10 @@ def test_clearing_update_dependencies_resets_edges_and_cached_state(session):
 
 
 def test_update_run_start_finish_and_result_are_catalog_owned(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     catalog = CatalogRepository(session)
     table = catalog.register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
             time_index=TimeIndexSpec(
@@ -380,14 +358,13 @@ def test_update_run_start_finish_and_result_are_catalog_owned(session):
 
 
 def test_update_run_cannot_finish_under_another_update(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     catalog = CatalogRepository(session)
     updates = UpdateRepository(session)
     nodes = []
     for name in ("first", "second"):
         table = catalog.register_table(
             registration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name=name,
@@ -427,7 +404,6 @@ def test_registration_rejects_unsafe_or_malformed_physical_identity(session, cha
     with pytest.raises(CatalogInvariantError, match=message):
         repo.register_table(
             registration(
-                organization_uid=uuid4(),
                 environment_uid=uuid4(),
                 data_source_uid=uuid4(),
                 **changes,
@@ -437,16 +413,14 @@ def test_registration_rejects_unsafe_or_malformed_physical_identity(session, cha
 
 
 def test_namespace_rename_and_deletion_preserve_assigned_table(session):
-    organization_uid, environment_uid, source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, source_uid = uuid4(), uuid4()
     repo = CatalogRepository(session)
     namespace, _ = repo.get_or_create_namespace(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         name="Original",
     )
     table = repo.register_table(
         registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=source_uid,
             namespace_uid=namespace.uid,
@@ -454,7 +428,6 @@ def test_namespace_rename_and_deletion_preserve_assigned_table(session):
     )
     renamed = repo.rename_namespace(
         namespace_uid=namespace.uid,
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         name="  New.Name  ",
     )
@@ -462,13 +435,11 @@ def test_namespace_rename_and_deletion_preserve_assigned_table(session):
     with pytest.raises(CatalogInvariantError, match="requested Environment"):
         repo.delete_namespace(
             namespace_uid=namespace.uid,
-            organization_uid=organization_uid,
             environment_uid=uuid4(),
         )
     assert (
         repo.delete_namespace(
             namespace_uid=namespace.uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
         )
         == 1

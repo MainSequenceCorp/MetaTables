@@ -31,7 +31,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
 
     from api.app import runtime
     from api.backend.persistence import database
-    from api.backend.persistence.models import EnvironmentPolicy, OrganizationMember
+    from api.backend.persistence.models import EnvironmentPolicy
     from metatables.cli.app import app as cli
 
     catalog_url = f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}"
@@ -56,9 +56,9 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
 
     from api.backend.integrations.local_workspace import select_local_workspace
     from metatables.runtime_context import local_source_header
-    workspace = select_local_workspace(organization_uid=uuid4(), source=get_git_source_context(),
+    workspace = select_local_workspace(source=get_git_source_context(),
         values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path), "METATABLES_CATALOG_DATABASE_URL": catalog_url})
-    identity = runtime.LocalIdentity(uuid4(), workspace.organization_uid, workspace.uid, workspace)
+    identity = runtime.LocalIdentity(uuid4(), workspace.uid, workspace)
 
     sdk_calls = []
 
@@ -99,7 +99,6 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
         assert response.json()["count"] == 0
         with Session(catalog_engine) as session:
             assert session.scalar(select(EnvironmentPolicy)) is None
-            assert session.scalar(select(OrganizationMember)) is None
         assert sdk_calls == [1]
         assert requests.get(f"http://127.0.0.1:{port}/", timeout=2).status_code == 401
     finally:

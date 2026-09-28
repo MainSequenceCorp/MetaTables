@@ -59,7 +59,7 @@ def require_time_index_table(request: Request,
     except ValueError as exc:
         raise HTTPException(422, 'Invalid table UID.') from exc
     table = session.get(MetaTable, uid)
-    if table is None or table.kind != 'time_index' or table.organization_uid != actor.organization_uid or table.environment_uid != actor.environment_uid:
+    if table is None or table.kind != 'time_index' or table.environment_uid != actor.environment_uid:
         raise HTTPException(404, 'TimeIndexMetaTable not found.')
 
 

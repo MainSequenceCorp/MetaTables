@@ -57,7 +57,6 @@ def api_runtime(request, tmp_path, monkeypatch):
             lambda cls: SimpleNamespace(
                 uid=str(user),
                 is_active=True,
-                organization=SimpleNamespace(uid=str(org)),
             )
         ),
     )
@@ -89,7 +88,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     from metatables.models import _MetaTablesBaseObjectOrm
 
     monkeypatch.setattr(_MetaTablesBaseObjectOrm, "LOADERS", None)
-    org, env, user = uuid4(), uuid4(), uuid4()
+    env, user = uuid4(), uuid4()
     token = "test-" + "x" * 48
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -132,7 +131,6 @@ def api_runtime(request, tmp_path, monkeypatch):
         uid = uuid4()
         capabilities = DataSourceCapabilities(
             uid=uid,
-            organization_uid=org,
             storage_access_mode="read_write",
             default_schema="public",
             enabled_capabilities=CAPABILITIES
@@ -158,7 +156,7 @@ def api_runtime(request, tmp_path, monkeypatch):
             tls_client_key=None,
         )
         physical = RuntimeDataSource(
-            uid, org, env, "postgresql", "AVAILABLE", capabilities, settings
+            uid, env, "postgresql", "AVAILABLE", capabilities, settings
         )
         monkeypatch.setattr(
             runtime, "_hosted_data_sources", lambda: LocalDataSourceClient({uid: physical})
@@ -169,10 +167,7 @@ def api_runtime(request, tmp_path, monkeypatch):
         upgrade_catalog(engine)
         with Session(engine) as session:
             CatalogRepository(session).set_environment_protection(
-                organization_uid=org, environment_uid=env, protected=False
-            )
-            ActorMembershipRepository(session).set_organization_member(
-                organization_uid=org, user_uid=user, active=True
+                 environment_uid=env, protected=False
             )
             session.commit()
         engine.dispose()
@@ -212,7 +207,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     else:
         monkeypatch.delenv("METATABLES_LOCAL_TOKEN", raising=False)
     result = SimpleNamespace(
-        app=app, url=url, token=token, source=source, org=org, kind=request.param
+        app=app, url=url, token=token, source=source, kind=request.param
     )
 
     def restart(*, branch=None):
@@ -286,11 +281,11 @@ def test_real_tutorial(api_runtime):
     context = get_runtime_context()
     if context.dialect == "sqlite":
         assert context.scope_kind == "local_workspace"
-        assert context.organization_environment_uid is None
+        assert context.environment_uid is None
         assert not any("postgresql" in name or "timescale" in name for name in context.capabilities)
     else:
         assert context.scope_kind == "platform_environment"
-        assert context.organization_environment_uid is not None
+        assert context.environment_uid is not None
     for iteration in range(2):
         if iteration:
             api_runtime.restart()
@@ -384,7 +379,7 @@ def test_local_runtime_rejects_wrong_source_and_keeps_descriptor_secret_free(api
     assert str(workspace.catalog_path) not in response.text
     assert str(workspace.tables_path) not in response.text
     assert "connection" not in payload["data_source"]
-    assert payload["organization_environment_uid"] is None
+    assert payload["environment_uid"] is None
     for changed in ("repository_branch", "commit_sha", "repository_root"):
         wrong = {**local_source_descriptor(), changed: "wrong-source"}
         result = requests.get(

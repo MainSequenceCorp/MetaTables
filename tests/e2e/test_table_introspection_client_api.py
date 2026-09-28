@@ -27,18 +27,14 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
         catalog.set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
-        )
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
+             environment_uid=environment_uid, protected=False
         )
         table = catalog.register_table(
             TableRegistration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
@@ -50,7 +46,6 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
@@ -66,14 +61,13 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
     class Sources:
         calls = 0
 
-        def get(self, uid, *, organization_uid, environment_uid):
+        def get(self, uid, *, environment_uid):
             self.calls += 1
-            assert (uid, organization_uid, environment_uid) == (
-                source_uid, expected_organization_uid, expected_environment_uid
+            assert (uid, environment_uid) == (
+                source_uid, expected_environment_uid
             )
             return object()
 
-    expected_organization_uid = organization_uid
     expected_environment_uid = environment_uid
     sources = Sources()
     physical_calls = []
@@ -113,7 +107,6 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=table_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -138,7 +131,6 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
                 ]
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,

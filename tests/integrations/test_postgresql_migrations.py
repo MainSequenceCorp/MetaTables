@@ -20,17 +20,15 @@ from api.backend.integrations.runtime_data_sources import ConnectionSettings, Ru
 
 
 def _source(url: str | None = None):
-    source_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
+    source_uid, environment_uid = uuid4(), uuid4()
     parsed = urlsplit(url) if url else None
     return RuntimeDataSource(
         uid=source_uid,
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         class_type="postgresql",
         status="AVAILABLE",
         capabilities=DataSourceCapabilities(
             uid=source_uid,
-            organization_uid=organization_uid,
             storage_access_mode="read_write",
             default_schema="public",
             enabled_capabilities=frozenset(
@@ -67,8 +65,7 @@ def test_scope_rejected_before_opening_connection(monkeypatch):
         issue_schema_migration_credential(
             source=source,
             actor_user_uid=uuid4(),
-            actor_organization_uid=uuid4(),
-            environment_uid=source.environment_uid,
+            environment_uid=uuid4(),
             schema_names=frozenset({"public"}),
         )
     assert captured.value.code == "data_source_scope_mismatch"
@@ -96,7 +93,6 @@ def test_local_postgres_issues_rotatable_login_and_owner_role():
         credential = issue_schema_migration_credential(
             source=source,
             actor_user_uid=actor_uid,
-            actor_organization_uid=source.organization_uid,
             environment_uid=source.environment_uid,
             schema_names=frozenset({schema_name}),
             ttl_seconds=45,
@@ -134,7 +130,6 @@ def test_local_postgres_issues_rotatable_login_and_owner_role():
         rotated = issue_schema_migration_credential(
             source=source,
             actor_user_uid=actor_uid,
-            actor_organization_uid=source.organization_uid,
             environment_uid=source.environment_uid,
             schema_names=frozenset({schema_name}),
             ttl_seconds=120,

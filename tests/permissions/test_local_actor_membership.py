@@ -1,4 +1,4 @@
-"""Caller identity is admitted only against MetaTables-owned membership."""
+"""Authenticated callers need only application-owned team grants."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
 from api.backend.persistence.actor_membership import (
     ActorMembershipRepository,
-    MissingEnvironmentPolicy,
 )
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
@@ -33,24 +32,19 @@ def catalog():
 
 
 def test_local_member_team_revocation_and_environment_scope(catalog):
-    org_uid, env_uid, user_uid, team_uid = (uuid4() for _ in range(4))
+    env_uid, user_uid, team_uid = (uuid4() for _ in range(3))
     members = ActorMembershipRepository(catalog)
-    with pytest.raises(MissingEnvironmentPolicy):
-        members.resolve_actor(environment_uid=env_uid, user_uid=user_uid)
+    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid).user_active
     CatalogRepository(catalog).set_environment_protection(
-        organization_uid=org_uid, environment_uid=env_uid, protected=False
+         environment_uid=env_uid, protected=False
     )
-    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid) is None
-    members.set_organization_member(
-        organization_uid=org_uid, user_uid=user_uid, active=True
-    )
-    members.set_team(organization_uid=org_uid, team_uid=team_uid, active=True)
+    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid).user_active
+    members.set_team(team_uid=team_uid, active=True)
     assert members.set_team_membership(
-        organization_uid=org_uid, team_uid=team_uid, user_uid=user_uid, member=True
+         team_uid=team_uid, user_uid=user_uid, member=True
     )
     table = CatalogRepository(catalog).register_table(
         TableRegistration(
-            organization_uid=org_uid,
             environment_uid=env_uid,
             data_source_uid=uuid4(),
             physical_table_name="team_table",
@@ -62,7 +56,6 @@ def test_local_member_team_revocation_and_environment_scope(catalog):
     grants = GrantRepository(catalog)
     grants.set_table_grant(
         table_uid=table.uid,
-        organization_uid=org_uid,
         environment_uid=env_uid,
         principal_kind="team",
         principal_uid=team_uid,
@@ -73,35 +66,20 @@ def test_local_member_team_revocation_and_environment_scope(catalog):
     assert actor is not None and actor.active_team_uids == frozenset({team_uid})
     assert grants.may_access_table(table_uid=table.uid, actor=actor)
     assert members.set_team_membership(
-        organization_uid=org_uid, team_uid=team_uid, user_uid=user_uid, member=False
+         team_uid=team_uid, user_uid=user_uid, member=False
     )
     actor = members.resolve_actor(environment_uid=env_uid, user_uid=user_uid)
     assert actor is not None and not grants.may_access_table(table_uid=table.uid, actor=actor)
     members.set_team_membership(
-        organization_uid=org_uid, team_uid=team_uid, user_uid=user_uid, member=True
+         team_uid=team_uid, user_uid=user_uid, member=True
     )
-    members.set_team(organization_uid=org_uid, team_uid=team_uid, active=False)
+    members.set_team(team_uid=team_uid, active=False)
     actor = members.resolve_actor(environment_uid=env_uid, user_uid=user_uid)
     assert actor is not None and not actor.active_team_uids
-    members.set_organization_member(
-        organization_uid=org_uid, user_uid=user_uid, active=False
-    )
-    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid) is None
+    assert members.resolve_actor(environment_uid=env_uid, user_uid=user_uid).user_active
 
 
-def test_team_identity_cannot_cross_organization(catalog):
+def test_unknown_team_cannot_receive_members(catalog):
     members = ActorMembershipRepository(catalog)
-    org_uid, other_org_uid, user_uid, team_uid = (uuid4() for _ in range(4))
-    members.set_organization_member(
-        organization_uid=org_uid, user_uid=user_uid, active=True
-    )
-    members.set_team(organization_uid=other_org_uid, team_uid=team_uid, active=True)
-    with pytest.raises(CatalogInvariantError, match="another Organization"):
-        members.set_team(organization_uid=org_uid, team_uid=team_uid, active=True)
-    with pytest.raises(CatalogInvariantError, match="this Organization"):
-        members.set_team_membership(
-            organization_uid=org_uid,
-            team_uid=team_uid,
-            user_uid=user_uid,
-            member=True,
-        )
+    with pytest.raises(CatalogInvariantError, match="Team"):
+        members.set_team_membership(team_uid=uuid4(), user_uid=uuid4(), member=True)

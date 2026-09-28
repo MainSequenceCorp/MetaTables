@@ -20,10 +20,10 @@ from api.backend.persistence.models import Base, MetaTable, MetaTableGrant, Time
 def _source(actor: TrustedActorFacts) -> RuntimeDataSource:
     uid = uuid4()
     return RuntimeDataSource(
-        uid=uid, organization_uid=actor.organization_uid,
+        uid=uid,
         environment_uid=actor.environment_uid, class_type="postgresql", status="AVAILABLE",
         capabilities=DataSourceCapabilities(
-            uid=uid, organization_uid=actor.organization_uid,
+            uid=uid,
             storage_access_mode="read_write", default_schema="public",
             enabled_capabilities=frozenset({"supports_table_registration"}),
         ),
@@ -40,7 +40,7 @@ def test_register_catalog_entry_grants_creator_and_is_idempotent(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     actor = TrustedActorFacts(
-        user_uid=uuid4(), organization_uid=uuid4(), environment_uid=uuid4(),
+        user_uid=uuid4(), environment_uid=uuid4(),
         user_active=True, active_team_uids=frozenset(),
     )
     source = _source(actor)
@@ -55,9 +55,6 @@ def test_register_catalog_entry_grants_creator_and_is_idempotent(tmp_path):
         },
     }
     with Session(engine) as session:
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=actor.organization_uid, user_uid=actor.user_uid, active=True
-        )
         session.commit()
         with pytest.raises(CatalogInvariantError, match="not authorized"):
             register_catalog_entry(
@@ -88,7 +85,7 @@ def test_register_catalog_entry_creates_time_index_specialization(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     actor = TrustedActorFacts(
-        user_uid=uuid4(), organization_uid=uuid4(), environment_uid=uuid4(),
+        user_uid=uuid4(), environment_uid=uuid4(),
         user_active=True, active_team_uids=frozenset(),
     )
     source = _source(actor)

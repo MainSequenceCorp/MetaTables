@@ -35,8 +35,7 @@ class RuntimeContext(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     scope_kind: Literal["local_workspace", "platform_environment"]
     scope_uid: UUID
-    organization_uid: UUID
-    organization_environment_uid: UUID | None
+    environment_uid: UUID | None
     git_source: dict[str, str] | None
     dialect: Literal["sqlite", "postgresql"]
     paramstyle: Literal["named", "pyformat"]
@@ -46,7 +45,7 @@ class RuntimeContext(BaseModel):
 
     def validate_table(self, table) -> None:
         scope_uid = getattr(table, "scope_uid", None) or getattr(
-            table, "organization_environment_uid", None
+            table, "environment_uid", None
         )
         scope_kind = getattr(table, "scope_kind", None) or "platform_environment"
         if scope_uid is not None and (str(scope_uid), scope_kind) != (

@@ -110,96 +110,6 @@
   "python_methods": [
     {
       "model": "DataSource",
-      "method": "build_session",
-      "defined_by": "BaseObjectOrm",
-      "status": "internal",
-      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "class_name",
-      "defined_by": "BaseObjectOrm",
-      "status": "internal",
-      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "create",
-      "defined_by": "BaseObjectOrm",
-      "status": "unsupported",
-      "note": "SDK DataSource collection creation is not supported.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "date_to_string",
-      "defined_by": "BaseObjectOrm",
-      "status": "internal",
-      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "delete",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "destroy_by_uid",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "filter",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "get",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "get_app_label",
-      "defined_by": "BaseObjectOrm",
-      "status": "internal",
-      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "get_by_uid",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
       "method": "get_data_by_time_index",
       "defined_by": "DataSource",
       "status": "tested",
@@ -211,33 +121,6 @@
     },
     {
       "model": "DataSource",
-      "method": "get_object_url",
-      "defined_by": "BaseObjectOrm",
-      "status": "internal",
-      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "get_or_none",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "get_runtime_connection",
-      "defined_by": "DataSource",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
       "method": "insert_data_into_table",
       "defined_by": "DataSource",
       "status": "tested",
@@ -246,51 +129,6 @@
       "tests": [
         "tests/e2e/test_sqlite_runtime.py::test_real_tutorial"
       ]
-    },
-    {
-      "model": "DataSource",
-      "method": "iter_filter",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "patch",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "patch_by_uid",
-      "defined_by": "BaseObjectOrm",
-      "status": "sdk",
-      "note": "Inherited SDK platform resource operation; availability and authentication are SDK-owned.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "request_to_datetime",
-      "defined_by": "BaseObjectOrm",
-      "status": "internal",
-      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "DataSource",
-      "method": "serialize_for_json",
-      "defined_by": "BaseObjectOrm",
-      "status": "internal",
-      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
     },
     {
       "model": "MetaTable",
@@ -2423,6 +2261,15 @@
       "status": "implemented",
       "note": "Lists updates in the active API scope; repository UID overrides are rejected.",
       "tests": []
+    },
+    {
+      "command": "local-storage adopt",
+      "hidden": false,
+      "status": "tested",
+      "note": "Copies an explicitly selected earlier local workspace, migrates its catalog and rebinds scope IDs without overwriting originals. Stop the API and migration clients first.",
+      "tests": [
+        "tests/catalog/test_remove_organization.py::test_cli_adoption_preserves_catalog_and_physical_data"
+      ]
     },
     {
       "command": "meta-table add-label",

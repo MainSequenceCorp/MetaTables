@@ -69,7 +69,6 @@ def destroy_meta_table(
     table = session.get(MetaTable, table_uid, with_for_update=True)
     if (
         table is None
-        or table.organization_uid != actor.organization_uid
         or table.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True)
     ):
@@ -90,7 +89,6 @@ def destroy_meta_table(
     try:
         operation, _created = repository.plan(
             table_uid=table_uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
             operation_kind="drop_table",
             idempotency_key=f"delete:{table_uid}",
@@ -113,7 +111,6 @@ def destroy_meta_table(
     try:
         source = sources.get(
             source_uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
         physical_drop(
@@ -147,7 +144,6 @@ def destroy_meta_table(
         current = session.get(MetaTable, table_uid, with_for_update=True)
         if (
             current is None
-            or current.organization_uid != actor.organization_uid
             or current.environment_uid != actor.environment_uid
             or current.data_source_uid != source_uid
             or current.physical_schema != physical_schema

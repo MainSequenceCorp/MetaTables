@@ -31,12 +31,12 @@ Browser writes additionally require an exact origin in
 The default layout is:
 
 ```text
-~/.local/share/metatables/<organization-uid>/<workspace-uid>/
+~/.local/share/metatables/<workspace-uid>/
     catalog.sqlite
     tables.sqlite
 ```
 
-The workspace UID depends on authenticated Organization, canonical repository,
+The workspace UID depends on canonical repository,
 checkout directory, and branch. A different branch or checkout gets separate
 files. Commits do not change that persistent identity. Restarting on the same
 branch reuses its catalog, grants, migration revisions, and rows.
@@ -46,7 +46,7 @@ Set `METATABLES_LOCAL_STORAGE_DIR` to change the root directory. Set
 workspace directory to override application storage. An absolute SQLite
 `METATABLES_CATALOG_DATABASE_URL` can override the catalog file. The files must
 be distinct. Scope sidecars prevent accidentally reusing one override for
-another branch or Organization; keep them alongside the database files.
+another branch or checkout; keep them alongside the database files.
 
 Inherited PostgreSQL catalog URLs, hosted `METATABLES_DATA_SOURCE_UID` selection,
 and the retired `LOCAL_DATA_SOURCES_FILE` setting are rejected at startup. Unset
@@ -64,10 +64,34 @@ effective DataSource UID, Git provenance, SQL dialect, and capabilities. It does
 not expose database file paths or credentials. Local UIDs are MetaTables-owned
 and are never looked up or registered through the SDK directory.
 
-The SDK supplies authenticated User and Organization identity. Local identity can
-admit a user without seeded catalog membership, while explicit inactive membership
-or a conflicting catalog policy denies access. Table grants remain enforced.
-The same catalog authorization and operation journals are used in both modes.
+The SDK supplies authenticated User identity. Table/namespace grants and active
+application Team membership are evaluated on every request. No extra membership
+admission record is required. The same catalog authorization and operation
+journals are used in both modes.
+
+## Adopt an existing local store
+
+The current workspace identity uses only repository, checkout, and branch. If
+startup detects the earlier nested storage layout for this workspace, it stops
+before creating an empty catalog. Stop the old API and all migration clients,
+back up the old directory, and run from the intended checkout and branch:
+
+```bash
+metatables local-storage adopt /absolute/path/to/old/workspace-directory
+```
+
+The selected directory must contain `catalog.sqlite`, `tables.sqlite`, and their
+scope sidecars. Unset catalog/table file overrides for adoption; a custom storage
+root is supported. The command copies both databases, upgrades the copied catalog,
+and remaps workspace and DataSource identities. Table UIDs, grants, labels,
+update history, migration revisions, and physical rows are preserved. Originals
+remain available, and an existing destination is never overwritten. Restart the
+API normally after adoption. Multiple candidate stores require an explicit choice.
+
+Catalog upgrade stops on duplicate physical identities, operation idempotency
+keys, or label names/slugs that would collide after ownership columns are removed.
+Resolve these collisions deliberately in the old catalog and retry; migration does
+not choose a winner or merge records. Hosted catalog upgrades use the same check.
 
 ## Migrations and SQLite limits
 

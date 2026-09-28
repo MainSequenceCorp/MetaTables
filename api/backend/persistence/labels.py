@@ -26,7 +26,7 @@ LabelTargetKind = Literal["meta_table", "update_node"]
 
 
 class LabelRepository:
-    """Label operations scoped by local target UID and Organization UID."""
+    """Label operations scoped by local target UID and catalog identity."""
 
     def __init__(self, session: Session):
         self.session = session
@@ -34,7 +34,6 @@ class LabelRepository:
     def get_or_create(
         self,
         *,
-        organization_uid: UUID,
         name: str,
         created_by_user_uid: UUID | None = None,
     ) -> tuple[Label, bool]:
@@ -42,7 +41,6 @@ class LabelRepository:
         slug = label_slug(normalized_name)
         existing = self.session.scalar(
             select(Label).where(
-                Label.organization_uid == organization_uid,
                 Label.slug == slug,
             )
         )
@@ -51,7 +49,6 @@ class LabelRepository:
                 raise LabelInvariantError("Inactive label cannot be assigned")
             return existing, False
         label = Label(
-            organization_uid=organization_uid,
             name=normalized_name,
             slug=slug,
             created_by_user_uid=created_by_user_uid,
@@ -60,7 +57,7 @@ class LabelRepository:
         self.session.flush()
         return label, True
 
-    def _target(self, *, kind: LabelTargetKind, uid: UUID, organization_uid: UUID):
+    def _target(self, *, kind: LabelTargetKind, uid: UUID):
         if kind == "meta_table":
             model, link_model, target_field = MetaTable, MetaTableLabel, "meta_table_uid"
         elif kind == "update_node":
@@ -68,14 +65,13 @@ class LabelRepository:
         else:
             raise LabelInvariantError("Unsupported label target kind")
         target = self.session.get(model, uid)
-        if target is None or target.organization_uid != organization_uid:
-            raise LabelInvariantError("Label target does not exist in this Organization")
+        if target is None:
+            raise LabelInvariantError("Label target does not exist in this catalog")
         return link_model, target_field
 
     def _resolve(
         self,
         *,
-        organization_uid: UUID,
         names: Iterable[str],
         label_uids: Iterable[UUID],
         create_missing: bool,
@@ -86,8 +82,8 @@ class LabelRepository:
             if not isinstance(label_uid, UUID):
                 raise LabelInvariantError("Label UID must be a UUID")
             label = self.session.get(Label, label_uid)
-            if label is None or label.organization_uid != organization_uid or not label.is_active:
-                raise LabelInvariantError("Label UID is unknown in this Organization")
+            if label is None or not label.is_active:
+                raise LabelInvariantError("Label UID is unknown in this catalog")
             resolved[label.uid] = label
         for raw_name in names:
             if isinstance(raw_name, str) and not raw_name.strip():
@@ -96,14 +92,12 @@ class LabelRepository:
             slug = label_slug(name)
             label = self.session.scalar(
                 select(Label).where(
-                    Label.organization_uid == organization_uid,
                     Label.slug == slug,
                     Label.is_active.is_(True),
                 )
             )
             if label is None and create_missing:
                 label, _ = self.get_or_create(
-                    organization_uid=organization_uid,
                     name=name,
                     created_by_user_uid=created_by_user_uid,
                 )
@@ -112,11 +106,9 @@ class LabelRepository:
         return resolved
 
     def list_for_target(
-        self, *, kind: LabelTargetKind, target_uid: UUID, organization_uid: UUID
+        self, *, kind: LabelTargetKind, target_uid: UUID
     ) -> tuple[Label, ...]:
-        link_model, target_field = self._target(
-            kind=kind, uid=target_uid, organization_uid=organization_uid
-        )
+        link_model, target_field = self._target(kind=kind, uid=target_uid)
         return tuple(
             self.session.scalars(
                 select(Label)
@@ -131,7 +123,6 @@ class LabelRepository:
         *,
         kind: LabelTargetKind,
         target_uid: UUID,
-        organization_uid: UUID,
         mode: Literal["add", "remove", "replace"],
         names: Iterable[str] = (),
         label_uids: Iterable[UUID] = (),
@@ -140,11 +131,8 @@ class LabelRepository:
         """Add/remove/replace label links; permission admission is external."""
         if mode not in ("add", "remove", "replace"):
             raise LabelInvariantError("Unknown label mutation mode")
-        link_model, target_field = self._target(
-            kind=kind, uid=target_uid, organization_uid=organization_uid
-        )
+        link_model, target_field = self._target(kind=kind, uid=target_uid)
         resolved = self._resolve(
-            organization_uid=organization_uid,
             names=names,
             label_uids=label_uids,
             create_missing=mode != "remove",
@@ -180,6 +168,4 @@ class LabelRepository:
                 )
             )
         self.session.flush()
-        return self.list_for_target(
-            kind=kind, target_uid=target_uid, organization_uid=organization_uid
-        )
+        return self.list_for_target(kind=kind, target_uid=target_uid)

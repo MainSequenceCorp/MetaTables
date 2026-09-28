@@ -80,7 +80,6 @@ def contract_from_physical_snapshot(
         if target_schema == schema:
             schema_predicate = or_(schema_predicate, MetaTable.physical_schema == "")
         targets = list(session.scalars(select(MetaTable).where(
-            MetaTable.organization_uid == table.organization_uid,
             MetaTable.data_source_uid == table.data_source_uid,
             schema_predicate,
             MetaTable.physical_table_name == target_name,

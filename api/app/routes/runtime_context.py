@@ -28,7 +28,6 @@ def runtime_context(
         )
         source = data_source_provider(state).get(
             uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
     except (KeyError, ValueError, DataSourceIntegrationError) as exc:
@@ -40,8 +39,7 @@ def runtime_context(
     return {
         "scope_kind": actor.scope_kind,
         "scope_uid": str(actor.environment_uid),
-        "organization_uid": str(actor.organization_uid),
-        "organization_environment_uid": None if workspace else str(actor.environment_uid),
+        "environment_uid": None if workspace else str(actor.environment_uid),
         "git_source": source_descriptor(workspace.source) if workspace else None,
         "dialect": dialect,
         "paramstyle": "named" if dialect == "sqlite" else "pyformat",
@@ -51,8 +49,7 @@ def runtime_context(
             "status": source.status,
             "display_name": source.display_name,
             "storage_access_mode": source.storage_access_mode,
-            "organization_uid": str(actor.organization_uid),
-            "organization_environment_uid": None if workspace else str(actor.environment_uid),
+            "environment_uid": None if workspace else str(actor.environment_uid),
         },
         "default_schema": source.connection.default_schema,
         "capabilities": sorted(source.capabilities.enabled_capabilities),

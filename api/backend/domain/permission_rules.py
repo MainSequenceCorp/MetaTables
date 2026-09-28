@@ -15,7 +15,6 @@ from uuid import UUID
 @dataclass(frozen=True)
 class TrustedActorFacts:
     user_uid: UUID
-    organization_uid: UUID
     environment_uid: UUID
     user_active: bool
     active_team_uids: frozenset[UUID]

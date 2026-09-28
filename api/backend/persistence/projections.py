@@ -19,7 +19,6 @@ from api.backend.persistence.models import (
 def _target_for_foreign_key(
     session: Session,
     *,
-    source_organization_uid: UUID,
     source_data_source_uid: UUID,
     foreign_key: dict,
 ) -> MetaTable:
@@ -31,7 +30,6 @@ def _target_for_foreign_key(
     target = session.get(MetaTable, uid) if uid is not None else None
     if (
         target is None
-        or target.organization_uid != source_organization_uid
         or target.data_source_uid != source_data_source_uid
     ):
         raise ContractValidationError(
@@ -84,7 +82,6 @@ def _check_target_columns(session: Session, *, foreign_key: dict, target: MetaTa
 def resolved_foreign_key_targets(
     session: Session,
     *,
-    organization_uid: UUID,
     data_source_uid: UUID,
     contract: dict,
 ) -> list[UUID]:
@@ -93,7 +90,6 @@ def resolved_foreign_key_targets(
     for foreign_key in contract["foreign_keys"]:
         target = _target_for_foreign_key(
             session,
-            source_organization_uid=organization_uid,
             source_data_source_uid=data_source_uid,
             foreign_key=foreign_key,
         )

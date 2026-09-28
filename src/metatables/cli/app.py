@@ -12,6 +12,7 @@ import socket
 from contextlib import contextmanager
 from functools import wraps
 from importlib import import_module
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -46,6 +47,19 @@ app.add_typer(time_index_table, name="time-index-table")
 app.add_typer(code_repository, name="code-repository")
 code_repository.add_typer(updates, name="time-index-table-updates")
 app.add_typer(migrations, name="migrations")
+local_storage = typer.Typer(help="Manage API-owned local storage")
+app.add_typer(local_storage, name="local-storage")
+@local_storage.command("adopt")
+def adopt_storage(legacy_directory: Path):
+    """Adopt an earlier local workspace after stopping its API. Originals remain intact."""
+    from mainsequence.code_repository_context import get_git_source_context
+
+    from api.backend.integrations.local_storage_adoption import adopt_local_storage
+    try:
+        workspace = adopt_local_storage(legacy_directory, source=get_git_source_context())
+    except (RuntimeError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"Adopted local workspace: {workspace.catalog_path.parent}")
 
 _json_output = False
 

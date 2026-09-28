@@ -8,7 +8,7 @@ from alembic import context
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
-from api.backend.persistence.database import catalog_engine_url
+from api.backend.persistence.database import catalog_engine_url, catalog_migration_connection
 from api.backend.persistence.models import Base
 
 
@@ -39,7 +39,7 @@ def run_migrations_online() -> None:
         return
     engine = create_engine(database_url(), future=True)
     try:
-        with engine.connect() as connection:
+        with catalog_migration_connection(engine) as connection:
             context.configure(
                 connection=connection,
                 target_metadata=Base.metadata,

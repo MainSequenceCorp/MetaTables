@@ -55,7 +55,6 @@ def set_index_time_from_statistics(
     update = session.get(UpdateNode, update_uid)
     if (
         update is None
-        or update.organization_uid != actor.organization_uid
         or update.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True

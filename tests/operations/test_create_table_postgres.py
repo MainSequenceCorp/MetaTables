@@ -43,7 +43,6 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
     table_name = "mt_" + uuid4().hex[:20]
     actor = TrustedActorFacts(
         user_uid=uuid4(),
-        organization_uid=uuid4(),
         environment_uid=uuid4(),
         user_active=True,
         active_team_uids=frozenset(),
@@ -51,13 +50,11 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
     source_uid = uuid4()
     source = RuntimeDataSource(
         uid=source_uid,
-        organization_uid=actor.organization_uid,
         environment_uid=actor.environment_uid,
         class_type="postgresql",
         status="AVAILABLE",
         capabilities=DataSourceCapabilities(
             uid=source_uid,
-            organization_uid=actor.organization_uid,
             storage_access_mode="read_write",
             default_schema="public",
             enabled_capabilities=frozenset(
@@ -81,10 +78,9 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
     )
 
     class CurrentSource:
-        def get(self, uid, *, organization_uid, environment_uid):
-            assert (uid, organization_uid, environment_uid) == (
+        def get(self, uid, *, environment_uid):
+            assert (uid, environment_uid) == (
                 source_uid,
-                actor.organization_uid,
                 actor.environment_uid,
             )
             return source
@@ -97,7 +93,6 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
         with factory() as session, session.begin():
             table = CatalogRepository(session).register_table(
                 TableRegistration(
-                    organization_uid=actor.organization_uid,
                     environment_uid=actor.environment_uid,
                     data_source_uid=source_uid,
                     physical_table_name=table_name,
@@ -117,7 +112,6 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
             table_uid = table.uid
             GrantRepository(session).set_table_grant(
                 table_uid=table_uid,
-                organization_uid=actor.organization_uid,
                 environment_uid=actor.environment_uid,
                 principal_kind="user",
                 principal_uid=actor.user_uid,

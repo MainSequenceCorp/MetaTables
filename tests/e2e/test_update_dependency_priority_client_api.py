@@ -27,16 +27,12 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, data_source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, data_source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
         catalog.set_environment_protection(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             protected=False,
-        )
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
         )
         grants = GrantRepository(session)
         updates = UpdateRepository(session)
@@ -45,7 +41,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
         for name in ("root", "first", "hidden", "deep", "behind_hidden"):
             table = catalog.register_table(
                 TableRegistration(
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     data_source_uid=data_source_uid,
                     physical_table_name=name,
@@ -72,7 +67,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             if name != "hidden":
                 grants.set_table_grant(
                     table_uid=table.uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -157,7 +151,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["hidden"],
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -175,7 +168,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=tables["root"],
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -202,7 +194,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["root"],
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -216,7 +207,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["root"],
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -287,7 +277,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                 for name in ("first", "hidden"):
                     GrantRepository(session).set_table_grant(
                         table_uid=tables[name],
-                        organization_uid=organization_uid,
                         environment_uid=environment_uid,
                         principal_kind="user",
                         principal_uid=user_uid,
@@ -392,7 +381,6 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=tables["root"],
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,

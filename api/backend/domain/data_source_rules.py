@@ -45,7 +45,6 @@ class DataSourceCapabilities:
     """Trusted capability snapshot without database credentials."""
 
     uid: UUID
-    organization_uid: UUID
     storage_access_mode: StorageAccessMode
     default_schema: str
     enabled_capabilities: frozenset[str]

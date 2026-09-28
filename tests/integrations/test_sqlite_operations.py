@@ -29,7 +29,6 @@ def sqlite_source(tmp_path):
         tmp_path, "https://example.test/repo", "test", "refs/heads/test", "a" * 40
     )
     workspace = select_local_workspace(
-        organization_uid=uuid4(),
         source=source,
         values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path)},
     )

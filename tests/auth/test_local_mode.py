@@ -22,7 +22,7 @@ from api.backend.domain.catalog_rules import TableRegistration
 from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, EnvironmentPolicy, OrganizationMember
+from api.backend.persistence.models import Base, EnvironmentPolicy
 
 TOKEN = "t" * 48
 BASE_URL = "http://127.0.0.1:8001"
@@ -45,9 +45,9 @@ def make_local_identity(monkeypatch, tmp_path):
 
     from api.backend.integrations.local_workspace import LocalWorkspace
     source = get_git_source_context()
-    def make(user, org, scope):
-        workspace = LocalWorkspace(scope, org, source, tmp_path / "runtime-catalog.sqlite", tmp_path / "tables.sqlite")
-        return LocalIdentity(user, org, scope, workspace)
+    def make(user, scope):
+        workspace = LocalWorkspace(scope, source, tmp_path / "runtime-catalog.sqlite", tmp_path / "tables.sqlite")
+        return LocalIdentity(user, scope, workspace)
     return make
 
 
@@ -75,7 +75,7 @@ def local_client(config: RuntimeConfig) -> TestClient:
 
 
 def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monkeypatch, make_local_identity):
-    identity = make_local_identity(uuid4(), uuid4(), uuid4())
+    identity = make_local_identity(uuid4(), uuid4())
     calls = []
 
     def sdk_identity():
@@ -118,8 +118,8 @@ def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monke
 
 
 def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monkeypatch, tmp_path, make_local_identity):
-    organization_uid, environment_uid, user_uid = uuid4(), uuid4(), uuid4()
-    identity = make_local_identity(user_uid, organization_uid, environment_uid)
+    environment_uid, user_uid = uuid4(), uuid4()
+    identity = make_local_identity(user_uid, environment_uid)
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -131,7 +131,6 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
     with Session(engine) as session:
         table = CatalogRepository(session).register_table(
             TableRegistration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=uuid4(),
                 physical_table_name="orders",
@@ -143,7 +142,6 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
         )
         GrantRepository(session).set_table_grant(
             table_uid=table.uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
@@ -161,17 +159,15 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
             assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
             response = client.post(
                 "/meta-tables/filter/",
-                json={"organization_environment_uid": str(environment_uid), "limit": 10},
+                json={"environment_uid": str(environment_uid), "limit": 10},
                 headers=headers,
             )
             assert response.status_code == 200
             assert response.json()["count"] == 1
             with Session(engine) as session:
                 assert session.get(EnvironmentPolicy, environment_uid) is None
-                assert session.get(OrganizationMember, (organization_uid, user_uid)) is None
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -181,7 +177,6 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=table_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -189,23 +184,20 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
                     can_edit=False,
                 )
                 CatalogRepository(session).set_environment_protection(
-                    organization_uid=uuid4(), environment_uid=environment_uid, protected=False
+                     environment_uid=environment_uid, protected=False
                 )
                 session.commit()
-            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 403
+            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
             with Session(engine) as session:
                 session.delete(session.get(EnvironmentPolicy, environment_uid))
-                ActorMembershipRepository(session).set_organization_member(
-                    organization_uid=organization_uid, user_uid=user_uid, active=False
-                )
                 session.commit()
-            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 403
+            assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
     finally:
         engine.dispose()
 
 
-def test_hosted_protected_route_still_requires_catalog_admission(monkeypatch, tmp_path):
-    user_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
+def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatch, tmp_path):
+    user_uid, environment_uid = uuid4(), uuid4()
 
     class Verifier:
         def verify(self, assertion):
@@ -226,17 +218,15 @@ def test_hosted_protected_route_still_requires_catalog_admission(monkeypatch, tm
     try:
         with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
             headers = {"X-MainSequence-Caller-Assertion": "verified"}
-            filters = {"organization_environment_uid": str(environment_uid), "limit": 10}
-            assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 503
+            filters = {"environment_uid": str(environment_uid), "limit": 10}
+            assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 200
             with Session(engine) as session, session.begin():
                 CatalogRepository(session).set_environment_protection(
-                    organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+                     environment_uid=environment_uid, protected=False
                 )
-            assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 403
+            assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 200
             with Session(engine) as session, session.begin():
-                ActorMembershipRepository(session).set_organization_member(
-                    organization_uid=organization_uid, user_uid=user_uid, active=True
-                )
+                pass
             response = client.post("/meta-tables/filter/", json=filters, headers=headers)
             assert response.status_code == 200
             assert response.json()["count"] == 0
@@ -273,7 +263,7 @@ def test_local_listener_rejects_non_listening_fd():
 
 
 def test_local_rejects_non_loopback_peer_even_with_token(monkeypatch, make_local_identity):
-    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: make_local_identity(uuid4(), uuid4(), uuid4()))
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: make_local_identity(uuid4(), uuid4()))
     with TestClient(
         create_app(local_config()),
         base_url=BASE_URL,
@@ -321,14 +311,13 @@ def test_sdk_identity_comes_from_authenticated_user_and_git_source(monkeypatch):
     from mainsequence import code_repository_context
     from mainsequence.client.models_user import User
 
-    user_uid, organization_uid = uuid4(), uuid4()
+    user_uid = uuid4()
     monkeypatch.setattr(
         User,
         "get_authenticated_user_details",
         classmethod(
             lambda cls: SimpleNamespace(
                 uid=str(user_uid),
-                organization=SimpleNamespace(uid=str(organization_uid)),
                 is_active=True,
             )
         ),
@@ -336,7 +325,8 @@ def test_sdk_identity_comes_from_authenticated_user_and_git_source(monkeypatch):
     monkeypatch.setattr(code_repository_context, "resolve_organization_environment_uid",
         lambda *args: pytest.fail("Local identity must not resolve a platform Environment"))
     result = runtime.resolve_sdk_identity()
-    assert result.user_uid == user_uid and result.organization_uid == organization_uid
+    assert result.user_uid == user_uid
+    assert not hasattr(result, "organization_uid")
     assert result.environment_uid == result.workspace.uid
     assert result.workspace.source == code_repository_context.get_git_source_context()
 

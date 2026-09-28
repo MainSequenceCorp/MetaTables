@@ -9,6 +9,7 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | Command | Arguments / options | Purpose |
 | --- | --- | --- |
 | `metatables code-repository time-index-table-updates list` | code_repository_id, --filter, --show-filters, --timeout |  |
+| `metatables local-storage adopt` | legacy_directory | Adopt an earlier local workspace after stopping its API. Originals remain intact. |
 | `metatables meta-table delete` | uid, --timeout |  |
 | `metatables meta-table detail` | uid, --timeout |  |
 | `metatables meta-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |

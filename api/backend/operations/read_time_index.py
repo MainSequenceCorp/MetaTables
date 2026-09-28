@@ -54,7 +54,6 @@ def read_time_index_tail(
 
     source = data_source_client.get(
         source_uid,
-        organization_uid=actor.organization_uid,
         environment_uid=actor.environment_uid,
     )
     return physical_fetch(

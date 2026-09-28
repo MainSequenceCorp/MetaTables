@@ -27,7 +27,6 @@ class PhysicalOperationRepository:
         self,
         *,
         table_uid: UUID,
-        organization_uid: UUID,
         environment_uid: UUID,
         operation_kind: OperationKind,
         idempotency_key: str,
@@ -45,13 +44,11 @@ class PhysicalOperationRepository:
         table = self.session.get(MetaTable, table_uid)
         if (
             table is None
-            or table.organization_uid != organization_uid
             or table.environment_uid != environment_uid
         ):
             raise CatalogInvariantError("MetaTable does not exist in the requested Environment")
         existing = self.session.scalar(
             select(PhysicalOperation).where(
-                PhysicalOperation.organization_uid == organization_uid,
                 PhysicalOperation.environment_uid == environment_uid,
                 PhysicalOperation.idempotency_key == idempotency_key,
             )
@@ -61,7 +58,6 @@ class PhysicalOperationRepository:
                 raise CatalogInvariantError("Idempotency key is already bound to another operation")
             return existing, False
         operation = PhysicalOperation(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=table.data_source_uid,
             meta_table_uid=table_uid,

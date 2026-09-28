@@ -19,7 +19,6 @@ from uuid import UUID
 import numpy as np
 import pandas as pd
 import requests
-from mainsequence.client import DataSource as SDKDataSource
 from mainsequence.client.base import (
     BaseObjectOrm,
     BasePydanticModel,
@@ -1114,8 +1113,16 @@ class MetaTableCascadeDeleteResponse(BasePydanticModel):
     blocking_edges: list[dict[str, Any]]
 
 
-class DataSource(SDKDataSource):
-    """Effective DataSource metadata with API-backed MetaTables operations."""
+class DataSource(BasePydanticModel):
+    """API-owned effective storage descriptor with MetaTables operations."""
+    uid: str
+    data_source_uid: str | None = None
+    environment_uid: str | None = None
+    environment_name: str | None = None
+    display_name: str | None = None
+    class_type: str | None = None
+    status: str | None = None
+    storage_access_mode: str | None = None
 
     extra_arguments: dict | None = Field(default=None, repr=False, exclude=True)
 
@@ -1294,11 +1301,10 @@ class MetaTable(
     incoming_fks: list[MetaTableForeignKeyPayload] = Field(default_factory=list)
     creation_date: datetime.datetime | None = None
     created_by_user_uid: str | None = None
-    organization_owner_uid: str | None = None
     scope_kind: str | None = None
     scope_uid: str | None = None
-    organization_environment_uid: str | None = None
-    organization_environment_name: str | None = None
+    environment_uid: str | None = None
+    environment_name: str | None = None
     registration: dict[str, Any] = Field(default_factory=dict)
 
     model_config = ConfigDict(populate_by_name=True)
@@ -1588,9 +1594,9 @@ class MetaTable(
             raise ValueError(
                 "code_repository_context is SDK-controlled and cannot be supplied by the caller."
             )
-        if "organization_environment_uid" in unvalidated_payload:
+        if "environment_uid" in unvalidated_payload:
             raise ValueError(
-                "organization_environment_uid is SDK-controlled and cannot "
+                "environment_uid is API-controlled and cannot "
                 "be supplied by the caller."
             )
         payload = MetaTableRegistrationRequest.model_validate(unvalidated_payload)
@@ -2351,7 +2357,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
     labels: list[str] = Field(
         default_factory=list,
         description=(
-            "Organizational labels  "
+            "Catalog labels  "
             "These are helpers for grouping and discovery only and do not change runtime behavior or functionality."
         ),
     )
@@ -2542,7 +2548,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         compressed_b64 = base64.b64encode(compressed).decode("utf-8")
         payload = dict(
             json={
-                "data": compressed_b64,  # compres
+                "data": compressed_b64, # compres
             }
         )
 
@@ -3315,9 +3321,9 @@ class TimeIndexMetaTable(MetaTable):
             raise ValueError(
                 "code_repository_context is SDK-controlled and cannot be supplied by the caller."
             )
-        if "organization_environment_uid" in unvalidated_payload:
+        if "environment_uid" in unvalidated_payload:
             raise ValueError(
-                "organization_environment_uid is SDK-controlled and cannot "
+                "environment_uid is API-controlled and cannot "
                 "be supplied by the caller."
             )
         payload = TimeIndexMetaTableRegistrationRequest.model_validate(unvalidated_payload)
@@ -3525,7 +3531,7 @@ class TimeIndexMetaTable(MetaTable):
                     "great_or_equal": great_or_equal,
                     "less_or_equal": less_or_equal,
                     "columns": columns,
-                    "offset": offset,  # pagination offset
+                    "offset": offset, # pagination offset
                 }
                 if dimension_filters is not None:
                     payload_json["dimension_filters"] = dimension_filters
@@ -4494,7 +4500,7 @@ class UpdateBatchResponse[UpdateT, UpdateDetailsT, TimeIndexedProfileT](BaseMode
 
 def _with_current_metatable_code_repository_context(payload):
     payload_json = _payload_json(payload)
-    if any(key in payload_json for key in ("code_repository_context", "organization_environment_uid", "scope_uid", "scope_kind")):
+    if any(key in payload_json for key in ("code_repository_context", "environment_uid", "scope_uid", "scope_kind")):
         raise ValueError("MetaTables scope is selected by the API and cannot be supplied by the caller.")
     from metatables.runtime_context import get_runtime_context
     context = get_runtime_context()

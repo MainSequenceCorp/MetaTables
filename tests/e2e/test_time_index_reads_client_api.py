@@ -27,15 +27,14 @@ def test_public_time_index_reads_use_visible_table_and_update(tmp_path, monkeypa
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
         catalog.set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+             environment_uid=environment_uid, protected=False
         )
         table = catalog.register_table(
             TableRegistration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
@@ -60,12 +59,8 @@ def test_public_time_index_reads_use_visible_table_and_update(tmp_path, monkeypa
             },
         )
         table_uid, update_uid = table.uid, update.uid
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
@@ -145,7 +140,6 @@ def test_public_time_index_reads_use_visible_table_and_update(tmp_path, monkeypa
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,

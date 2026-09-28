@@ -36,7 +36,6 @@ class EnvironmentPolicy(Base):
     __tablename__ = "environment_policy"
 
     environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     protect_meta_tables_from_deletion: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
@@ -45,24 +44,12 @@ class EnvironmentPolicy(Base):
     )
 
 
-class OrganizationMember(Base):
-    """Application-owned admission for an authenticated User UID."""
-
-    __tablename__ = "organization_member"
-
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    user_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-
-
 class ApplicationTeam(Base):
     """A MetaTables Team, identified by a stable external UID."""
 
     __tablename__ = "application_team"
-    __table_args__ = (Index("ix_application_team_organization", "organization_uid"),)
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -83,11 +70,8 @@ class Namespace(Base):
     __table_args__ = (
         UniqueConstraint("environment_uid", "name", name="uq_namespace_environment_name"),
         CheckConstraint("length(name) > 0", name="ck_namespace_name_nonempty"),
-        Index("ix_namespace_organization_name", "organization_uid", "name"),
     )
-
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
@@ -100,7 +84,6 @@ class MetaTable(Base):
     __tablename__ = "meta_table"
     __table_args__ = (
         UniqueConstraint(
-            "organization_uid",
             "data_source_uid",
             "physical_schema",
             "physical_table_name",
@@ -151,7 +134,6 @@ class MetaTable(Base):
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     namespace_uid: Mapped[UUID | None] = mapped_column(
@@ -295,7 +277,6 @@ class PhysicalOperation(Base):
     __tablename__ = "physical_operation"
     __table_args__ = (
         UniqueConstraint(
-            "organization_uid",
             "environment_uid",
             "idempotency_key",
             name="uq_physical_operation_idempotency",
@@ -313,7 +294,6 @@ class PhysicalOperation(Base):
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     meta_table_uid: Mapped[UUID | None] = mapped_column(
@@ -407,18 +387,17 @@ class MetaTableForeignKey(Base):
 
 
 class Label(Base):
-    """Organization-owned label with a public UID."""
+    """Catalog-owned label with a public UID."""
 
     __tablename__ = "label"
     __table_args__ = (
-        UniqueConstraint("organization_uid", "name", name="uq_label_organization_name"),
-        UniqueConstraint("organization_uid", "slug", name="uq_label_organization_slug"),
+        UniqueConstraint("name", name="uq_label_name"),
+        UniqueConstraint("slug", name="uq_label_slug"),
         CheckConstraint("length(name) > 0", name="ck_label_name_nonempty"),
         CheckConstraint("length(slug) > 0", name="ck_label_slug_nonempty"),
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     slug: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -458,7 +437,6 @@ class UpdateNode(Base):
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    organization_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     environment_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     output_table_uid: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),

@@ -37,7 +37,7 @@ LIST_FIELDS = {
     "data_source_uids": MetaTable.data_source_uid,
     "data_source__uid__in": MetaTable.data_source_uid,
     "data_source_uid__in": MetaTable.data_source_uid,
-    "organization_environment_uid__in": MetaTable.environment_uid,
+    "environment_uid__in": MetaTable.environment_uid,
     "namespace_uids": MetaTable.namespace_uid,
     "namespace_uid__in": MetaTable.namespace_uid,
     "management_modes": MetaTable.management_mode,
@@ -56,7 +56,7 @@ EXACT_FIELDS = {
     "physical_table_name": MetaTable.physical_table_name,
     "data_source__uid": MetaTable.data_source_uid,
     "data_source_uid": MetaTable.data_source_uid,
-    "organization_environment_uid": MetaTable.environment_uid,
+    "environment_uid": MetaTable.environment_uid,
     "namespace_uid": MetaTable.namespace_uid,
     "management_mode": MetaTable.management_mode,
     "provisioning_status": MetaTable.provisioning_status,
@@ -74,7 +74,7 @@ NAMESPACE_EXACT_FIELDS = {"namespace"}
 NAMESPACE_CONTAINS_FIELDS = {"namespace__contains"}
 LABEL_FIELDS = {"labels", "labels__in", "labels__contains"}
 SPECIAL_FIELDS = {
-    "organization_environment__isnull",
+    "environment__isnull",
     "namespace__isnull",
     "namespace__empty",
     "time_indexed",
@@ -103,7 +103,7 @@ UUID_FIELDS = {
     "uid", "uid__in", "uids",
     "data_source__uid", "data_source_uid", "data_source__uid__in",
     "data_source_uid__in", "data_source_uids",
-    "organization_environment_uid", "organization_environment_uid__in",
+    "environment_uid", "environment_uid__in",
     "namespace_uid", "namespace_uid__in", "namespace_uids",
 }
 
@@ -133,13 +133,12 @@ def _bool(value: Any, field: str) -> bool:
     return value
 
 
-def _label_match(organization_uid: UUID, *conditions):
+def _label_match(*conditions):
     return exists(
         select(MetaTableLabel.uid)
         .join(Label, Label.uid == MetaTableLabel.label_uid)
         .where(
             MetaTableLabel.meta_table_uid == MetaTable.uid,
-            Label.organization_uid == organization_uid,
             *conditions,
         )
     )
@@ -149,7 +148,6 @@ def _namespace_match(actor: TrustedActorFacts, *conditions):
     return exists(
         select(Namespace.uid).where(
             Namespace.uid == MetaTable.namespace_uid,
-            Namespace.organization_uid == actor.organization_uid,
             Namespace.environment_uid == actor.environment_uid,
             *conditions,
         )
@@ -225,10 +223,10 @@ def filter_visible_tables(
                 else MetaTable.namespace_uid.is_not(None)
             )
             criteria.append(criterion)
-    if "organization_environment__isnull" in filters:
+    if "environment__isnull" in filters:
         is_null = _bool(
-            filters["organization_environment__isnull"],
-            "organization_environment__isnull",
+            filters["environment__isnull"],
+            "environment__isnull",
         )
         if is_null:
             criteria.append(false())
@@ -241,12 +239,11 @@ def filter_visible_tables(
             _text(name, "labels__in")
             for name in _nonempty_list(filters["labels__in"], "labels__in")
         ]
-        criteria.append(_label_match(actor.organization_uid, Label.name.in_(names)))
+        criteria.append(_label_match(Label.name.in_(names)))
     if "labels__contains" in filters:
         value = _text(filters["labels__contains"], "labels__contains")
         criteria.append(
             _label_match(
-                actor.organization_uid,
                 func.lower(Label.name).contains(value.lower(), autoescape=True),
             )
         )
@@ -260,9 +257,9 @@ def filter_visible_tables(
             try:
                 uids = [UUID(token) for token in tokens]
             except ValueError:
-                criteria.append(_label_match(actor.organization_uid, Label.name.in_(tokens)))
+                criteria.append(_label_match(Label.name.in_(tokens)))
             else:
-                criteria.append(_label_match(actor.organization_uid, Label.uid.in_(uids)))
+                criteria.append(_label_match(Label.uid.in_(uids)))
     if "q" in filters:
         value = _text(filters["q"], "q").strip()
         if value:

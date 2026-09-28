@@ -65,7 +65,6 @@ def patch_update_details(
     update = session.get(UpdateNode, update_uid)
     if (
         update is None
-        or update.organization_uid != actor.organization_uid
         or update.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True
@@ -124,7 +123,6 @@ def batch_patch_update_details(
     updates = list(
         session.scalars(
             select(UpdateNode).where(
-                UpdateNode.organization_uid == actor.organization_uid,
                 UpdateNode.environment_uid == actor.environment_uid,
                 UpdateNode.update_hash.in_(patches),
             )

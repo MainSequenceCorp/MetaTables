@@ -10,8 +10,8 @@ at API startup with `METATABLES_LOCAL_STORAGE_DIR` and, optionally,
 `METATABLES_LOCAL_TABLES_FILE`. The client discovers the effective source through
 `GET /runtime-context/`; it does not select a database engine or open a local file.
 
-SQLite files persist across restarts and are isolated by Organization, checkout,
-and branch. Restart the API and client when Git source changes. The migration
+SQLite files persist across restarts and are isolated by canonical repository,
+checkout, and branch. Restart the API and client when Git source changes. The migration
 client needs access to the API-selected file, while ordinary client operations
 need only the API URL, SDK identity, and private local token.
 

@@ -62,7 +62,7 @@ def update_payloads(request, session, actor, rows):
         'table_updater_source_code': source_code_url(row.table_updater_source_code_ref),
         'ogm_dependencies_linked': row.ogm_dependencies_linked,
         'output_table': outputs[row.output_table_uid], 'update_details': details_payload(details.get(row.uid)),
-        'labels': [label.name for label in labels.list_for_target(kind='update_node', target_uid=row.uid, organization_uid=actor.organization_uid)]}
+        'labels': [label.name for label in labels.list_for_target(kind='update_node', target_uid=row.uid, )]}
         for row in rows]
 
 def page_records(request, session, statement, serialize):

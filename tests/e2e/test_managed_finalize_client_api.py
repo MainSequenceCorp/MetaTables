@@ -27,14 +27,14 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         repo = CatalogRepository(session)
         repo.set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+             environment_uid=environment_uid, protected=False
         )
         table = repo.register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="platform_managed", schema_management_mode="alembic_managed",
             provisioning_status="reserved", migration_package="example",
@@ -46,11 +46,8 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
             },
         ))
         table_uid = table.uid
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         GrantRepository(session).set_table_grant(
-            table_uid=table_uid, organization_uid=organization_uid,
+            table_uid=table_uid,
             environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
@@ -126,7 +123,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
                     MetaTableColumn.meta_table_uid == table_uid
                 ))] == ["uid", "value"]
                 GrantRepository(session).revoke_table_grant(
-                    table_uid=table_uid, organization_uid=organization_uid,
+                    table_uid=table_uid,
                     environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
                 )
                 session.commit()
@@ -146,11 +143,11 @@ def test_physical_finalization_resolves_fk_to_default_schema_catalog_binding(tmp
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, source_uid = (uuid4() for _ in range(3))
+    environment_uid, source_uid = (uuid4() for _ in range(2))
     with Session(engine) as session:
         repository = CatalogRepository(session)
         target = repository.register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="parents",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
@@ -161,7 +158,7 @@ def test_physical_finalization_resolves_fk_to_default_schema_catalog_binding(tmp
             },
         ))
         child = repository.register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="children",
             management_mode="platform_managed", schema_management_mode="alembic_managed",
             provisioning_status="reserved", migration_package="example",
@@ -191,13 +188,13 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         CatalogRepository(session).set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+             environment_uid=environment_uid, protected=False
         )
         table = CatalogRepository(session).register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="events",
             management_mode="platform_managed", schema_management_mode="alembic_managed",
             provisioning_status="reserved", migration_package="example",
@@ -211,11 +208,8 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
             },
         ))
         table_uid = table.uid
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         GrantRepository(session).set_table_grant(
-            table_uid=table_uid, organization_uid=organization_uid,
+            table_uid=table_uid,
             environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )

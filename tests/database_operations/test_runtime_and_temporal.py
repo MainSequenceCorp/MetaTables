@@ -27,11 +27,11 @@ from api.backend.integrations.runtime_data_sources import ConnectionSettings, Ru
 
 
 def make_source(*, kind="postgresql", access="read_write", capabilities=CAPABILITIES):
-    uid, org, env = uuid4(), uuid4(), uuid4()
+    uid, env = uuid4(), uuid4()
     return RuntimeDataSource(
-        uid=uid, organization_uid=org, environment_uid=env, class_type=kind, status="AVAILABLE",
+        uid=uid, environment_uid=env, class_type=kind, status="AVAILABLE",
         capabilities=DataSourceCapabilities(
-            uid=uid, organization_uid=org, storage_access_mode=access,
+            uid=uid, storage_access_mode=access,
             default_schema="public", enabled_capabilities=frozenset(capabilities),
         ),
         connection=ConnectionSettings(
@@ -121,7 +121,7 @@ def test_runtime_dispatch_binds_the_current_source_and_schema(monkeypatch):
     observed = {}
     def fetch(connection_uri, table_name, schema_name=None):
         observed.update(uri=connection_uri, schema=schema_name, table=table_name)
-        return pd.DataFrame([{ "value": 9 }])
+        return pd.DataFrame([{"value": 9 }])
     monkeypatch.setattr(postgresql, "execute_query_as_df", fetch)
     with database_operations(make_source(), access="read") as bound:
         result = bound.call("execute_query_as_df", table_name="events")

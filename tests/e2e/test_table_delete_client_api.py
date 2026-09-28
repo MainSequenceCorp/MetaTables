@@ -28,30 +28,27 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         CatalogRepository(session).set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+             environment_uid=environment_uid, protected=False
         )
         table = CatalogRepository(session).register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         table_uid = table.uid
         hidden = CatalogRepository(session).register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="hidden",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         hidden_uid = hidden.uid
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         GrantRepository(session).set_table_grant(
-            table_uid=table_uid, organization_uid=organization_uid,
+            table_uid=table_uid,
             environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
@@ -60,14 +57,14 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
     class Sources:
         calls = 0
 
-        def get(self, uid, *, organization_uid, environment_uid):
-            assert (uid, organization_uid, environment_uid) == (
-                source_uid, globals_org, globals_env
+        def get(self, uid, *, environment_uid):
+            assert (uid, environment_uid) == (
+                source_uid, globals_env
             )
             self.calls += 1
             return object()
 
-    globals_org, globals_env = organization_uid, environment_uid
+    globals_env = environment_uid
     sources = Sources()
     drops = []
 
@@ -90,7 +87,7 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 MetaTable, "_sdk_owned_query_context",
-                classmethod(lambda cls, operation: {"organization_environment_uid": str(environment_uid)}),
+                classmethod(lambda cls, operation: {"environment_uid": str(environment_uid)}),
             )
             monkeypatch.setattr(
                 models, "make_request",
@@ -120,23 +117,20 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
 def test_physical_drop_failure_preserves_catalog(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         CatalogRepository(session).set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+             environment_uid=environment_uid, protected=False
         )
         table = CatalogRepository(session).register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         table_uid = table.uid
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         GrantRepository(session).set_table_grant(
-            table_uid=table_uid, organization_uid=organization_uid,
+            table_uid=table_uid,
             environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )
@@ -186,23 +180,20 @@ def test_physical_drop_failure_preserves_catalog(tmp_path):
 def test_delete_reconciles_if_protection_changes_during_physical_drop(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         CatalogRepository(session).set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+             environment_uid=environment_uid, protected=False
         )
         table = CatalogRepository(session).register_table(TableRegistration(
-            organization_uid=organization_uid, environment_uid=environment_uid,
+             environment_uid=environment_uid,
             data_source_uid=source_uid, physical_table_name="observations",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))
         table_uid = table.uid
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         GrantRepository(session).set_table_grant(
-            table_uid=table_uid, organization_uid=organization_uid,
+            table_uid=table_uid,
             environment_uid=environment_uid, principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=True,
         )

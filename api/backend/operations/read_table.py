@@ -43,7 +43,6 @@ def read_table_snapshot(
         table_name = table.physical_table_name
     source = data_source_client.get(
         data_source_uid,
-        organization_uid=actor.organization_uid,
         environment_uid=actor.environment_uid,
     )
     return physical_fetch(

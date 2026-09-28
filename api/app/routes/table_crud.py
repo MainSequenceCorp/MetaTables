@@ -25,8 +25,8 @@ def list_tables(request: Request, actor: TrustedActorFacts = Depends(trusted_act
     filters.setdefault('limit', 100)
     if request.url.path.startswith('/time-index-meta-tables'):
         filters['time_indexed'] = True
-    filters.setdefault('organization_environment_uid', str(actor.environment_uid))
-    if str(filters['organization_environment_uid']) != str(actor.environment_uid):
+    filters.setdefault('environment_uid', str(actor.environment_uid))
+    if str(filters['environment_uid']) != str(actor.environment_uid):
         raise HTTPException(404, 'Environment not found.')
     try:
         page = filter_visible_tables(session, actor=actor, filters=filters)

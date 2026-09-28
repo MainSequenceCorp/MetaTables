@@ -42,6 +42,15 @@ def check(project: Path = PROJECT) -> list[str]:
             errors.append(f'{name}: {exc}')
             continue
         for node in ast.walk(tree):
+            if '/migrations/versions/' not in name:
+                identifier = (
+                    node.attr if isinstance(node, ast.Attribute) else
+                    node.id if isinstance(node, ast.Name) else
+                    node.arg if isinstance(node, (ast.arg, ast.keyword)) else
+                    node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ''
+                )
+                if identifier and 'organization' in identifier.lower():
+                    errors.append(f'{name}:{node.lineno}: platform ownership must not enter application models or policy')
             modules = []
             if isinstance(node, ast.Import): modules = [a.name for a in node.names]
             if isinstance(node, ast.ImportFrom) and not node.level and node.module: modules = [node.module]

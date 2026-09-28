@@ -1,4 +1,4 @@
-"""Serialize catalog mutations that share one Organization Environment."""
+"""Serialize catalog mutations that share one Environment."""
 
 from __future__ import annotations
 

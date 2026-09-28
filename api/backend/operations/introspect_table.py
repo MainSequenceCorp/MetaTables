@@ -37,7 +37,6 @@ def introspect_table(
 
     source = data_source_client.get(
         binding[0],
-        organization_uid=actor.organization_uid,
         environment_uid=actor.environment_uid,
     )
     snapshot = physical_introspect(

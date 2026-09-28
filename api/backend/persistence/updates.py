@@ -79,7 +79,6 @@ class UpdateRepository:
         if not isinstance(build_configuration, dict):
             raise CatalogInvariantError("build_configuration must be an object")
         update = UpdateNode(
-            organization_uid=table.organization_uid,
             environment_uid=table.environment_uid,
             output_table_uid=table.uid,
             code_repository_branch_uid=code_repository_branch_uid,
@@ -99,9 +98,7 @@ class UpdateRepository:
         upstream = self.session.get(UpdateNode, upstream_uid)
         if update is None or upstream is None:
             raise CatalogInvariantError("Both update nodes must exist")
-        if update.organization_uid != upstream.organization_uid or (
-            update.environment_uid != upstream.environment_uid
-        ):
+        if update.environment_uid != upstream.environment_uid:
             raise CatalogInvariantError("Update dependencies must share one Environment")
         lock_environment(self.session, update.environment_uid)
         if update_uid == upstream_uid or self._reachable(upstream_uid, update_uid):
@@ -118,9 +115,7 @@ class UpdateRepository:
         time_index = self.session.get(TimeIndexTable, table_uid)
         if update is None or table is None or time_index is None:
             raise CatalogInvariantError("Update and upstream time-index table must exist")
-        if update.organization_uid != table.organization_uid or (
-            update.environment_uid != table.environment_uid
-        ):
+        if update.environment_uid != table.environment_uid:
             raise CatalogInvariantError("Table dependencies must share one Environment")
         lock_environment(self.session, update.environment_uid)
         if self.session.get(UpdateTableDependency, (update_uid, table_uid)) is None:

@@ -41,7 +41,6 @@ class CatalogRepository:
     def get_or_create_namespace(
         self,
         *,
-        organization_uid: UUID,
         environment_uid: UUID,
         name: str,
         description: str | None = None,
@@ -55,11 +54,8 @@ class CatalogRepository:
             )
         )
         if existing is not None:
-            if existing.organization_uid != organization_uid:
-                raise CatalogInvariantError("Namespace Environment belongs to another Organization")
             return existing, False
         namespace = Namespace(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             name=normalized,
             description=description,
@@ -69,13 +65,12 @@ class CatalogRepository:
         return namespace, True
 
     def rename_namespace(
-        self, *, namespace_uid: UUID, organization_uid: UUID, environment_uid: UUID, name: str
+        self, *, namespace_uid: UUID, environment_uid: UUID, name: str
     ) -> Namespace:
         lock_environment(self.session, environment_uid)
         namespace = self.session.get(Namespace, namespace_uid, with_for_update=True)
         if (
             namespace is None
-            or namespace.organization_uid != organization_uid
             or namespace.environment_uid != environment_uid
         ):
             raise CatalogInvariantError("Namespace does not exist in the requested Environment")
@@ -84,14 +79,13 @@ class CatalogRepository:
         return namespace
 
     def delete_namespace(
-        self, *, namespace_uid: UUID, organization_uid: UUID, environment_uid: UUID
+        self, *, namespace_uid: UUID, environment_uid: UUID
     ) -> int:
         """Remove a Namespace; the catalog FK unassigns its tables, not their data."""
         lock_environment(self.session, environment_uid)
         namespace = self.session.get(Namespace, namespace_uid, with_for_update=True)
         if (
             namespace is None
-            or namespace.organization_uid != organization_uid
             or namespace.environment_uid != environment_uid
         ):
             raise CatalogInvariantError("Namespace does not exist in the requested Environment")
@@ -118,7 +112,6 @@ class CatalogRepository:
             )
             foreign_key_targets = resolved_foreign_key_targets(
                 self.session,
-                organization_uid=registration.organization_uid,
                 data_source_uid=registration.data_source_uid,
                 contract=normalized_contract,
             )
@@ -126,23 +119,14 @@ class CatalogRepository:
             namespace = self.session.get(Namespace, registration.namespace_uid)
             if namespace is None:
                 raise CatalogInvariantError("Namespace does not exist")
-            if (
-                namespace.organization_uid != registration.organization_uid
-                or namespace.environment_uid != registration.environment_uid
-            ):
+            if namespace.environment_uid != registration.environment_uid:
                 raise CatalogInvariantError("Namespace must belong to the table Environment")
 
         environment_policy = self.session.get(EnvironmentPolicy, registration.environment_uid)
-        if (
-            environment_policy is not None
-            and environment_policy.organization_uid != registration.organization_uid
-        ):
-            raise CatalogInvariantError("Environment policy belongs to another Organization")
         protected = registration.schema_management_mode == "alembic_managed" or bool(
             environment_policy and environment_policy.protect_meta_tables_from_deletion
         )
         table = MetaTable(
-            organization_uid=registration.organization_uid,
             environment_uid=registration.environment_uid,
             data_source_uid=registration.data_source_uid,
             namespace_uid=registration.namespace_uid,
@@ -173,7 +157,6 @@ class CatalogRepository:
             GrantRepository(self.session).apply_namespace_grants_to_table(
                 table_uid=table.uid,
                 namespace_uid=registration.namespace_uid,
-                organization_uid=registration.organization_uid,
                 environment_uid=registration.environment_uid,
             )
         if registration.time_index is not None:
@@ -198,10 +181,7 @@ class CatalogRepository:
             namespace = self.session.get(Namespace, namespace_uid)
             if namespace is None:
                 raise CatalogInvariantError("Namespace does not exist")
-            if (
-                namespace.organization_uid != table.organization_uid
-                or namespace.environment_uid != table.environment_uid
-            ):
+            if namespace.environment_uid != table.environment_uid:
                 raise CatalogInvariantError("Namespace must belong to the table Environment")
         lock_environment(self.session, table.environment_uid)
         table.namespace_uid = namespace_uid
@@ -210,7 +190,6 @@ class CatalogRepository:
             GrantRepository(self.session).apply_namespace_grants_to_table(
                 table_uid=table_uid,
                 namespace_uid=namespace_uid,
-                organization_uid=table.organization_uid,
                 environment_uid=table.environment_uid,
             )
         return table
@@ -218,7 +197,6 @@ class CatalogRepository:
     def set_environment_protection(
         self,
         *,
-        organization_uid: UUID,
         environment_uid: UUID,
         protected: bool,
     ) -> EnvironmentPolicy:
@@ -227,15 +205,12 @@ class CatalogRepository:
         if policy is None:
             policy = EnvironmentPolicy(
                 environment_uid=environment_uid,
-                organization_uid=organization_uid,
                 protect_meta_tables_from_deletion=protected,
             )
             self.session.add(policy)
             self.session.flush()
             was_protected = False
         else:
-            if policy.organization_uid != organization_uid:
-                raise CatalogInvariantError("Environment policy belongs to another Organization")
             was_protected = policy.protect_meta_tables_from_deletion
             policy.protect_meta_tables_from_deletion = protected
             policy.updated_at = utc_now()
@@ -244,7 +219,6 @@ class CatalogRepository:
                 update(MetaTable)
                 .where(
                     MetaTable.environment_uid == environment_uid,
-                    MetaTable.organization_uid == organization_uid,
                 )
                 .values(protect_from_deletion=True)
             )

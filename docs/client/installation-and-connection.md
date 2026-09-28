@@ -7,7 +7,9 @@ require running another service locally.
 ## Current SDK prerequisite
 
 This development version needs SDK DataSource directory/runtime access, independent
-Git source context from SDK ADR 0035, and the optional caller-assertion verifier. These interfaces currently live in the
+Git source context from SDK ADR 0035, backend-owned authorization without expected
+ownership arguments, neutral DataSource Environment metadata, and the optional
+caller-assertion verifier. These interfaces currently live in the
 local SDK checkout on `metatables_removal`; no compatible published release or immutable revision has
 been selected yet. A version number alone does not establish compatibility.
 
@@ -59,3 +61,16 @@ Use SDK configuration for platform authentication and repository identity. Use
 `METATABLES_API_URL` for table operations. The API selects the effective DataSource. The client discovers its scope and
 dialect through `/runtime-context/`. Never point the SDK session
 at the MetaTables URL to make table requests work.
+
+## Response and DataSource compatibility
+
+This branch exposes `environment_uid` and `environment_name` in MetaTables
+responses. Local resources use `scope_kind="local_workspace"` and their stable
+`scope_uid`; their platform `environment_uid` is null. Update response consumers
+together with the API and client.
+
+`metatables.DataSource` describes the effective API source and provides table
+operations through that API. Use `mainsequence.client.DataSource` for platform
+directory or workload connection calls. The two resources have separate APIs.
+For existing local catalogs, follow [local-store adoption](../operations/local-runtime.md#adopt-an-existing-local-store)
+before restarting the local API.

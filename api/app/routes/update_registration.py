@@ -45,7 +45,6 @@ def get_or_create_update(
     table = session.get(MetaTable, payload.output_table_uid)
     if (
         table is None
-        or table.organization_uid != actor.organization_uid
         or table.environment_uid != actor.environment_uid
         or session.get(TimeIndexTable, payload.output_table_uid) is None
         or not GrantRepository(session).may_access_table(
@@ -66,8 +65,7 @@ def get_or_create_update(
         output = project_meta_tables(session, rows=(table,), actor=actor)[0]
         details = session.get(UpdateDetails, update.uid)
         labels = LabelRepository(session).list_for_target(
-            kind="update_node", target_uid=update.uid, organization_uid=actor.organization_uid
-        )
+            kind="update_node", target_uid=update.uid, )
         result = {
             "uid": str(update.uid),
             "update_hash": update.update_hash,

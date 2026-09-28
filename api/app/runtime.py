@@ -31,7 +31,6 @@ UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 @dataclass(frozen=True)
 class LocalIdentity:
     user_uid: UUID
-    organization_uid: UUID
     environment_uid: UUID
     workspace: LocalWorkspace | None = None
 
@@ -128,12 +127,10 @@ def resolve_sdk_identity() -> LocalIdentity:
         raise RuntimeError("Local SDK identity is unavailable") from exc
     if type(getattr(user, "is_active", None)) is not bool or not user.is_active:
         raise RuntimeError("Local SDK User is inactive or has no active status")
-    organization = getattr(user, "organization", None)
-    organization_uid = _canonical_uuid(getattr(organization, "uid", None), "Organization UID")
-    workspace = select_local_workspace(organization_uid=organization_uid, source=source)
+    user_uid = _canonical_uuid(getattr(user, "uid", None), "User UID")
+    workspace = select_local_workspace(source=source)
     return LocalIdentity(
-        user_uid=_canonical_uuid(getattr(user, "uid", None), "User UID"),
-        organization_uid=organization_uid,
+        user_uid=user_uid,
         # Existing catalog scope columns hold this local workspace identity.
         # Public descriptors distinguish it from a platform Environment.
         environment_uid=workspace.uid,

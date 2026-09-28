@@ -53,3 +53,11 @@ def test_boundary_guard_rejects_client_database_and_registered_branch_dependency
     assert any('must not open databases' in error for error in errors)
     assert any('registered branch' in error for error in errors)
     assert any('authorized migration adapter' in error for error in errors)
+def test_boundary_guard_rejects_replicated_ownership_policy(tmp_path):
+    source = tmp_path / 'api/backend'
+    source.mkdir(parents=True)
+    (source / 'bad_scope.py').write_text(
+        'def check(source, organization_uid):\n'
+        '    return source.organization_uid == organization_uid\n'
+    )
+    assert any('platform ownership' in error for error in check_boundaries(tmp_path))

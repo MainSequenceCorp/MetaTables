@@ -25,21 +25,17 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
         catalog.set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
-        )
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
+             environment_uid=environment_uid, protected=False
         )
         grants = GrantRepository(session)
         table_uids = {}
         for name in ("alpha_first", "alpha_second", "alpha_hidden"):
             table = catalog.register_table(
                 TableRegistration(
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     data_source_uid=source_uid,
                     physical_table_name=name,
@@ -53,7 +49,6 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
             if name != "alpha_hidden":
                 grants.set_table_grant(
                     table_uid=table.uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -90,7 +85,7 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
                 MetaTable,
                 "_sdk_owned_query_context",
                 classmethod(
-                    lambda cls, operation: {"organization_environment_uid": str(environment_uid)}
+                    lambda cls, operation: {"environment_uid": str(environment_uid)}
                 ),
             )
             monkeypatch.setattr(
@@ -109,7 +104,7 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
             assert results[0].uid == str(table_uids["alpha_first"])
             assert results[0].data_source_uid == str(source_uid)
             assert results[0].data_source.uid == str(source_uid)
-            assert results[0].organization_environment_uid == str(environment_uid)
+            assert results[0].environment_uid == str(environment_uid)
             assert results[0].time_indexed is False
             column_results = MetaTable.column_search("temp")
             assert column_results["count"] == 1
@@ -128,13 +123,12 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
                 "/meta-tables/filter/",
                 json={
                     "identifier__contains": "alpha",
-                    "organization_environment_uid": str(uuid4()),
+                    "environment_uid": str(uuid4()),
                 },
             ).status_code == 404
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uids["alpha_second"],
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,

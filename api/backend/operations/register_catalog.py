@@ -73,7 +73,7 @@ def register_catalog_entry(
     ``allow_new``. Existing rows always require the local edit grant. This
     function never replaces or drops an existing physical table.
     """
-    if source.organization_uid != actor.organization_uid or source.environment_uid != actor.environment_uid:
+    if source.environment_uid != actor.environment_uid:
         raise CatalogInvariantError("DataSource is outside the actor Environment")
     try:
         requested_source_uid = UUID(str(payload.get("data_source_uid")))
@@ -109,7 +109,6 @@ def register_catalog_entry(
         identifier = payload.get('identifier')
         existing_identifier = session.scalar(select(MetaTable).where(
             MetaTable.environment_uid == actor.environment_uid,
-            MetaTable.organization_uid == actor.organization_uid,
             MetaTable.identifier == identifier,
         )) if identifier else None
         if existing_identifier is not None:
@@ -136,7 +135,6 @@ def register_catalog_entry(
     )
     lock_environment(session, actor.environment_uid)
     existing = session.scalar(select(MetaTable).where(
-        MetaTable.organization_uid == actor.organization_uid,
         MetaTable.data_source_uid == source.uid,
         MetaTable.physical_schema == schema,
         MetaTable.physical_table_name == name,
@@ -162,7 +160,6 @@ def register_catalog_entry(
     repository = CatalogRepository(session)
     if isinstance(namespace_name, str) and namespace_name.strip():
         namespace, _ = repository.get_or_create_namespace(
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
             name=namespace_name,
         )
@@ -171,7 +168,6 @@ def register_catalog_entry(
     if not isinstance(alembic, Mapping):
         raise CatalogInvariantError("schema_management.alembic must be an object")
     registration = TableRegistration(
-        organization_uid=actor.organization_uid,
         environment_uid=actor.environment_uid,
         data_source_uid=source.uid,
         physical_table_name=name,
@@ -201,7 +197,6 @@ def register_catalog_entry(
             specialization.partition_strategy = payload.get("partition_strategy") or "backend_default"
     GrantRepository(session).set_table_grant(
         table_uid=table.uid,
-        organization_uid=actor.organization_uid,
         environment_uid=actor.environment_uid,
         principal_kind="user",
         principal_uid=actor.user_uid,
@@ -215,7 +210,7 @@ def register_catalog_entry(
     if labels:
         LabelRepository(session).mutate_target(
             kind="meta_table", target_uid=table.uid,
-            organization_uid=actor.organization_uid, mode="replace",
+            mode="replace",
             names=labels, created_by_user_uid=actor.user_uid,
         )
     session.flush()

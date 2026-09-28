@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import URL, make_url
@@ -47,6 +48,28 @@ def create_catalog_engine(
     return engine
 
 
+@contextmanager
+def catalog_migration_connection(engine: Engine):
+    """Migrate atomically without SQLite table rebuilds cascading into children."""
+    with engine.connect() as connection:
+        if engine.dialect.name != "sqlite":
+            with connection.begin():
+                yield connection
+            return
+        raw = connection.connection.driver_connection
+        previous = raw.execute("PRAGMA foreign_keys").fetchone()[0]
+        raw.execute("PRAGMA foreign_keys=OFF")
+        try:
+            with connection.begin():
+                # create_catalog_engine emits BEGIN IMMEDIATE. Also support plain
+                # SQLAlchemy engines supplied by applications and migration tools.
+                if not raw.in_transaction:
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                yield connection
+                if connection.exec_driver_sql("PRAGMA foreign_key_check").first():
+                    raise RuntimeError("Catalog migration would leave invalid references")
+        finally:
+            raw.execute(f"PRAGMA foreign_keys={int(previous)}")
 def upgrade_catalog(engine: Engine) -> None:
     """Use the same packaged catalog migration history for both engines."""
     from importlib import import_module
@@ -57,7 +80,7 @@ def upgrade_catalog(engine: Engine) -> None:
 
     config = Config()
     config.set_main_option("script_location", str(Path(import_module("api.backend.migrations").__file__).parent))
-    with engine.begin() as connection:
+    with catalog_migration_connection(engine) as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
 

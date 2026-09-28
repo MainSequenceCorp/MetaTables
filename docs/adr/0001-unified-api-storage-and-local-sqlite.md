@@ -2,11 +2,12 @@
 
 Date: 2026-09-28
 
-Status: Accepted and implemented.
+Status: Accepted.
 
 Companion decision: [Main Sequence SDK ADR 0035: Independent Git source and platform execution context](https://github.com/mainsequence-sdk/mainsequence-sdk/blob/metatables_removal/docs/adr/0035-independent-git-source-and-platform-context.md).
-The SDK prerequisite is implemented on `metatables_removal` in commit
-`c323b22c` and remains a local development dependency until it is published.
+The SDK prerequisite is implemented on `metatables_removal`; the current local
+checkout includes the authorization-boundary correction and remains the development
+dependency until these interfaces are published.
 
 ## Context
 
@@ -66,7 +67,7 @@ is defined below; it applies to both databases.
 
 | Owner | Responsibility |
 | --- | --- |
-| Main Sequence SDK | Authentication, platform identity and authorized Environment context, generic Git source context, optional platform branch resolution, and platform DataSource access. |
+| Main Sequence SDK | Authentication, platform identity and selected Environment context, generic Git source context, optional platform branch resolution, and platform DataSource access. |
 | MetaTables API | Effective DataSource selection, local workspace scope, catalog, grants, contracts, lifecycle, physical execution, and database adapters. |
 | MetaTables client | Authoring, common HTTP resources, producer logic, readers, and the common Alembic command workflow. |
 
@@ -75,11 +76,33 @@ SDK interfaces instead of implementing another Git/platform resolver. No
 database engine, local DataSource policy, or MetaTables runtime mode is added to
 the SDK.
 
+### Authorization boundary
+
+Platform ownership and membership policy belongs exclusively to the platform
+backend. Neither MetaTables nor the SDK implements Organization authorization.
+MetaTables has no Organization model, ownership column, membership gate, index,
+constraint, request context, or runtime requirement. SDK backend resource fields
+remain response data; MetaTables does not copy them into its own models.
+
+MetaTables authorizes its own table and namespace operations using authenticated
+User/Team identities, explicit resource grants, and the effective API scope.
+Environment/workspace isolation and deletion protection remain independent of
+platform ownership. Missing membership rows are not an application admission gate.
+
+Catalog uniqueness uses DataSource/schema/table physical identity, scope plus
+idempotency key, and catalog-wide label names/slugs. An additive catalog migration
+checks collisions before dropping retired ownership columns and membership state.
+Applied historical revisions remain immutable migration inputs, not current models.
+Local storage adoption copies an explicitly selected old workspace, upgrades its
+catalog, and rebinds scope/source IDs and markers without deleting original files.
+This corrects the earlier Organization requirements in this ADR in place, while
+preserving independent SDK Git discovery and unregistered-branch development.
+
 ### Local defaults and scope
 
 The existing local launcher selects two separate persistent files,
 `catalog.sqlite` and `tables.sqlite`, in an application-owned directory scoped to
-the authenticated Organization, checkout/workspace, and Git branch. Commit SHA
+the checkout/workspace, canonical repository, and Git branch. Commit SHA
 is provenance, not part of the persistent directory identity. Restarting the same
 workspace and branch reuses its data; another branch gets a separate catalog and
 table store even when its logical identifiers and physical table names match.
@@ -94,7 +117,7 @@ configuration error rather than selecting a remote database.
 The API owns a stable local workspace UID and local DataSource UID. They are
 identified as local scope, never presented as registered platform Environment or
 CodeRepositoryBranch UIDs, and never registered through platform APIs. SDK login
-and authenticated Organization identity remain required. A platform Environment
+and authenticated User identity remain required. A platform Environment
 is needed only for operations that actually use its resources, not for storing
 local MetaTables data.
 
@@ -234,6 +257,15 @@ platform resources without their required context.
 
 ## Acceptance criteria
 
+- SDK access decisions come only from backend responses; no ownership preflight
+  or expected-Organization argument is required by MetaTables.
+- Current catalog models, constraints, API responses, client models, workspace
+  identity and migration roles have no platform ownership dimension.
+- Fresh and upgraded catalogs have the same schema. Conflicting physical keys,
+  label keys or idempotency keys fail preflight without partially migrating.
+- Existing local stores can be explicitly adopted with rows, grants and migration
+  history preserved; different branches remain isolated.
+
 - A fresh unregistered `test` branch starts the local API with no PostgreSQL
   service, physical-source fixture file, or platform branch/DataSource creation.
 - The real client/API tutorial performs reserve, Alembic migration, finalize,
@@ -285,6 +317,21 @@ The breaking removals include `metatables.local_data`,
 `DataSource.insert_data_into_local_table`, `DataSource.get_earliest_value`,
 `SessionDataSource.set_local_db`, and the old storage-type constants. Use the
 local API and its effective DataSource instead.
+
+The authorization correction removes Organization fields and membership admission
+from current catalog models, request context, providers, and client responses.
+`DataSource` is a MetaTables API projection, without inherited SDK directory or
+runtime-connection methods. Platform directory calls use `mainsequence.client.DataSource`.
+Responses expose neutral `environment_uid` and `environment_name` fields; local
+workspaces retain their separate `scope_kind`/`scope_uid` identity.
+
+Catalog revision `0010_remove_organization` upgrades existing installations with
+collision preflight. SQLite migrations suspend foreign-key enforcement outside
+the transaction while rebuilding tables, validate references before commit, and
+restore enforcement afterward. This avoids cascading data loss during a table
+rebuild. Both SQLite and PostgreSQL tests seed catalog relationships and verify
+preservation and collision rollback. `metatables local-storage adopt` copies and
+rebinds an earlier store; its tests also verify original files remain unchanged.
 
 Verification uses real HTTP, migrated catalog databases, and physical tables:
 

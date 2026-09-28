@@ -1,7 +1,7 @@
 # Permissions, namespaces, and labels
 
 Authentication identifies the caller. The API separately resolves current
-Organization membership and active Team membership, then checks resource grants.
+active application Team membership, then checks resource grants.
 An SDK workload credential for storage does not confer a human's table access.
 
 Table and namespace grants are keyed by public User or Team UIDs. A grant can
@@ -9,10 +9,10 @@ allow view or edit; edit implies view. List, graph, and search operations filter
 out invisible resources. Object operations commonly return 404 for missing or
 invisible records so they do not disclose resource existence.
 
-Hosted requests require the catalog's Environment policy and active Organization
-membership. Local mode uses the authenticated SDK Organization and API-owned workspace;
-it can operate without seeded policy/member rows, but an explicit Organization
-mismatch or inactive membership denies access. Both modes enforce object grants.
+Hosted requests carry SDK-verified caller identity and Environment scope. Local
+requests use the authenticated SDK User and API-owned workspace. Both modes use
+the same grant predicates. No membership or Environment protection row is needed
+to admit an authenticated caller. Optional Environment protection controls deletion.
 
 ## Namespace propagation
 
@@ -25,7 +25,7 @@ blanket revocation of existing table grants.
 ## Labels and public availability
 
 Labels classify resources; they do not authorize operations. The catalog owns
-label names, normalized slugs, and table links. Supported table PATCH operations
+catalog-wide unique label names and normalized slugs, and table links. Supported table PATCH operations
 can replace the label set.
 
 Grant repositories and namespace-management logic currently exist inside the
@@ -37,8 +37,7 @@ API feature; see the [capability reference](../reference/capabilities.md).
 ## Destructive operations
 
 Deletion requires edit access, including access to every affected catalog table
-in a cascade. Current code does not implement a separate organization-admin
-role check for cascade deletion. Explicit confirmation and schema-management
+in a cascade. Explicit confirmation and schema-management
 protection overrides do not bypass Environment protection. PostgreSQL cascade
 can also affect database dependents outside the catalog, so the physical role's
 privileges remain part of the operation's boundary. SQLite rejects a physical

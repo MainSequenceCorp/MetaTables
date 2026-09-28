@@ -30,7 +30,7 @@ def sql_executor() -> Callable:
 
 def authorized_table(session, actor, uid, *, edit=False, reserved_policy='reject'):
     table = session.get(MetaTable, uid)
-    if (table is None or table.organization_uid != actor.organization_uid
+    if (table is None
         or table.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, edit=edit)):
         raise HTTPException(404, 'MetaTable not found.')
@@ -72,8 +72,7 @@ class CompiledOperation(BaseModel):
 
 def _execute(executor, sources, actor, table, **kwargs):
     try:
-        source = sources.get(table.data_source_uid, organization_uid=actor.organization_uid,
-                             environment_uid=actor.environment_uid)
+        source = sources.get(table.data_source_uid, environment_uid=actor.environment_uid)
         dialect = kwargs.pop('dialect', None)
         paramstyle = kwargs.pop('paramstyle', None)
         expected = 'sqlite' if source.class_type == 'sqlite' else 'postgresql'

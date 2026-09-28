@@ -147,7 +147,6 @@ def issue_schema_migration_credential(
     *,
     source: RuntimeDataSource,
     actor_user_uid: UUID,
-    actor_organization_uid: UUID,
     environment_uid: UUID,
     schema_names: frozenset[str],
     ttl_seconds: int = 900,
@@ -159,10 +158,7 @@ def issue_schema_migration_credential(
     The Source credential must have role/grant authority. PostgreSQL role DDL
     and schema grants commit together; an uncertain commit is reported as such.
     """
-    if (
-        source.organization_uid != actor_organization_uid
-        or source.environment_uid != environment_uid
-    ):
+    if source.environment_uid != environment_uid:
         raise MigrationRoleError("data_source_scope_mismatch")
     if not isinstance(actor_user_uid, UUID):
         raise MigrationRoleError("invalid_actor_uid")
@@ -183,14 +179,12 @@ def issue_schema_migration_credential(
     owner_role_name = _role_name("ms_ds", source_part[:24], "migration_owner")
     role_name = _role_name(
         "ms_mig",
-        f"o{actor_organization_uid.hex}",
         f"u{actor_user_uid.hex}",
         source_part,
     )
     application_name = ":".join(
         (
             "mainsequence_alembic",
-            _role_part(actor_organization_uid),
             _role_part(actor_user_uid),
             _role_part(package),
             _role_part(migration_namespace),

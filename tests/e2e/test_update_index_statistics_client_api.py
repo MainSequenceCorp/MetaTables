@@ -30,15 +30,14 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         repository = CatalogRepository(session)
         repository.set_environment_protection(
-            organization_uid=organization_uid, environment_uid=environment_uid, protected=False
+             environment_uid=environment_uid, protected=False
         )
         table = repository.register_table(
             TableRegistration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=source_uid,
                 physical_table_name="observations",
@@ -53,12 +52,8 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
             )
         )
         table_uid = table.uid
-        ActorMembershipRepository(session).set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             principal_kind="user",
             principal_uid=user_uid,
@@ -70,9 +65,9 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
     class SourceProvider:
         calls = 0
 
-        def get(self, uid, *, organization_uid, environment_uid):
-            assert (uid, organization_uid, environment_uid) == (
-                source_uid, globals_organization_uid, globals_environment_uid
+        def get(self, uid, *, environment_uid):
+            assert (uid, environment_uid) == (
+                source_uid, globals_environment_uid
             )
             self.calls += 1
             return object()
@@ -80,7 +75,7 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
         def close(self):
             pass
 
-    globals_organization_uid, globals_environment_uid = organization_uid, environment_uid
+    globals_environment_uid = environment_uid
     provider = SourceProvider()
 
     def override_session():
@@ -122,7 +117,6 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
                 assert stats["index_progress"]["asset-a"] == "2026-09-27T10:00:00+00:00"
                 GrantRepository(session).revoke_table_grant(
                     table_uid=table_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,

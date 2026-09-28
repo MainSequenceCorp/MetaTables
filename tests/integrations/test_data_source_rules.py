@@ -13,7 +13,6 @@ from api.backend.domain.data_source_rules import (
 def capabilities(mode="read_write", enabled=()):
     return DataSourceCapabilities(
         uid=uuid4(),
-        organization_uid=uuid4(),
         storage_access_mode=mode,
         default_schema="public",
         enabled_capabilities=frozenset(enabled),

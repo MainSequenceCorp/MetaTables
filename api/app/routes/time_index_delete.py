@@ -70,7 +70,6 @@ def delete_after_date(
     if (
         table is None
         or specialization is None
-        or table.organization_uid != actor.organization_uid
         or table.environment_uid != actor.environment_uid
         or table.provisioning_status != "active"
         or not GrantRepository(session).may_access_table(
@@ -81,7 +80,6 @@ def delete_after_date(
     try:
         source = sources.get(
             table.data_source_uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
         selection = coerce_selection(

@@ -29,16 +29,14 @@ def _source(
     password="unused",
     mode="read_write",
 ):
-    uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
+    uid, environment_uid = uuid4(), uuid4()
     return RuntimeDataSource(
         uid=uid,
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         class_type="postgresql",
         status="AVAILABLE",
         capabilities=DataSourceCapabilities(
             uid=uid,
-            organization_uid=organization_uid,
             storage_access_mode=mode,
             default_schema="public",
             enabled_capabilities=frozenset(

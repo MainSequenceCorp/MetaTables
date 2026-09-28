@@ -34,7 +34,7 @@ contract. Preserve the user's existing authorization and scope.
   as a substitute for ordinary managed application-table migrations.
 
 A UID is catalog identity. An optional identifier is unique in an Environment.
-A physical binding is Organization + DataSource + schema + table name. A catalog
+A physical binding is DataSource + schema + table name. A catalog
 namespace groups resources and grants; it is not a SQL schema. Contract hashes
 are fingerprints, not table identity. See `docs/concepts/identity-and-scope.md`.
 

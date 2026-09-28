@@ -31,9 +31,8 @@ def catalog():
     engine.dispose()
 
 
-def _table(catalog, *, organization_uid, environment_uid, data_source_uid, name, identifier):
+def _table(catalog, *, environment_uid, data_source_uid, name, identifier):
     return CatalogRepository(catalog).register_table(TableRegistration(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         data_source_uid=data_source_uid,
         physical_table_name=name,
@@ -45,26 +44,26 @@ def _table(catalog, *, organization_uid, environment_uid, data_source_uid, name,
 
 
 def test_body_filter_scopes_before_count_and_pagination(catalog):
-    organization_uid, environment_uid, user_uid, source_uid = (uuid4() for _ in range(4))
-    actor = TrustedActorFacts(user_uid, organization_uid, environment_uid, True, frozenset())
+    environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
+    actor = TrustedActorFacts(user_uid, environment_uid, True, frozenset())
     namespace, _ = CatalogRepository(catalog).get_or_create_namespace(
-        organization_uid=organization_uid, environment_uid=environment_uid, name=" Analytics "
+         environment_uid=environment_uid, name=" Analytics "
     )
-    visible = _table(catalog, organization_uid=organization_uid, environment_uid=environment_uid,
+    visible = _table(catalog, environment_uid=environment_uid,
                      data_source_uid=source_uid, name="alpha_orders", identifier="alpha")
-    hidden = _table(catalog, organization_uid=organization_uid, environment_uid=environment_uid,
+    hidden = _table(catalog, environment_uid=environment_uid,
                     data_source_uid=source_uid, name="alpha_private", identifier="private")
-    other_environment = _table(catalog, organization_uid=organization_uid, environment_uid=uuid4(),
+    other_environment = _table(catalog, environment_uid=uuid4(),
                                data_source_uid=source_uid, name="alpha_elsewhere", identifier="elsewhere")
     CatalogRepository(catalog).assign_namespace(table_uid=visible.uid, namespace_uid=namespace.uid)
     for table in (visible, other_environment):
         GrantRepository(catalog).set_table_grant(
-            table_uid=table.uid, organization_uid=organization_uid,
+            table_uid=table.uid,
             environment_uid=table.environment_uid, principal_kind="user", principal_uid=user_uid,
             can_view=True, can_edit=False,
         )
     LabelRepository(catalog).mutate_target(
-        kind="meta_table", target_uid=visible.uid, organization_uid=organization_uid,
+        kind="meta_table", target_uid=visible.uid,
         mode="add", names=["Revenue"],
     )
 
@@ -77,7 +76,7 @@ def test_body_filter_scopes_before_count_and_pagination(catalog):
         {"labels": "Revenue"},
         {"labels__contains": "VEN"},
         {"physical_table_name__contains": "orders"},
-        {"organization_environment_uid__in": [str(environment_uid), str(other_environment.environment_uid)]},
+        {"environment_uid__in": [str(environment_uid), str(other_environment.environment_uid)]},
     ):
         page = filter_visible_tables(catalog, actor=actor, filters=filters)
         assert page.count == 1, filters
@@ -85,13 +84,13 @@ def test_body_filter_scopes_before_count_and_pagination(catalog):
 
     assert filter_visible_tables(catalog, actor=actor, filters={"uids": [str(hidden.uid)]}).count == 0
     assert filter_visible_tables(catalog, actor=actor, filters={"namespace__isnull": True}).count == 0
-    assert filter_visible_tables(catalog, actor=actor, filters={"organization_environment__isnull": True}).count == 0
+    assert filter_visible_tables(catalog, actor=actor, filters={"environment__isnull": True}).count == 0
     assert filter_visible_tables(catalog, actor=actor, filters={"q": "alpha", "offset": 1}).results == ()
     assert filter_visible_tables(catalog, actor=actor, filters={"q": "alpha", "offset": 1}).count == 1
 
 
 def test_body_filter_rejects_unknown_or_invalid_controls(catalog):
-    actor = TrustedActorFacts(uuid4(), uuid4(), uuid4(), True, frozenset())
+    actor = TrustedActorFacts(uuid4(), uuid4(), True, frozenset())
     for filters in (
         {}, {"limit": 1}, {"unexpected": "x", "q": "x"},
         {"uid__in": []}, {"uids": ["not-a-uid"]},

@@ -57,7 +57,7 @@ def _plan(session, actor, root_uid, payload):
         raise HTTPException(404, 'MetaTable not found.')
     policy = session.get(EnvironmentPolicy, actor.environment_uid)
     for row in rows:
-        if (row.organization_uid != actor.organization_uid or row.environment_uid != actor.environment_uid
+        if (row.environment_uid != actor.environment_uid
             or not GrantRepository(session).may_access_table(table_uid=row.uid, actor=actor, edit=True)):
             raise HTTPException(404, 'An affected MetaTable was not found.')
         if row.uid != root_uid and not (payload.delete_referencing_time_index_meta_tables if row.kind == 'time_index'
@@ -96,8 +96,7 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
                 'uid': str(row.uid), 'identifier': row.identifier, 'namespace': namespace.name if namespace else None,
                 'physical_schema': row.physical_schema, 'physical_table_name': row.physical_table_name})
         if owned:
-            operation, _ = repo.plan(table_uid=row.uid, organization_uid=actor.organization_uid,
-                environment_uid=actor.environment_uid, operation_kind='drop_table',
+            operation, _ = repo.plan(table_uid=row.uid, environment_uid=actor.environment_uid, operation_kind='drop_table',
                 idempotency_key=f'cascade:{table_uid}:{row.uid}', requested_by_user_uid=actor.user_uid)
             if operation.status == 'failed':
                 repo.retry_failed(operation_uid=operation.uid)
@@ -112,7 +111,7 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
             repo.start(operation_uid=operation_uids[uid])
         session.commit()
         try:
-            source = sources.get(source_uid, organization_uid=actor.organization_uid, environment_uid=actor.environment_uid)
+            source = sources.get(source_uid, environment_uid=actor.environment_uid)
             physical_drop(source=source, tables=[(snapshots[uid][1], snapshots[uid][2]) for uid in uids])
         except Exception as exc:
             session.rollback()

@@ -43,14 +43,13 @@ def closed_app(tmp_path, monkeypatch):
     def foreign_keys(connection, _record):
         connection.execute('PRAGMA foreign_keys=ON')
     Base.metadata.create_all(engine)
-    org, env, user, source_uid = (uuid4() for _ in range(4))
+    env, user, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
-        CatalogRepository(session).set_environment_protection(organization_uid=org, environment_uid=env, protected=False)
-        ActorMembershipRepository(session).set_organization_member(organization_uid=org, user_uid=user, active=True)
+        CatalogRepository(session).set_environment_protection(environment_uid=env, protected=False)
         session.commit()
-    source = RuntimeDataSource(uid=source_uid, organization_uid=org, environment_uid=env,
+    source = RuntimeDataSource(uid=source_uid, environment_uid=env,
         class_type='postgresql', status='AVAILABLE',
-        capabilities=DataSourceCapabilities(uid=source_uid, organization_uid=org,
+        capabilities=DataSourceCapabilities(uid=source_uid,
             storage_access_mode='read_write', default_schema='public', enabled_capabilities=CAPABILITIES),
         connection=ConnectionSettings(host='localhost', port=5432, database_name='fixture', database_user='fixture',
             password=None, ssl_mode='disable', default_schema='public', default_charset=None,
@@ -58,7 +57,7 @@ def closed_app(tmp_path, monkeypatch):
     calls = []
     class Sources:
         def get(self, uid, **scope):
-            assert uid == source_uid and scope == {'organization_uid': org, 'environment_uid': env}
+            assert uid == source_uid and scope == {'environment_uid': env}
             calls.append(('source', uid))
             return source
     def session_dep():
@@ -90,7 +89,7 @@ def closed_app(tmp_path, monkeypatch):
             monkeypatch.setattr(base, 'make_request', request)
             monkeypatch.setattr(models, '_with_current_metatable_code_repository_context', lambda payload: models._payload_json(payload))
             monkeypatch.setattr(models, '_with_current_metatable_code_repository_context_collection', lambda payload: payload)
-            yield SimpleNamespace(http=http, engine=engine, org=org, env=env, user=user, source=source, calls=calls)
+            yield SimpleNamespace(http=http, engine=engine, env=env, user=user, source=source, calls=calls)
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
@@ -121,7 +120,7 @@ def test_public_registration_bulk_and_time_index_get_or_create(closed_app):
     assert indexed.time_index_name == 'observed_at'
     with Session(f.engine) as session:
         assert session.get(TimeIndexTable, UUID(indexed.uid)) is not None
-        GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid), organization_uid=f.org,
+        GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid),
             environment_uid=f.env, principal_kind='user', principal_uid=f.user)
         session.commit()
     before = len(f.calls)
@@ -164,7 +163,7 @@ def test_public_sql_and_migration_connection_check_local_scope(closed_app):
     response = f.http.post(f'/meta-tables/{reserved.uid}/migration-connection/', json={})
     assert response.headers['cache-control'] == 'no-store'
     with Session(f.engine) as session:
-        GrantRepository(session).revoke_table_grant(table_uid=UUID(reserved.uid), organization_uid=f.org,
+        GrantRepository(session).revoke_table_grant(table_uid=UUID(reserved.uid),
             environment_uid=f.env, principal_kind='user', principal_uid=f.user)
         session.commit()
     before = len(f.calls)
@@ -227,7 +226,7 @@ def test_real_client_registration_sql_and_cascade_in_disposable_database(closed_
     class Sources:
         def get(self, uid, **scope):
             assert uid == source.uid
-            assert scope == {'organization_uid': f.org, 'environment_uid': f.env}
+            assert scope == {'environment_uid': f.env}
             return source
     app.dependency_overrides[data_source_provider] = lambda: Sources()
     app.dependency_overrides[physical_creator] = lambda: create_physical_table
@@ -277,7 +276,7 @@ def test_response_hydration_looks_up_only_visible_sources_and_preserves_orphans(
     assert response.status_code == 200 and response.json()['results'][0]['data_source']['uid'] == str(f.source.uid)
     assert calls == [f.source.uid]
     with Session(f.engine) as session:
-        GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid), organization_uid=f.org,
+        GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid),
             environment_uid=f.env, principal_kind='user', principal_uid=f.user)
         session.commit()
     calls.clear()
@@ -313,7 +312,7 @@ def test_inherited_update_and_run_reads_use_output_grants(closed_app, monkeypatc
     assert TableUpdateRun.filter(table_update_uid=node_uid)[0].uid == run_uid
     assert TimeIndexTableUpdateDetails.get(pk=node_uid).table_update_uid == node_uid
     with Session(f.engine) as session:
-        GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid), organization_uid=f.org,
+        GrantRepository(session).revoke_table_grant(table_uid=UUID(table.uid),
             environment_uid=f.env, principal_kind='user', principal_uid=f.user)
         session.commit()
     assert f.http.get(f'/table-update-runs/{run_uid}/').status_code == 404

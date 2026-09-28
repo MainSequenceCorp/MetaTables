@@ -30,7 +30,7 @@ def _query_filters(request: Request) -> dict[str, Any]:
                 result[name] = int(values[-1])
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=f"Invalid {name}.") from exc
-        elif name in {"time_indexed", "namespace__isnull", "namespace__empty", "organization_environment__isnull"}:
+        elif name in {"time_indexed", "namespace__isnull", "namespace__empty", "environment__isnull"}:
             value = values[-1].lower()
             if value not in {"true", "false"}:
                 raise HTTPException(status_code=422, detail=f"Invalid {name}.")
@@ -52,7 +52,7 @@ def column_search(
     filters = _query_filters(request)
     if request.url.path.startswith("/time-index-meta-tables"):
         filters = {**filters, "time_indexed": True}
-    requested_environment = filters.get("organization_environment_uid")
+    requested_environment = filters.get("environment_uid")
     if requested_environment is not None and str(requested_environment) != str(actor.environment_uid):
         raise HTTPException(status_code=404, detail="Environment not found.")
     try:

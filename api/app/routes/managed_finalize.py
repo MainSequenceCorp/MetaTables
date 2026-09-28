@@ -113,7 +113,6 @@ def finalize_managed(
     root_table = session.get(MetaTable, version_root) if version_root is not None else None
     if version_root is not None and (
         root_table is None
-        or root_table.organization_uid != actor.organization_uid
         or root_table.environment_uid != actor.environment_uid
         or root_table.management_mode != "platform_managed"
         or root_table.schema_management_mode != "alembic_managed"
@@ -133,7 +132,6 @@ def finalize_managed(
         table = session.get(MetaTable, uid, with_for_update=True)
         if (
             table is None
-            or table.organization_uid != actor.organization_uid
             or table.environment_uid != actor.environment_uid
             or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, edit=True)
         ):
@@ -158,8 +156,7 @@ def finalize_managed(
                              error={"code": "provider_mismatch", "detail": "MetaTable belongs to another Alembic provider."}))
             continue
         try:
-            source = sources.get(table.data_source_uid, organization_uid=actor.organization_uid,
-                                 environment_uid=actor.environment_uid)
+            source = sources.get(table.data_source_uid, environment_uid=actor.environment_uid)
             snapshot = physical_introspect(
                 source=source, physical_schema=table.physical_schema,
                 physical_table_name=table.physical_table_name,
@@ -189,8 +186,7 @@ def finalize_managed(
                     session=session, table=table, snapshot=snapshot
                 )
                 targets = resolved_foreign_key_targets(
-                    session, organization_uid=actor.organization_uid,
-                    data_source_uid=table.data_source_uid, contract=contract,
+                    session, data_source_uid=table.data_source_uid, contract=contract,
                 )
                 session.execute(delete(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
                 session.execute(delete(MetaTableIndex).where(MetaTableIndex.meta_table_uid == uid))

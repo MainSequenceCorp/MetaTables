@@ -8,9 +8,10 @@ release, Environment, signature, and expiry verification. MetaTables only maps
 its verified identity and exceptions into request context and HTTP responses.
 Unsigned user headers are not identity evidence.
 
-After verification, MetaTables resolves its own Environment policy, active
-Organization membership and Team membership, then evaluates current table grants.
-Missing hosted admission configuration fails closed. Source access uses a separate
+After verification, MetaTables resolves active application Team membership and
+evaluates current table/namespace grants in the verified Environment. Platform
+ownership and membership authorization belongs to the platform backend. An
+unavailable catalog fails closed; no replicated membership row is required. Source access uses a separate
 SDK workload identity after the caller's resource operation is authorized.
 
 ## Local requests
@@ -33,7 +34,7 @@ of arbitrary cross-origin browser support.
 | --- | --- |
 | 400 | Invalid operation or physical SQL validation/execution rejection. |
 | 401 | Missing or invalid caller proof/token. |
-| 403 | Request boundary, membership, source access mode, or operation scope denied. |
+| 403 | Request boundary, source access mode, or operation scope denied. |
 | 404 | Resource missing or not visible to the current actor. |
 | 409 | Lifecycle, capability, protection, reference, or physical-state conflict. |
 | 422 | Request/schema validation failure. |

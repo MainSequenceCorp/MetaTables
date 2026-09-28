@@ -60,7 +60,6 @@ def set_last_update_index_time(
     try:
         source = sources.get(
             source_uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
         physical = physical_read(
@@ -83,7 +82,6 @@ def set_last_update_index_time(
     if (
         current is None
         or specialization is None
-        or current.organization_uid != actor.organization_uid
         or current.environment_uid != actor.environment_uid
         or current.data_source_uid != source_uid
         or current.physical_schema != physical_schema

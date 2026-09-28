@@ -34,9 +34,8 @@ def session():
     engine.dispose()
 
 
-def _registration(*, organization_uid, environment_uid, data_source_uid, name, contract):
+def _registration(*, environment_uid, data_source_uid, name, contract):
     return TableRegistration(
-        organization_uid=organization_uid,
         environment_uid=environment_uid,
         data_source_uid=data_source_uid,
         physical_table_name=name,
@@ -60,11 +59,10 @@ def _contract(name, *, foreign_keys=None, unique_uid=True):
 
 
 def test_registration_persists_normalized_contract_and_projections(session):
-    organization_uid, environment_uid, data_source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, data_source_uid = uuid4(), uuid4()
     repo = CatalogRepository(session)
     target = repo.register_table(
         _registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=data_source_uid,
             name="target",
@@ -73,7 +71,6 @@ def test_registration_persists_normalized_contract_and_projections(session):
     )
     source = repo.register_table(
         _registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=data_source_uid,
             name="source",
@@ -121,11 +118,10 @@ def test_registration_persists_normalized_contract_and_projections(session):
     ],
 )
 def test_invalid_target_rejected_before_source_registration(session, target_mode, expected_code):
-    organization_uid, environment_uid, data_source_uid = uuid4(), uuid4(), uuid4()
+    environment_uid, data_source_uid = uuid4(), uuid4()
     repo = CatalogRepository(session)
     target = repo.register_table(
         _registration(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             data_source_uid=uuid4() if target_mode == "other_data_source" else data_source_uid,
             name="target",
@@ -136,7 +132,6 @@ def test_invalid_target_rejected_before_source_registration(session, target_mode
     with pytest.raises(ContractValidationError) as captured:
         repo.register_table(
             _registration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=data_source_uid,
                 name="source",

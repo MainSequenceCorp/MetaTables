@@ -17,14 +17,12 @@ The ingress must provide signed caller assertions. Unsigned User UIDs and the
 runtime's own workload token cannot identify the human requesting a table
 operation. The SDK verifies caller proof; MetaTables applies local resource policy.
 
-## Catalog admission is an operational prerequisite
+## Application grants
 
-Provision the Environment's Organization/protection policy and active Organization
-and Team membership through a trusted server-side administration process using
-`CatalogRepository` and `ActorMembershipRepository`. The service currently has no
-public membership provisioning endpoint or automatic membership synchronization.
-Missing Environment policy yields unavailable admission; an absent/inactive hosted
-member is denied.
+Provision application Team membership and optional deletion protection through a
+trusted server-side administration process using `ActorMembershipRepository` and
+`CatalogRepository`. The service has no public Team membership provisioning
+endpoint. Authenticated callers need no separate membership admission row.
 
 Table and namespace grants are also API-owned catalog facts. The internal
 repositories implement them, but inherited client sharing actions are not public
@@ -35,8 +33,8 @@ and revocation behavior.
 ## Source and physical operation readiness
 
 Set `METATABLES_DATA_SOURCE_UID` to the effective platform source. The authenticated
-runtime descriptor validates this source against the caller's Organization and
-Environment through the SDK and supplies client authoring defaults.
+runtime descriptor obtains backend-authorized connection material through the SDK
+and checks that the source belongs to the caller's effective Environment and supplies client authoring defaults.
 
 Runtime DataSource access goes through SDK methods. Current material is fetched
 for each physical operation after resource authorization; it is not cached across

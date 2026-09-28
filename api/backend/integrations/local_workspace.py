@@ -23,7 +23,6 @@ from api.backend.integrations.runtime_data_sources import (
 @dataclass(frozen=True)
 class LocalWorkspace:
     uid: UUID
-    organization_uid: UUID
     source: GitCodeRepositorySourceContext
     catalog_path: Path
     tables_path: Path
@@ -38,13 +37,11 @@ class LocalWorkspace:
     def data_source(self) -> RuntimeDataSource:
         return RuntimeDataSource(
             uid=uuid5(self.uid, "tables"),
-            organization_uid=self.organization_uid,
             environment_uid=self.uid,
             class_type="sqlite",
             status="AVAILABLE",
             capabilities=DataSourceCapabilities(
                 uid=uuid5(self.uid, "tables"),
-                organization_uid=self.organization_uid,
                 storage_access_mode="read_write",
                 default_schema="public",
                 enabled_capabilities=CAPABILITIES
@@ -109,9 +106,9 @@ def _bind_file(path: Path, *, workspace_uid: UUID, purpose: str) -> None:
 
 def select_local_workspace(
     *,
-    organization_uid: UUID,
     source: GitCodeRepositorySourceContext,
     values: Mapping[str, str] | None = None,
+    bind_files: bool = True,
 ) -> LocalWorkspace:
     values = os.environ if values is None else values
     if values.get("METATABLES_DATA_SOURCE_UID"):
@@ -124,7 +121,6 @@ def select_local_workspace(
         )
     identity = json.dumps(
         [
-            str(organization_uid),
             str(source.repository_root.resolve()),
             source.canonical_repository_identity,
             source.repository_branch,
@@ -137,7 +133,7 @@ def select_local_workspace(
         .expanduser()
         .resolve()
     )
-    directory = root / str(organization_uid) / str(uid)
+    directory = root / str(uid)
     catalog_path = directory / "catalog.sqlite"
     inherited = values.get("METATABLES_CATALOG_DATABASE_URL")
     if inherited:
@@ -160,7 +156,15 @@ def select_local_workspace(
     )
     if catalog_path == tables_path:
         raise RuntimeError("The catalog and application tables must use separate SQLite files.")
-    # Validate all paths before binding either file. No platform resource is created.
-    for path, purpose in ((catalog_path, "catalog"), (tables_path, "tables")):
-        _bind_file(path, workspace_uid=uid, purpose=purpose)
-    return LocalWorkspace(uid, organization_uid, source, catalog_path, tables_path)
+    if bind_files:
+        if not catalog_path.exists() and not inherited:
+            from api.backend.integrations.local_storage_adoption import matching_legacy_directories
+            if matching_legacy_directories(root, source):
+                raise RuntimeError(
+                    "An earlier local store exists for this checkout and branch. Stop the API and "
+                    "run 'metatables local-storage adopt LEGACY_DIRECTORY' before starting."
+                )
+        # Validate all paths before binding either file.
+        for path, purpose in ((catalog_path, "catalog"), (tables_path, "tables")):
+            _bind_file(path, workspace_uid=uid, purpose=purpose)
+    return LocalWorkspace(uid, source, catalog_path, tables_path)

@@ -25,7 +25,7 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    organization_uid, environment_uid, user_uid, team_uid = (uuid4() for _ in range(4))
+    environment_uid, user_uid, team_uid = (uuid4() for _ in range(3))
     data_source_uid = uuid4()
     contract = {
         "version": "relational-table.v1",
@@ -35,26 +35,20 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
     with Session(engine) as session:
         catalog = CatalogRepository(session)
         catalog.set_environment_protection(
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             protected=False,
         )
         members = ActorMembershipRepository(session)
-        members.set_organization_member(
-            organization_uid=organization_uid, user_uid=user_uid, active=True
-        )
         members.set_team(
-            organization_uid=organization_uid, team_uid=team_uid, active=True
+             team_uid=team_uid, active=True
         )
         members.set_team_membership(
-            organization_uid=organization_uid,
             team_uid=team_uid,
             user_uid=user_uid,
             member=True,
         )
         table = catalog.register_table(
             TableRegistration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=data_source_uid,
                 physical_table_name="orders",
@@ -67,7 +61,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
         table_uid = table.uid
         hidden_source = catalog.register_table(
             TableRegistration(
-                organization_uid=organization_uid,
                 environment_uid=environment_uid,
                 data_source_uid=data_source_uid,
                 physical_table_name="order_lines",
@@ -90,7 +83,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
         )
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            organization_uid=organization_uid,
             environment_uid=environment_uid,
             principal_kind="team",
             principal_uid=team_uid,
@@ -139,7 +131,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
             with Session(engine) as session:
                 GrantRepository(session).set_table_grant(
                     table_uid=hidden_source_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -156,7 +147,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
             with Session(engine) as session:
                 GrantRepository(session).revoke_table_grant(
                     table_uid=hidden_source_uid,
-                    organization_uid=organization_uid,
                     environment_uid=environment_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
@@ -166,7 +156,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
 
             with Session(engine) as session:
                 ActorMembershipRepository(session).set_team_membership(
-                    organization_uid=organization_uid,
                     team_uid=team_uid,
                     user_uid=user_uid,
                     member=False,
@@ -180,14 +169,11 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
             assert client.get(f"/meta-tables/{table_uid}/schema-graph").status_code == 404
 
             with Session(engine) as session:
-                ActorMembershipRepository(session).set_organization_member(
-                    organization_uid=organization_uid, user_uid=user_uid, active=False
-                )
                 session.commit()
             assert client.post(
                 f"/meta-tables/{table_uid}/validate-contract",
                 json={"table_contract": contract},
-            ).status_code == 403
+            ).status_code == 404
     finally:
         app.dependency_overrides.pop(catalog_session, None)
         app.dependency_overrides.pop(admit_request, None)

@@ -60,7 +60,6 @@ def patch_meta_table(
     table = session.get(MetaTable, table_uid, with_for_update=True)
     if (
         table is None
-        or table.organization_uid != actor.organization_uid
         or table.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=table_uid, actor=actor, edit=True
@@ -77,7 +76,6 @@ def patch_meta_table(
             namespace_name = (payload.namespace or "").strip()
             if namespace_name:
                 namespace, _created = CatalogRepository(session).get_or_create_namespace(
-                    organization_uid=actor.organization_uid,
                     environment_uid=actor.environment_uid,
                     name=namespace_name,
                 )
@@ -91,7 +89,6 @@ def patch_meta_table(
             LabelRepository(session).mutate_target(
                 kind="meta_table",
                 target_uid=table_uid,
-                organization_uid=actor.organization_uid,
                 mode="replace",
                 names=payload.labels or (),
                 created_by_user_uid=actor.user_uid,
@@ -129,7 +126,6 @@ def patch_meta_table(
                     raise CatalogInvariantError("Contract change would invalidate an inbound foreign key")
             targets = resolved_foreign_key_targets(
                 session,
-                organization_uid=actor.organization_uid,
                 data_source_uid=table.data_source_uid,
                 contract=contract,
             )

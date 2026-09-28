@@ -35,7 +35,6 @@ def _editable_update(
     update = session.get(UpdateNode, update_uid)
     if (
         update is None
-        or update.organization_uid != actor.organization_uid
         or update.environment_uid != actor.environment_uid
         or not GrantRepository(session).may_access_table(
             table_uid=update.output_table_uid, actor=actor, edit=True
@@ -112,7 +111,6 @@ def connect_table_dependency(
     table = session.get(MetaTable, table_uid)
     if (
         table is None
-        or table.organization_uid != actor.organization_uid
         or table.environment_uid != actor.environment_uid
         or session.get(TimeIndexTable, table_uid) is None
         or not GrantRepository(session).may_access_table(

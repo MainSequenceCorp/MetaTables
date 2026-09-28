@@ -56,7 +56,6 @@ def create_catalog_table_physical(
         table = session.get(MetaTable, table_uid)
         if (
             table is None
-            or table.organization_uid != actor.organization_uid
             or table.environment_uid != actor.environment_uid
         ):
             raise CatalogInvariantError("MetaTable does not exist in the actor Environment")
@@ -92,7 +91,6 @@ def create_catalog_table_physical(
             target = session.get(MetaTable, foreign_key.target_table_uid)
             if (
                 target is None
-                or target.organization_uid != table.organization_uid
                 or target.data_source_uid != table.data_source_uid
                 or target.provisioning_status != "active"
             ):
@@ -101,7 +99,6 @@ def create_catalog_table_physical(
         repository = PhysicalOperationRepository(session)
         operation, _created = repository.plan(
             table_uid=table_uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
             operation_kind="create_table",
             idempotency_key=idempotency_key,
@@ -124,7 +121,6 @@ def create_catalog_table_physical(
     try:
         source = data_source_client.get(
             source_uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
         resolved_targets = {
@@ -166,7 +162,6 @@ def create_catalog_table_physical(
         table = session.get(MetaTable, table_uid, with_for_update=True)
         if (
             table is None
-            or table.organization_uid != actor.organization_uid
             or table.environment_uid != actor.environment_uid
             or table.data_source_uid != source_uid
             or table.physical_schema != physical_schema

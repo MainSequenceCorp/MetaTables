@@ -93,9 +93,7 @@ def insert_data_into_table(
     specialization = session.get(TimeIndexTable, table.uid, with_for_update=True) if table else None
     if (
         update is None or table is None or specialization is None
-        or update.organization_uid != actor.organization_uid
         or update.environment_uid != actor.environment_uid
-        or table.organization_uid != actor.organization_uid
         or table.environment_uid != actor.environment_uid
         or table.provisioning_status != "active"
         or not GrantRepository(session).may_access_table(
@@ -110,7 +108,6 @@ def insert_data_into_table(
     try:
         source = sources.get(
             table.data_source_uid,
-            organization_uid=actor.organization_uid,
             environment_uid=actor.environment_uid,
         )
         from api.backend.contracts.values import coerce_record

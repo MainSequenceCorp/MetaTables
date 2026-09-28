@@ -6,44 +6,29 @@ from uuid import uuid4
 
 import pytest
 
-from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceAdmissionError
+from api.backend.domain.data_source_rules import (
+    CAPABILITIES,
+    DataSourceAdmissionError,
+    DataSourceCapabilities,
+)
 from api.backend.integrations.postgresql_connection import (
     PhysicalConnectionUnavailable,
     open_postgresql_connection,
 )
-from api.backend.integrations.runtime_data_sources import parse_runtime_data_source
+from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
 def _source(*, access_mode="read_write"):
-    source_uid, organization_uid, environment_uid = uuid4(), uuid4(), uuid4()
-    payload = {
-        "data_source_uid": str(source_uid),
-        "organization_uid": str(organization_uid),
-        "organization_environment_uid": str(environment_uid),
-        "class_type": "postgresql",
-        "status": "AVAILABLE",
-        "storage_access_mode": access_mode,
-        "capabilities": {name: True for name in CAPABILITIES},
-        "connection": {
-            "host": "db.example.test",
-            "port": 5432,
-            "database_name": "analytics",
-            "database_user": "runtime_user",
-            "password": "secret-password",
-            "ssl_mode": "verify-full",
-            "default_schema": "public",
-            "default_charset": None,
-            "connection_timezone": None,
-            "tls_ca_certificate": "secret-ca",
-            "tls_client_certificate": "secret-cert",
-            "tls_client_key": "secret-key",
-        },
-    }
-    return parse_runtime_data_source(
-        payload,
-        expected_uid=source_uid,
-        expected_organization_uid=organization_uid,
-        expected_environment_uid=environment_uid,
+    uid = uuid4()
+    return RuntimeDataSource(
+        uid=uid, environment_uid=uuid4(), class_type="postgresql", status="AVAILABLE",
+        capabilities=DataSourceCapabilities(uid, access_mode, "public", CAPABILITIES),
+        connection=ConnectionSettings(
+            host="db.example.test", port=5432, database_name="analytics",
+            database_user="runtime_user", password="secret-password", ssl_mode="verify-full",
+            default_schema="public", default_charset=None, connection_timezone=None,
+            tls_ca_certificate="secret-ca", tls_client_certificate="secret-cert", tls_client_key="secret-key",
+        ),
     )
 
 
