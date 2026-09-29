@@ -10,6 +10,10 @@ from setuptools.command.build_py import build_py
 class BuildPy(build_py):
     def run(self):
         super().run()
+        # Editable clients read the workflow and skills from their source tree.
+        # Setuptools deliberately does not populate build_lib in this mode.
+        if self.editable_mode:
+            return
         target = Path(self.build_lib) / "metatables" / "_api_workflow.yaml"
         self.copy_file(".mainsequence/workflows/metatables-api.yaml", str(target))
         bundle = Path(self.build_lib) / "metatables" / "_client_skills"
@@ -19,6 +23,8 @@ class BuildPy(build_py):
         builder(Path.cwd(), bundle)
 
     def get_outputs(self, include_bytecode=True):
+        if self.editable_mode:
+            return super().get_outputs(include_bytecode)
         return [*super().get_outputs(include_bytecode),
                 str(Path(self.build_lib) / "metatables" / "_api_workflow.yaml"),
                 *(str(path) for path in (Path(self.build_lib) / "metatables" / "_client_skills").rglob("*") if path.is_file())]
