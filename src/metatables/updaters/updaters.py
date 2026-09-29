@@ -12,6 +12,7 @@ import pandas as pd
 from mainsequence.logconf import logger
 
 from metatables import PlatformTimeIndexMetaTable
+from metatables.endpoint import pin_api_endpoint
 from metatables.instrumentation import tracer
 from metatables.models import (
     BaseUpdateStatistics,
@@ -332,7 +333,6 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
             logger.debug(f"Running post-init routines for {self.__class__.__name__}")
             self._initialize_configuration(init_kwargs=final_kwargs)
 
-            logger.bind(update_hash=self.update_hash)
 
             self.run_after_post_init_routines()
 
@@ -607,6 +607,7 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
         self.update_statistics = update_statistics
         return update_statistics
 
+    @pin_api_endpoint
     def run(
         self,
         *,

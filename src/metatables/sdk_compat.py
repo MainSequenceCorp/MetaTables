@@ -15,6 +15,9 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
         if not callable(getattr(Secret, "get_by_uid", None)):
             raise ImportError("Platform Secret retrieval is unavailable")
         if server:
+            from mainsequence.client.models_user import User
+            if not {"is_organization_admin", "active_team_uids"} <= set(User.model_fields):
+                raise ImportError("SDK User admin and Team facts are unavailable")
             from mainsequence.server.caller_assertions import CallerAssertionVerifier
             if not callable(getattr(CallerAssertionVerifier, "from_environment", None)):
                 raise ImportError("CallerAssertionVerifier.from_environment is unavailable")

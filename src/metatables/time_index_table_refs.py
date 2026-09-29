@@ -158,15 +158,15 @@ class TimeIndexTableAccessMixin:
 
     @property
     def logger(self) -> logging.Logger:
+        from metatables.run_logging import configure_run_logging
+        configure_run_logging()
         if not hasattr(self, "_logger"):
-            cvars.bind_contextvars(**self.get_logger_context_variables())
-            self._logger = logger
+            self._logger = logger.bind(**self.get_logger_context_variables())
         return self._logger
 
     @staticmethod
     def set_context_in_logger(logger_context: dict[str, Any]) -> None:
-        for key, value in logger_context.items():
-            logger.bind(**{key: value})
+        cvars.bind_contextvars(**logger_context)
 
     def unbind_context_variables_from_logger(self) -> None:
         cvars.unbind_contextvars(*self.get_logger_context_variables().keys())

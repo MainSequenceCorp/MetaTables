@@ -12,14 +12,14 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.postgresql_cascade_delete import drop_postgresql_tables
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_table_delete import (
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
     PhysicalTableDeleteError,
     PhysicalTableDeleteOutcomeUnknown,
+    drop_tables,
 )
+from api.backend.domain.data_source_rules import DataSourceAdmissionError
+from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
@@ -38,7 +38,7 @@ class CascadeRequest(BaseModel):
     override_schema_management_protection: bool = False
 
 def cascade_deleter():
-    return drop_postgresql_tables
+    return drop_tables
 
 def _plan(session, actor, root_uid, payload):
     planned = {root_uid}
@@ -141,6 +141,7 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
             row.alembic_version_meta_table_uid = None
         session.flush()
         for row in current:
+            GrantRepository(session).revoke_all_table_grants(row.uid, actor_user_uid=actor.user_uid)
             session.delete(row)
         session.commit()
     except (HTTPException, SQLAlchemyError) as exc:

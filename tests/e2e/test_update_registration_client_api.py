@@ -13,7 +13,6 @@ from api.app.auth.boundary import AdmittedCaller, admit_request
 from api.app.auth.local_actor import catalog_session
 from api.app.main import app
 from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base, UpdateNode
@@ -65,7 +64,7 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
     )
     try:
         with TestClient(app) as client:
-            monkeypatch.setattr(TimeIndexTableUpdate, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(
                 TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object())
             )

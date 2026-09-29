@@ -13,7 +13,6 @@ from api.backend.domain.catalog_rules import (
     TableRegistration,
     normalize_namespace_name,
 )
-from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
     MetaTable,
@@ -95,6 +94,13 @@ class CatalogRepository:
 
     def register_table(self, registration: TableRegistration) -> MetaTable:
         registration.validate()
+        from api.backend.persistence.models import Base
+        if registration.physical_table_name.strip().lower() in set(Base.metadata.tables) | {"metatables_catalog_version"}:
+            raise CatalogInvariantError("Physical table name is reserved for MetaTables system tables")
+        schema = registration.canonical_schema().lower()
+        name = registration.physical_table_name.strip().lower()
+        if schema.startswith("pg_") or schema in {"information_schema", "sys"} or name.startswith("sqlite_"):
+            raise CatalogInvariantError("Database system relations cannot be registered")
         lock_catalog(self.session)
         normalized_contract = None
         foreign_key_targets = []
@@ -140,11 +146,7 @@ class CatalogRepository:
                 contract=normalized_contract,
                 foreign_key_targets=foreign_key_targets,
             )
-        if registration.namespace_uid is not None:
-            GrantRepository(self.session).apply_namespace_grants_to_table(
-                table_uid=table.uid,
-                namespace_uid=registration.namespace_uid,
-            )
+
         if registration.time_index is not None:
             time_index = registration.time_index
             self.session.add(
@@ -170,9 +172,5 @@ class CatalogRepository:
         lock_catalog(self.session)
         table.namespace_uid = namespace_uid
         self.session.flush()
-        if namespace_uid is not None:
-            GrantRepository(self.session).apply_namespace_grants_to_table(
-                table_uid=table_uid,
-                namespace_uid=namespace_uid,
-            )
+
         return table

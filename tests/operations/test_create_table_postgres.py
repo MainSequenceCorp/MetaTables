@@ -80,7 +80,8 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
             assert uid == source.uid
             return source
 
-    engine = create_engine(make_url(catalog_url).set(drivername="postgresql+psycopg2"))
+    from api.backend.persistence.database import create_catalog_engine
+    engine = create_catalog_engine(catalog_url)
     factory = sessionmaker(engine, expire_on_commit=False)
     table_uid = None
     operation_uid = None

@@ -1,81 +1,48 @@
-"""Authenticated callers need only application-owned team grants."""
-
-from __future__ import annotations
-
+"""There is no independent local Team membership authority."""
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import Session
+from fastapi import HTTPException
 
-from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
-from api.backend.persistence.actor_membership import (
-    ActorMembershipRepository,
-)
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
+from api.app.auth.boundary import AdmittedCaller, platform_facts, trusted_actor_facts
 from api.backend.persistence.models import Base
 
 
-@pytest.fixture
-def catalog():
-    engine = create_engine("sqlite+pysqlite:///:memory:")
-
-    @event.listens_for(engine, "connect")
-    def enable_foreign_keys(connection, _record):
-        connection.execute("PRAGMA foreign_keys=ON")
-
-    Base.metadata.create_all(engine)
-    with Session(engine) as session:
-        yield session
-    engine.dispose()
+def test_platform_facts_are_required_and_strict():
+    for admin, teams in ((None, []), ("true", []), (True, None), (False, ["bad"])):
+        with pytest.raises(HTTPException):
+            platform_facts(SimpleNamespace(is_organization_admin=admin, active_team_uids=teams))
 
 
-def test_local_member_team_revocation_and_environment_scope(catalog):
-    env_uid, user_uid, team_uid = (uuid4() for _ in range(3))
-    members = ActorMembershipRepository(catalog)
-    assert members.resolve_actor(user_uid=user_uid).user_active
-    pass
-    assert members.resolve_actor(user_uid=user_uid).user_active
-    members.set_team(team_uid=team_uid, active=True)
-    assert members.set_team_membership(
-         team_uid=team_uid, user_uid=user_uid, member=True
-    )
-    table = CatalogRepository(catalog).register_table(
-        TableRegistration(
-            data_source_uid=uuid4(),
-            physical_table_name="team_table",
-            management_mode="external_registered",
-            schema_management_mode="external_registered",
-            provisioning_status="active",
-        )
-    )
-    grants = GrantRepository(catalog)
-    grants.set_table_grant(
-        table_uid=table.uid,
-        principal_kind="team",
-        principal_uid=team_uid,
-        can_view=True,
-        can_edit=False,
-    )
-    actor = members.resolve_actor(user_uid=user_uid)
-    assert actor is not None and actor.active_team_uids == frozenset({team_uid})
-    assert grants.may_access_table(table_uid=table.uid, actor=actor)
-    assert members.set_team_membership(
-         team_uid=team_uid, user_uid=user_uid, member=False
-    )
-    actor = members.resolve_actor(user_uid=user_uid)
-    assert actor is not None and not grants.may_access_table(table_uid=table.uid, actor=actor)
-    members.set_team_membership(
-         team_uid=team_uid, user_uid=user_uid, member=True
-    )
-    members.set_team(team_uid=team_uid, active=False)
-    actor = members.resolve_actor(user_uid=user_uid)
-    assert actor is not None and not actor.active_team_uids
-    assert members.resolve_actor(user_uid=user_uid).user_active
+def test_membership_comes_from_admitted_platform_facts():
+    user, team = uuid4(), uuid4()
+    actor = trusted_actor_facts(AdmittedCaller(user_uid=user, active_team_uids=frozenset({team})))
+    assert actor.active_team_uids == frozenset({team}) and not actor.is_admin
+    assert not trusted_actor_facts(AdmittedCaller(user_uid=user)).active_team_uids
+    assert "application_team" not in Base.metadata.tables
+    assert "application_team_member" not in Base.metadata.tables
+    assert "meta_table_inherited_grant" not in Base.metadata.tables
 
 
-def test_unknown_team_cannot_receive_members(catalog):
-    members = ActorMembershipRepository(catalog)
-    with pytest.raises(CatalogInvariantError, match="Team"):
-        members.set_team_membership(team_uid=uuid4(), user_uid=uuid4(), member=True)
+def test_uncached_sdk_loader_validates_current_facts_and_fails_closed(monkeypatch):
+    from mainsequence.client.models_user import User
+
+    from api.app.auth.boundary import sdk_actor_facts
+    user, team = uuid4(), uuid4()
+    calls = []
+    current = SimpleNamespace(uid=str(user), is_active=True, is_organization_admin=True, active_team_uids=[team])
+    def lookup(cls, *args):
+        calls.append(args)
+        return current
+    monkeypatch.setattr(User, 'get_by_uid', classmethod(lookup))
+    monkeypatch.setattr(User, 'get_authenticated_user_details', classmethod(lookup))
+    for local in (True, False):
+        assert sdk_actor_facts(user, local=local) == (frozenset({team}), True)
+    current.active_team_uids, current.is_organization_admin = [], False
+    assert sdk_actor_facts(user, local=True) == (frozenset(), False)
+    assert len(calls) == 3
+    current.is_active = False
+    with pytest.raises(HTTPException) as exc:
+        sdk_actor_facts(user, local=False)
+    assert exc.value.status_code == 503

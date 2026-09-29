@@ -1,9 +1,11 @@
 """Inherited catalog lookups for updates, details and run history."""
 import os
+from datetime import datetime
+from typing import Literal
 from urllib.parse import urljoin
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -22,7 +24,9 @@ from api.backend.persistence.models import (
     UpdateDetails,
     UpdateNode,
     UpdateRun,
+    UpdateRunGraph,
 )
+from api.backend.persistence.table_queries import TableQueryRepository
 from metatables.update_configuration_contract import validate_canonical_configuration
 
 router = APIRouter(tags=['TimeIndexTableUpdates'])
@@ -65,10 +69,10 @@ def update_payloads(request, session, actor, rows):
         'labels': [label.name for label in labels.list_for_target(kind='update_node', target_uid=row.uid, )]}
         for row in rows]
 
-def page_records(request, session, statement, serialize):
+def page_records(request, session, statement, serialize, *, limit=None, offset=None):
     try:
-        limit = int(request.query_params.get('limit', 100))
-        offset = int(request.query_params.get('offset', 0))
+        limit = int(request.query_params.get('limit', 100)) if limit is None else limit
+        offset = int(request.query_params.get('offset', 0)) if offset is None else offset
     except ValueError as exc:
         raise HTTPException(422, 'Invalid page bounds.') from exc
     if not 1 <= limit <= 500 or offset < 0:
@@ -79,6 +83,33 @@ def page_records(request, session, statement, serialize):
             'next': str(request.url.include_query_params(offset=offset+limit, limit=limit)) if offset+len(rows)<count else None,
             'previous': str(request.url.include_query_params(offset=max(0,offset-limit), limit=limit)) if offset else None,
             'results': serialize(rows)}
+
+
+@router.get('/meta-tables/{table_uid}/updates', tags=['MetaTables'])
+@router.get('/meta-tables/{table_uid}/updates/', include_in_schema=False)
+@router.get('/time-index-meta-tables/{table_uid}/updates', tags=['TimeIndexMetaTables'])
+@router.get('/time-index-meta-tables/{table_uid}/updates/', include_in_schema=False)
+def list_table_updates(
+    table_uid: UUID,
+    request: Request,
+    actor: TrustedActorFacts = Depends(trusted_actor_facts),
+    session: Session = Depends(catalog_session),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """List the visible time-index table's producers for its Updates tab."""
+    table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor)
+    if table is None or table.kind != 'time_index':
+        raise HTTPException(404, 'TimeIndexMetaTable not found.')
+    statement = (
+        select(UpdateNode)
+        .join(MetaTable, MetaTable.uid == UpdateNode.output_table_uid)
+        .where(UpdateNode.output_table_uid == table_uid, GrantRepository.table_access_predicate(actor))
+        .order_by(UpdateNode.uid)
+    )
+    return page_records(request, session, statement, lambda rows: update_payloads(request, session, actor, rows),
+                        limit=limit, offset=offset)
+
 
 @router.get('/time-index-table-updates/')
 def list_updates(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
@@ -137,11 +168,13 @@ def get_details(update_uid: UUID, actor: TrustedActorFacts = Depends(trusted_act
     return result
 
 @router.get('/table-update-runs/')
-def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
+def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts), session: Session = Depends(catalog_session),
+              root_only: bool = False, outcome: Literal['unfinished', 'succeeded', 'failed'] | None = None,
+              start_time: datetime | None = None, end_time: datetime | None = None):
     statement = select(UpdateRun).join(UpdateNode, UpdateNode.uid == UpdateRun.update_uid).join(
         MetaTable, MetaTable.uid == UpdateNode.output_table_uid).where(GrantRepository.table_access_predicate(actor))
     for key in request.query_params:
-        if key in {'limit','offset','code_repository_branch_uid'}:
+        if key in {'limit','offset','code_repository_branch_uid','root_only','outcome','start_time','end_time'}:
             continue
         column = {'uid': UpdateRun.uid, 'table_update_uid': UpdateRun.update_uid,
                   'time_index_table_update_uid': UpdateRun.update_uid}.get(key)
@@ -152,7 +185,34 @@ def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor
         except ValueError as exc:
             raise HTTPException(422, 'Invalid run filter UID.') from exc
         statement = statement.where(column == uid)
-    return page_records(request, session, statement.order_by(UpdateRun.started_at.desc()), lambda rows: [_run_payload(row) for row in rows])
+    if any(value is not None and value.tzinfo is None for value in (start_time, end_time)):
+        raise HTTPException(422, 'Time filters require a timezone.')
+    if start_time and end_time and start_time >= end_time:
+        raise HTTPException(422, 'end_time must follow start_time.')
+    if root_only:
+        statement = statement.where(UpdateRun.root_run_uid == UpdateRun.uid)
+    if outcome == 'unfinished':
+        statement = statement.where(UpdateRun.ended_at.is_(None))
+    elif outcome:
+        statement = statement.where(UpdateRun.ended_at.is_not(None), UpdateRun.error_on_update == (outcome == 'failed'))
+    if start_time:
+        statement = statement.where(UpdateRun.started_at >= start_time)
+    if end_time:
+        statement = statement.where(UpdateRun.started_at < end_time)
+
+    def serialize(rows):
+        result = []
+        for row in rows:
+            item = _run_payload(row)
+            graph = session.get(UpdateRunGraph, row.root_run_uid) if row.root_run_uid else None
+            saved = next((node for node in graph.snapshot['nodes'] if node['id'] == f'update:{row.update_uid}'), None) if graph else None
+            item['updater_label'] = saved['label'] if saved else session.get(UpdateNode, row.update_uid).update_hash
+            item['graph_availability'] = 'available' if graph else 'unavailable'
+            if graph is None:
+                item['root_run_uid'] = None
+            result.append(item)
+        return result
+    return page_records(request, session, statement.order_by(UpdateRun.started_at.desc(), UpdateRun.uid.desc()), serialize)
 
 @router.get('/table-update-runs/{run_uid}/')
 def get_run(run_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
@@ -160,7 +220,10 @@ def get_run(run_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_fact
     if run is None:
         raise HTTPException(404, 'Run not found.')
     admitted_update(session, actor, run.update_uid)
-    return _run_payload(run)
+    result = _run_payload(run)
+    if run.root_run_uid is None or session.get(UpdateRunGraph, run.root_run_uid) is None:
+        result.update(root_run_uid=None, graph_availability='unavailable')
+    return result
 
 
 @router.delete('/time-index-table-updates/{update_uid}/', status_code=204)

@@ -1,18 +1,18 @@
-"""Namespace propagation copies grants without erasing table-specific access."""
+"""Live namespace inheritance preserves independent direct access."""
 
 from __future__ import annotations
 
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, MetaTableInheritedGrant
+from api.backend.persistence.models import Base
 
 
 @pytest.fixture
@@ -87,10 +87,6 @@ def test_namespace_grant_applies_existing_and_new_tables(catalog):
     assert table_count == 2
     assert grant_repo.may_access_table(table_uid=existing.uid, actor=person, edit=True)
     assert grant_repo.may_access_table(table_uid=second.uid, actor=person, edit=True)
-    assert grant_repo.propagate_namespace_grants(
-        namespace_uid=namespace.uid,
-    ) == (2, 2)
-    assert len(list(catalog.scalars(select(MetaTableInheritedGrant)))) == 2
 
 
 def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
@@ -121,30 +117,16 @@ def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
         can_edit=True,
     )
     assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
-    assert grant_repo.revoke_namespace_grant(
-        namespace_uid=namespace.uid,
-        principal_kind="team",
-        principal_uid=team_uid,
-    )
+    assert grant_repo.revoke_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team_uid)
+    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
+    assert grant_repo.may_access_table(table_uid=table.uid, actor=person)
+    grant_repo.set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team_uid, can_edit=True)
     catalog_repo.assign_namespace(table_uid=table.uid, namespace_uid=None)
-    assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
-    assert (
-        catalog_repo.delete_namespace(
-            namespace_uid=namespace.uid,
-        )
-        == 0
-    )
-    assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
-    assert grant_repo.revoke_table_grant(
-        table_uid=table.uid,
-        principal_kind="user",
-        principal_uid=user_uid,
-    )
-    assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
-    assert not grant_repo.may_access_table(
-        table_uid=table.uid,
-        actor=actor(user_uid=user_uid),
-    )
+    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
+    assert grant_repo.may_access_table(table_uid=table.uid, actor=person)
+    catalog_repo.delete_namespace(namespace_uid=namespace.uid)
+    grant_repo.revoke_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=user_uid)
+    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person)
 
 
 def test_namespace_assignment_uses_catalog_resources(catalog):
@@ -156,7 +138,5 @@ def test_namespace_assignment_uses_catalog_resources(catalog):
     foreign_table = register(catalog_repo, "foreign_table")
     catalog_repo.assign_namespace(table_uid=foreign_table.uid, namespace_uid=namespace.uid)
     assert foreign_table.namespace_uid == namespace.uid
-    grant_repo.apply_namespace_grants_to_table(table_uid=foreign_table.uid, namespace_uid=namespace.uid)
-    grant_repo.propagate_namespace_grants(namespace_uid=namespace.uid)
     with pytest.raises(CatalogInvariantError):
-        grant_repo.propagate_namespace_grants(namespace_uid=uuid4())
+        grant_repo.set_namespace_grant(namespace_uid=uuid4(), principal_kind="user", principal_uid=uuid4())

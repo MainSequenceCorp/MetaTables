@@ -4,33 +4,49 @@ MetaTables makes physical database tables discoverable and usable through a
 catalog with explicit identity, contracts, and permissions. It has two principal
 surfaces: the installed Python client and the MetaTables API.
 
+**Local and hosted use one execution and initialization path. Each API instance
+selects one runtime DataSource containing its system catalog and default table storage.**
+
 ```mermaid
-flowchart LR
-    Application[User application] --> Client[MetaTables Python client]
-    Client -->|HTTP| API[MetaTables API]
-    Client --> SDK[Main Sequence SDK]
-    API --> SDK
-    API --> Services[Shared authorization, contracts and workflows]
-    Services --> Catalog[Configured catalog engine]
-    Services --> Adapter[Database communication and dialect adapter]
-    Catalog -->|local| SC[SQLite catalog]
-    Catalog -->|hosted| PC[PostgreSQL catalog]
-    Adapter -->|local| ST[SQLite application tables]
-    Adapter -->|hosted| PT[PostgreSQL or Timescale tables]
-    API -->|Authorized migration target| Client
-    Client -->|Common Alembic runner| Adapter
+flowchart TD
+    Client["MetaTables Python client"] --> API["MetaTables API"]
+    Admin["Admin Settings: select runtime mode and DataSource"] --> Bootstrap["Shared bootstrap: inspect → explicit Alembic → register → activate"]
+    Bootstrap --> Binding["One active runtime DataSource"]
+    API --> Services["Shared permissions, contracts, readers and writers"]
+    Services --> Binding
+    Binding -->|Local adapter| SQLite["One workspace SQLite database: system tables + user tables"]
+    Binding -->|Hosted adapter| PostgreSQL["One PostgreSQL, TimescaleDB, MySQL or SQL Server database: system tables + user tables"]
 ```
 
-The API uses FastAPI for HTTP and SQLAlchemy/Alembic for its catalog. Physical
-operations share preparation and lifecycle logic across database adapters. The client also uses SQLAlchemy, but
-for a different purpose: describing the user's application tables.
+Before activation, Settings and the bootstrap API work without catalog tables.
+Startup never runs migrations. Both modes require the same explicit initialization
+action, or selection of an existing compatible database. Changing a DataSource replaces
+the complete binding; no independent catalog setting can point elsewhere.
+
+| Runtime | Selected database | Initialization |
+| --- | --- | --- |
+| Local | One SQLite file per workspace | Explicit system Alembic action, then source registration. |
+| Hosted | PostgreSQL, TimescaleDB, MySQL or SQL Server | The same action and source registration. |
+
+Additional registrations are candidates for a future complete runtime selection.
+Table operations require the selected DataSource UID. SQLite is restricted to the
+local runtime. The client resources, HTTP endpoints and workflow services are
+shared; a registry binds one `DatabaseBackend` with `catalog`, `tables` and `sql`
+interfaces. Engine adapters own connections, SQL syntax and migration mechanics.
+SQLite physical work borrows the request transaction through savepoints. The
+shared operation journal records physical effects that commit separately from
+catalog changes, including nontransactional DDL in the same database.
+
+The API uses FastAPI for HTTP and SQLAlchemy/Alembic for its catalog. The client
+also uses SQLAlchemy to describe the user's application tables.
 
 | Concept | Meaning |
 | --- | --- |
-| Catalog | The API's database of resources, table contracts, grants, membership, update state, and operation history. |
+| Catalog | System tables for resources, contracts, grants, membership, updates and operations, stored in the runtime DataSource. |
 | Physical table | The relation containing application rows, identified by a DataSource, SQL schema, and table name. |
 | DataSource | The API-selected physical storage binding. Sources are registered in the API catalog; credentials reference platform Secrets. Local workspaces register API-owned SQLite files. |
-| Local workspace | A checkout and Git branch with its own catalog and application-table SQLite files. |
+| Local workspace | A checkout and Git branch with one SQLite runtime database. |
+| Runtime binding | The selected mode and DataSource containing the system catalog and default application tables. |
 | MetaTable | A catalog identity bound to a physical table and its relational contract. |
 | SQLAlchemy authoring model | A user-defined class describing the shape and metadata of an application table. |
 | Table contract | A versioned description of physical binding, columns, indexes, foreign keys, and optional time-index metadata. |
@@ -40,7 +56,7 @@ for a different purpose: describing the user's application tables.
 | Update details / run | Current mutable execution state / a particular recorded execution. |
 | TimeIndexTableRef | A read-only reference to existing output; it does not construct or execute its producer. |
 | Migration provider | A selected Alembic stream, table models, metadata, and catalog registry binding. |
-| Physical-operation journal | Durable records used to coordinate catalog and physical effects across separate databases. |
+| Physical-operation journal | Durable records used to coordinate catalog and physical effects when catalog and physical effects commit separately. |
 
 ## Three representations of a table
 
@@ -54,13 +70,18 @@ Client applications import `metatables`, not the API persistence models.
 
 The SDK owns platform authentication, identity, independent Git source facts,
 platform Secret access and caller-proof verification. DataSource registration belongs to this API.
-MetaTables owns catalog membership facts, resource authorization, table contracts,
+MetaTables owns catalog grants, resource authorization, table contracts,
 SQL execution, schema lifecycle, update orchestration, and local storage engines.
 
-All ordinary reads and writes go through the API. Application-table Alembic
-migrations use the common authorized migration-target workflow: scoped credentials
-for PostgreSQL, or the API-selected SQLite file on the same filesystem.
-Local storage selection happens behind the API, after authorization and lifecycle admission.
+The [Security model](../security/index.md) separates application administration
+from Reader/Writer table ownership. The platform supplies current admin and Team
+facts through the SDK; MetaTables evaluates its own grants with live namespace
+inheritance. The API enforces the same rules in both runtimes.
+
+All ordinary reads and writes go through the API. Direct application-table
+migration connections are disabled. Deployment-approved providers execute through
+`/application-migrations/upgrade/` in the selected API database. Providers declare
+the dialects their migration scripts support. System migrations run explicitly in Settings.
 
 There are two migration histories: **catalog migrations** evolve the service's
 own database; **application-table migrations** evolve a user's tables through a

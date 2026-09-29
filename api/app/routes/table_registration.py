@@ -12,17 +12,17 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider, physical_introspector
-from api.backend.contracts.table_contracts import ContractValidationError
-from api.backend.domain.catalog_rules import CatalogInvariantError
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_introspection import PhysicalIntrospectionError
-from api.backend.integrations.postgresql_tables import (
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
+    PhysicalIntrospectionError,
     PhysicalTableError,
     PhysicalTableOutcomeUnknown,
     create_physical_table,
 )
+from api.backend.contracts.table_contracts import ContractValidationError
+from api.backend.domain.catalog_rules import CatalogInvariantError
+from api.backend.domain.data_source_rules import DataSourceAdmissionError
+from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.operations.register_catalog import register_catalog_entry
 from api.backend.persistence.grants import GrantRepository
@@ -85,13 +85,9 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
     if reserve and payload.management_mode != 'platform_managed':
         raise HTTPException(422, 'Reservation requires platform management.')
     source = sources.get(payload.data_source_uid)
-    if source.class_type == 'sqlite':
-        from api.backend.integrations.sqlite_connection import normalize_schema
-        from api.backend.integrations.sqlite_introspection import validate_sqlite_contract
-        normalize_schema(payload.physical_schema)
-        validate_sqlite_contract(raw['table_contract'])
-        if create:
-            raise DataSourceAdmissionError('sqlite_requires_alembic', 'SQLite managed tables require an Alembic provider.', status_code=409)
+    from api.backend.backends.registry import backend_for
+    backend_for(source).tables.validate_registration(
+        schema=payload.physical_schema, contract=raw['table_contract'], create=create)
     for fk in raw['table_contract'].get('foreign_keys', []):
         target_uid = UUID(str(fk['target_meta_table_uid']))
         if not GrantRepository(session).may_access_table(table_uid=target_uid, actor=actor):

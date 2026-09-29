@@ -1,0 +1,333 @@
+"""Engine-neutral physical outcomes, resources and backend interfaces."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from uuid import UUID
+
+from sqlalchemy import Connection, Engine
+from sqlalchemy.engine import URL
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+
+
+@dataclass(frozen=True)
+class OperationContext:
+    """A borrowed transaction is never committed or closed by a physical adapter."""
+
+    source_uid: UUID
+    owner: Literal["request", "adapter"] = "adapter"
+    session: Session | None = None
+    statement_timeout_ms: int = 15000
+
+    def __post_init__(self):
+        if (self.owner == "request") != (self.session is not None):
+            raise ValueError("Request transaction ownership requires an explicit session")
+
+
+@runtime_checkable
+class TableBackend(Protocol):
+    def statistics(
+        self,
+        *,
+        physical_schema: str | None,
+        physical_table_name: str,
+        time_index_name: str,
+        identity_dimensions: tuple[str, ...],
+        max_coordinates: int = 10000,
+    ) -> PhysicalIndexStatistics: ...
+
+    def tail(
+        self,
+        *,
+        physical_schema: str | None,
+        physical_table_name: str,
+        time_index_name: str,
+        identity_dimensions: Sequence[str],
+        allowed_columns: Sequence[str],
+        dimension_filters: Mapping[str, Sequence[object]] | None,
+        columns: Sequence[str] | None,
+        limit: int,
+        offset: int,
+        ascending: bool = False,
+        column_types: Mapping[str, str] | None = None,
+    ) -> PhysicalSnapshotPage: ...
+
+    def drop_many(self, *, tables: Sequence[tuple[str, str]]) -> None: ...
+
+    def create(
+        self,
+        *,
+        schema_name: str | None,
+        table_name: str,
+        contract: Mapping[str, Any],
+        management_mode: str = "platform_managed",
+        foreign_key_targets: Mapping[str, tuple[str, str]] | None = None,
+        if_not_exists: bool = True,
+    ) -> dict[str, Any]: ...
+
+    def write_chunk(
+        self,
+        *,
+        physical_schema: str | None,
+        physical_table_name: str,
+        time_index_name: str,
+        identity_dimensions: Sequence[str],
+        allowed_columns: Sequence[str],
+        records: Sequence[Mapping[str, object]],
+        overwrite: bool,
+        column_types: Mapping[str, str] | None = None,
+    ) -> TimeIndexWriteSnapshot: ...
+
+    def snapshot(
+        self,
+        *,
+        physical_schema: str | None,
+        physical_table_name: str,
+        limit: int,
+        offset: int,
+        statement_timeout_ms: int = 15000,
+        column_types: Mapping[str, str] | None = None,
+    ) -> PhysicalSnapshotPage: ...
+
+    def query(
+        self,
+        *,
+        physical_schema: str | None,
+        physical_table_name: str,
+        time_index_name: str,
+        identity_dimensions: Sequence[str],
+        allowed_columns: Sequence[str],
+        start_date: object | None = None,
+        end_date: object | None = None,
+        great_or_equal: bool = True,
+        less_or_equal: bool = True,
+        dimension_filters: Mapping[str, Sequence[object]] | None = None,
+        index_coordinates: Sequence[Mapping[str, object]] | None = None,
+        dimension_range_map: Sequence[Mapping[str, object]] | None = None,
+        columns: Sequence[str] | None = None,
+        limit: int = 500,
+        offset: int = 0,
+        latest: bool = False,
+        column_types: Mapping[str, str] | None = None,
+    ) -> dict[str, Any] | list[dict[str, Any]]: ...
+
+    def introspect(
+        self, *, physical_schema: str | None, physical_table_name: str
+    ) -> dict[str, Any]: ...
+
+    def drop(self, *, physical_schema: str | None, physical_table_name: str) -> None: ...
+
+    def delete_tail(
+        self,
+        *,
+        physical_schema: str | None,
+        physical_table_name: str,
+        time_index_name: str,
+        identity_dimensions: Sequence[str],
+        after_date: object | None,
+        dimension_filters: Mapping[str, Sequence[object]] | None,
+        index_coordinates: Sequence[Mapping[str, object]] | None,
+        dimension_range_map: Sequence[Mapping[str, object]] | None,
+    ) -> TimeIndexDeleteSnapshot: ...
+    def validate_registration(
+        self, *, schema: str | None, contract: Mapping[str, Any], create: bool
+    ) -> None: ...
+
+
+@runtime_checkable
+class SQLBackend(Protocol):
+    def execute(self, **command) -> dict[str, Any]: ...
+    def check_wire_contract(self, dialect, paramstyle) -> None: ...
+
+
+@runtime_checkable
+class AccessBackend(Protocol):
+    def initialize(self, session: Session) -> None: ...
+    def reconcile(self, session: Session, *, inspect_objects: bool = False) -> None: ...
+    def admit(self, session: Session, actor: Any, *, write: bool) -> Any: ...
+    def admit_committed(self, session: Session, actor: Any, *, write: bool) -> Any: ...
+
+
+@runtime_checkable
+class CatalogBackend(Protocol):
+    transactional_ddl: bool
+    default_schema: str | None
+
+    def create_engine(self, url: URL, *, native_values: bool = False) -> Engine: ...
+    def open_engine(
+        self,
+        source: RuntimeDataSource,
+        resources: Any,
+        *,
+        create: bool = False,
+        workspace: Any = None,
+    ) -> Engine | None: ...
+    def open_reader(self, source: RuntimeDataSource, resources: Any) -> Engine: ...
+    def validate_configuration(self, configuration: Any) -> None: ...
+    def lock(self, session: Session) -> None: ...
+    def schema(self, name: str | None) -> str | None: ...
+    def bootstrap_lock(self, engine: Engine) -> AbstractContextManager[None]: ...
+    def migration_connection(self, engine: Engine) -> AbstractContextManager[Connection]: ...
+    def application_migration_connection(self, engine: Engine) -> AbstractContextManager[Connection]: ...
+    def migration_guard(self, connection: Connection) -> AbstractContextManager[Session]: ...
+    def schema_object_state(self, connection: Connection, name: str) -> Any: ...
+    def column_type_matches(self, expected: Any, actual: Any, dialect: Any) -> bool: ...
+    def index_names(self, inspector: Any, table: str) -> set[str]: ...
+    def index_definitions(self, inspector: Any, table: str) -> dict[str, Any]: ...
+    def validate_index(self, expected: Any, actual: Any) -> None: ...
+    def check_constraints(self, inspector: Any, table: str) -> list[dict[str, Any]]: ...
+    def registration_schema(self, source: RuntimeDataSource, name: str | None) -> str | None: ...
+    def unique_constraints(
+        self, inspector: Any, table: str, schema: str | None = None
+    ) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
+class DatabaseBackend(Protocol):
+    source: RuntimeDataSource
+    tables: TableBackend
+    sql: SQLBackend
+    catalog: CatalogBackend
+    access: AccessBackend
+
+    def validate(self) -> None: ...
+
+
+class PhysicalConnectionUnavailable(RuntimeError):
+    """A secret-safe physical connection failure."""
+
+    def __init__(self) -> None:
+        super().__init__("physical_connection_unavailable")
+
+
+class CatalogConfigurationError(ValueError):
+    """Actionable public configuration/schema error without driver diagnostics."""
+
+
+class PhysicalIndexStatisticsError(RuntimeError):
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+@dataclass(frozen=True)
+class PhysicalIndexStatistics:
+    global_max: str | None
+    coordinate_max: dict[str, Any]
+
+
+class TimeIndexReadError(RuntimeError):
+    """A safe machine code for invalid input or physical query failure."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+class PhysicalTableError(ValueError):
+    """A code-only physical DDL error that cannot leak connection material."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+class PhysicalTableOutcomeUnknown(PhysicalTableError):
+    """The server may have committed even though its acknowledgement was lost."""
+
+    def __init__(self):
+        super().__init__("physical_table_outcome_unknown")
+
+
+class TimeIndexWriteError(RuntimeError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+class TimeIndexWriteOutcomeUnknown(TimeIndexWriteError):
+    def __init__(self):
+        super().__init__("time_index_write_outcome_unknown")
+
+
+@dataclass(frozen=True)
+class TimeIndexWriteSnapshot:
+    inserted_count: int
+    multi_index_stats: dict[str, Any]
+
+
+class SQLExecutionError(ValueError):
+    def __init__(self, detail="", *, code="invalid_sql", field=None, extra=None, **kwargs):
+        self.code = code
+        self.detail = detail or code
+        super().__init__(self.detail)
+
+
+class PhysicalSnapshotError(RuntimeError):
+    """A safe code that excludes SQL, connection parameters, and row data."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+@dataclass(frozen=True)
+class PhysicalSnapshotPage:
+    rows: tuple[dict[str, Any], ...]
+    limit: int
+    offset: int
+    has_more: bool
+
+    @property
+    def next_offset(self) -> int | None:
+        return self.offset + self.limit if self.has_more else None
+
+
+class TimeIndexQueryError(RuntimeError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+class PhysicalIntrospectionError(RuntimeError):
+    """A secret-safe physical introspection failure."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+class PhysicalTableDeleteError(RuntimeError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+class PhysicalTableDeleteOutcomeUnknown(PhysicalTableDeleteError):
+    def __init__(self):
+        super().__init__("physical_table_delete_outcome_unknown")
+
+
+class TimeIndexDeleteError(RuntimeError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+class TimeIndexDeleteOutcomeUnknown(TimeIndexDeleteError):
+    def __init__(self):
+        super().__init__("time_index_delete_outcome_unknown")
+
+
+@dataclass(frozen=True)
+class TimeIndexDeleteSnapshot:
+    deleted_count: int
+    table_empty: bool
+    multi_index_stats: dict[str, Any] | None

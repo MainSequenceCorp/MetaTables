@@ -67,7 +67,7 @@ def _check_target_columns(session: Session, *, foreign_key: dict, target: MetaTa
         for index in session.scalars(
             select(MetaTableIndex).where(
                 MetaTableIndex.meta_table_uid == target.uid,
-                MetaTableIndex.unique.is_(True),
+                MetaTableIndex.unique.__eq__(True),
             )
         )
     )

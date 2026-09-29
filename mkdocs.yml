@@ -14,7 +14,11 @@ nav:
       - Identity and scope: concepts/identity-and-scope.md
       - Contracts and lifecycle: concepts/table-contracts-and-lifecycle.md
       - Time-index tables and updates: concepts/time-index-tables-and-updates.md
-      - Permissions and grouping: concepts/permissions-namespaces-labels.md
+  - Security model:
+      - Overview and status: security/index.md
+      - Administration and table permissions: security/permissions.md
+      - Ownership and sharing: security/ownership-and-sharing.md
+      - Current API behavior: concepts/permissions-namespaces-labels.md
   - Python client:
       - Installation: client/installation-and-connection.md
       - First API request: client/quickstart.md
@@ -42,6 +46,8 @@ nav:
       - Hosted runtime: operations/hosted-runtime.md
       - Catalog migrations: operations/catalog-migrations.md
       - Recovery and observability: operations/recovery-and-observability.md
+      - Run logs: operations/run-logs.md
+      - Run history and graphs: operations/run-history.md
   - Reference:
       - Python: reference/python.md
       - CLI: reference/cli.md
@@ -49,8 +55,18 @@ nav:
   - Contributing:
       - Architecture and boundaries: contributing/architecture-and-boundaries.md
       - Testing: contributing/testing.md
+      - Database backend matrix: contributing/database-backends.md
       - Documentation: contributing/documentation.md
       - Publishing: contributing/releasing.md
   - Architecture decisions:
       - Index: adr/index.md
-      - "0001: Unified API storage": adr/0001-unified-api-storage-and-local-sqlite.md
+      - Python client:
+          - "0003: API endpoint resolution": adr/client/0003-api-endpoint-resolution.md
+      - API:
+          - "0001: Unified API storage": adr/api/0001-unified-api-storage-and-local-sqlite.md
+          - "0002: Administration and table ownership": adr/api/0002-application-administration-and-table-ownership.md
+          - "0004: Approved application migrations": adr/api/0004-approved-application-migrations.md
+          - "0005: Run logs and local file capture": adr/api/0005-run-logs-and-local-file-capture.md
+          - "0006: Historical run graphs and Runs menu": adr/api/0006-historical-run-graphs.md
+          - "0007: Database-enforced table access": adr/api/0007-database-enforced-table-access.md
+          - "0008: MySQL and MSSQL table workflows": adr/api/0008-mysql-mssql-table-workflows.md

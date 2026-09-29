@@ -1,0 +1,9 @@
+api_version: "2.3.0"
+name: metatables-api
+resources:
+  - key: metatables-api
+    kind: fastapi
+    spec:
+      source_path: api/metatables/main.py
+      automatic_deployment: true
+      revision_retention_count: 3

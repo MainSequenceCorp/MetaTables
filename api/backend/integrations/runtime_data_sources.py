@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
+from api.backend.backends.contracts import OperationContext
 from api.backend.domain.data_source_rules import DataSourceCapabilities
 
 
@@ -16,6 +17,8 @@ class DataSourceMetadata:
     status: str | None = None
     storage_access_mode: str | None = None
     display_name: str | None = None
+    default_schema: str | None = None
+    enabled_capabilities: frozenset[str] = frozenset()
 
 
 class DataSourceIntegrationError(RuntimeError):
@@ -69,6 +72,8 @@ class RuntimeDataSource:
     connection: ConnectionSettings | SQLiteConnectionSettings | MSSQLConnectionSettings
     display_name: str | None = None
     extra_arguments: dict | None = None
+    operation_context: OperationContext | None = field(default=None, repr=False, compare=False)
+    execution_identity: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def storage_access_mode(self) -> str:

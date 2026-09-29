@@ -13,7 +13,6 @@ from api.backend.domain.data_source_rules import DataSourceCapabilities
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.operations.register_catalog import register_catalog_entry
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.models import Base, MetaTable, MetaTableGrant, TimeIndexTable
 
 
@@ -46,7 +45,7 @@ def test_register_catalog_entry_grants_creator_and_is_idempotent(tmp_path):
     payload = {
         "data_source_uid": str(source.uid), "management_mode": "platform_managed",
         "physical_table_name": "observations", "identifier": "observations",
-        "namespace": "Research", "labels": ["Important"],
+        "labels": ["Important"],
         "table_contract": {
             "physical": {},
             "columns": [{"name": "uid", "data_type": "uuid", "primary_key": True}],

@@ -30,10 +30,12 @@ dependencies = [
   "pandas",
   "psutil",
   "psycopg2-binary>=2.9,<3",
+  "pyodbc>=5,<6",
   "pydantic>=2.11,<3",
   "pyyaml",
   "requests>=2.33.0",
   "sqlalchemy>=2,<3",
+  "psycopg[binary]>=3.2,<4",
   "structlog",
   "tqdm>=4.66,<5",
   "typer>=0.12,<1",
@@ -52,16 +54,23 @@ Documentation = "https://potential-doodle-wn39mnm.pages.github.io/"
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.14", "build>=1,<2", "packaging>=24.2", "twine>=6,<7"]
 docs = ["mkdocs>=1.6,<2"]
-mysql = ["PyMySQL[rsa]>=1.1,<2"]
-mssql = ["pyodbc>=5,<6"]
+mysql = ["PyMySQL[rsa]>=1.1.1,<1.2"]
+# Keep the published extra name for existing installers; pyodbc is required.
+mssql = []
 
 [tool.setuptools.packages.find]
 where = ["src", "."]
-include = ["metatables*", "api*"]
+include = ["metatables*", "api*", "examples*"]
+
+[tool.setuptools.cmdclass]
+build_py = "scripts.build_package.BuildPy"
 
 [tool.setuptools.package-data]
 "metatables.migrations.templates" = ["*.mako"]
 "api.backend.migrations" = ["script.py.mako", "versions/*.py"]
+"api.metatables" = ["configuration.yaml"]
+"examples" = ["data_sources/*.json"]
+"examples.tutorial" = ["data/*.csv", "migrations/*.mako"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

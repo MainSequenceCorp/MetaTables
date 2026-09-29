@@ -6,14 +6,14 @@ from uuid import uuid4
 
 import pytest
 
+from api.backend.backends.adapters.postgresql_connection import (
+    PhysicalConnectionUnavailable,
+    open_postgresql_connection,
+)
 from api.backend.domain.data_source_rules import (
     CAPABILITIES,
     DataSourceAdmissionError,
     DataSourceCapabilities,
-)
-from api.backend.integrations.postgresql_connection import (
-    PhysicalConnectionUnavailable,
-    open_postgresql_connection,
 )
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
@@ -58,7 +58,7 @@ def test_postgresql_connection_uses_private_tls_files_and_removes_them(monkeypat
         return connection
 
     monkeypatch.setattr(
-        "api.backend.integrations.postgresql_connection.psycopg2.connect", fake_connect
+        "api.backend.backends.adapters.postgresql_connection.psycopg2.connect", fake_connect
     )
     with open_postgresql_connection(
         source, access="write", operation="test_ddl", resolve_host=lambda _: "resolved.host"
@@ -82,7 +82,7 @@ def test_failed_connect_cleans_up_tls_files_and_hides_driver_error(monkeypatch):
         raise RuntimeError("secret-password in driver error")
 
     monkeypatch.setattr(
-        "api.backend.integrations.postgresql_connection.psycopg2.connect", fail_connect
+        "api.backend.backends.adapters.postgresql_connection.psycopg2.connect", fail_connect
     )
     with pytest.raises(PhysicalConnectionUnavailable) as captured:
         with open_postgresql_connection(source, access="read", operation="test_read"):
@@ -94,7 +94,7 @@ def test_failed_connect_cleans_up_tls_files_and_hides_driver_error(monkeypatch):
 def test_read_only_source_cannot_open_write_connection(monkeypatch):
     source = _source(access_mode="read_only")
     monkeypatch.setattr(
-        "api.backend.integrations.postgresql_connection.psycopg2.connect",
+        "api.backend.backends.adapters.postgresql_connection.psycopg2.connect",
         lambda **_: pytest.fail("connect should not run"),
     )
     with pytest.raises(DataSourceAdmissionError) as captured:

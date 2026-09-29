@@ -1,5 +1,10 @@
 # Define and migrate managed tables
 
+Deployment-approved application providers can upgrade inside the API through
+`POST /application-migrations/upgrade/`; see the [tutorial](tutorial.md). Direct
+connections and general client-side Alembic execution remain blocked in both
+runtime modes. Admin system migrations in Settings remain separate.
+
 Managed table authoring is migration-first. Define SQLAlchemy models, select a
 provider, create and review an Alembic revision, apply it, and finalize the catalog
 bindings. Do not call a managed model's `register()` in ordinary application code.
@@ -37,33 +42,30 @@ template, and versions directory under the chosen source root. Edit its
 creation alone does not select all imported models or migrate a database.
 Use `--source-root` and `--code-repository-root` if your layout differs from `src/`.
 
-## Apply the lifecycle
+## Current authoring boundary
 
-With SDK identity and Git source context and `METATABLES_API_URL` configured:
+Scaffolding and offline revision authoring remain available:
 
 ```bash
-metatables migrations current --provider ledger.migrations:migration
-metatables migrations revision --provider ledger.migrations:migration --message "create ledger"
-# Review the generated revision before applying it.
-metatables migrations upgrade --provider ledger.migrations:migration head
+metatables migrations revision --provider ledger.migrations:migration --no-autogenerate --message "create ledger"
 ```
 
-`current` resolves or reserves the provider's registry and obtains scoped
-connection access; it is not necessarily a catalog read-only action. `revision`
-autogenerates using the provider and an API-issued migration connection unless
-`--sqlalchemy-url` explicitly selects a development database. `upgrade` reserves
-provider tables, runs Alembic, finalizes the catalog, and binds the returned
-resources to the authoring classes.
+Review and retain the revision for future API-mediated execution. `current`,
+`upgrade`, `downgrade`, and database autogeneration fail before endpoint resolution
+or reservations. An explicit `--sqlalchemy-url` does not bypass this restriction.
+`issue_migration_connection()` returns 409 for authorized Writers and provides no
+connection material. Writer remains the table authority required for future schema
+work; being an admin does not enable the disabled direct execution path.
 
-The registry is a platform-managed, Alembic-managed root. Other tables reference
-its UID. Reconciliation uses DataSource UID + physical schema + table name, then
-checks provider identity and lifecycle. A provider hook must use its scoped model
-and result lists, not an unrelated package-wide registry.
+The API upgrade endpoint accepts only an alias from code-owned
+`application_migration_providers`. Reviewed provider code must be installed in the
+API. The API selects its active runtime DataSource, reserves and authorizes every
+provider table, applies Alembic head, journals physical work, and finalizes the
+catalog. Callers cannot upload revisions, select a database, or downgrade.
 
-The API authorizes the registry binding and issues its migration target. Hosted
-PostgreSQL uses short-lived credentials and temporary TLS files; local SQLite
-uses the API-selected file on the same filesystem. The same Alembic runner
-executes both. Do not persist credentials or file overrides in revision files.
+Existing active tables retain their query, write, updater, and sharing operations.
+Contract finalization verifies existing physical storage and Writer access; it
+neither creates storage nor runs a migration.
 
 ## Evolve and recover
 

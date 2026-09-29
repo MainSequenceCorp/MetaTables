@@ -45,7 +45,7 @@ def seed_operation(resource: MetaTable, *, dialect=None):
     return compile_sqlalchemy_statement(
         statement,
         operation="insert", dialect=dialect,
-        scope_tables=[{"meta_table_uid": resource.uid, "access": "write"}],
+        data_source_uid=str(resource.data_source_uid),
         limits={"max_rows": 3, "statement_timeout_ms": 15000},
     )
 

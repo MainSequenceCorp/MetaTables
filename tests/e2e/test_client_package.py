@@ -16,11 +16,15 @@ from metatables import (
 from metatables.cli.app import app
 
 
-def test_unconfigured_metatable_client_requires_own_api_url(monkeypatch):
+def test_unconfigured_metatable_client_uses_automatic_discovery(monkeypatch):
+    from metatables import endpoint
+
     monkeypatch.delenv("METATABLES_API_URL", raising=False)
+    endpoint.reset_api_endpoint()
+    monkeypatch.setattr(endpoint, "_discover", lambda generation: endpoint.ApiEndpoint("https://automatic.test"))
     assert MetaTable.ROOT_URL is None
-    with pytest.raises(RuntimeError, match="transport is not configured"):
-        MetaTable.get_object_url()
+    assert MetaTable.get_object_url() == "https://automatic.test/meta-tables"
+    endpoint.reset_api_endpoint()
 
 
 def test_metatables_cli_imports_and_shows_commands_without_credentials():
@@ -31,7 +35,7 @@ def test_metatables_cli_imports_and_shows_commands_without_credentials():
 
 
 def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkeypatch, stub_git_source):
-    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:8001")
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18473")
     monkeypatch.setenv("METATABLES_LOCAL_TOKEN", "local-private-token" * 3)
     from mainsequence.client import Secret as PlatformSecret
     platform_session = PlatformSecret.build_session()
@@ -55,12 +59,12 @@ def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkey
     ],
 )
 def test_client_uses_resource_endpoint_paths(monkeypatch, model, path):
-    monkeypatch.setattr(model, "ROOT_URL", "https://metatables.test")
+    monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
     assert model.get_object_url() == f"https://metatables.test/{path}"
 
 
 def test_named_update_run_lookup_uses_metatables_origin(monkeypatch):
-    monkeypatch.setattr(TimeIndexTableUpdate, "ROOT_URL", "https://metatables.test")
+    monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
     assert TimeIndexTableUpdate.get_object_url("TableUpdateRun") == (
         "https://metatables.test/table-update-runs"
     )
@@ -130,6 +134,7 @@ def test_client_has_no_database_storage_factories():
     assert not hasattr(SessionDataSource, 'set_local_db')
 def test_sdk_compatibility_requires_platform_secrets(monkeypatch):
     from mainsequence.client import Secret
+
     from metatables.sdk_compat import require_sdk_capabilities
     monkeypatch.setattr(Secret, "get_by_uid", None)
     with pytest.raises(ImportError, match="compatible mainsequence SDK"):

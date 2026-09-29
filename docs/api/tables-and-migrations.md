@@ -14,6 +14,55 @@ validation requires visibility. Introspection requires appropriate access and a
 capable current DataSource; it reflects columns, indexes, constraints, and physical
 binding back into catalog projections.
 
+`GET /meta-tables/{uid}/search-document/` serves the Description tab with a
+`{"content": "..."}` document built from current catalog identity, description,
+columns, indexes, and visible foreign keys. It requires table Reader access and
+does not query physical rows or change catalog state. The inherited
+`/time-index-meta-tables/{uid}/search-document/` route accepts time-index tables
+only. Both spellings also work without the trailing slash, without redirecting.
+
+## Table update pipelines
+
+`GET /meta-tables/{table_uid}/update-graph/` serves the admin table Updates diagram.
+The response contains `root_id`, compact `nodes` identified as `table:{uid}` or
+`update:{uid}`, and `edges` with `source`, `target`, and `kind`. Registered table
+dependencies flow from table to update (`reads`), producers flow from update to
+output table (`writes`), and update dependencies flow from upstream to consumer
+(`depends_on`). Upstream and downstream traversal is separate, so a shared input
+does not pull unrelated sibling producers into the graph.
+
+Only tables the caller can view, and updates with visible output tables, participate.
+Hidden nodes cut traversal and never expose their links or metadata. Missing and
+hidden roots both return 404; graphs exceeding 500 nodes or 2,000 edges return 409.
+This endpoint reads catalog metadata without querying physical rows or changing
+execution state. The producer list uses the existing
+`GET /time-index-table-updates/?output_table__uid={table_uid}` filter.
+
+## Time-index statistics
+
+`GET /meta-tables/{uid}/stats` serves the table detail Stats tab.
+`GET /time-index-meta-tables/{uid}/get-stats/` serves the Python client.
+Both routes use the same permission-filtered implementation and return:
+
+```json
+{
+  "multi_index_stats": {
+    "_GLOBAL_": {"min": "2026-01-01T00:00:00Z", "max": "2026-09-29T00:00:00Z"},
+    "index_progress": {"SPY": "2026-09-29T00:00:00Z"},
+    "index_min": {"SPY": "2026-01-01T00:00:00Z"}
+  },
+  "multi_index_column_stats": {"price": {"SPY": {"min": 10, "max": 20}}}
+}
+```
+
+Each field is an object or `null` when no statistics have been stored; explicitly
+stored empty objects remain `{}`. Additional stored statistics keys and nested
+index coordinates are preserved. Reads return catalog statistics without querying
+the physical table, recalculating bounds, or changing stored progress.
+Missing, hidden, and relational tables return the same 404 response. A table Reader
+grant is sufficient; writes are not required. The `/stats/` spelling is also accepted
+without redirecting.
+
 ## Registration and finalization
 
 Low-level `register` supports explicit ownership/provisioning intent. Collection
@@ -31,32 +80,40 @@ Only successful reconciliation makes a reserved binding active.
 
 ## SQL execution
 
-`execute-operation` accepts PostgreSQL `compiled-sql.v1` statements, bound
-parameters, parameter types, and declared catalog table scope. The current payload
-allows at most 200 scoped tables and 1,000,000 SQL characters. Row limits default
-to 1,000 and are capped at 10,000; statement timeout defaults to 15 seconds and is
-capped at 60 seconds. Scope must resolve to one DataSource. Writes require at
-least one declared write scope and matching edit access.
+`POST /meta-tables/execute-operation/` accepts `compiled-sql.v1`, a
+`data_source_uid`, the runtime dialect, SQL text, bound parameters, optional
+parameter types and limits. It accepts at most 1,000,000 SQL characters. Row limits
+default to 1,000 and are capped at 10,000; time limits default to 15 seconds and are
+capped at 60 seconds. `operation="select"` selects read mode; the other operation
+labels select write mode. They do not classify SQL.
 
-These checks authorize declared resources; they do not parse all SQL references
-into a complete sandbox. Database privileges constrain undeclared physical
-references. The separate raw-query path is read-only, with a 14,000-row cap and
-its own `ok/results/error` envelope. Values should remain bound parameters.
+`POST /meta-tables/run-query/` accepts `{"data_source_uid": "…", "sql": "…"}` and
+optional `limits`. It uses the same restricted execution path in read mode and
+returns the `ok/results/truncated/max_rows/row_count/error` success envelope. Errors
+use the standard HTTP error contract. The inherited TimeIndexMetaTable routes
+follow the same contract.
+
+Requests declare no table scope. The API submits SQL unchanged through the selected
+backend's restricted identity. Native table privileges, or SQLite's engine
+callback, enforce all reads and writes, including CTEs and subqueries. Setup and
+schema operations establish safeguards before queries are admitted. Views cannot
+be registered, elevated routines cannot provide an escape, and cascading foreign
+keys are not supported on registered PostgreSQL/MySQL/MSSQL tables. Result pages
+are fetched from the cursor without rewriting the statement.
+
+See [ADR 0007](../adr/api/0007-database-enforced-table-access.md) for engine protocol
+differences, including SQL Server batch transaction semantics and active cancellation.
 
 ## Migration connection
 
-The registry table's `migration-connection` action resolves the DataSource from
-that table and validates provider scope and edit access. It returns a temporary
-PostgreSQL login, owner-role information, expiry, connection options, and TLS
-material for application-table Alembic execution. TTL is bounded to 60–3,600
-seconds; CLI defaults to 900 seconds.
-
-The runtime database role must be able to provision the scoped roles and schema
-permissions. Credential expiry limits new authentication; it is not a mechanism
-for terminating already established database sessions. Client temporary TLS files
-are removed after connection use.
-
-Catalog changes, role provisioning, and application DDL cannot share one atomic
-transaction. Inspect failed or uncertain operations using the
-[recovery guide](../operations/recovery-and-observability.md). The application
-provider workflow is separate from the service's own catalog migrations.
+`POST /meta-tables/{uid}/migration-connection/` checks Writer access and then
+returns 409 `direct_migration_connections_disabled`. It issues no database role,
+URI, password, or SQLite connection. Local and hosted use the same restriction.
+Deployment-approved Alembic providers run through `POST /application-migrations/upgrade/`
+with `{"provider": "market-tutorial"}`. The alias is resolved from API deployment
+configuration, not imported from request input. The API reserves compatible rows,
+requires Writer access, upgrades to the provider head on its active runtime database,
+and finalizes contracts. Responses include DataSource UID, revision, migration status,
+and per-table results. Unversioned physical tables and uncertain journal outcomes
+require reconciliation. General client-side Alembic execution remains unavailable. Admin-run packaged system migrations
+remain available through Settings. See [ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md).

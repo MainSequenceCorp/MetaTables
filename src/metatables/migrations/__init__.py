@@ -365,6 +365,7 @@ class AlembicMetaTableMigration:
     version_locations: str | Sequence[str] | None = None
     version_path: str | None = None
     metatable_models: Sequence[type[Any]] = field(default_factory=tuple)
+    supported_dialects: tuple[str, ...] = ("postgresql", "sqlite")
     after_register_metatables: Callable[[AlembicMetaTableCatalogRefreshContext], Any] | None = None
     include_name_hook: Any | None = None
     include_object_hook: Any | None = None

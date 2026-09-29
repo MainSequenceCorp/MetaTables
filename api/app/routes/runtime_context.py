@@ -1,50 +1,124 @@
-"""Authenticated, secret-free effective MetaTables storage selection."""
+"""Authenticated application initialization and effective storage settings."""
 
-import os
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy.exc import SQLAlchemyError
 
-from api.app.auth.boundary import trusted_actor_facts
+from api.app.auth.boundary import AdmittedCaller, admit_request
+from api.app.platform_cache import PlatformCache
 from api.app.runtime import data_source_provider
-from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.local_workspace import source_descriptor
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from metatables.runtime_contract import HostedEnvironment, RuntimeContext
 
 router = APIRouter(tags=["Runtime"])
 
 
-@router.get("/runtime-context/")
+def verified_environment(uid: UUID | None) -> HostedEnvironment:
+    if uid is None:
+        return HostedEnvironment(uid=None, status="not_configured")
+    from mainsequence.client.exceptions import ApiError
+    from mainsequence.client.models_user import OrganizationEnvironment
+    from mainsequence.client.utils import DoesNotExist
+
+    try:
+        environment = OrganizationEnvironment.get_by_uid(str(uid), timeout=(2, 5))
+        if environment.uid != str(uid):
+            return HostedEnvironment(uid=str(uid), status="unavailable")
+        return HostedEnvironment(uid=str(uid), status="verified", name=environment.name,
+            is_production=environment.is_production,
+            required_repository_branch=environment.required_repository_branch)
+    except ApiError as exc:
+        return HostedEnvironment(uid=str(uid), status="not_found" if exc.status_code == 404 else "unavailable")
+    except DoesNotExist:
+        return HostedEnvironment(uid=str(uid), status="not_found")
+    except Exception:
+        return HostedEnvironment(uid=str(uid), status="unavailable")
+
+
+def cached_environment(cache: PlatformCache[UUID, HostedEnvironment], uid: UUID | None) -> HostedEnvironment:
+    if uid is None:
+        return HostedEnvironment(uid=None, status="not_configured")
+    return cache.get(uid, lambda: verified_environment(uid))
+
+
+def developer_hosted_environment(cache: PlatformCache[UUID, HostedEnvironment]) -> HostedEnvironment:
+    """Read the Environment that the same developer API will use in hosted mode."""
+    from mainsequence.code_repository_context import get_code_repository_context
+
+    try:
+        uid = get_code_repository_context().organization_environment_uid
+        return cached_environment(cache, UUID(uid) if uid else None)
+    except Exception:
+        return HostedEnvironment(uid=None, status="unavailable")
+
+
+@router.get("/runtime-context/", response_model=RuntimeContext)
 def runtime_context(
-    request: Request, response: Response, actor: TrustedActorFacts = Depends(trusted_actor_facts)
+    request: Request, response: Response,
+    caller: AdmittedCaller = Depends(admit_request),
 ):
     state = request.app.state.runtime
+    from api.app.configuration import DeploymentConfiguration
+    control = getattr(request.app.state, "runtime_control", None)
+    deployment = DeploymentConfiguration.load(state.config.configuration_path)
     workspace = state.workspace
+    selection = "runtime_binding"
+    environment = None if state.config.local_mode else cached_environment(state.environment_cache, caller.environment_uid)
+    environment_target = environment
+    if state.config.local_mode and state.config.developer_mode and deployment.local_mode_available and control is not None and control.shutdown is not None:
+        environment_target = developer_hosted_environment(state.environment_cache)
+    result = {
+        "application_migrations_available": bool(getattr(deployment, "application_migration_providers", {})),
+        "is_admin": caller.is_admin,
+        "user_uid": str(caller.user_uid),
+        "local_mode": state.config.local_mode,
+        "local_mode_available": deployment.local_mode_available,
+        "runtime_switch_available": deployment.local_mode_available and control is not None and control.shutdown is not None,
+        "runtime_instance_id": control.instance_id if control else None,
+        "runtime_switch_error": control.error if control else None,
+        "api_endpoint": f"http://{state.config.expected_host}" if state.config.local_mode else str(request.base_url).rstrip("/"),
+        "hosted_environment": environment,
+        "hosted_environment_target": environment_target,
+        "git_source": source_descriptor(workspace.source) if workspace else None,
+        "data_source_selection": selection,
+        "bootstrap": state.bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.bootstrap else None,
+        "hosted_bootstrap": state.hosted_bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.hosted_bootstrap else None,
+        "data_source_error": None,
+        "data_source": None, "dialect": None, "paramstyle": None,
+        "default_schema": None, "capabilities": [],
+    }
+    response.headers["Cache-Control"] = "no-store"
+    if state.bootstrap is not None and not state.bootstrap.active:
+        result["data_source_error"] = "runtime_not_initialized"
+        return result
     try:
         provider = data_source_provider(state)
-        override = os.environ.get("METATABLES_DATA_SOURCE_UID") if not workspace else None
-        uid = UUID(override) if override else provider.default_uid()
+        uid = state.binding.source_uid or provider.default_uid()
         metadata = provider.metadata(uid)
-        if metadata and metadata.class_type in {"mysql", "mssql"}:
-            raise HTTPException(409, "This DataSource supports connection management only; table workflows are unavailable.")
-        source = provider.get(uid)
-    except (KeyError, ValueError, DataSourceIntegrationError) as exc:
-        raise HTTPException(503, "Effective MetaTables DataSource is unavailable.") from exc
-    if source.status != "AVAILABLE":
-        raise HTTPException(503, "Effective MetaTables DataSource is unavailable.")
-    dialect = "sqlite" if source.class_type == "sqlite" else "postgresql"
-    response.headers["Cache-Control"] = "no-store"
-    return {
-        "git_source": source_descriptor(workspace.source) if workspace else None,
-        "dialect": dialect,
-        "paramstyle": "named" if dialect == "sqlite" else "pyformat",
-        "data_source": {
-            "uid": str(source.uid),
-            "class_type": source.class_type,
-            "status": source.status,
-            "display_name": source.display_name,
-            "storage_access_mode": source.storage_access_mode,
-        },
-        "default_schema": source.connection.default_schema,
-        "capabilities": sorted(source.capabilities.enabled_capabilities),
+    except DataSourceIntegrationError as exc:
+        result["data_source_error"] = "data_source_not_configured" if exc.code == "default_data_source_not_configured" else "data_source_unavailable"
+        return result
+    except (KeyError, ValueError, RuntimeError, SQLAlchemyError):
+        result["data_source_error"] = "data_source_unavailable"
+        return result
+    if metadata is None:
+        result["data_source_error"] = "data_source_unavailable"
+        return result
+    result["data_source"] = {
+        "uid": str(metadata.uid), "class_type": metadata.class_type,
+        "status": metadata.status, "display_name": metadata.display_name,
+        "storage_access_mode": metadata.storage_access_mode,
     }
+    from api.backend.backends.registry import engine_descriptor
+    descriptor = engine_descriptor(metadata.class_type)
+    if metadata.status != 'AVAILABLE' or metadata.storage_access_mode == 'disabled':
+        result['data_source_error'] = 'data_source_unavailable'
+    elif not descriptor.table_workflows:
+        result['data_source_error'] = 'data_source_workflows_unavailable'
+    else:
+        result.update(dialect=descriptor.dialect, paramstyle=descriptor.paramstyle,
+                      default_schema=metadata.default_schema,
+                      capabilities=sorted(metadata.enabled_capabilities))
+    return result

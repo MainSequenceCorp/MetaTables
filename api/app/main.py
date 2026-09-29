@@ -10,13 +10,16 @@ from sqlalchemy.orm import Session
 
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
-from api.app.routes.data_sources import router as data_sources_router
+from api.app.routes.application_migrations import router as application_migrations_router
 from api.app.routes.column_search import router as column_search_router
 from api.app.routes.contract_validation import router as contract_validation_router
+from api.app.routes.data_sources import router as data_sources_router
 from api.app.routes.managed_finalize import router as managed_finalize_router
 from api.app.routes.migration_connection import router as migration_connection_router
 from api.app.routes.namespaces import router as namespaces_router
+from api.app.routes.run_logs import router as run_logs_router
 from api.app.routes.runtime_context import router as runtime_context_router
+from api.app.routes.runtime_source_candidates import router as runtime_source_candidates_router
 from api.app.routes.schema_graph import router as schema_graph_router
 from api.app.routes.table_cascade import router as table_cascade_router
 from api.app.routes.table_crud import router as table_crud_router
@@ -25,7 +28,9 @@ from api.app.routes.table_filter import router as table_filter_router
 from api.app.routes.table_introspection import router as table_introspection_router
 from api.app.routes.table_patch import router as table_patch_router
 from api.app.routes.table_registration import router as table_registration_router
+from api.app.routes.table_search_document import router as table_search_document_router
 from api.app.routes.table_sql import router as table_sql_router
+from api.app.routes.table_update_pipeline import router as table_update_pipeline_router
 from api.app.routes.time_index_delete import router as time_index_delete_router
 from api.app.routes.time_index_reads import router as time_index_reads_router
 from api.app.routes.time_index_stats import router as time_index_stats_router
@@ -91,25 +96,66 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         _app.state.runtime = initialize_runtime(selected)
-        yield
+        bootstrap = _app.state.runtime.bootstrap
+        if bootstrap and bootstrap.status == "ready":
+            from types import SimpleNamespace
+            bootstrap.activate(SimpleNamespace(app=_app), persist=False)
+        control = getattr(_app.state, "runtime_control", None)
+        if control is not None:
+            control.started(selected.profile)
+        try:
+            yield
+        finally:
+            if bootstrap:
+                bootstrap.close()
+            hosted_bootstrap = _app.state.runtime.hosted_bootstrap
+            if hosted_bootstrap:
+                hosted_bootstrap.close()
 
     service = FastAPI(title="MetaTables API", version="0.1.0", lifespan=lifespan)
+    from api.backend.backends.contracts import SQLExecutionError
+
+    @service.exception_handler(SQLExecutionError)
+    async def database_access_error(request, error):
+        unavailable = error.code in {
+            "sql_security_not_initialized", "sql_identity_secret_required",
+            "sql_permission_reconciliation_pending", "sql_principal_permission_drift",
+        } or error.code.endswith("outcome_unknown")
+        return JSONResponse(status_code=503 if unavailable else 400,
+                            content={"detail": {"code": error.code, "detail": error.detail}})
     service.state.runtime = RuntimeState(config=selected)
+    from api.app.runtime_control import RuntimeControl
+    service.state.runtime_control = RuntimeControl(None, selected.configuration_path, None)
+    from api.app.bootstrap import router as bootstrap_router
+    from api.app.routes.security import router as security_router
+    service.include_router(security_router)
+    service.include_router(bootstrap_router)
 
     @service.middleware("http")
     async def local_request_guard(request: Request, call_next):
+        control = getattr(request.app.state, "runtime_control", None)
         try:
             check_local_request(request, request.app.state.runtime)
+            if control is not None:
+                control.enter(request)
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-        return await call_next(request)
+        try:
+            return await call_next(request)
+        finally:
+            if control is not None:
+                control.leave()
 
+    from api.app.runtime_control import router as runtime_control_router
+    service.include_router(runtime_control_router)
     service.include_router(data_sources_router)
+    service.include_router(runtime_source_candidates_router)
     service.include_router(runtime_context_router)
     service.include_router(namespaces_router)
     service.include_router(contract_validation_router)
     service.include_router(column_search_router)
     service.include_router(schema_graph_router)
+    service.include_router(table_search_document_router)
     service.include_router(table_introspection_router)
     service.include_router(table_filter_router)
     service.include_router(table_patch_router)
@@ -118,7 +164,9 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(update_details_router)
     service.include_router(batch_update_details_router)
     service.include_router(update_graph_router)
+    service.include_router(table_update_pipeline_router)
     service.include_router(update_registration_router)
+    service.include_router(run_logs_router)
     service.include_router(update_runs_router)
     service.include_router(update_execution_router)
     service.include_router(update_statistics_router)
@@ -131,9 +179,11 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(managed_finalize_router)
     service.include_router(table_sql_router)
     service.include_router(migration_connection_router)
+    service.include_router(application_migrations_router)
     service.include_router(table_registration_router)
     service.include_router(table_cascade_router)
     for inherited in (contract_validation_router, column_search_router, schema_graph_router,
+                      table_search_document_router,
                       table_introspection_router, table_filter_router, table_patch_router,
                       table_delete_router, managed_finalize_router, table_sql_router,
                       migration_connection_router, table_cascade_router):

@@ -21,6 +21,14 @@ scaffold/TLS tests, and executable example tests. Loopback tests need permission
 to bind local sockets. Tests inject identity and SDK responses where appropriate;
 they do not claim a hosted SDK deployment has been verified.
 
+## All database backends
+
+Run `python -m scripts.test_databases` for the required SQLite, PostgreSQL,
+TimescaleDB, MySQL and MSSQL gate. The [database matrix guide](database-backends.md)
+describes Docker prerequisites, engine subsets, reports and cleanup. This common
+API/client contract runs through the same Compose services locally and in CI;
+required skipped tests fail the matrix.
+
 ## Disposable PostgreSQL
 
 The normal run skips physical PostgreSQL tests unless explicit test URLs are set.

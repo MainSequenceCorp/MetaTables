@@ -1,0 +1,149 @@
+"""The real local API cannot combine a workspace catalog with other storage."""
+
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from api.app.main import create_app
+from api.app.runtime import LocalIdentity, RuntimeConfig, initialize_runtime
+from api.backend.integrations.local_workspace import select_local_workspace
+from api.backend.integrations.runtime_binding import RuntimeBindingError
+from api.backend.persistence.database import create_catalog_engine
+from api.backend.persistence.models import DataSource, MetaTable, MetaTableGrant
+
+
+@pytest.fixture
+def local(monkeypatch, tmp_path, stub_git_source):
+    monkeypatch.delenv('METATABLES_CATALOG_DATABASE_URL', raising=False)
+    workspace = select_local_workspace(source=stub_git_source,
+        values={'METATABLES_LOCAL_STORAGE_DIR': str(tmp_path / 'storage')})
+    identity = LocalIdentity(uuid4(), workspace)
+    monkeypatch.setattr('api.app.runtime.resolve_sdk_identity', lambda: identity)
+    monkeypatch.setattr('api.app.runtime.validate_local_listener', lambda config: None)
+    configuration = tmp_path / 'configuration.yaml'
+    configuration.write_text('local_mode_available: true\n')
+    config = RuntimeConfig(configuration_path=configuration, local_mode=True, bind_host='127.0.0.1', bind_port=18473,
+                           listener_fd=9, local_token='t' * 48)
+    app = create_app(config)
+    engine = create_catalog_engine(workspace.catalog_url, allow_sqlite=True)
+    try:
+        with TestClient(app, base_url='http://127.0.0.1:18473', client=('127.0.0.1', 52000),
+                        headers={'X-MetaTables-Local-Token': 't' * 48}) as client:
+            response = client.post("/runtime-bootstrap/migrate/")
+            assert response.status_code == 200, response.text
+            yield SimpleNamespace(client=client, app=app, workspace=workspace, identity=identity,
+                                  config=config, factory=sessionmaker(engine, expire_on_commit=False))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('engine', ['postgresql', 'timescale_db', 'mysql', 'mssql'])
+def test_local_cannot_register_remote_default(local, engine):
+    response = local.client.post('/data-sources/', json={
+        'display_name': 'Remote', 'class_type': engine, 'is_default': True,
+        'configuration': {'host': 'never-connect.invalid', 'database_name': 'db', 'database_user': 'user'},
+    })
+    assert response.status_code == 409, response.text
+    rows = local.client.get('/data-sources/').json()['results']
+    assert len(rows) == 1 and rows[0]['class_type'] == 'sqlite'
+    assert rows[0]['is_default'] and not rows[0]['can_manage']
+    context = local.client.get('/runtime-context/').json()
+    assert context['local_mode'] and context['dialect'] == 'sqlite'
+    assert context['data_source']['uid'] == str(local.workspace.data_source.uid)
+
+
+@pytest.mark.parametrize('method,suffix,body', [
+    ('PATCH', '', {'is_default': False}),
+    ('PATCH', '', {'storage_access_mode': 'disabled'}),
+    ('PATCH', '', {'configuration': {'path': '/tmp/other.sqlite'}}),
+    ('DELETE', '', None),
+    ('POST', 'validate/', None),
+])
+def test_local_source_is_read_only_through_management_api(local, method, suffix, body):
+    uid = local.workspace.data_source.uid
+    response = local.client.request(method, f'/data-sources/{uid}/{suffix}', json=body)
+    assert response.status_code == 409, response.text
+    with local.factory() as session:
+        row = session.get(DataSource, uid)
+        assert row.is_default and row.storage_access_mode == 'read_write' and row.status == 'AVAILABLE'
+
+
+@pytest.mark.parametrize('mutation', ['path', 'default', 'engine', 'extra_source', 'foreign_table'])
+def test_local_startup_rejects_catalog_drift(local, mutation, tmp_path):
+    with local.factory() as session:
+        row = session.get(DataSource, local.workspace.data_source.uid)
+        if mutation == 'path':
+            row.configuration = {'path': str(tmp_path / 'different.sqlite')}
+        elif mutation == 'default':
+            row.is_default = False
+        elif mutation == 'engine':
+            row.class_type = 'postgresql'
+        elif mutation == 'extra_source':
+            session.add(DataSource(created_by_user_uid=local.identity.user_uid, display_name='Other',
+                class_type='postgresql', configuration={}, is_default=False))
+        else:
+            session.add(MetaTable(data_source_uid=uuid4(), kind='relational', physical_table_name='other',
+                management_mode='external_registered', schema_management_mode='external_registered',
+                provisioning_status='active'))
+        session.commit()
+    state = initialize_runtime(local.config)
+    assert state.bootstrap.status in {"incompatible", "unavailable"}
+    assert not state.bootstrap.active
+
+
+def test_local_explicit_foreign_uid_and_migration_fail_before_secrets(local, monkeypatch):
+    from mainsequence.client import Secret
+    monkeypatch.setattr(Secret, 'get_by_uid', lambda *a: pytest.fail('Resolved a remote Secret'))
+    foreign_uid, table_uid = uuid4(), uuid4()
+    with local.factory() as session:
+        session.add(DataSource(uid=foreign_uid, created_by_user_uid=local.identity.user_uid,
+            display_name='Injected remote source', class_type='postgresql', is_default=False,
+            configuration={'host': 'never-connect.invalid', 'database_name': 'db',
+                           'database_user': 'user', 'password_secret_uid': str(uuid4())}))
+        session.add(MetaTable(uid=table_uid, data_source_uid=foreign_uid, kind='relational',
+            physical_table_name='injected', management_mode='platform_managed',
+            schema_management_mode='alembic_managed', provisioning_status='reserved',
+            protect_from_deletion=True))
+        session.flush()
+        session.add(MetaTableGrant(meta_table_uid=table_uid, principal_kind='user',
+            principal_uid=local.identity.user_uid, access_level="writer"))
+        session.commit()
+    provider = local.app.state.runtime.data_sources
+    for resolve in (provider.get, provider.metadata):
+        with pytest.raises(RuntimeBindingError):
+            resolve(foreign_uid)
+    response = local.client.post(f'/meta-tables/{table_uid}/migration-connection/', json={})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "direct_migration_connections_disabled"
+    assert 'uri' not in response.json()
+
+
+def test_valid_local_restart_checks_schema_without_migrating(local):
+    restarted = initialize_runtime(local.config)
+    assert restarted.bootstrap.status == "ready"
+    assert restarted.bootstrap.uid == local.workspace.data_source.uid
+    assert restarted.bootstrap.workspace.tables_path == local.workspace.tables_path
+
+
+def test_missing_hosted_catalog_cannot_be_selected_after_startup(monkeypatch):
+    from fastapi import HTTPException
+
+    from api.app.auth.local_actor import catalog_session_factory
+    from api.app.runtime import data_source_provider
+    monkeypatch.delenv('METATABLES_CATALOG_DATABASE_URL', raising=False)
+    state = initialize_runtime(RuntimeConfig(local_mode=False))
+    monkeypatch.setenv('METATABLES_CATALOG_DATABASE_URL', 'postgresql://fixture/late')
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=state)))
+    with pytest.raises(HTTPException) as error:
+        catalog_session_factory(request)
+    assert error.value.status_code == 503
+    with pytest.raises(RuntimeBindingError):
+        data_source_provider(state)
+
+
+@pytest.fixture(autouse=True)
+def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
+    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))

@@ -14,13 +14,16 @@ migrating, or deleting a resource.
 The authenticated `/runtime-context/` descriptor supplies effective DataSource
 metadata, dialect, and capabilities. Local responses also carry Git provenance
 so a client cannot accidentally use an API started from another branch. Each
-local workspace has separate catalog and table files, selected by canonical
-repository, checkout, and Git branch. Hosted APIs use their configured catalog.
+local workspace has one SQLite database for system and user tables, selected by
+canonical repository, checkout, and Git branch. Hosted APIs use their selected
+PostgreSQL/TimescaleDB runtime DataSource for both roles. Settings initializes or
+selects that database through the same bootstrap flow in both modes.
 
-The SDK supplies authenticated User identity and independent Git source facts.
-The API owns workspace identity, table/namespace grants, and application Team
-membership. Merely knowing a UID provides no access. Platform ownership policy
-is enforced by the platform backend, never replicated into this catalog.
+The SDK supplies trusted User identity, active Team UIDs, Organization admin status,
+and independent Git source facts. MetaTables owns workspace identity and
+Reader/Writer table/namespace grants. It does not store an independent membership
+registry or replicate platform Organization policy. See the implemented
+[Security model](../security/index.md) for administration, sharing, and revocation.
 
 ## Namespaces are not schemas
 

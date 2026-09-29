@@ -14,7 +14,6 @@ from api.app.auth.boundary import AdmittedCaller, admit_request
 from api.app.auth.local_actor import catalog_session
 from api.app.main import app
 from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base, TimeIndexTable, UpdateDetails
@@ -98,9 +97,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
     )
     try:
         with TestClient(app) as client:
-            monkeypatch.setattr(
-                TimeIndexTableUpdate, "ROOT_URL", "https://metatables.test"
-            )
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(
                 TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object())
             )
@@ -129,7 +126,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                 str(nodes["first"]), "update_priority"
             ] == 1
 
-            monkeypatch.setattr(TimeIndexMetaTable, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(
                 TimeIndexMetaTable, "build_session", classmethod(lambda cls: object())
             )
@@ -216,9 +213,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             assert public_node.get_all_dependencies_update_priority().empty
             assert public_node.clear_dependencies()["cleared_update_dependency_count"] == 0
 
-            monkeypatch.setattr(
-                TimeIndexTableUpdateDetails, "ROOT_URL", "https://metatables.test"
-            )
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(
                 TimeIndexTableUpdateDetails,
                 "build_session",
@@ -263,7 +258,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             ).status_code == 404
             assert client.post(
                 table_path, json={"time_index_meta_table_uid": str(tables["hidden"])}
-            ).status_code == 404
+            ).status_code == 204
             with Session(engine) as session:
                 for name in ("first", "hidden"):
                     GrantRepository(session).set_table_grant(

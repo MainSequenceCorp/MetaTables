@@ -1,7 +1,9 @@
-include alembic.ini mkdocs.yml uv.lock
-recursive-include docs *.md *.json *.py *.csv *.mako
+include alembic.ini mkdocs.yml uv.lock compose.database-tests.yml
+include .mainsequence/workflows/metatables-api.yaml
+include api/metatables/configuration.yaml
+recursive-include docs *.md *.json *.py *.csv *.mako *.svg
 recursive-include examples *.md *.json *.py *.csv *.mako
 recursive-include scripts *.py
-recursive-include tests *.py *.json
-recursive-include .agents/skills SKILL.md
+recursive-include tests *.py *.json Dockerfile Dockerfile.dockerignore
+graft .agents/skills/client
 global-exclude __pycache__ *.py[cod]

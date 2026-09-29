@@ -17,6 +17,18 @@ def test_dependency_ownership():
     assert check_boundaries() == []
 
 
+def test_database_backend_boundary_rejects_driver_and_adapter_imports(tmp_path):
+    for directory in ('api/app/routes', 'api/backend/operations'):
+        source = tmp_path / directory
+        source.mkdir(parents=True, exist_ok=True)
+        for code in ('import pymysql', 'import psycopg2', 'import pyodbc', 'import sqlite3',
+                     'from api.backend.backends.adapters.postgresql_sql import execute_postgresql_sql'):
+            (source / 'coupled.py').write_text(code + '\n')
+            assert any('behind DatabaseBackend' in item for item in check_boundaries(tmp_path))
+        (source / 'coupled.py').write_text('from api.backend.backends.registry import backend_for\n')
+    assert check_boundaries(tmp_path) == []
+
+
 def test_supported_capabilities_match_routes_methods_and_behavior_evidence():
     assert check_capabilities() == []
 

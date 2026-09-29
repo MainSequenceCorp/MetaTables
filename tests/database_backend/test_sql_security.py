@@ -1,0 +1,520 @@
+"""Database-enforced access: identical caller scenarios on every real engine."""
+
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from api.backend.backends.access import install_session_security
+from api.backend.backends.contracts import SQLExecutionError
+from api.backend.domain.permission_rules import TrustedActorFacts
+from api.backend.persistence.database import upgrade_catalog
+from api.backend.persistence.grants import GrantRepository
+from api.backend.persistence.models import MetaTable, Namespace
+
+
+@pytest.fixture
+def secured(engine, source, backend):
+    upgrade_catalog(engine)
+    schema = None if source.class_type == "sqlite" else source.connection.default_schema
+    meta = sa.MetaData()
+    allowed = sa.Table(
+        "allowed",
+        meta,
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),
+        sa.Column("value", sa.Integer),
+        schema=schema,
+    )
+    denied = sa.Table(
+        "denied",
+        meta,
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),
+        sa.Column("value", sa.Integer),
+        schema=schema,
+    )
+    with engine.begin() as connection:
+        meta.create_all(connection)
+        connection.execute(allowed.insert(), [dict(id=1, value=7), dict(id=2, value=9)])
+        connection.execute(denied.insert(), dict(id=1, value=99))
+    reader, writer, outsider, team = [uuid4() for _ in range(4)]
+    namespace = uuid4()
+    table_uid = uuid4()
+    with Session(engine) as session:
+        session.add(Namespace(uid=namespace, name="shared"))
+        session.flush()
+        session.add(
+            MetaTable(
+                uid=table_uid,
+                data_source_uid=source.uid,
+                namespace_uid=namespace,
+                physical_schema=schema or "public",
+                physical_table_name="allowed",
+                kind="relational",
+                management_mode="external_registered",
+                schema_management_mode="external_registered",
+                provisioning_status="active",
+                table_contract={},
+            )
+        )
+        session.flush()
+        grants = GrantRepository(session)
+        grants.set_table_grant(table_uid=table_uid, principal_kind="user", principal_uid=reader)
+        grants.set_table_grant(
+            table_uid=table_uid, principal_kind="user", principal_uid=writer, can_edit=True
+        )
+        grants.set_namespace_grant(
+            namespace_uid=namespace, principal_kind="team", principal_uid=team, can_edit=True
+        )
+        backend.access.initialize(session)
+        session.commit()
+
+    def execute(sql, *, user=reader, write=False, teams=(), **kwargs):
+        with Session(engine) as session:
+            identity = backend.access.admit(
+                session, TrustedActorFacts(user, True, frozenset(teams)), write=write
+            )
+            session.commit()
+        return backend.sql.execute(
+            identity=identity, sql_text=sql, operation="update" if write else "select", **kwargs
+        )
+
+    return SimpleNamespace(
+        execute=execute,
+        reader=reader,
+        writer=writer,
+        outsider=outsider,
+        team=team,
+        table_uid=table_uid,
+    )
+
+
+def test_read_write_and_ungranted_tables(secured):
+    assert secured.execute("SELECT SUM(value) AS total FROM allowed")["rows"] == [{"total": 16}]
+    for query in (
+        "SELECT * FROM denied",
+        "SELECT * FROM allowed JOIN denied ON allowed.id=denied.id",
+        "SELECT * FROM allowed WHERE EXISTS(SELECT 1 FROM denied)",
+    ):
+        with pytest.raises(SQLExecutionError):
+            secured.execute(query, user=secured.writer)
+    with pytest.raises(SQLExecutionError):
+        secured.execute("UPDATE allowed SET value=1", write=True)
+    secured.execute("UPDATE allowed SET value=11", user=secured.writer, write=True)
+    assert secured.execute("SELECT SUM(value) AS total FROM allowed")["rows"] == [{"total": 22}]
+
+
+def test_read_mode_cannot_write_even_for_writer(secured):
+    with pytest.raises(SQLExecutionError):
+        secured.execute("DELETE FROM allowed", user=secured.writer)
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+
+
+def test_catalog_and_schema_are_inaccessible(secured, source):
+    schema = "metatables." if source.class_type in {"postgresql", "timescale_db"} else ""
+    for query in (
+        f"SELECT * FROM {schema}meta_table",
+        f"DELETE FROM {schema}sql_security_state",
+        "DROP TABLE allowed",
+        "CREATE TABLE unauthorized (id int)",
+    ):
+        with pytest.raises(SQLExecutionError):
+            secured.execute(query, user=secured.writer, write=True)
+
+
+def test_team_namespace_membership_is_revoked(secured):
+    secured.execute(
+        "UPDATE allowed SET value=8", user=secured.outsider, write=True, teams=[secured.team]
+    )
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT * FROM allowed", user=secured.outsider)
+
+
+def test_grant_revocation_updates_database(engine, backend, secured):
+    secured.execute("SELECT * FROM allowed")
+    with Session(engine) as session:
+        install_session_security(session, lambda: backend)
+        GrantRepository(session).revoke_table_grant(
+            table_uid=secured.table_uid, principal_kind="user", principal_uid=secured.reader
+        )
+        session.commit()
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT * FROM allowed")
+
+
+def test_row_limit_does_not_rewrite_statement(secured):
+    result = secured.execute("SELECT * FROM allowed ORDER BY id", max_rows=1, offset=1)
+    assert result["rows"] == [{"id": 2, "value": 9}]
+
+
+def test_batch_and_identity_switch_cannot_escalate(secured, source):
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT 1; DELETE FROM allowed", user=secured.writer)
+    escalation = {
+        "sqlite": "ATTACH DATABASE ':memory:' AS escape",
+        "postgresql": "SELECT set_config('role', 'mt_owner', false)",
+        "timescale_db": "SELECT set_config('role', 'mt_owner', false)",
+        "mysql": "SET ROLE 'root'@'%'",
+        "mssql": "EXECUTE AS USER = 'dbo'",
+    }
+    with pytest.raises(SQLExecutionError):
+        secured.execute(escalation[source.class_type], user=secured.writer, write=True)
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+
+
+def test_api_deadline_cancels_database_work(secured, source):
+    from time import monotonic
+
+    statement = {
+        "sqlite": "WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x) SELECT sum(n) FROM x",
+        "postgresql": "SELECT set_config('statement_timeout', '0', false), pg_sleep(10)",
+        "timescale_db": "SELECT set_config('statement_timeout', '0', false), pg_sleep(10)",
+        "mysql": "SELECT SLEEP(10)",
+        "mssql": "WAITFOR DELAY '00:00:10'",
+    }[source.class_type]
+    start = monotonic()
+    with pytest.raises(SQLExecutionError):
+        secured.execute(statement, statement_timeout_ms=100)
+    assert monotonic() - start < 5
+
+
+def test_postgresql_privileged_routines_and_inherited_drift(engine, backend, secured, source):
+    if source.class_type not in {"postgresql", "timescale_db"}:
+        return  # PostgreSQL-only mechanisms; the generic tests still run everywhere.
+    secured.execute("SELECT * FROM allowed")
+    login = backend.access.role("login", secured.reader)
+    invoker = backend.access.role("invoker", "routines")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE FUNCTION public.elevated_read() RETURNS int LANGUAGE SQL SECURITY DEFINER AS 'SELECT value FROM public.denied WHERE id=1'"
+        )
+        connection.exec_driver_sql(
+            "CREATE FUNCTION public.invoker_read() RETURNS int LANGUAGE SQL SECURITY INVOKER AS 'SELECT value FROM public.allowed WHERE id=1'"
+        )
+        connection.exec_driver_sql("GRANT EXECUTE ON FUNCTION public.elevated_read() TO PUBLIC")
+        connection.exec_driver_sql(f'GRANT EXECUTE ON FUNCTION public.elevated_read() TO "{login}"')
+        group = "escape_" + uuid4().hex[:16]
+        connection.exec_driver_sql(f'CREATE ROLE "{group}"')
+        connection.exec_driver_sql(f'GRANT EXECUTE ON FUNCTION public.elevated_read() TO "{group}"')
+        connection.exec_driver_sql(f'GRANT "{group}" TO "{login}"')
+        connection.exec_driver_sql(f'GRANT "{group}" TO "{invoker}"')
+    with Session(engine) as session:
+        backend.access.reconcile(session, inspect_objects=True)
+        session.commit()
+    assert secured.execute("SELECT public.invoker_read() AS value")["rows"] == [{"value": 7}]
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT public.elevated_read()")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE FUNCTION public.new_elevated() RETURNS int LANGUAGE SQL SECURITY DEFINER AS 'SELECT 99'"
+        )
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT public.new_elevated()")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f'REVOKE ALL ON FUNCTION public.elevated_read() FROM "{group}"')
+        connection.exec_driver_sql(f'DROP ROLE "{group}"')
+
+
+def test_rolled_back_revocation_keeps_access(engine, backend, secured):
+    secured.execute("SELECT * FROM allowed")
+    with Session(engine) as session:
+        install_session_security(session, lambda: backend)
+        GrantRepository(session).revoke_table_grant(
+            table_uid=secured.table_uid, principal_kind="user", principal_uid=secured.reader
+        )
+        session.flush()
+        session.rollback()
+        session.commit()  # A reused session must not publish aborted permission work.
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+
+
+def test_unready_security_blocks_caller_sessions(engine, secured):
+    from api.backend.persistence.models import SQLSecurityState
+
+    with Session(engine) as session:
+        session.get(SQLSecurityState, 1).ready = False
+        session.commit()
+    with pytest.raises(SQLExecutionError, match="sql_security_not_initialized"):
+        secured.execute("SELECT 1")
+
+
+def test_triggered_writes_are_withheld(engine, backend, secured, source):
+    if source.class_type in {"postgresql", "timescale_db"}:
+        statements = [
+            "CREATE FUNCTION public.elevated_trigger() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN UPDATE public.denied SET value=0; RETURN NEW; END $$",
+            "CREATE TRIGGER elevated AFTER UPDATE ON public.allowed FOR EACH ROW EXECUTE FUNCTION public.elevated_trigger()",
+        ]
+    elif source.class_type == "mysql":
+        statements = [
+            "CREATE TRIGGER elevated AFTER UPDATE ON allowed FOR EACH ROW UPDATE denied SET value=0"
+        ]
+    elif source.class_type == "mssql":
+        statements = [
+            "CREATE TRIGGER dbo.elevated ON dbo.allowed AFTER UPDATE AS UPDATE dbo.denied SET value=0"
+        ]
+    else:
+        statements = [
+            "CREATE TRIGGER elevated AFTER UPDATE ON allowed BEGIN UPDATE denied SET value=0; END"
+        ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.exec_driver_sql(statement)
+    with Session(engine) as session:
+        backend.access.reconcile(session, inspect_objects=True)
+        session.commit()
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+    with pytest.raises(SQLExecutionError):
+        secured.execute("UPDATE allowed SET value=0", user=secured.writer, write=True)
+
+
+def test_incoming_cascade_is_rejected(engine, backend, secured, source):
+    schema = None if source.class_type == "sqlite" else source.connection.default_schema
+    metadata = sa.MetaData(schema=schema)
+    sa.Table("allowed", metadata, sa.Column("id", sa.Integer, primary_key=True))
+    child = sa.Table(
+        "cascade_child",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),
+        sa.Column("parent_id", sa.Integer, sa.ForeignKey("allowed.id", ondelete="CASCADE")),
+    )
+    with engine.begin() as connection:
+        child.create(connection)
+    with Session(engine) as session:
+        with pytest.raises(SQLExecutionError, match="cascading_foreign_key_unsupported"):
+            backend.access.reconcile(session, inspect_objects=True)
+        session.rollback()
+
+
+def test_provider_version_and_reserved_tables_cannot_be_written(engine, backend, secured):
+    with Session(engine) as session:
+        install_session_security(session, lambda: backend)
+        table = session.get(MetaTable, secured.table_uid)
+        table.management_mode = "platform_managed"
+        table.schema_management_mode = "alembic_managed"
+        table.protect_from_deletion = True
+        session.commit()
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+    with pytest.raises(SQLExecutionError):
+        secured.execute("UPDATE allowed SET value=0", user=secured.writer, write=True)
+    with Session(engine) as session:
+        install_session_security(session, lambda: backend)
+        session.get(MetaTable, secured.table_uid).provisioning_status = "reserved"
+        session.commit()
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT * FROM allowed", user=secured.writer)
+
+
+def test_mysql_interrupted_reconciliation_is_durable(engine, backend, secured, source, monkeypatch):
+    if source.class_type != "mysql":
+        return
+    from api.backend.persistence.models import SQLSecurityState
+
+    secured.execute("SELECT * FROM allowed")
+    original = backend.access.apply
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("injected interruption after durable catalog commit")
+
+    monkeypatch.setattr(backend.access, "apply", unavailable)
+    with Session(engine) as session:
+        install_session_security(session, lambda: backend)
+        GrantRepository(session).revoke_table_grant(
+            table_uid=secured.table_uid, principal_kind="user", principal_uid=secured.reader
+        )
+        with pytest.raises(SQLExecutionError, match="sql_permission_reconciliation_pending"):
+            session.commit()
+    with Session(engine) as session:
+        assert session.get(SQLSecurityState, 1).pending
+    with pytest.raises(SQLExecutionError, match="sql_permission_reconciliation_pending"):
+        secured.execute("SELECT * FROM allowed")
+    monkeypatch.setattr(backend.access, "apply", original)
+    with Session(engine) as session:
+        identity = backend.access.admit_committed(
+            session, TrustedActorFacts(secured.reader, True, frozenset()), write=False
+        )
+        with pytest.raises(SQLExecutionError):
+            backend.sql.execute(identity=identity, sql_text="SELECT * FROM allowed")
+    with Session(engine) as session:
+        assert not session.get(SQLSecurityState, 1).pending
+
+
+def test_postgresql_column_and_schema_privilege_drift(engine, backend, secured, source):
+    if source.class_type not in {"postgresql", "timescale_db"}:
+        return
+    secured.execute("SELECT * FROM allowed")
+    login = backend.access.role("login", secured.reader)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f'GRANT SELECT(value) ON public.denied TO "{login}"')
+        connection.exec_driver_sql(f'GRANT CREATE ON SCHEMA public TO "{login}"')
+    with Session(engine) as session:
+        backend.access.reconcile(session, inspect_objects=True)
+        session.commit()
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT value FROM denied")
+    with pytest.raises(SQLExecutionError):
+        secured.execute("CREATE TABLE public.escape(id int)", write=True)
+
+
+def test_timescale_hypertable_obeys_parent_grants(engine, backend, secured, source):
+    if source.class_type != "timescale_db":
+        return
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS timescaledb")
+        connection.exec_driver_sql(
+            "SELECT public.create_hypertable('public.allowed', public.by_range('id', 10), migrate_data=>true)"
+        )
+    with Session(engine) as session:
+        backend.access.reconcile(session, inspect_objects=True)
+        session.commit()
+    assert secured.execute("SELECT SUM(value) AS total FROM allowed")["rows"] == [{"total": 16}]
+    secured.execute("INSERT INTO allowed(id,value) VALUES (15,10)", user=secured.writer, write=True)
+    assert secured.execute("SELECT SUM(value) AS total FROM allowed")["rows"] == [{"total": 26}]
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT * FROM allowed", user=secured.outsider)
+
+
+def test_postgresql_createrole_without_superuser(engine, source):
+    if source.class_type != "postgresql":
+        return
+    from dataclasses import replace
+
+    from api.backend.backends.registry import backend_for
+    from api.backend.persistence.database import create_catalog_engine
+
+    api_login = "api_" + uuid4().hex[:20]
+    password = "TestOnly-Creator-92!"
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            f"CREATE ROLE \"{api_login}\" LOGIN CREATEROLE PASSWORD '{password}'"
+        )
+        database = connection.exec_driver_sql("SELECT current_database()").scalar()
+        connection.exec_driver_sql(f'ALTER DATABASE "{database}" OWNER TO "{api_login}"')
+        if connection.exec_driver_sql("SELECT 1 FROM pg_roles WHERE rolname='mt_owner'").scalar():
+            connection.exec_driver_sql(f'GRANT mt_owner TO "{api_login}" WITH ADMIN OPTION')
+    limited = create_catalog_engine(engine.url.set(username=api_login, password=password))
+    selected = replace(
+        source, connection=replace(source.connection, database_user=api_login, password=password)
+    )
+    backend = backend_for(selected)
+    try:
+        upgrade_catalog(limited)
+        with limited.begin() as connection:
+            assert not connection.exec_driver_sql(
+                "SELECT rolsuper FROM pg_roles WHERE rolname=current_user"
+            ).scalar()
+            connection.exec_driver_sql("CREATE TABLE public.managed(id int PRIMARY KEY)")
+            connection.exec_driver_sql("INSERT INTO public.managed VALUES (1)")
+        user, uid = uuid4(), uuid4()
+        with Session(limited) as session:
+            session.add(
+                MetaTable(
+                    uid=uid,
+                    data_source_uid=source.uid,
+                    physical_schema="public",
+                    physical_table_name="managed",
+                    kind="relational",
+                    management_mode="platform_managed",
+                    schema_management_mode="backend_managed",
+                    provisioning_status="active",
+                    table_contract={},
+                )
+            )
+            session.flush()
+            GrantRepository(session).set_table_grant(
+                table_uid=uid, principal_kind="user", principal_uid=user
+            )
+            backend.access.initialize(session)
+            identity = backend.access.admit(
+                session, TrustedActorFacts(user, True, frozenset()), write=False
+            )
+            session.commit()
+        assert backend.sql.execute(identity=identity, sql_text="SELECT * FROM managed")["rows"] == [
+            {"id": 1}
+        ]
+        with limited.connect() as connection:
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='managed'"
+                ).scalar()
+                == "mt_owner"
+            )
+    finally:
+        limited.dispose()
+
+
+def test_admin_repair_failure_keeps_sql_disabled(
+    api_client, source, backend, physical_table, monkeypatch
+):
+    from api.backend.persistence.models import SQLSecurityState
+
+    registered = api_client.http.post(
+        "/meta-tables/register/",
+        json={
+            "data_source_uid": str(source.uid),
+            "management_mode": "external_registered",
+            "physical_schema": source.connection.default_schema,
+            "physical_table_name": physical_table.name,
+            "table_contract": {
+                "columns": [
+                    {"name": "at", "data_type": "datetime", "nullable": False, "primary_key": True},
+                    {
+                        "name": "symbol",
+                        "data_type": "string",
+                        "nullable": False,
+                        "primary_key": True,
+                    },
+                    {"name": "value", "data_type": "float64", "nullable": True},
+                ]
+            },
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    access_type = type(backend.access)
+    original = access_type.initialize
+
+    def interrupted(self, session):
+        raise RuntimeError("injected permission repair interruption")
+
+    monkeypatch.setattr(access_type, "initialize", interrupted)
+    result = api_client.http.post("/security/reconcile/")
+    assert result.status_code == 503
+    with api_client.factory() as session:
+        assert not session.get(SQLSecurityState, 1).ready
+    query = {
+        "data_source_uid": str(source.uid),
+        "sql": "SELECT COUNT(*) AS total FROM observations",
+    }
+    assert api_client.http.post("/meta-tables/run-query/", json=query).status_code == 503
+    monkeypatch.setattr(access_type, "initialize", original)
+    assert api_client.http.post("/security/reconcile/").status_code == 200
+    restored = api_client.http.post("/meta-tables/run-query/", json=query)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["results"] == [{"total": 0}]
+    from api.app.auth.boundary import trusted_actor_facts
+
+    api_client.app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
+        api_client.user, True, frozenset(), False
+    )
+    assert api_client.http.post("/security/reconcile/").status_code == 403
+
+
+def test_namespace_deletion_revokes_inherited_database_access(engine, backend, secured):
+    from api.backend.persistence.catalog import CatalogRepository
+
+    secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[secured.team])
+    with Session(engine) as session:
+        install_session_security(session, lambda: backend)
+        namespace_uid = session.get(MetaTable, secured.table_uid).namespace_uid
+        CatalogRepository(session).delete_namespace(namespace_uid=namespace_uid)
+        session.commit()
+        from api.backend.persistence.models import SQLSecurityState
+
+        assert (
+            backend.access.role("namespace", namespace_uid, True)
+            not in session.get(SQLSecurityState, 1).manifest["roles"]
+        )
+    with pytest.raises(SQLExecutionError):
+        secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[secured.team])
+    # Direct sharing survives removal of the namespace.
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]

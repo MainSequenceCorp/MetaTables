@@ -11,6 +11,7 @@ import math
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import copy_context
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal, TypedDict
 from urllib.parse import urlsplit
@@ -38,6 +39,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     field_validator,
     model_validator,
 )
@@ -53,12 +55,20 @@ from .dtype_codec import (
     serialize_remote_parameters,
     token_to_pandas_series,
 )
+from .endpoint import api_endpoint_scope, get_api_url, pin_api_endpoint, resolve_api_endpoint
+from .transport import api_loaders, release_session
 
 
 class _MetaTablesBaseObjectOrm(BaseObjectOrm):
-    """Route MetaTables calls to an explicitly configured release API origin."""
+    """All resources share one API resolver, independent of SDK platform routes."""
 
     ROOT_URL: ClassVar[str | None] = None
+    LOADERS: ClassVar = api_loaders
+    get = classmethod(pin_api_endpoint(BaseObjectOrm.get.__func__))
+    iter_filter = classmethod(pin_api_endpoint(BaseObjectOrm.iter_filter.__func__))
+    create = classmethod(pin_api_endpoint(BaseObjectOrm.create.__func__))
+    _patch_by_reference = classmethod(pin_api_endpoint(BaseObjectOrm._patch_by_reference.__func__))
+    _destroy_by_reference = classmethod(pin_api_endpoint(BaseObjectOrm._destroy_by_reference.__func__))
     # MetaTables owns its resource routes, including named URL lookups.
     END_POINTS: ClassVar[dict[str, str]] = {
         **BaseObjectOrm.END_POINTS,
@@ -85,13 +95,13 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
                 local_session.headers[SOURCE_HEADER] = local_source_header()
                 local_session.headers["X-MetaTables-Local-Token"] = token
                 return local_session
+        if resolve_api_endpoint().release_uid is not None:
+            return release_session()
         return super().build_session()
 
     @classmethod
     def get_object_url(cls, custom_endpoint_name=None):
-        root_url = cls.ROOT_URL or os.environ.get("METATABLES_API_URL")
-        if not root_url:
-            raise RuntimeError("MetaTables client transport is not configured; no request was sent.")
+        root_url = get_api_url()
         endpoint = getattr(cls, "ENDPOINT", None) if custom_endpoint_name is None else None
         if not endpoint:
             endpoint_name = custom_endpoint_name or cls.class_name()
@@ -177,8 +187,8 @@ MetaTableOperation = Literal["select", "insert", "update", "delete", "upsert"]
 StorageAccessMode = Literal["read_write", "read_only", "disabled"]
 COMPILED_SQL_V1 = "compiled-sql.v1"
 MetaTableCompiledSQLVersion = Literal["compiled-sql.v1"]
-MetaTableCompiledSQLDialect = Literal["postgresql", "sqlite"]
-MetaTableCompiledSQLParamstyle = Literal["pyformat", "named"]
+MetaTableCompiledSQLDialect = Literal["postgresql", "sqlite", "mysql", "mssql"]
+MetaTableCompiledSQLParamstyle = Literal["pyformat", "named", "qmark"]
 
 
 def _strip_client_metadata(value: Any) -> Any:
@@ -532,43 +542,6 @@ class MetaTableStatementPayload(BasePydanticModel):
         return self
 
 
-class MetaTableOperationScopeTable(BasePydanticModel):
-    meta_table_uid: str = Field(
-        ...,
-        validation_alias=AliasChoices("meta_table_uid", "metaTableUid"),
-    )
-    alias: str | None = None
-    access: Literal["read", "write"] = "read"
-    reserved_policy: Literal["reject", "reconcile"] | None = Field(
-        default=None,
-        validation_alias=AliasChoices("reserved_policy", "reservedPolicy"),
-        description=(
-            "Reserved MetaTable policy for this scoped table. Omit for normal "
-            "operations. Use 'reconcile' only from post-Alembic catalog refresh "
-            "paths after Alembic has created the physical table."
-        ),
-    )
-
-    model_config = ConfigDict(populate_by_name=True)
-
-
-class MetaTableOperationScope(BasePydanticModel):
-    data_source_uid: str | None = Field(
-        default=None,
-        min_length=1,
-        validation_alias=AliasChoices("data_source_uid", "dataSourceUid"),
-        description=(
-            "Optional public UID of the DataSource that owns the compiled "
-            "SQL execution connection. If omitted, the backend derives the "
-            "connection from the declared MetaTable scope and rejects mixed "
-            "data sources."
-        ),
-    )
-    tables: list[MetaTableOperationScopeTable] = Field(..., min_length=1)
-
-    model_config = ConfigDict(populate_by_name=True)
-
-
 class MetaTableCodeRepositoryContextRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -593,7 +566,7 @@ class MetaTableCompiledSQLOperation(BasePydanticModel):
     version: MetaTableCompiledSQLVersion = COMPILED_SQL_V1
     dialect: MetaTableCompiledSQLDialect = "postgresql"
     statement: MetaTableStatementPayload
-    scope: MetaTableOperationScope
+    data_source_uid: str = Field(min_length=1)
     limits: MetaTableOperationLimits = Field(default_factory=MetaTableOperationLimits)
 
     @field_validator("limits", mode="before")
@@ -921,6 +894,7 @@ class MetaTableMigrationConnectionRequest(BasePydanticModel):
 
 
 class MetaTableMigrationConnection(BasePydanticModel):
+    _api_endpoint: Any = PrivateAttr(default=None)
     ok: bool
     data_source_uid: str
     dialect: str
@@ -929,8 +903,35 @@ class MetaTableMigrationConnection(BasePydanticModel):
     owner_role_name: str | None = None
     expires_at: datetime.datetime | None = None
     uri: str
+    runtime_lease_uid: UUID | None = None
+    runtime_instance_id: str | None = None
 
     model_config = ConfigDict(extra="allow")
+
+    @pin_api_endpoint
+    def close(self) -> None:
+        """Release the developer runtime hold after all database work has ended."""
+        if self.runtime_lease_uid is None:
+            return
+
+        class RuntimeMigration(_MetaTablesBaseObjectOrm):
+            ENDPOINT = f"runtime-migrations/{self.runtime_lease_uid}/release/"
+
+        with api_endpoint_scope(self._api_endpoint):
+            response = make_request(
+                s=RuntimeMigration.build_session(), loaders=RuntimeMigration.LOADERS,
+                r_type="POST", url=RuntimeMigration.get_object_url(),
+                payload={"headers": {"X-MetaTables-Runtime-Instance": self.runtime_instance_id},
+                         "json": {}},
+            )
+        raise_for_response(response)
+        self.runtime_lease_uid = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 class ManagedMetaTableFinalizeRequest(BasePydanticModel):
@@ -1138,12 +1139,14 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
         return cls.create(display_name=display_name, class_type=class_type, configuration=configuration,
                           storage_access_mode=storage_access_mode, is_default=is_default)
 
+    @pin_api_endpoint
     def configure(self, **changes):
         response = make_request(s=self.build_session(), loaders=self.LOADERS, r_type="PATCH",
             url=f"{self.get_object_url()}/{self.uid}/", payload={"json": changes})
         raise_for_response(response)
         return type(self)(**response.json())
 
+    @pin_api_endpoint
     def check_connection(self):
         response = make_request(s=self.build_session(), loaders=self.LOADERS, r_type="POST",
             url=f"{self.get_object_url()}/{self.uid}/validate/", payload={"json": {}})
@@ -1240,6 +1243,51 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
 class MetaTable(
     BasePydanticModel, LabelableObjectMixin, ShareableObjectMixin, _MetaTablesBaseObjectOrm,
 ):
+    _request_detail_action = pin_api_endpoint(LabelableObjectMixin._request_detail_action)
+
+    @pin_api_endpoint
+    def get_access(self, *, timeout=None) -> dict[str, Any]:
+        """Read direct grants, inherited contributions and your effective access."""
+        return self._access_request("GET", "permissions", timeout=timeout)
+
+    @pin_api_endpoint
+    def set_access(self, principal_uid: str, *, principal_kind: Literal["user", "team"] = "user",
+                   access_level: Literal["reader", "writer"], timeout=None) -> dict[str, Any]:
+        """Grant Reader or Writer; Writers own the table and may share it."""
+        if principal_kind not in {"user", "team"} or access_level not in {"reader", "writer"}:
+            raise ValueError("Expected a user/team principal and reader/writer access")
+        uid = str(UUID(str(principal_uid)))
+        current = self.get_access(timeout=timeout)
+        assignments = current["assignments"]
+        key = principal_kind + "s"
+        assignments["view"][key] = sorted(set(assignments["view"][key]) | {uid})
+        assignments["edit"][key] = sorted((set(assignments["edit"][key]) - {uid}) | ({uid} if access_level == "writer" else set()))
+        return self._access_request("PUT", "permissions", body={"assignments": assignments, "revision": current["revision"]}, timeout=timeout)
+
+    @pin_api_endpoint
+    def revoke_access(self, principal_uid: str, *, principal_kind: Literal["user", "team"] = "user", timeout=None) -> dict[str, Any]:
+        """Remove a direct grant; independent Team and namespace access remains."""
+        if principal_kind not in {"user", "team"}:
+            raise ValueError("Expected a user or team principal")
+        uid = str(UUID(str(principal_uid)))
+        current = self.get_access(timeout=timeout)
+        for level in ("view", "edit"):
+            current["assignments"][level][principal_kind + "s"] = [value for value in current["assignments"][level][principal_kind + "s"] if value != uid]
+        return self._access_request("PUT", "permissions", body={"assignments": current["assignments"], "revision": current["revision"]}, timeout=timeout)
+
+    @pin_api_endpoint
+    def get_effective_access(self, *, user_uid: str | None = None, without_grant_uid: str | None = None, timeout=None) -> dict[str, Any]:
+        """Explain current access and access remaining after one grant's removal."""
+        query = {key: str(UUID(value)) for key, value in {"user_uid": user_uid, "without_grant_uid": without_grant_uid}.items() if value is not None}
+        return self._access_request("GET", "effective-access/", params=query, timeout=timeout)
+
+    def _access_request(self, method, action, *, body=None, params=None, timeout=None):
+        payload = {"json": body} if body is not None else {"params": params or {}}
+        response = make_request(s=type(self).build_session(), loaders=type(self).LOADERS, r_type=method,
+            url=f"{MetaTable.get_object_url().rstrip('/')}/{self._public_uid()}/{action}", payload=payload, time_out=timeout)
+        raise_for_response(response, payload=payload)
+        return response.json()
+
     ROOT_URL: ClassVar[str | None] = None
     ENDPOINT: ClassVar[str] = "meta-tables"
     COLLECTION_CREATE_ROW_MODEL: ClassVar[type[ManagedMetaTableCollectionCreateRow]] = (
@@ -1348,6 +1396,7 @@ class MetaTable(
             raise ValueError("MetaTable must have a uid before calling this endpoint.")
         return str(self.uid)
 
+    @pin_api_endpoint
     def issue_migration_connection(
         self,
         request: MetaTableMigrationConnectionRequest | Mapping[str, Any] | None = None,
@@ -1366,7 +1415,9 @@ class MetaTable(
             payload,
             timeout=timeout,
         )
-        return MetaTableMigrationConnection(**response)
+        connection = MetaTableMigrationConnection(**response)
+        connection._api_endpoint = resolve_api_endpoint()
+        return connection
 
     @classmethod
     def _deserialize_search_response(cls, data: Any):
@@ -1384,6 +1435,7 @@ class MetaTable(
         return data
 
     @classmethod
+    @pin_api_endpoint
     def _post_action(
         cls,
         action_name: str,
@@ -1444,6 +1496,7 @@ class MetaTable(
             return [cls(**item) for item in response_json]
         raise TypeError("MetaTable.filter_by_body expected a list or paginated response.")
 
+    @pin_api_endpoint
     def _post_detail_action(
         self,
         action_name: str,
@@ -1469,6 +1522,7 @@ class MetaTable(
             raise_for_response(response, payload=request_payload)
         return response.json()
 
+    @pin_api_endpoint
     def patch(
         self,
         time_out: None | int = None,
@@ -1495,6 +1549,7 @@ class MetaTable(
         return type(self)(**response.json())
 
     @classmethod
+    @pin_api_endpoint
     def destroy_by_uid(
         cls,
         uid: str,
@@ -1546,6 +1601,7 @@ class MetaTable(
         )
 
     @classmethod
+    @pin_api_endpoint
     def delete_with_cascade_by_uid(
         cls,
         uid: str,
@@ -1625,6 +1681,7 @@ class MetaTable(
         return cls(**response_json)
 
     @classmethod
+    @pin_api_endpoint
     def bulk_create(
         cls,
         rows: Sequence[Mapping[str, Any] | BasePydanticModel],
@@ -1746,6 +1803,7 @@ class MetaTable(
             self.introspection_snapshot = snapshot
         return response_json
 
+    @pin_api_endpoint
     def get_schema_graph(
         self,
         *,
@@ -1795,6 +1853,7 @@ class MetaTable(
             raise_for_response(response, payload=payload)
         return response.json()
 
+    @pin_api_endpoint
     def refresh_table_search_index(
         self,
         *,
@@ -1814,6 +1873,7 @@ class MetaTable(
         raise_for_response(response)
         return response.json() if response.content else None
 
+    @pin_api_endpoint
     def run_query(
         self,
         sql: str,
@@ -1828,11 +1888,8 @@ class MetaTable(
             raise ValueError("sql is required.")
 
         cls = type(self)
-        url = f"{cls.get_object_url().rstrip('/')}/{self._public_uid()}/run-query/"
-        # The backend reads the request body as the raw SQL string and parses it with
-        # DRF's JSON parser, for every MetaTable endpoint. Sending a JSON string is the
-        # only transport it accepts; a text/plain body is rejected with HTTP 415.
-        payload = {"json": sql}
+        url = f"{cls.get_object_url().rstrip('/')}/run-query/"
+        payload = {"json": {"sql": sql, "data_source_uid": str(self.data_source_uid)}}
         response = make_request(
             s=cls.build_session(),
             loaders=cls.LOADERS,
@@ -1854,6 +1911,7 @@ class MetaTable(
         return response.json()
 
     @classmethod
+    @pin_api_endpoint
     def column_search(cls, q: str, **filters):
         q = (q or "").strip()
         if not q:
@@ -2393,6 +2451,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         return getattr(data_source, "uid", None)
 
     @classmethod
+    @pin_api_endpoint
     def get_or_create(cls, **kwargs):
         if "current_code_repository_branch_uid" in kwargs:
             raise ValueError(
@@ -2434,6 +2493,13 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
 
         return cls(**data)
 
+    @pin_api_endpoint
+    def get_logs(self, *, level=None, event=None, start_time=None, end_time=None, limit=50, cursor=None):
+        """Read a bounded page through the connected API's active log adapter."""
+        return _resource_logs(self, dict(level=level, event=event, start_time=start_time,
+            end_time=end_time, limit=limit, cursor=cursor))
+
+    @pin_api_endpoint
     def set_start_of_execution(self, **kwargs):
         s = self.build_session()
         base_url = self.get_object_url()
@@ -2467,6 +2533,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         )
         return table_update_run
 
+    @pin_api_endpoint
     def set_end_of_execution(
         self, table_update_run_uid: str, timeout=None, threaded_request=True, **kwargs
     ):
@@ -2492,7 +2559,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
 
         if threaded_request:
             # Submit the request to an executor. The returned Future will be non-blocking.
-            future = _executor.submit(_do_request)
+            future = _executor.submit(copy_context().run, _do_request)
 
             # Optionally, attach a callback to log failures. (Exceptions will also be
             # re-raised when someone calls future.result().)
@@ -2509,6 +2576,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             return _do_request()
 
     @classmethod
+    @pin_api_endpoint
     def batch_set_end_of_execution(cls, update_map: dict, timeout=None):
         s = cls.build_session()
         url = f"{cls.get_object_url()}/batch-set-end-of-execution/"
@@ -2520,6 +2588,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             raise Exception("Error in request ")
 
     @classmethod
+    @pin_api_endpoint
     def set_last_update_index_time(cls, output_table, timeout=None):
         s = cls.build_session()
         output_table_uid = output_table["uid"]
@@ -2535,6 +2604,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             )
         return r
 
+    @pin_api_endpoint
     def set_last_update_index_time_from_update_stats(
         self,
         *,
@@ -2579,6 +2649,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         return TimeIndexTableUpdate(**r.json())
 
     @classmethod
+    @pin_api_endpoint
     def create_table_update_run(cls, *args, **kwargs):
         s = cls.build_session()
         base_url = cls.get_object_url("TableUpdateRun")
@@ -2593,6 +2664,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             raise Exception(f"Error in request {r.url} {r.text}")
         return TableUpdateRun(**r.json())
 
+    @pin_api_endpoint
     def get_all_dependencies_update_priority(self, timeout=None) -> pd.DataFrame:
         s = self.build_session()
         url = self.get_object_url() + f"/{self._public_uid()}/get-all-dependencies-update-priority/"
@@ -2607,6 +2679,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
 
         return depth_df
 
+    @pin_api_endpoint
     def clear_dependencies(self, timeout=None) -> dict[str, Any] | None:
         url = self.get_object_url() + f"/{self._public_uid()}/dependencies/"
         r = make_request(
@@ -2626,6 +2699,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         return self.output_table.get_data_between_dates_from_api(*args, **kwargs)
 
     @classmethod
+    @pin_api_endpoint
     def post_data_frame_in_chunks(
         cls,
         serialized_data_frame: pd.DataFrame,
@@ -2645,6 +2719,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         update_uid = _require_public_uid(table_update, "TimeIndexTableUpdate")
         url = cls.get_object_url() + f"/{update_uid}/insert-data-into-table/"
 
+        @pin_api_endpoint
         def _send_chunk_recursively(
             df_chunk: pd.DataFrame, chunk_idx: int, total_chunks: int, is_sub_chunk: bool = False
         ):
@@ -2688,7 +2763,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
 
             try:
                 r = make_request(
-                    s=s, loaders=None, payload=payload, r_type="POST", url=url, time_out=60 * 15
+                    s=s, loaders=cls.LOADERS, payload=payload, r_type="POST", url=url, time_out=60 * 15
                 )
 
                 if r.status_code in [200, 204]:
@@ -2742,6 +2817,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             _send_chunk_recursively(chunk_df, i, total_chunks)
 
     @classmethod
+    @pin_api_endpoint
     def get_table_updates_and_set_updates(
         cls,
         update_nodes: Sequence[UpdateNodeRef],
@@ -2789,6 +2865,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             table_updates=table_updates,
         )
 
+    @pin_api_endpoint
     def connect_update_dependency(self, upstream_update_uid: str):
         url = self.get_object_url() + f"/{self._public_uid()}/update-dependencies/"
         s = self.build_session()
@@ -2801,6 +2878,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         if r.status_code != 204:
             raise Exception(f"Error in request {r.text}")
 
+    @pin_api_endpoint
     def connect_table_dependency(self, time_index_meta_table_uid: str, timeout=None):
         url = self.get_object_url() + f"/{self._public_uid()}/table-dependencies/"
         s = self.build_session()
@@ -2988,6 +3066,7 @@ class TimeIndexTableUpdateDetails(BaseUpdateDetails, BasePydanticModel, _MetaTab
     )
 
     @classmethod
+    @pin_api_endpoint
     def patch_for_table_update_uid(
         cls,
         table_update_uid: str,
@@ -3096,6 +3175,7 @@ class TimeIndexMetaTable(MetaTable):
         return self
 
     @classmethod
+    @pin_api_endpoint
     def description_search(
         cls,
         q: str,
@@ -3309,6 +3389,7 @@ class TimeIndexMetaTable(MetaTable):
         return payload
 
     @classmethod
+    @pin_api_endpoint
     def get_or_create(cls, **kwargs):
         kwargs = _with_current_metatable_code_repository_context(kwargs)
         url = cls.get_object_url() + "/get-or-create/"
@@ -3322,6 +3403,7 @@ class TimeIndexMetaTable(MetaTable):
         return cls(**data)
 
     @classmethod
+    @pin_api_endpoint
     def register(
         cls,
         request: TimeIndexMetaTableRegistrationRequest | Mapping[str, Any] | None = None,
@@ -3351,6 +3433,7 @@ class TimeIndexMetaTable(MetaTable):
             raise_for_response(response, payload=request_payload)
         return cls(**response.json())
 
+    @pin_api_endpoint
     def get_data_updates(self, *, timeout: int | None = None) -> UpdateStatistics:
         """Fetch update-progress statistics for this TimeIndexMetaTable table."""
         if self.uid is None:
@@ -3381,6 +3464,7 @@ class TimeIndexMetaTable(MetaTable):
             multi_index_column_stats=payload.get("multi_index_column_stats"),
         )
 
+    @pin_api_endpoint
     def delete_after_date(
         self,
         after_date: str | datetime.datetime,
@@ -3465,6 +3549,7 @@ class TimeIndexMetaTable(MetaTable):
         df = df.set_index(index_names)
         return df
 
+    @pin_api_endpoint
     def get_last_observation(
         self,
         *,
@@ -3514,6 +3599,7 @@ class TimeIndexMetaTable(MetaTable):
         return df
 
     @classmethod
+    @pin_api_endpoint
     def _get_data_between_dates_common(
         cls,
         url: str,
@@ -3530,6 +3616,7 @@ class TimeIndexMetaTable(MetaTable):
         """Internal shared implementation for fetching data between dates."""
         return_output_table = table_update_uid is not None
 
+        @pin_api_endpoint
         def fetch_one_batch(chunk_dimension_range_map):
             all_results_chunk = []
             offset = 0
@@ -4468,7 +4555,23 @@ def build_last_update_index_time_payload(
     return LastUpdateIndexTimePayload.model_validate(normalized_payload).to_nested_payload()
 
 
+
+
+def _resource_logs(resource, query):
+    from metatables.log_contract import LogPage
+    uid = str(UUID(str(resource.uid)))
+    response = make_request(s=resource.build_session(), loaders=resource.LOADERS,
+        r_type="GET", url=f"{resource.get_object_url()}/{uid}/logs/",
+        payload={"params": {key: value for key, value in query.items() if value is not None}})
+    if response.status_code != 200:
+        raise_for_response(response)
+    return LogPage.model_validate(response.json())
+
 class _TableUpdateRunFields:
+    root_run_uid: str | None = None
+    graph_availability: str = "unavailable"
+    outcome: str | None = None
+    log_capture: dict | None = None
     uid: str | None = Field(None, description="Public uid of this table update run")
     update_time_start: datetime.datetime
     update_time_end: datetime.datetime | None = None
@@ -4492,6 +4595,31 @@ class _TableUpdateRunFields:
 
 
 class TableUpdateRun(_TableUpdateRunFields, BasePydanticModel, _MetaTablesBaseObjectOrm):
+    @pin_api_endpoint
+    def get_graph(self) -> dict:
+        """Read this attempt's saved invocation graph under current table grants."""
+        url = f"{self.get_object_url()}/{UUID(str(self.uid))}/graph/"
+        response = make_request(s=self.build_session(), loaders=self.LOADERS, r_type="GET", url=url)
+        if response.status_code != 200:
+            raise_for_response(response)
+        return response.json()
+
+    @pin_api_endpoint
+    def set_node_state(self, state: str, reason: str | None = None) -> dict:
+        """Report calculation start or an explicit skip for an admitted graph node."""
+        url = f"{self.get_object_url()}/{UUID(str(self.uid))}/node-state/"
+        response = make_request(s=self.build_session(), loaders=self.LOADERS, r_type="PATCH", url=url,
+                                payload={"json": {"state": state, "reason": reason}})
+        if response.status_code != 200:
+            raise_for_response(response)
+        return response.json()
+
+    @pin_api_endpoint
+    def get_logs(self, *, level=None, event=None, start_time=None, end_time=None, limit=50, cursor=None):
+        """Read a bounded page through the connected API's active log adapter."""
+        return _resource_logs(self, dict(level=level, event=event, start_time=start_time,
+            end_time=end_time, limit=limit, cursor=cursor))
+
     ROOT_URL: ClassVar[str | None] = None
     table_update_uid: str | None = Field(
         None, description="Public uid of the related TimeIndexTableUpdate"
@@ -4591,8 +4719,6 @@ __all__ = [
     "MetaTableSchemaManagementMode",
     "MetaTableOperation",
     "MetaTableOperationLimits",
-    "MetaTableOperationScope",
-    "MetaTableOperationScopeTable",
     "MetaTablePhysicalContract",
     "MetaTableRequestFields",
     "MetaTableRegistrationRequest",

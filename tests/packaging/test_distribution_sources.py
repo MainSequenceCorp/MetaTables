@@ -18,6 +18,9 @@ def _distributions(project, *, metadata_name="mainsequence-metatable", metadata_
         "src/metatables/migrations/templates/env.py.mako": "template",
         "src/metatables/migrations/templates/script.py.mako": "template",
         "docs/example.md": "example",
+        ".agents/skills/client/metatables-test/SKILL.md": "Read `docs/example.md`.",
+        ".mainsequence/workflows/metatables-api.yaml": "resources: []\n",
+        "api/metatables/configuration.yaml": "local_mode_available: false\n",
         "uv.lock": "version = 1",
         "LICENSE": "License terms",
     }
@@ -34,6 +37,13 @@ def _distributions(project, *, metadata_name="mainsequence-metatable", metadata_
         for name, text in sources.items():
             if name.startswith(("api/", "src/metatables/")) and name != omit:
                 archive.writestr(name.removeprefix("src/"), text)
+        for name, source in {
+            "metatables/_api_workflow.yaml": ".mainsequence/workflows/metatables-api.yaml",
+            "metatables/_client_skills/metatables-test/SKILL.md": ".agents/skills/client/metatables-test/SKILL.md",
+            "metatables/_client_skills/metatables-test/references/docs/example.md": "docs/example.md",
+        }.items():
+            if name != omit:
+                archive.writestr(name, sources[source])
         archive.writestr("mainsequence_metatable-0.1.0.dist-info/METADATA", headers)
         if omit != "LICENSE":
             archive.writestr("mainsequence_metatable-0.1.0.dist-info/licenses/LICENSE", artifact_license)
@@ -79,6 +89,15 @@ def test_missing_sources_resources_and_lockfile_are_refused(tmp_path, omit):
 def test_deleted_module_is_refused(tmp_path):
     _distributions(tmp_path, stale=True)
     assert any("deleted source module" in error for error in check(tmp_path))
+
+
+@pytest.mark.parametrize("resource", [
+    "metatables/_client_skills/metatables-test/SKILL.md",
+    "metatables/_client_skills/metatables-test/references/docs/example.md",
+])
+def test_missing_client_skill_resources_are_refused(tmp_path, resource):
+    _distributions(tmp_path, omit=resource)
+    assert f"wheel omits client skill resource: {resource}" in check(tmp_path)
 
 
 def test_missing_license_text_is_refused_in_both_distributions(tmp_path):

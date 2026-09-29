@@ -29,7 +29,7 @@ def registry(tmp_path):
             yield session
     app = create_app(RuntimeConfig.from_environment({}))
     app.dependency_overrides[catalog_session] = sessions
-    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user)
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, is_admin=True)
     with TestClient(app) as http:
         yield SimpleNamespace(http=http, app=app, user=user, factory=factory)
     engine.dispose()
@@ -74,7 +74,7 @@ def test_registry_crud_secret_rotation_and_default_protection(registry, monkeypa
     assert len(calls) == 2
 
 
-def test_management_is_creator_only_and_no_plaintext_configuration(registry):
+def test_management_is_admin_only_and_no_plaintext_configuration(registry):
     f = registry
     values = registration()
     values['configuration']['password'] = 'do-not-store'
@@ -88,9 +88,16 @@ def test_management_is_creator_only_and_no_plaintext_configuration(registry):
     assert result['configuration'] is None and not result['can_manage']
     assert f.http.patch(f'/data-sources/{uid}/', json={'display_name': 'stolen'}).status_code == 403
     assert f.http.delete(f'/data-sources/{uid}/').status_code == 403
+    # Creator identity does not grant access after admin rights are removed.
+    f.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=f.user)
+    assert f.http.get(f'/data-sources/{uid}/').json()['configuration'] is None
+    assert f.http.get(f'/data-sources/{uid}/summary/').json()['highlight_fields'] == []
+    f.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4(), is_admin=True)
+    assert f.http.get(f'/data-sources/{uid}/').json()['configuration'] is not None
+    assert {field['key'] for field in f.http.get(f'/data-sources/{uid}/summary/').json()['highlight_fields']} >= {'host', 'database_name'}
 
 
-def test_sqlite_validation_does_not_use_platform_secrets(registry, tmp_path, monkeypatch):
+def test_hosted_registry_rejects_injected_sqlite_before_connection_or_secrets(registry, tmp_path, monkeypatch):
     from mainsequence.client import Secret
     f = registry
     uid = uuid4()
@@ -102,8 +109,38 @@ def test_sqlite_validation_does_not_use_platform_secrets(registry, tmp_path, mon
             status='AVAILABLE', is_default=True))
         session.commit()
     monkeypatch.setattr(Secret, 'get_by_uid', lambda *a: pytest.fail('SQLite requested a Secret'))
-    assert f.http.post(f'/data-sources/{uid}/validate/').status_code == 200
-    assert f.http.get(f'/data-sources/{uid}/').json()['configuration'] is None
+    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', lambda *a: pytest.fail('Opened local storage'))
+    assert f.http.post(f'/data-sources/{uid}/validate/').status_code == 409
+    assert f.http.get(f'/data-sources/{uid}/').status_code == 409
+    assert f.http.patch(f'/data-sources/{uid}/', json={'is_default': True}).status_code == 409
+    assert f.http.delete(f'/data-sources/{uid}/').status_code == 409
+    provider = CatalogDataSourceProvider(f.factory)
+    for operation in (provider.default_uid, lambda: provider.metadata(uid), lambda: provider.get(uid)):
+        with pytest.raises(DataSourceIntegrationError, match='hosted_runtime_rejects_local_storage'):
+            operation()
+    from api.app.routes.table_introspection import data_source_provider
+    from api.backend.persistence.models import MetaTableGrant
+    table_uid = uuid4()
+    with f.factory() as session:
+        session.add(MetaTable(uid=table_uid, data_source_uid=uid, kind='relational',
+            physical_table_name='managed', management_mode='platform_managed',
+            schema_management_mode='alembic_managed', provisioning_status='reserved', protect_from_deletion=True))
+        session.flush()
+        session.add(MetaTableGrant(meta_table_uid=table_uid, principal_kind='user', principal_uid=f.user,
+                                  access_level="writer"))
+        session.commit()
+    # This hosted fixture uses SQLite: its source reader must not take the
+    # catalog writer's BEGIN IMMEDIATE lock while the HTTP request holds it.
+    from sqlalchemy import create_engine
+    reader = create_engine(f.factory.kw['bind'].url)
+    try:
+        f.app.dependency_overrides[data_source_provider] = lambda: CatalogDataSourceProvider(sessionmaker(reader))
+        response = f.http.post(f'/meta-tables/{table_uid}/migration-connection/', json={})
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "direct_migration_connections_disabled"
+        assert 'uri' not in response.json()
+    finally:
+        reader.dispose()
 
 
 def test_unknown_engines_are_rejected(registry):
@@ -113,7 +150,7 @@ def test_unknown_engines_are_rejected(registry):
         assert registry.http.post('/data-sources/', json=values).status_code == 422
 
 
-@pytest.mark.parametrize('engine,port,schema', [('postgresql', 5432, 'public'), ('mysql', 3306, 'analytics'), ('mssql', 1433, 'dbo')])
+@pytest.mark.parametrize('engine,port,schema', [('postgresql', 5432, 'public'), ('timescale_db', 5432, 'public'), ('mysql', 3306, 'analytics'), ('mssql', 1433, 'dbo')])
 def test_engine_management_and_validation(registry, monkeypatch, engine, port, schema):
     from mainsequence.client import Secret
     values = registration()
@@ -140,14 +177,16 @@ def test_engine_management_and_validation(registry, monkeypatch, engine, port, s
 
 
 @pytest.mark.parametrize('engine', ['mysql', 'mssql'])
-def test_management_engines_cannot_be_table_defaults(registry, engine):
+def test_hosted_engines_advertise_table_workflows(registry, engine):
     values = registration(is_default=True)
     values['class_type'] = engine
-    assert registry.http.post('/data-sources/', json=values).status_code == 409
-    values['is_default'] = False
-    source = registry.http.post('/data-sources/', json=values).json()
-    assert source['capabilities'] == []
-    assert registry.http.patch(f"/data-sources/{source['uid']}/", json={'is_default': True}).status_code == 409
+    response = registry.http.post('/data-sources/', json=values)
+    assert response.status_code == 201, response.text
+    source = response.json()
+    assert {'supports_table_registration', 'supports_compiled_select', 'supports_schema_migrations'} <= set(source['capabilities'])
+    assert 'supports_timescale_extension' not in source['capabilities']
+    assert registry.http.patch(f"/data-sources/{source['uid']}/", json={'is_default': False}).status_code == 200
+    assert registry.http.patch(f"/data-sources/{source['uid']}/", json={'is_default': True}).status_code == 200
 
 
 @pytest.mark.parametrize('engine,invalid', [
@@ -193,7 +232,7 @@ def test_python_client_uses_registry_http_contract(registry, monkeypatch, exampl
     def request(*, r_type, url, payload=None, **kwargs):
         return registry.http.request(r_type, urlsplit(url).path, **(payload or {}))
 
-    monkeypatch.setattr(ClientSource, 'ROOT_URL', 'https://registry.test')
+    monkeypatch.setenv("METATABLES_API_URL", 'https://registry.test')
     monkeypatch.setattr(ClientSource, 'build_session', classmethod(lambda cls: object()))
     monkeypatch.setattr(base, 'make_request', request)
     monkeypatch.setattr(models, 'make_request', request)

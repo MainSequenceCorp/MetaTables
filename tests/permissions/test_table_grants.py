@@ -128,7 +128,7 @@ def test_missing_resources_and_invalid_grants_rejected(catalog):
                 can_view=True,
                 can_edit=False,
             )
-    with pytest.raises(CatalogInvariantError, match="edit grant"):
+    with pytest.raises(CatalogInvariantError, match="Reader or Writer"):
         repo.set_table_grant(
             table_uid=table_uid,
             principal_kind="user",
@@ -136,7 +136,7 @@ def test_missing_resources_and_invalid_grants_rejected(catalog):
             can_view=False,
             can_edit=True,
         )
-    with pytest.raises(CatalogInvariantError, match="principal_kind"):
+    with pytest.raises(CatalogInvariantError, match="principal"):
         repo.set_table_grant(
             table_uid=table_uid,
             principal_kind="unsupported",
@@ -166,8 +166,7 @@ def test_database_constraints_and_cascade(catalog):
                     meta_table_uid=table_uid,
                     principal_kind="team",
                     principal_uid=team_uid,
-                    can_view=True,
-                    can_edit=False,
+                    access_level="reader",
                 )
             )
             session.flush()
@@ -178,8 +177,7 @@ def test_database_constraints_and_cascade(catalog):
                     meta_table_uid=table_uid,
                     principal_kind="team",
                     principal_uid=uuid4(),
-                    can_view=False,
-                    can_edit=True,
+                    access_level="invalid",
                 )
             )
             session.flush()

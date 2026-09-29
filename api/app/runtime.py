@@ -7,9 +7,10 @@ import ipaddress
 import json
 import os
 import socket
-from dataclasses import dataclass, field
-from functools import lru_cache
+from dataclasses import dataclass, field, replace
 from hmac import compare_digest
+from pathlib import Path
+from time import monotonic
 from typing import Mapping
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -17,11 +18,15 @@ from uuid import UUID
 from fastapi import HTTPException, Request
 from mainsequence.server.caller_assertions import ASSERTION_HEADER
 
+from api.app.platform_cache import PLATFORM_FACTS_TTL_SECONDS, PlatformCache
+from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
 from api.backend.integrations.data_source_provider import (
     DataSourceProvider,
 )
 from api.backend.integrations.local_workspace import LocalWorkspace, select_local_workspace
-from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
+from api.backend.integrations.run_logs import LogSnapshots
+from api.backend.integrations.runtime_binding import RuntimeBindingError, RuntimeStorageBinding
+from metatables.runtime_contract import HostedEnvironment
 
 LOCAL_TOKEN_HEADER = "X-MetaTables-Local-Token"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -31,6 +36,8 @@ UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 class LocalIdentity:
     user_uid: UUID
     workspace: LocalWorkspace | None = None
+    actor_facts: tuple[frozenset[UUID], bool] | None = field(default=None, repr=False)
+    facts_expires_at: float = 0
 
 
 @dataclass(frozen=True)
@@ -41,16 +48,20 @@ class RuntimeConfig:
     listener_fd: int = -1
     local_token: str = field(default="", repr=False)
     allowed_origins: frozenset[str] = frozenset()
+    developer_mode: bool = False
+    configuration_path: Path | None = None
 
     @classmethod
-    def from_environment(cls, env: Mapping[str, str] | None = None) -> RuntimeConfig:
+    def from_environment(cls, env: Mapping[str, str] | None = None, *, local_mode: bool = False,
+                         developer_mode: bool = False, configuration_path: Path | None = None) -> RuntimeConfig:
+        from api.app.configuration import DeploymentConfiguration
+
         values = os.environ if env is None else env
-        raw_mode = values.get("METATABLES_LOCAL_RUNTIME")
-        if raw_mode not in (None, "true", "false"):
-            raise RuntimeError("METATABLES_LOCAL_RUNTIME must be true or false")
-        local_mode = raw_mode == "true"
-        if not local_mode:
-            return cls(local_mode=False)
+        # Legacy environment switches deliberately have no authority. Mode is an
+        # explicit entrypoint argument, gated by the deployment's YAML capability.
+        if not (local_mode or developer_mode):
+            return cls(local_mode=False, configuration_path=configuration_path)
+        DeploymentConfiguration.load(configuration_path).require_development()
         if values.get("MAINSEQUENCE_AUTH_MODE", "").strip() == "runtime_credential":
             raise RuntimeError("Hosted runtime credentials cannot enable local mode")
         host = values.get("METATABLES_LOCAL_BIND_HOST", "")
@@ -82,12 +93,14 @@ class RuntimeConfig:
             if not valid:
                 raise RuntimeError("Local allowed origins must be exact loopback HTTP origins with ports")
         return cls(
-            local_mode=True,
+            local_mode=local_mode,
             bind_host=host,
             bind_port=port,
             listener_fd=listener_fd,
             local_token=token,
             allowed_origins=origins,
+            developer_mode=developer_mode,
+            configuration_path=configuration_path,
         )
 
     @property
@@ -112,24 +125,43 @@ def _canonical_uuid(value: object, field: str) -> UUID:
     return result
 
 
-def resolve_sdk_identity() -> LocalIdentity:
+def resolve_sdk_user_identity() -> LocalIdentity:
     """Authenticate once using the developer's SDK session, not request headers."""
+    from mainsequence.client.exceptions import ApiError
     from mainsequence.client.models_user import User
-    from mainsequence.code_repository_context import get_git_source_context
+    from pydantic import ValidationError
 
     try:
         user = User.get_authenticated_user_details()
-        source = get_git_source_context()
+    except ApiError as exc:
+        status = f"HTTP {exc.status_code}" if exc.status_code is not None else type(exc).__name__
+        raise RuntimeError(f"Local SDK user lookup failed ({status}) at /api/v1/users/me/.") from exc
+    except ValidationError as exc:
+        fields = ", ".join(
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['type']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+        raise RuntimeError(f"Local SDK user response failed validation at /api/v1/users/me/: {fields}.") from exc
     except Exception as exc:
-        raise RuntimeError("Local SDK identity is unavailable") from exc
+        raise RuntimeError(f"Local SDK user lookup failed ({type(exc).__name__}) at /api/v1/users/me/.") from exc
     if type(getattr(user, "is_active", None)) is not bool or not user.is_active:
         raise RuntimeError("Local SDK User is inactive or has no active status")
     user_uid = _canonical_uuid(getattr(user, "uid", None), "User UID")
+    from api.app.auth.boundary import platform_facts
+    return LocalIdentity(user_uid=user_uid, actor_facts=platform_facts(user),
+                         facts_expires_at=monotonic() + PLATFORM_FACTS_TTL_SECONDS)
+
+
+def resolve_sdk_identity() -> LocalIdentity:
+    from mainsequence.code_repository_context import get_git_source_context
+
+    identity = resolve_sdk_user_identity()
+    try:
+        source = get_git_source_context()
+    except Exception as exc:
+        raise RuntimeError(f"Local SDK Git context is unavailable ({type(exc).__name__}).") from exc
     workspace = select_local_workspace(source=source)
-    return LocalIdentity(
-        user_uid=user_uid,
-        workspace=workspace,
-    )
+    return replace(identity, workspace=workspace)
 
 
 def validate_local_listener(config: RuntimeConfig) -> None:
@@ -162,8 +194,16 @@ def validate_local_listener(config: RuntimeConfig) -> None:
 @dataclass(frozen=True)
 class RuntimeState:
     config: RuntimeConfig
+    log_snapshots: LogSnapshots = field(default_factory=LogSnapshots, repr=False, compare=False)
     identity: LocalIdentity | None = None
     data_sources: DataSourceProvider | None = None
+    binding: RuntimeStorageBinding = field(default_factory=RuntimeStorageBinding)
+    bootstrap: object | None = None
+    hosted_bootstrap: object | None = None
+    actor_facts_cache: PlatformCache[tuple[bool, UUID], tuple[frozenset[UUID], bool]] = field(
+        default_factory=PlatformCache, repr=False, compare=False)
+    environment_cache: PlatformCache[UUID, HostedEnvironment] = field(
+        default_factory=PlatformCache, repr=False, compare=False)
 
     @property
     def workspace(self) -> LocalWorkspace | None:
@@ -171,57 +211,52 @@ class RuntimeState:
 
 
 def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
-    if not config.local_mode:
-        return RuntimeState(config=config)
-    validate_local_listener(config)
-    identity = resolve_sdk_identity()
-    if identity.workspace is None:
-        raise RuntimeError("Local API requires an SDK Git workspace binding.")
-    from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
-
-    engine = create_catalog_engine(identity.workspace.catalog_url, allow_sqlite=True)
-    upgrade_catalog(engine)
-    from sqlalchemy.orm import sessionmaker
-    from sqlalchemy import select
-    from api.backend.persistence.models import DataSource
-    from api.backend.persistence.locking import lock_catalog
-    factory = sessionmaker(engine, expire_on_commit=False)
-    source = identity.workspace.data_source
-    with factory() as session:
-        lock_catalog(session)
-        if session.get(DataSource, source.uid) is None:
-            has_default = session.scalar(select(DataSource.uid).where(DataSource.is_default.is_(True)))
-            session.add(DataSource(uid=source.uid, created_by_user_uid=identity.user_uid,
-                display_name=source.display_name, class_type="sqlite", status="AVAILABLE",
-                storage_access_mode="read_write", is_default=has_default is None,
-                configuration={"path": str(identity.workspace.tables_path)}))
-            session.commit()
-    # Registry reads must not acquire a second SQLite write lock while a table
-    # request already owns the catalog transaction.
-    from sqlalchemy import create_engine
-    engine.dispose()
-    reader = create_engine(identity.workspace.catalog_url,
-                           connect_args={"check_same_thread": False, "timeout": 30})
-    sources = CatalogDataSourceProvider(sessionmaker(reader, expire_on_commit=False))
-    return RuntimeState(config=config, identity=identity, data_sources=sources)
-
-
-@lru_cache(maxsize=1)
-def _hosted_data_sources() -> CatalogDataSourceProvider:
-    from api.app.auth.local_actor import catalog_session_factory
-    return CatalogDataSourceProvider(catalog_session_factory())
+    from api.app.bootstrap import RuntimeBootstrap
+    from api.app.configuration import DeploymentConfiguration
+    deployment = DeploymentConfiguration.load(config.configuration_path)
+    identity = None
+    if config.local_mode or config.developer_mode:
+        deployment.require_development()
+        validate_local_listener(config)
+        identity = resolve_sdk_identity() if config.local_mode else resolve_sdk_user_identity()
+    bootstrap = RuntimeBootstrap(config, identity)
+    candidate = bootstrap.initial_candidate()
+    if candidate:
+        try:
+            bootstrap.configure(candidate, None)
+        except Exception:
+            bootstrap.status = "unavailable"
+            bootstrap.error = "Saved runtime configuration is invalid. Configure the DataSource again in Settings."
+    hosted_bootstrap = None
+    if config.local_mode:
+        hosted_bootstrap = RuntimeBootstrap(replace(config, local_mode=False), replace(identity, workspace=None))
+        hosted_candidate = hosted_bootstrap.initial_candidate()
+        if hosted_candidate:
+            try:
+                hosted_bootstrap.configure(hosted_candidate, None)
+            except Exception:
+                hosted_bootstrap.status = "unavailable"
+                hosted_bootstrap.error = "Saved hosted DataSource is invalid. Configure it again in Settings."
+    state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, hosted_bootstrap=hosted_bootstrap)
+    if identity is not None and identity.actor_facts is not None:
+        state.actor_facts_cache.seed((True, identity.user_uid), identity.actor_facts,
+                                    expires_at=identity.facts_expires_at)
+    return state
 
 
 def data_source_provider(state: RuntimeState) -> DataSourceProvider:
-    if state.config.local_mode:
-        assert state.data_sources is not None
+    if state.data_sources is not None:
         return state.data_sources
-    return _hosted_data_sources()
+    # Explicit fixture bindings can provide a catalog without the runtime launcher.
+    if state.bootstrap is None and state.binding.catalog_url:
+        from api.app.auth.local_actor import _session_factory
+        return CatalogDataSourceProvider(_session_factory(state.binding.catalog_url), binding=state.binding)
+    raise RuntimeBindingError("runtime_not_initialized")
 
 
 def check_local_request(request: Request, state: RuntimeState) -> None:
     config = state.config
-    if not config.local_mode:
+    if not (config.local_mode or config.developer_mode):
         return
     client_host = request.client.host if request.client else ""
     try:

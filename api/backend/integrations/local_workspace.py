@@ -11,7 +11,7 @@ from typing import Mapping
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
-from sqlalchemy.engine import URL, make_url
+from sqlalchemy.engine import URL
 
 from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
 from api.backend.integrations.runtime_data_sources import (
@@ -24,8 +24,15 @@ from api.backend.integrations.runtime_data_sources import (
 class LocalWorkspace:
     uid: UUID
     source: GitCodeRepositorySourceContext
-    catalog_path: Path
-    tables_path: Path
+    database_path: Path
+
+    @property
+    def catalog_path(self) -> Path:
+        return self.database_path
+
+    @property
+    def tables_path(self) -> Path:
+        return self.database_path
 
     @property
     def catalog_url(self) -> str:
@@ -53,7 +60,7 @@ class LocalWorkspace:
                 },
             ),
             connection=SQLiteConnectionSettings(path=self.tables_path),
-            display_name=f"Local tables ({self.source.repository_branch})",
+            display_name=f"Local MetaTables ({self.source.repository_branch})",
         )
 
 
@@ -103,6 +110,51 @@ def _bind_file(path: Path, *, workspace_uid: UUID, purpose: str) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def _read_marker(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Local storage binding marker is unreadable.") from exc
+
+
+def bind_workspace_files(workspace: LocalWorkspace) -> None:
+    """Explicit initialization binds the single runtime file to its Git workspace."""
+    _bind_file(workspace.tables_path, workspace_uid=workspace.uid, purpose="runtime")
+
+
+def local_store_files(workspace: LocalWorkspace) -> tuple[Path, ...]:
+    """Validate the exact workspace-owned files an explicit local reset may delete.
+
+    Include the former adjacent two-file layout, but never infer ownership from
+    a filename alone. Scope markers must match before any file is removed.
+    """
+    target = workspace.database_path
+    if target.resolve() != target:
+        raise RuntimeError("The local database location changed; configure it again before destruction.")
+    databases = {target: "runtime"}
+    for name, purpose in (("catalog.sqlite", "catalog"), ("tables.sqlite", "tables")):
+        databases.setdefault(target.parent / name, purpose)
+    data_files, markers = [], []
+    for database, purpose in databases.items():
+        data = [database.with_name(database.name + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
+        metadata = [database.with_name(database.name + suffix)
+                    for suffix in (".metatables-scope.json", ".metatables-binding.json")]
+        if not any(path.exists() or path.is_symlink() for path in data + metadata):
+            continue
+        for path in data + metadata:
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise RuntimeError("Local destruction requires regular workspace files, without symlinks.")
+        if _read_marker(metadata[0]) != {"workspace_uid": str(workspace.uid), "purpose": purpose}:
+            raise RuntimeError("A local file is unmarked or belongs to another workspace; it cannot be destroyed from Settings.")
+        data_files.extend(data)
+        markers.extend(metadata)
+    # Preserve ownership markers until all associated data files are removed,
+    # so an interrupted deletion can be retried safely.
+    return tuple(data_files + markers)
+
+
 def select_local_workspace(
     *,
     source: GitCodeRepositorySourceContext,
@@ -133,37 +185,7 @@ def select_local_workspace(
         .resolve()
     )
     directory = root / str(uid)
-    catalog_path = directory / "catalog.sqlite"
-    inherited = values.get("METATABLES_CATALOG_DATABASE_URL")
-    if inherited:
-        url = make_url(inherited)
-        if (
-            url.get_backend_name() != "sqlite"
-            or not url.database
-            or not Path(url.database).is_absolute()
-            or url.query
-            or url.host
-            or url.username
-            or url.password
-        ):
-            raise RuntimeError(
-                "Local mode requires an absolute SQLite catalog file; remove inherited database URLs."
-            )
-        catalog_path = _file_path(url.database, directory=directory)
-    tables_path = _file_path(
-        values.get("METATABLES_LOCAL_TABLES_FILE") or "tables.sqlite", directory=directory
-    )
-    if catalog_path == tables_path:
-        raise RuntimeError("The catalog and application tables must use separate SQLite files.")
-    if bind_files:
-        if not catalog_path.exists() and not inherited:
-            from api.backend.integrations.local_storage_adoption import matching_legacy_directories
-            if matching_legacy_directories(root, source):
-                raise RuntimeError(
-                    "An earlier local store exists for this checkout and branch. Stop the API and "
-                    "run 'metatables local-storage adopt LEGACY_DIRECTORY' before starting."
-                )
-        # Validate all paths before binding either file.
-        for path, purpose in ((catalog_path, "catalog"), (tables_path, "tables")):
-            _bind_file(path, workspace_uid=uid, purpose=purpose)
-    return LocalWorkspace(uid, source, catalog_path, tables_path)
+    if values.get("METATABLES_CATALOG_DATABASE_URL") or values.get("METATABLES_LOCAL_TABLES_FILE"):
+        raise RuntimeError("Separate catalog/table overrides are retired. Configure the runtime DataSource in Settings.")
+    path = directory / "metatables.sqlite"
+    return LocalWorkspace(uid, source, path)

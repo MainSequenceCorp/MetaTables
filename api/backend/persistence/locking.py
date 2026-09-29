@@ -1,24 +1,8 @@
-"""Serialize catalog mutations that share one catalog."""
-
-from __future__ import annotations
-
-
-from sqlalchemy import text
+"""Serialize catalog mutations using the selected backend's lock semantics."""
 from sqlalchemy.orm import Session
+
+from api.backend.backends.registry import engine_descriptor
 
 
 def lock_catalog(session: Session) -> None:
-    """Take a PostgreSQL transaction-scoped lock before reading mutable state.
-
-    SQLite serializes catalog transactions with BEGIN IMMEDIATE. This also
-    establishes the write lock for externally supplied SQLite test engines.
-    """
-    if session.get_bind().dialect.name == "postgresql":
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
-            {"lock_key": "metatables:catalog"},
-        )
-    elif session.get_bind().dialect.name == "sqlite":
-        connection = session.connection()
-        if not connection.connection.driver_connection.in_transaction:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+    engine_descriptor(session.get_bind().dialect.name).catalog.lock(session)

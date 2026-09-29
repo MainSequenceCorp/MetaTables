@@ -48,8 +48,6 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `MetaTableMigrationConnectionRequest` | `metatables.models` | class |
 | `MetaTableOperation` | `typing` | constant |
 | `MetaTableOperationLimits` | `metatables.models` | class |
-| `MetaTableOperationScope` | `metatables.models` | class |
-| `MetaTableOperationScopeTable` | `metatables.models` | class |
 | `MetaTablePhysicalContract` | `metatables.models` | class |
 | `MetaTableRegistrationRequest` | `metatables.models` | class |
 | `MetaTableRequestFields` | `metatables.models` | class |

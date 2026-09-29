@@ -14,13 +14,28 @@ RETIRED_TERMS = (
     'docs/operations/' + 'phase1', 'mainsequence ' + 'migrations ',
 )
 SDK_MODULES = frozenset({
+    'mainsequence.scaffold_skills',
     'mainsequence.client', 'mainsequence.client.base', 'mainsequence.client.exceptions',
     'mainsequence.client.models_helpers',
     'mainsequence.client.models_user', 'mainsequence.client.utils', 'mainsequence.client.value_sets',
     'mainsequence.cli.config', 'mainsequence.code_repository_context',
     'mainsequence.instrumentation', 'mainsequence.logconf', 'mainsequence.server.caller_assertions',
 })
-SHARED_MODULES = frozenset({'metatables.sdk_compat', 'metatables.update_configuration_contract'})
+SHARED_MODULES = frozenset({'metatables.sdk_compat', 'metatables.update_configuration_contract',
+                           'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs'})
+# Read-only platform provenance for the initialization descriptor. These exact
+# identifiers are allowed only at the SDK admission/display boundary; catalog
+# models, constraints and storage policy remain forbidden from owning them.
+DISPLAY_PROVENANCE = {
+    "src/metatables/sdk_compat.py": {"is_organization_admin"},
+    'api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},
+    'api/app/runtime.py': {'environment_cache'},
+    'api/app/routes/runtime_context.py': {'environment', 'environment_uid', 'hosted_environment',
+                                         'verified_environment', 'OrganizationEnvironment', 'environment_target',
+                                         'developer_hosted_environment', 'hosted_environment_target', 'organization_environment_uid',
+                                         'cached_environment', 'environment_cache'},
+    'src/metatables/runtime_contract.py': {'hosted_environment', 'hosted_environment_target'},
+}
 PLATFORM_PATH = re.compile(r'/(?:orm/api|auth/jwt-token|api/v1/data[-_]sources)(?:/|$)')
 
 
@@ -42,29 +57,32 @@ def check(project: Path = PROJECT) -> list[str]:
             errors.append(f'{name}: {exc}')
             continue
         for node in ast.walk(tree):
-            if '/migrations/versions/' not in name:
-                identifier = (
-                    node.attr if isinstance(node, ast.Attribute) else
-                    node.id if isinstance(node, ast.Name) else
-                    node.arg if isinstance(node, (ast.arg, ast.keyword)) else
-                    node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ''
-                )
-                if identifier and 'organization' in identifier.lower():
-                    errors.append(f'{name}:{node.lineno}: platform ownership must not enter application models or policy')
-                # OS configuration and Alembic execution environments are not
-                # platform tenancy. Block domain fields and their former aliases.
-                if identifier and (
-                    re.search(r'(^|_)environment(_|$)', identifier)
-                    and identifier not in {'from_environment', '_setup_execution_environment'}
-                    or identifier in {'EnvironmentPolicy', 'scope_uid', 'scope_kind'}
-                ):
-                    errors.append(f'{name}:{node.lineno}: platform Environment must not enter application models or policy')
+            identifier = (
+                node.attr if isinstance(node, ast.Attribute) else
+                node.id if isinstance(node, ast.Name) else
+                node.arg if isinstance(node, (ast.arg, ast.keyword)) else
+                node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ''
+            )
+            display_identifier = identifier in DISPLAY_PROVENANCE.get(name, set())
+            if identifier and 'organization' in identifier.lower() and not display_identifier:
+                errors.append(f'{name}:{node.lineno}: platform ownership must not enter application models or policy')
+            # OS configuration and Alembic execution environments are not
+            # platform tenancy. Block domain fields and their former aliases.
+            if identifier and not display_identifier and (
+                re.search(r'(^|_)environment(_|$)', identifier)
+                and identifier not in {'from_environment', '_setup_execution_environment'}
+                or identifier in {'EnvironmentPolicy', 'scope_uid', 'scope_kind'}
+            ):
+                errors.append(f'{name}:{node.lineno}: platform Environment must not enter application models or policy')
             modules = []
             if isinstance(node, ast.Import): modules = [a.name for a in node.names]
             if isinstance(node, ast.ImportFrom) and not node.level and node.module: modules = [node.module]
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {'import_module', '__import__'} and node.args and isinstance(node.args[0], ast.Constant):
                 modules = [node.args[0].value] if isinstance(node.args[0].value, str) else []
             for module in modules:
+                shared_database_workflow = name.startswith(('api/app/routes/', 'api/backend/operations/'))
+                if shared_database_workflow and (module.startswith('api.backend.backends.adapters') or module.split('.')[0] in {'psycopg2', 'pymysql', 'pyodbc', 'sqlite3'}):
+                    errors.append(f'{name}:{node.lineno}: physical database mechanics belong behind DatabaseBackend')
                 if module.startswith('mainsequence') and module not in SDK_MODULES:
                     errors.append(f'{name}:{node.lineno}: SDK import needs ownership review: {module}')
                 if module.split('.')[0] == 'duckdb':
@@ -74,7 +92,11 @@ def check(project: Path = PROJECT) -> list[str]:
                 if name.startswith('api/'):
                     if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
                         errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
-                    if module.startswith('metatables') and module not in SHARED_MODULES:
+                    # Approved server providers reuse authoring/config builders;
+                    # this route never calls migration client execution/transport.
+                    server_provider_builder = (name == 'api/app/routes/application_migrations.py'
+                                               and module == 'metatables.migrations')
+                    if module.startswith('metatables') and module not in SHARED_MODULES and not server_provider_builder:
                         errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
                 if name.startswith('src/metatables/') and module.startswith('api') and name != 'src/metatables/cli/app.py':
                     errors.append(f'{name}:{node.lineno}: client must not import API internals')

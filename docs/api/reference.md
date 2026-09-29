@@ -7,11 +7,13 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | Method | Path | Operation | Success responses |
 | --- | --- | --- | --- |
 | GET | `/` | Hello | 200 |
+| POST | `/application-migrations/upgrade/` | Upgrade Application | 200 |
 | GET | `/data-sources/` | List Sources | 200 |
 | POST | `/data-sources/` | Create Source | 201 |
 | DELETE | `/data-sources/{uid}/` | Delete Source | 204 |
 | GET | `/data-sources/{uid}/` | Retrieve Source | 200 |
 | PATCH | `/data-sources/{uid}/` | Update Source | 200 |
+| GET | `/data-sources/{uid}/summary/` | Source Summary | 200 |
 | POST | `/data-sources/{uid}/validate/` | Validate Source | 200 |
 | GET | `/meta-tables/` | List Tables | 200 |
 | POST | `/meta-tables/` | Reserve Tables | 201 |
@@ -20,6 +22,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/filter/` | Filter Meta Tables | 200 |
 | POST | `/meta-tables/finalize-managed/` | Finalize Managed | 200 |
 | POST | `/meta-tables/register/` | Register | 200 |
+| POST | `/meta-tables/run-query/` | Run Query | 200 |
 | POST | `/meta-tables/validate-contract` | Validate Contract | 200 |
 | DELETE | `/meta-tables/{table_uid}/` | Destroy Meta Table | 204 |
 | GET | `/meta-tables/{table_uid}/` | Retrieve Table | 200 |
@@ -27,16 +30,47 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/{table_uid}/delete-with-cascade/` | Delete With Cascade | 200 |
 | POST | `/meta-tables/{table_uid}/introspect/` | Introspect Meta Table | 200 |
 | POST | `/meta-tables/{table_uid}/migration-connection/` | Migration Connection | 200 |
-| POST | `/meta-tables/{table_uid}/run-query/` | Run Query | 200 |
 | GET | `/meta-tables/{table_uid}/schema-graph` | Get Schema Graph | 200 |
+| GET | `/meta-tables/{table_uid}/search-document/` | Get Table Search Document | 200 |
+| GET | `/meta-tables/{table_uid}/stats` | Get Time Index Stats | 200 |
+| GET | `/meta-tables/{table_uid}/update-graph/` | Get Table Update Graph | 200 |
+| GET | `/meta-tables/{table_uid}/updates` | List Table Updates | 200 |
 | POST | `/meta-tables/{table_uid}/validate-contract` | Validate Existing Contract | 200 |
+| GET | `/meta-tables/{uid}/access-history/` | Table Access History | 200 |
+| GET | `/meta-tables/{uid}/effective-access/` | Effective Access | 200 |
+| GET | `/meta-tables/{uid}/permissions` | Table Permissions | 200 |
+| PUT | `/meta-tables/{uid}/permissions` | Set Table Permissions | 200 |
 | GET | `/namespaces/` | List Namespaces | 200 |
 | GET | `/namespaces/{namespace_uid}/` | Retrieve Namespace | 200 |
 | GET | `/namespaces/{namespace_uid}/tables/` | Namespace Tables | 200 |
+| GET | `/namespaces/{uid}/permissions` | Namespace Permissions | 200 |
+| PUT | `/namespaces/{uid}/permissions` | Set Namespace Permissions | 200 |
+| POST | `/runtime-bootstrap/activate/` | Activate | 200 |
+| POST | `/runtime-bootstrap/configure/` | Configure | 200 |
+| POST | `/runtime-bootstrap/destroy-local/` | Destroy Local | 200 |
+| POST | `/runtime-bootstrap/hosted/select/` | Select Hosted Before Switch | 200 |
+| POST | `/runtime-bootstrap/migrate/` | Migrate | 200 |
+| POST | `/runtime-bootstrap/select/` | Select Hosted Runtime Source | 200 |
 | GET | `/runtime-context/` | Runtime Context | 200 |
+| POST | `/runtime-migrations/{lease_uid}/release/` | Release Migration | 200 |
+| POST | `/runtime-mode/` | Select Runtime | 202 |
+| GET | `/runtime-source-candidates/` | List Candidates | 200 |
+| POST | `/runtime-source-candidates/` | Create Candidate | 201 |
+| DELETE | `/runtime-source-candidates/{uid}/` | Delete Candidate | 204 |
+| GET | `/runtime-source-candidates/{uid}/` | Retrieve Candidate | 200 |
+| PATCH | `/runtime-source-candidates/{uid}/` | Update Candidate | 200 |
+| GET | `/runtime-source-candidates/{uid}/summary/` | Candidate Summary | 200 |
+| POST | `/runtime-source-candidates/{uid}/validate/` | Validate Candidate | 200 |
+| GET | `/security/access-history/` | Security History | 200 |
+| POST | `/security/namespaces/` | Create Namespace | 201 |
+| POST | `/security/reconcile/` | Reconcile Database Permissions | 200 |
+| GET | `/security/resources/` | Security Resources | 200 |
 | GET | `/table-update-runs/` | List Runs | 200 |
 | POST | `/table-update-runs/` | Create Update Run | 201 |
 | GET | `/table-update-runs/{run_uid}/` | Get Run | 200 |
+| GET | `/table-update-runs/{run_uid}/graph/` | Get Run Graph | 200 |
+| GET | `/table-update-runs/{run_uid}/logs/` | Run Logs | 200 |
+| PATCH | `/table-update-runs/{run_uid}/node-state/` | Report Node Progress | 200 |
 | GET | `/time-index-meta-tables/` | List Tables | 200 |
 | POST | `/time-index-meta-tables/` | Reserve Tables | 201 |
 | GET | `/time-index-meta-tables/column-search/` | Time Index Column Search | 200 |
@@ -46,6 +80,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/time-index-meta-tables/get-data-between-dates-from-table-update/` | Get Data Between Dates From Table Update | 200 |
 | POST | `/time-index-meta-tables/get-or-create/` | Register Time Index | 200 |
 | POST | `/time-index-meta-tables/register/` | Register Time Index | 200 |
+| POST | `/time-index-meta-tables/run-query/` | Time Index Run Query | 200 |
 | POST | `/time-index-meta-tables/validate-contract` | Time Index Validate Contract | 200 |
 | DELETE | `/time-index-meta-tables/{table_uid}/` | Time Index Destroy Meta Table | 204 |
 | GET | `/time-index-meta-tables/{table_uid}/` | Retrieve Table | 200 |
@@ -57,8 +92,9 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | GET | `/time-index-meta-tables/{table_uid}/get-stats/` | Get Time Index Stats | 200 |
 | POST | `/time-index-meta-tables/{table_uid}/introspect/` | Time Index Introspect Meta Table | 200 |
 | POST | `/time-index-meta-tables/{table_uid}/migration-connection/` | Time Index Migration Connection | 200 |
-| POST | `/time-index-meta-tables/{table_uid}/run-query/` | Time Index Run Query | 200 |
 | GET | `/time-index-meta-tables/{table_uid}/schema-graph` | Time Index Get Schema Graph | 200 |
+| GET | `/time-index-meta-tables/{table_uid}/search-document/` | Time Index Get Table Search Document | 200 |
+| GET | `/time-index-meta-tables/{table_uid}/updates` | List Table Updates | 200 |
 | POST | `/time-index-meta-tables/{table_uid}/validate-contract` | Time Index Validate Existing Contract | 200 |
 | GET | `/time-index-table-update-constants` | Get Update Constants | 200 |
 | GET | `/time-index-table-update-details/{update_uid}/` | Get Details | 200 |
@@ -74,6 +110,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | DELETE | `/time-index-table-updates/{update_uid}/dependencies/` | Clear Dependencies | 200 |
 | GET | `/time-index-table-updates/{update_uid}/get-all-dependencies-update-priority/` | Get All Dependencies Update Priority | 200 |
 | POST | `/time-index-table-updates/{update_uid}/insert-data-into-table/` | Insert Data Into Table | 204 |
+| GET | `/time-index-table-updates/{update_uid}/logs/` | Update Logs | 200 |
 | PATCH | `/time-index-table-updates/{update_uid}/set-end-of-execution/` | Finish Execution | 200 |
 | POST | `/time-index-table-updates/{update_uid}/set-last-update-index-time-from-update-stats/` | Set Index Time From Statistics | 200 |
 | PATCH | `/time-index-table-updates/{update_uid}/set-start-of-execution/` | Start Execution | 201 |

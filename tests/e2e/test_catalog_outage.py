@@ -36,12 +36,15 @@ def test_authorized_table_query_returns_secret_safe_503_on_catalog_outage(monkey
 
             return Context()
 
-    monkeypatch.setattr("api.app.auth.local_actor.catalog_database_url", lambda: "test-url")
     monkeypatch.setattr(
-        "api.app.auth.local_actor._session_factory", lambda _url: UnavailableSessionFactory()
+        "api.app.auth.local_actor._session_factory", lambda _url, _allow_sqlite: UnavailableSessionFactory()
     )
     app.dependency_overrides[trusted_actor_facts] = lambda: actor
     with TestClient(app) as client:
+        from dataclasses import replace
+
+        from api.backend.integrations.runtime_binding import RuntimeStorageBinding
+        client.app.state.runtime = replace(client.app.state.runtime, bootstrap=None, binding=RuntimeStorageBinding("postgresql://fixture/catalog"))
         response = client.post(
             f"/meta-tables/{uuid4()}/validate-contract",
             json={},

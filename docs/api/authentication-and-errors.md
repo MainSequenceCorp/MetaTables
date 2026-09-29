@@ -1,5 +1,8 @@
 # Authentication and errors
 
+The [Security model](../security/index.md) defines application administration,
+Reader/Writer ownership, live namespace inheritance, and sharing endpoints.
+
 ## Hosted requests
 
 The API's request boundary calls the verifier from `mainsequence[server]` for
@@ -8,16 +11,19 @@ request-target, signature, and expiry verification. MetaTables only maps
 its verified identity and exceptions into request context and HTTP responses.
 Unsigned user headers are not identity evidence.
 
-After verification, MetaTables resolves active application Team membership and
-evaluates current table/namespace grants in the connected catalog. Platform
-ownership and membership authorization belongs to the platform backend. An
-unavailable catalog fails closed; no replicated membership row is required. Source access uses a separate
-SDK workload identity after the caller's resource operation is authorized.
+After verification, the API reads the admitted User through the SDK to obtain
+current admin status and active Team UIDs. It evaluates table/namespace grants
+in its runtime database. User and Team facts remain platform-owned; no local
+membership registry is used. The API caches successful User facts for one hour
+per caller and runtime; concurrent refreshes share one SDK lookup. Expired facts
+are never used if refresh fails. Existing platform User-directory access must permit
+the deployment's lookup. This adds no authentication mechanism.
 
 ## Local requests
 
 A local server binds only a loopback listener supplied by `metatables serve
---local`. Startup resolves the developer's SDK identity once. Each request checks
+--local`. Startup establishes the developer's SDK identity and seeds the same
+one-hour fact cache used by subsequent requests. Each request checks
 loopback peer, exact Host, the private local process token, and browser-origin
 policy. Hosted caller assertions are rejected in local mode; request headers
 cannot choose an authentication mode or supply another user.
@@ -27,6 +33,20 @@ The default permits no browser-origin write requests. Native requests without
 browser headers use the token and listener checks. Cross-site requests remain
 rejected even if another check passes. This is request admission, not a promise
 of arbitrary cross-origin browser support.
+
+## Fact freshness
+
+User deactivation, Team membership and admin changes take effect on the next
+admission after cache expiry, with a maximum one-hour cache lifetime. Reads do
+not extend that lifetime. Table and namespace grants are checked live against
+the catalog, so their revocation does not wait for the platform-fact cache.
+An expired entry whose refresh fails returns 503; it cannot supply stale access.
+Restart the API after changing its SDK account or endpoint. Worker restarts and
+runtime-mode changes discard caches. No cache environment variables are needed.
+
+Environment display metadata is cached separately for one hour, including
+not-found and unavailable results. `/runtime-context/` still reads current runtime,
+DataSource and bootstrap state and returns `Cache-Control: no-store`.
 
 ## Common responses
 

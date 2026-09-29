@@ -14,7 +14,6 @@ from api.app.auth.local_actor import catalog_session, catalog_session_factory
 from api.app.main import app
 from api.app.routes.table_introspection import data_source_provider, physical_introspector
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base
@@ -85,7 +84,7 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
     app.dependency_overrides[physical_introspector] = lambda: inspect_physical
     try:
         with TestClient(app) as client:
-            monkeypatch.setattr(MetaTable, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 models,

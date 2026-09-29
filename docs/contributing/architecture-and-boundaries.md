@@ -10,7 +10,7 @@ operations. Client applications import `metatables`.
 | `api/backend/domain` and `contracts` | Storage capabilities, lifecycle, permission decisions, payload normalization. |
 | `api/backend/persistence` | Catalog ORM, queries, grants, membership, journals, update state. |
 | `api/backend/integrations` | SDK adapters and physical operations with PostgreSQL and SQLite communication adapters. |
-| `api/backend/database_operations` | Database execution and temporal data helpers. |
+| `api/backend/backends` | DatabaseBackend contract, engine registry, catalog, table and SQL implementations. |
 | `api/backend/migrations` | Catalog schema history. |
 | `src/metatables/models.py` | API resource clients and MetaTables-specific DataSource behavior. |
 | `src/metatables/migrations` | Application provider lifecycle and scoped Alembic access. |

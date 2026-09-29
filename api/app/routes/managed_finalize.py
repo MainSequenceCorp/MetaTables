@@ -15,16 +15,16 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
+    PhysicalIntrospectionError,
+    introspect_physical_table,
+)
 from api.backend.contracts.table_contracts import ContractValidationError
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_introspection import (
-    PhysicalIntrospectionError,
-    introspect_postgresql_table,
-)
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.operations.finalize_managed import contract_from_physical_snapshot
 from api.backend.operations.register_catalog import time_index_spec_from_contract
@@ -58,7 +58,7 @@ class FinalizeManagedRequest(BaseModel):
 
 
 def physical_finalization_introspector() -> Callable[..., dict]:
-    return introspect_postgresql_table
+    return introspect_physical_table
 
 
 def _row(table: MetaTable | None, uid: UUID, *, previous: str = "unknown", exists: bool = False,

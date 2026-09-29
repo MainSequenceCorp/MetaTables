@@ -31,11 +31,10 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
 
     from api.app import runtime
     from api.backend.persistence import database
-
     from metatables.cli.app import app as cli
 
     catalog_url = f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}"
-    monkeypatch.setenv("METATABLES_CATALOG_DATABASE_URL", catalog_url)
+    monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
     engine_factory = database.create_catalog_engine
     catalog_engine = engine_factory(catalog_url, allow_sqlite_for_tests=True)
     with socket.socket() as probe:
@@ -57,8 +56,13 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
     from api.backend.integrations.local_workspace import select_local_workspace
     from metatables.runtime_context import local_source_header
     workspace = select_local_workspace(source=get_git_source_context(),
-        values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path), "METATABLES_CATALOG_DATABASE_URL": catalog_url})
+        values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path)})
+    catalog_engine.dispose()
+    catalog_engine = engine_factory(workspace.catalog_url, allow_sqlite=True)
+    configuration = tmp_path / "configuration.yaml"
+    configuration.write_text("local_mode_available: true\n")
     identity = runtime.LocalIdentity(uuid4(), workspace)
+    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda uid, *, local: (frozenset(), True))
 
     sdk_calls = []
 
@@ -78,7 +82,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
     monkeypatch.setattr(uvicorn, "Server", capture_server)
     results = []
     thread = threading.Thread(
-        target=lambda: results.append(CliRunner().invoke(cli, ["serve", "--local", "--migrate", "--port", str(port)])),
+        target=lambda: results.append(CliRunner().invoke(cli, ["serve", "--local", "--configuration", str(configuration), "--port", str(port)])),
         daemon=True,
     )
     try:
@@ -87,6 +91,9 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
         while (not servers or not servers[0].started) and thread.is_alive() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert servers and servers[0].started, results
+        response = requests.post(f"http://127.0.0.1:{port}/runtime-bootstrap/migrate/",
+            headers={"X-MetaTables-Local-Token": token}, timeout=30)
+        assert response.status_code == 200, response.text
         result = MetaTable.validate_contract(table_contract=_contract(), management_mode="external_registered")
         assert result["ok"] is True
         response = requests.post(
@@ -148,7 +155,7 @@ def test_public_client_validates_contract_through_asgi(monkeypatch, asgi_client)
         )
 
     sentinel_session = object()
-    monkeypatch.setattr(MetaTable, "ROOT_URL", "https://metatables.test")
+    monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
     monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: sentinel_session))
     monkeypatch.setattr(models, "make_request", in_process_request)
 

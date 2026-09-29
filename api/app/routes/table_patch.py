@@ -26,6 +26,7 @@ from api.backend.persistence.models import (
     MetaTableColumn,
     MetaTableForeignKey,
     MetaTableIndex,
+    Namespace,
     TimeIndexTable,
 )
 from api.backend.persistence.projections import (
@@ -70,6 +71,9 @@ def patch_meta_table(
         if "namespace" in fields:
             namespace_name = (payload.namespace or "").strip()
             if namespace_name:
+                namespace = session.scalar(select(Namespace).where(Namespace.name == namespace_name.lower()))
+                if not actor.is_admin and (namespace is None or not GrantRepository(session).may_assign_namespace(namespace_uid=namespace.uid, actor=actor)):
+                    raise HTTPException(403, "Writer access to the destination namespace is required.")
                 namespace, _created = CatalogRepository(session).get_or_create_namespace(
                     name=namespace_name,
                 )

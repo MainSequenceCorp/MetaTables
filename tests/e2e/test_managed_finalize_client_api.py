@@ -14,7 +14,6 @@ from api.app.auth.local_actor import catalog_session
 from api.app.main import app
 from api.app.routes.managed_finalize import data_source_provider, physical_finalization_introspector
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base, MetaTableColumn
@@ -88,7 +87,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
     app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
     try:
         with TestClient(app) as client:
-            monkeypatch.setattr(MetaTable, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 models, "_with_current_metatable_code_repository_context",

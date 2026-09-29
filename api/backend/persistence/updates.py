@@ -227,14 +227,20 @@ class UpdateRepository:
         if run is None or run.update_uid != update_uid:
             raise CatalogInvariantError("Run does not belong to this update")
         details = self.session.get(UpdateDetails, update_uid, with_for_update=True)
-        if details is None or details.execution_run_uid != run_uid:
-            raise CatalogInvariantError("Run is not the execution of this update")
         if run.ended_at is not None:
+            # Imported history has no admission identity and must not be treated
+            # as a replay of an execution completion.
+            if run.admission_uid is None and (details is None or details.execution_run_uid != run_uid):
+                raise CatalogInvariantError("Run is not the execution of this update")
             if run.error_on_update != error_on_update:
                 raise CatalogInvariantError("Completed run result cannot change")
             return run
+        if details is None or details.execution_run_uid != run_uid:
+            raise CatalogInvariantError("Run is not the execution of this update")
         if not details.active_update:
             raise CatalogInvariantError("Run is not the active execution of this update")
+        from api.backend.persistence.run_graphs import finish_graph
+        finish_graph(self.session, run, error_on_update)
         ended_at = utc_now()
         run.ended_at = ended_at
         run.error_on_update = error_on_update

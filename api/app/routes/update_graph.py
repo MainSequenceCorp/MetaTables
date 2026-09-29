@@ -106,7 +106,7 @@ def connect_table_dependency(
     table_uid = payload.time_index_meta_table_uid
     table = session.get(MetaTable, table_uid)
     if (
-        table is None or session.get(TimeIndexTable, table_uid) is None or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True))
+        table is None or session.get(TimeIndexTable, table_uid) is None or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor))
     ):
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")
     try:

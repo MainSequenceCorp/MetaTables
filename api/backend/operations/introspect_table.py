@@ -8,10 +8,10 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from api.backend.backends.operations import introspect_physical_table
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_introspection import introspect_postgresql_table
 from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable
 from api.backend.persistence.table_queries import TableQueryRepository
@@ -24,7 +24,7 @@ def introspect_table(
     actor: TrustedActorFacts,
     table_uid: UUID,
     authorize_operation: Callable[[TrustedActorFacts, MetaTable], bool],
-    physical_introspect: Callable[..., dict[str, Any]] = introspect_postgresql_table,
+    physical_introspect: Callable[..., dict[str, Any]] = introspect_physical_table,
 ) -> dict[str, Any]:
     """Inspect one visible table, rechecking its binding before catalog update."""
     with session_factory() as session:
@@ -44,7 +44,7 @@ def introspect_table(
         physical_table_name=binding[2],
     )
 
-    with session_factory() as session, session.begin():
+    with session_factory() as session, (session.begin_nested() if session.in_transaction() else session.begin()):
         lock_catalog(session)
         table = TableQueryRepository(session).get_visible(
             table_uid=table_uid, actor=actor, edit=True

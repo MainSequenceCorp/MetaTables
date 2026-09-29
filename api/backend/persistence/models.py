@@ -13,13 +13,16 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    String,
-    Text,
     UniqueConstraint,
     Uuid,
+    false,
     text,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from api.backend.backends.catalog_types import catalog_string as String
+from api.backend.backends.catalog_types import catalog_text as Text
 
 
 def utc_now() -> datetime:
@@ -30,6 +33,35 @@ class Base(DeclarativeBase):
     pass
 
 
+class SQLSecurityState(Base):
+    """Singleton admission lock and durable privilege reconciliation state."""
+
+    __tablename__ = "sql_security_state"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    manifest: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class SQLPrincipal(Base):
+    """Cached platform membership facts; never database passwords."""
+
+    __tablename__ = "sql_principal"
+    user_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    teams: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    credential_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class SQLTablePolicy(Base):
+    """Physical safeguards verified during registration/schema management."""
+
+    __tablename__ = "sql_table_policy"
+    table_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    schema_name: Mapped[str | None] = mapped_column(String(255))
+    table_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    writable: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
 class DataSource(Base):
     """Application connection registration; credentials are platform Secret references."""
 
@@ -37,6 +69,8 @@ class DataSource(Base):
     __table_args__ = (
         CheckConstraint("class_type IN ('sqlite', 'postgresql', 'timescale_db', 'mysql', 'mssql')", name="ck_source_engine"),
         CheckConstraint("storage_access_mode IN ('read_write', 'read_only', 'disabled')", name="ck_source_access"),
+        Index("uq_source_runtime", "is_runtime", unique=True,
+              postgresql_where=text("is_runtime = true"), sqlite_where=text("is_runtime = 1")),
         Index("uq_source_default", "is_default", unique=True,
               postgresql_where=text("is_default = true"), sqlite_where=text("is_default = 1")),
     )
@@ -48,29 +82,9 @@ class DataSource(Base):
     configuration: Mapped[dict] = mapped_column(JSON, nullable=False)
     storage_access_mode: Mapped[str] = mapped_column(String(16), default="read_write", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="AVAILABLE", nullable=False)
+    is_runtime: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
-
-
-class ApplicationTeam(Base):
-    """A MetaTables Team, identified by a stable external UID."""
-
-    __tablename__ = "application_team"
-
-    uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-
-
-class ApplicationTeamMember(Base):
-    """Local Team membership; removal revokes Team grant effects."""
-
-    __tablename__ = "application_team_member"
-    __table_args__ = (Index("ix_application_team_member_user", "user_uid"),)
-
-    team_uid: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("application_team.uid", ondelete="CASCADE"), primary_key=True
-    )
-    user_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
 
 
 class Namespace(Base):
@@ -81,7 +95,7 @@ class Namespace(Base):
     )
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    description: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
@@ -144,7 +158,7 @@ class MetaTable(Base):
         Uuid(as_uuid=True), ForeignKey("namespace.uid", ondelete="SET NULL")
     )
     identifier: Mapped[str | None] = mapped_column(String(255))
-    description: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text())
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     management_mode: Mapped[str] = mapped_column(String(32), nullable=False)
     schema_management_mode: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -172,7 +186,29 @@ class MetaTable(Base):
     )
 
 
-class MetaTableGrant(Base):
+class GrantAccess:
+    """Compatibility accessors for internal view/edit predicates."""
+
+    @hybrid_property
+    def can_view(self):
+        return self.access_level in ("reader", "writer")
+
+    @can_view.inplace.expression
+    @classmethod
+    def _view_expression(cls):
+        return cls.access_level.in_(("reader", "writer"))
+
+    @hybrid_property
+    def can_edit(self):
+        return self.access_level == "writer"
+
+    @can_edit.inplace.expression
+    @classmethod
+    def _edit_expression(cls):
+        return cls.access_level == "writer"
+
+
+class MetaTableGrant(GrantAccess, Base):
     """Local object grant to a platform User or Team UID."""
 
     __tablename__ = "meta_table_grant"
@@ -186,7 +222,7 @@ class MetaTableGrant(Base):
         CheckConstraint(
             "principal_kind IN ('user', 'team')", name="ck_metatable_grant_principal_kind"
         ),
-        CheckConstraint("NOT can_edit OR can_view", name="ck_metatable_grant_edit_implies_view"),
+        CheckConstraint("access_level IN ('reader', 'writer')", name="ck_metatable_grant_access_level"),
         Index("ix_metatable_grant_principal", "principal_kind", "principal_uid"),
         Index("ix_metatable_grant_table", "meta_table_uid"),
     )
@@ -197,16 +233,16 @@ class MetaTableGrant(Base):
     )
     principal_kind: Mapped[str] = mapped_column(String(8), nullable=False)
     principal_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    can_view: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    access_level: Mapped[str] = mapped_column(String(8), nullable=False, default="reader")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     granted_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
 
 
-class NamespaceGrant(Base):
-    """Explicit local Namespace grant, applied additively to assigned tables."""
+class NamespaceGrant(GrantAccess, Base):
+    """Live Namespace access inherited by its current tables."""
 
     __tablename__ = "namespace_grant"
     __table_args__ = (
@@ -219,7 +255,7 @@ class NamespaceGrant(Base):
         CheckConstraint(
             "principal_kind IN ('user', 'team')", name="ck_namespace_grant_principal_kind"
         ),
-        CheckConstraint("NOT can_edit OR can_view", name="ck_namespace_grant_edit_implies_view"),
+        CheckConstraint("access_level IN ('reader', 'writer')", name="ck_namespace_grant_access_level"),
         Index("ix_namespace_grant_principal", "principal_kind", "principal_uid"),
     )
 
@@ -229,50 +265,29 @@ class NamespaceGrant(Base):
     )
     principal_kind: Mapped[str] = mapped_column(String(8), nullable=False)
     principal_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    can_view: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    access_level: Mapped[str] = mapped_column(String(8), nullable=False, default="reader")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     granted_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
 
 
-class MetaTableInheritedGrant(Base):
-    """A materialized Namespace grant that persists after unlink or deletion."""
+class GrantAudit(Base):
+    """Append-only grant history; no target FK so deletion retains attribution."""
 
-    __tablename__ = "meta_table_inherited_grant"
-    __table_args__ = (
-        UniqueConstraint(
-            "meta_table_uid",
-            "source_namespace_uid",
-            "principal_kind",
-            "principal_uid",
-            name="uq_metatable_inherited_grant_source_principal",
-        ),
-        CheckConstraint(
-            "principal_kind IN ('user', 'team')",
-            name="ck_metatable_inherited_grant_principal_kind",
-        ),
-        CheckConstraint(
-            "NOT can_edit OR can_view", name="ck_metatable_inherited_grant_edit_implies_view"
-        ),
-        Index("ix_metatable_inherited_grant_principal", "principal_kind", "principal_uid"),
-        Index("ix_metatable_inherited_grant_table", "meta_table_uid"),
-    )
-
+    __tablename__ = "grant_audit"
+    __table_args__ = (Index("ix_grant_audit_target", "target_kind", "target_uid", "created_at"),)
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    meta_table_uid: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("meta_table.uid", ondelete="CASCADE"), nullable=False
-    )
-    source_namespace_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    target_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     principal_kind: Mapped[str] = mapped_column(String(8), nullable=False)
     principal_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    can_view: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    granted_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
+    previous_access: Mapped[str | None] = mapped_column(String(8))
+    new_access: Mapped[str | None] = mapped_column(String(8))
+    actor_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    reason: Mapped[str] = mapped_column(String(80), nullable=False, default="grant_change")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class PhysicalOperation(Base):
@@ -349,7 +364,7 @@ class MetaTableColumn(Base):
     primary_key: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     unique: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     ordinal_position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    description: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text())
     label: Mapped[str | None] = mapped_column(String(250))
     contract_fragment: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
@@ -366,7 +381,7 @@ class MetaTableIndex(Base):
     columns: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     unique: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     method: Mapped[str | None] = mapped_column(String(64))
-    expression: Mapped[str | None] = mapped_column(Text)
+    expression: Mapped[str | None] = mapped_column(Text())
     contract_fragment: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
 
@@ -402,7 +417,7 @@ class Label(Base):
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     slug: Mapped[str] = mapped_column(String(120), nullable=False)
-    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text(), nullable=False, default="")
     color: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
@@ -517,8 +532,13 @@ class UpdateDetails(Base):
 
 
 class UpdateRun(Base):
+    log_capture: Mapped[dict | None] = mapped_column(JSON)
     __tablename__ = "update_run"
-    __table_args__ = (Index("ix_update_run_update_start", "update_uid", "started_at"),)
+    __table_args__ = (
+        Index("ix_update_run_update_start", "update_uid", "started_at"),
+        Index("ix_update_run_root", "root_run_uid"),
+        Index("ix_update_run_admission", "admission_uid", unique=True),
+    )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     update_uid: Mapped[UUID] = mapped_column(
@@ -531,3 +551,18 @@ class UpdateRun(Base):
     error_on_update: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     trace_id: Mapped[str | None] = mapped_column(String(255))
     updated_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    root_run_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    admission_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    admission_fingerprint: Mapped[str | None] = mapped_column(String(64))
+
+
+class UpdateRunGraph(Base):
+    """Bounded topology and execution states belonging to an existing root run."""
+
+    __tablename__ = "update_run_graph"
+
+    root_run_uid: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("update_run.uid", ondelete="CASCADE"), primary_key=True
+    )
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    node_states: Mapped[dict] = mapped_column(JSON, nullable=False)

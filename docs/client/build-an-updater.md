@@ -44,5 +44,10 @@ when test data must be physically isolated.
 
 The update lifecycle records execution state and run history, checks current
 output edit grants, validates bounded upload chunks, and refreshes statistics.
+Each invocation also saves its dependency graph, links dependency attempts to the
+existing root run, and reports node progress through the API. Open **Runs** in
+Admin or call `TableUpdateRun.get_graph()` to inspect that invocation and its
+exact logs. Scheduling remains with Main Sequence Jobs. See
+[Run history and graphs](../operations/run-history.md).
 For rollback or repair of output tails, use the scoped deletion interface described
 in [query and mutate](query-and-mutate.md).

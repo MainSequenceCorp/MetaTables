@@ -150,8 +150,6 @@ _CLIENT_EXPORTS = (
     'MetaTableSchemaManagementMode',
     'MetaTableOperation',
     'MetaTableOperationLimits',
-    'MetaTableOperationScope',
-    'MetaTableOperationScopeTable',
     'MetaTablePhysicalContract',
     'MetaTableRequestFields',
     'MetaTableRegistrationRequest',

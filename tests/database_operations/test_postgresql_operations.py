@@ -9,7 +9,10 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
 
-from api.backend.database_operations.postgresql import PostgreSQLOperations, direct_table_update
+from api.backend.backends.adapters.maintenance.postgresql import (
+    PostgreSQLOperations,
+    direct_table_update,
+)
 
 
 class PostgreSQLMultiIndexWriteTests(SimpleTestCase):
@@ -56,7 +59,7 @@ class PostgreSQLMultiIndexWriteTests(SimpleTestCase):
         )
 
         with patch(
-            "api.backend.database_operations.postgresql.direct_table_update"
+            "api.backend.backends.adapters.maintenance.postgresql.direct_table_update"
         ) as mocked_direct_update:
             PostgreSQLOperations().insert_into_multi_index_table(
                 time_indexed_profile=time_indexed_profile,
@@ -77,8 +80,8 @@ class PostgreSQLMultiIndexWriteTests(SimpleTestCase):
             column_types_by_name,
         )
 
-    @patch("api.backend.database_operations.postgresql.execute_values")
-    @patch("api.backend.database_operations.postgresql.psycopg2.connect")
+    @patch("api.backend.backends.adapters.maintenance.postgresql.execute_values")
+    @patch("api.backend.backends.adapters.maintenance.postgresql.psycopg2.connect")
     def test_direct_table_update_casts_multi_index_delete_values_from_dtype_map(
         self,
         mocked_connect,
@@ -144,7 +147,7 @@ class PostgreSQLMultiIndexWriteTests(SimpleTestCase):
             delete_sql,
         )
 
-    @patch("api.backend.database_operations.postgresql.psycopg2.connect")
+    @patch("api.backend.backends.adapters.maintenance.postgresql.psycopg2.connect")
     def test_direct_table_update_json_encodes_jsonb_columns_before_copy(
         self,
         mocked_connect,
@@ -205,7 +208,7 @@ class PostgreSQLMultiIndexWriteTests(SimpleTestCase):
         self.assertNotIn("{'_mainsequence_reserved'", copy_payload)
         self.assertNotIn("False", copy_payload)
 
-    @patch("api.backend.database_operations.postgresql.psycopg2.connect")
+    @patch("api.backend.backends.adapters.maintenance.postgresql.psycopg2.connect")
     def test_direct_table_update_json_encodes_mapping_values_when_dtype_map_is_stale(
         self,
         mocked_connect,
@@ -266,7 +269,7 @@ class PostgreSQLMultiIndexWriteTests(SimpleTestCase):
         self.assertNotIn("{'_mainsequence_reserved'", copy_payload)
         self.assertNotIn("False", copy_payload)
 
-    @patch("api.backend.database_operations.postgresql.psycopg2.connect")
+    @patch("api.backend.backends.adapters.maintenance.postgresql.psycopg2.connect")
     def test_direct_table_update_serializes_temporal_columns_before_copy(
         self,
         mocked_connect,
@@ -316,7 +319,7 @@ class PostgreSQLMultiIndexWriteTests(SimpleTestCase):
         self.assertEqual(copied_row[2], "2026-05-20T10:00:00Z")
 
     def test_direct_table_update_rejects_naive_temporal_columns(self):
-        from api.backend.database_operations.temporal import TemporalValueError
+        from api.backend.backends.adapters.maintenance.temporal import TemporalValueError
 
         serialized_data_frame = pd.DataFrame(
             [

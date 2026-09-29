@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from metatables.runtime_contract import HostedEnvironment, RuntimeContext
 
 SOURCE_HEADER = "X-MetaTables-Git-Source"
 
@@ -30,16 +29,11 @@ def local_source_header() -> str:
     return json.dumps(local_source_descriptor(), sort_keys=True, separators=(",", ":"))
 
 
-class RuntimeContext(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    git_source: dict[str, str] | None
-    dialect: Literal["sqlite", "postgresql"]
-    paramstyle: Literal["named", "pyformat"]
-    data_source: dict
-    default_schema: str
-    capabilities: list[str]
+
+from metatables.endpoint import pin_api_endpoint
 
 
+@pin_api_endpoint
 def get_runtime_context() -> RuntimeContext:
     # No global cache: API restarts, source changes, and process forks must never
     # silently reuse a previous effective source or authorization context.
@@ -60,6 +54,10 @@ def get_runtime_context() -> RuntimeContext:
     )
     raise_for_response(response)
     context = RuntimeContext.model_validate(response.json())
+    if context.data_source is None or context.data_source_error:
+        raise RuntimeError(
+            "The MetaTables API has no usable DataSource setting. Configure it in the application's Settings page."
+        )
     if context.git_source is not None and context.git_source != local_source_descriptor():
         raise RuntimeError(
             "Local API Git source changed; restart the API and client for this workspace."

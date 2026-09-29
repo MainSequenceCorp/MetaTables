@@ -39,14 +39,12 @@ def main():
             catalog = f'postgresql://postgres@127.0.0.1:{port}/metatables_test_catalog'
             physical = f'postgresql://postgres@127.0.0.1:{port}/metatables_test_physical'
             env = dict(os.environ, METATABLES_TEST_CATALOG_URL=catalog,
-                       METATABLES_TEST_PHYSICAL_URL=physical,
-                       METATABLES_CATALOG_DATABASE_URL=catalog)
-            migrate = """from alembic import command
-from alembic.config import Config
-from importlib.resources import files
-config = Config()
-config.set_main_option('script_location', str(files('api.backend.migrations')))
-command.upgrade(config, 'head')
+                       METATABLES_TEST_PHYSICAL_URL=physical)
+            migrate = """import os
+from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
+engine = create_catalog_engine(os.environ['METATABLES_TEST_CATALOG_URL'])
+upgrade_catalog(engine)
+engine.dispose()
 """
             subprocess.run([sys.executable, '-c', migrate], env=env, cwd=PROJECT, check=True)
             args = sys.argv[1:] or ['-q']

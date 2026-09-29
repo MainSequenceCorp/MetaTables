@@ -13,8 +13,8 @@ import pytest
 from psycopg2 import sql
 from test_runtime_and_temporal import make_source
 
-from api.backend.database_operations import database_operations
-from api.backend.database_operations.validation import DatabaseValidationError
+from api.backend.backends.adapters.maintenance import database_operations
+from api.backend.backends.adapters.maintenance.validation import DatabaseValidationError
 from api.backend.integrations.runtime_data_sources import ConnectionSettings
 
 

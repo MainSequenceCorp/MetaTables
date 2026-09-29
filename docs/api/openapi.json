@@ -1,6 +1,23 @@
 {
   "components": {
     "schemas": {
+      "Assignments": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "$ref": "#/components/schemas/Principals"
+          },
+          "view": {
+            "$ref": "#/components/schemas/Principals"
+          }
+        },
+        "required": [
+          "view",
+          "edit"
+        ],
+        "title": "Assignments",
+        "type": "object"
+      },
       "BatchDetailsPatch": {
         "properties": {
           "update_map": {
@@ -94,11 +111,18 @@
       "CompiledOperation": {
         "additionalProperties": false,
         "properties": {
+          "data_source_uid": {
+            "format": "uuid",
+            "title": "Data Source Uid",
+            "type": "string"
+          },
           "dialect": {
             "default": "postgresql",
             "enum": [
               "postgresql",
-              "sqlite"
+              "sqlite",
+              "mysql",
+              "mssql"
             ],
             "title": "Dialect",
             "type": "string"
@@ -117,9 +141,6 @@
             "title": "Operation",
             "type": "string"
           },
-          "scope": {
-            "$ref": "#/components/schemas/Scope"
-          },
           "statement": {
             "$ref": "#/components/schemas/Statement"
           },
@@ -133,7 +154,7 @@
         "required": [
           "operation",
           "statement",
-          "scope"
+          "data_source_uid"
         ],
         "title": "CompiledOperation",
         "type": "object"
@@ -229,6 +250,66 @@
         "title": "CreateUpdateRun",
         "type": "object"
       },
+      "DataSourceSummary": {
+        "properties": {
+          "badges": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryBadge"
+            },
+            "title": "Badges",
+            "type": "array"
+          },
+          "entity": {
+            "$ref": "#/components/schemas/SummaryEntity"
+          },
+          "extensions": {
+            "additionalProperties": true,
+            "title": "Extensions",
+            "type": "object"
+          },
+          "highlight_fields": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryField"
+            },
+            "title": "Highlight Fields",
+            "type": "array"
+          },
+          "inline_fields": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryField"
+            },
+            "title": "Inline Fields",
+            "type": "array"
+          },
+          "stats": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryStat"
+            },
+            "title": "Stats",
+            "type": "array"
+          },
+          "summary_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Warning"
+          }
+        },
+        "required": [
+          "entity",
+          "badges",
+          "inline_fields",
+          "highlight_fields",
+          "stats"
+        ],
+        "title": "DataSourceSummary",
+        "type": "object"
+      },
       "DeleteAfterDateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -284,6 +365,26 @@
           }
         },
         "title": "DeleteAfterDateRequest",
+        "type": "object"
+      },
+      "DestroyLocalInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation": {
+            "const": "DESTROY",
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "confirmation"
+        ],
+        "title": "DestroyLocalInput",
         "type": "object"
       },
       "DimensionSelection": {
@@ -471,6 +572,21 @@
             "title": "Error On Update",
             "type": "boolean"
           },
+          "log_capture_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "available",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Capture Status"
+          },
           "table_update_run_uid": {
             "format": "uuid",
             "title": "Table Update Run Uid",
@@ -484,6 +600,35 @@
         "title": "FinishExecutionRequest",
         "type": "object"
       },
+      "GraphPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/PlanNode"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Nodes",
+            "type": "array"
+          },
+          "update_only_tree": {
+            "default": false,
+            "title": "Update Only Tree",
+            "type": "boolean"
+          },
+          "update_tree": {
+            "default": true,
+            "title": "Update Tree",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "title": "GraphPlan",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -495,6 +640,71 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HostedEnvironment": {
+        "additionalProperties": false,
+        "properties": {
+          "is_production": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Production"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "required_repository_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Repository Branch"
+          },
+          "status": {
+            "enum": [
+              "verified",
+              "not_found",
+              "unavailable",
+              "not_configured"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uid"
+          }
+        },
+        "required": [
+          "uid",
+          "status"
+        ],
+        "title": "HostedEnvironment",
         "type": "object"
       },
       "Limits": {
@@ -521,6 +731,111 @@
           }
         },
         "title": "Limits",
+        "type": "object"
+      },
+      "LogPage": {
+        "properties": {
+          "availability": {
+            "title": "Availability",
+            "type": "string"
+          },
+          "end_time": {
+            "title": "End Time",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/LogRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "run_statuses": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Run Statuses",
+            "type": "object"
+          },
+          "start_time": {
+            "title": "Start Time",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rows",
+          "next_cursor",
+          "availability",
+          "run_statuses",
+          "truncated",
+          "start_time",
+          "end_time"
+        ],
+        "title": "LogPage",
+        "type": "object"
+      },
+      "LogRow": {
+        "properties": {
+          "context": {
+            "additionalProperties": true,
+            "title": "Context",
+            "type": "object"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "run_uid": {
+            "title": "Run Uid",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "uid": {
+            "title": "Uid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "run_uid",
+          "timestamp",
+          "level",
+          "event",
+          "message",
+          "source",
+          "context"
+        ],
+        "title": "LogRow",
         "type": "object"
       },
       "MSSQLConfiguration": {
@@ -910,6 +1225,22 @@
         "title": "MySQLSourceCreate",
         "type": "object"
       },
+      "NamespaceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "NamespaceInput",
+        "type": "object"
+      },
       "NamespacePage": {
         "properties": {
           "count": {
@@ -1000,6 +1331,78 @@
           "time_index_table_count"
         ],
         "title": "NamespaceRecord",
+        "type": "object"
+      },
+      "NodeProgressRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up_to_date",
+                  "dependencies_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "skipped"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "NodeProgressRequest",
+        "type": "object"
+      },
+      "PlanNode": {
+        "additionalProperties": false,
+        "properties": {
+          "input_table_uids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Input Table Uids",
+            "type": "array"
+          },
+          "update_hash": {
+            "maxLength": 255,
+            "title": "Update Hash",
+            "type": "string"
+          },
+          "update_uid": {
+            "format": "uuid",
+            "title": "Update Uid",
+            "type": "string"
+          },
+          "upstream_update_uids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Upstream Update Uids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "update_uid",
+          "update_hash"
+        ],
+        "title": "PlanNode",
         "type": "object"
       },
       "PostgreSQLConfiguration": {
@@ -1149,6 +1552,56 @@
           "configuration"
         ],
         "title": "PostgreSQLSourceCreate",
+        "type": "object"
+      },
+      "Principals": {
+        "additionalProperties": false,
+        "properties": {
+          "teams": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Teams",
+            "type": "array"
+          },
+          "users": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "title": "Principals",
+        "type": "object"
+      },
+      "Query": {
+        "additionalProperties": false,
+        "properties": {
+          "data_source_uid": {
+            "format": "uuid",
+            "title": "Data Source Uid",
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "sql": {
+            "maxLength": 1000000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_source_uid",
+          "sql"
+        ],
+        "title": "Query",
         "type": "object"
       },
       "RangeRead": {
@@ -1695,49 +2148,37 @@
         "title": "ReservationRequest",
         "type": "object"
       },
-      "Scope": {
-        "properties": {
-          "data_source_uid": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Data Source Uid"
-          },
-          "tables": {
-            "items": {
-              "$ref": "#/components/schemas/ScopedTable"
-            },
-            "maxItems": 200,
-            "minItems": 1,
-            "title": "Tables",
-            "type": "array"
-          }
-        },
-        "required": [
-          "tables"
-        ],
-        "title": "Scope",
-        "type": "object"
-      },
-      "ScopedTable": {
+      "RuntimeBootstrapDescriptor": {
         "additionalProperties": false,
         "properties": {
-          "access": {
-            "default": "read",
-            "enum": [
-              "read",
-              "write"
-            ],
-            "title": "Access",
-            "type": "string"
+          "active": {
+            "title": "Active",
+            "type": "boolean"
           },
-          "alias": {
+          "can_configure": {
+            "title": "Can Configure",
+            "type": "boolean"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate"
+          },
+          "current_revisions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Current Revisions",
+            "type": "array"
+          },
+          "error": {
             "anyOf": [
               {
                 "type": "string"
@@ -1746,19 +2187,29 @@
                 "type": "null"
               }
             ],
-            "title": "Alias"
+            "title": "Error"
           },
-          "meta_table_uid": {
-            "format": "uuid",
-            "title": "Meta Table Uid",
-            "type": "string"
+          "migration_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Migration Error"
           },
-          "reserved_policy": {
+          "migration_status": {
             "anyOf": [
               {
                 "enum": [
-                  "reject",
-                  "reconcile"
+                  "unconfigured",
+                  "up_to_date",
+                  "pending",
+                  "incompatible",
+                  "unavailable",
+                  "migrating"
                 ],
                 "type": "string"
               },
@@ -1766,13 +2217,350 @@
                 "type": "null"
               }
             ],
-            "title": "Reserved Policy"
+            "title": "Migration Status"
+          },
+          "pending_revisions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pending Revisions",
+            "type": "array"
+          },
+          "required_revisions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Revisions",
+            "type": "array"
+          },
+          "selected_source_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Source Uid"
+          },
+          "status": {
+            "enum": [
+              "unconfigured",
+              "migration_required",
+              "registration_required",
+              "migrating",
+              "ready",
+              "incompatible",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
-          "meta_table_uid"
+          "status",
+          "current_revisions",
+          "required_revisions",
+          "active",
+          "can_configure"
         ],
-        "title": "ScopedTable",
+        "title": "RuntimeBootstrapDescriptor",
+        "type": "object"
+      },
+      "RuntimeContext": {
+        "additionalProperties": false,
+        "properties": {
+          "api_endpoint": {
+            "default": "",
+            "title": "Api Endpoint",
+            "type": "string"
+          },
+          "application_migrations_available": {
+            "default": false,
+            "title": "Application Migrations Available",
+            "type": "boolean"
+          },
+          "bootstrap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "data_source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source"
+          },
+          "data_source_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Error"
+          },
+          "data_source_selection": {
+            "default": "catalog_default",
+            "enum": [
+              "local_workspace",
+              "catalog_default",
+              "runtime_override",
+              "runtime_binding"
+            ],
+            "title": "Data Source Selection",
+            "type": "string"
+          },
+          "default_schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Schema"
+          },
+          "dialect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sqlite",
+                  "postgresql",
+                  "mysql",
+                  "mssql"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dialect"
+          },
+          "git_source": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Source"
+          },
+          "hosted_bootstrap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hosted_environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostedEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hosted_environment_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostedEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_admin": {
+            "default": false,
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "local_mode": {
+            "default": false,
+            "title": "Local Mode",
+            "type": "boolean"
+          },
+          "local_mode_available": {
+            "default": false,
+            "title": "Local Mode Available",
+            "type": "boolean"
+          },
+          "paramstyle": {
+            "anyOf": [
+              {
+                "enum": [
+                  "named",
+                  "pyformat",
+                  "qmark"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paramstyle"
+          },
+          "runtime_instance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Instance Id"
+          },
+          "runtime_switch_available": {
+            "default": false,
+            "title": "Runtime Switch Available",
+            "type": "boolean"
+          },
+          "runtime_switch_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Switch Error"
+          },
+          "user_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Uid"
+          }
+        },
+        "required": [
+          "git_source",
+          "dialect",
+          "paramstyle",
+          "data_source",
+          "default_schema",
+          "capabilities"
+        ],
+        "title": "RuntimeContext",
+        "type": "object"
+      },
+      "RuntimeSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "local",
+              "hosted"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "RuntimeSelection",
+        "type": "object"
+      },
+      "RuntimeSourceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "class_type": {
+            "title": "Class Type",
+            "type": "string"
+          },
+          "configuration": {
+            "additionalProperties": true,
+            "title": "Configuration",
+            "type": "object"
+          },
+          "display_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "class_type",
+          "configuration"
+        ],
+        "title": "RuntimeSourceInput",
+        "type": "object"
+      },
+      "RuntimeSourceSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "source_uid": {
+            "format": "uuid",
+            "title": "Source Uid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_uid"
+        ],
+        "title": "RuntimeSourceSelection",
+        "type": "object"
+      },
+      "SharingUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "assignments": {
+            "$ref": "#/components/schemas/Assignments"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignments",
+          "revision"
+        ],
+        "title": "SharingUpdate",
         "type": "object"
       },
       "SourcePage": {
@@ -1957,7 +2745,54 @@
         "type": "object"
       },
       "StartExecutionRequest": {
+        "additionalProperties": false,
         "properties": {
+          "admission_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Uid"
+          },
+          "graph_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job_run_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Run Uid"
+          },
+          "root_run_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Run Uid"
+          },
           "trace_id": {
             "anyOf": [
               {
@@ -2008,7 +2843,8 @@
             "default": "pyformat",
             "enum": [
               "pyformat",
-              "named"
+              "named",
+              "qmark"
             ],
             "title": "Paramstyle",
             "type": "string"
@@ -2026,6 +2862,143 @@
         "title": "Statement",
         "type": "object"
       },
+      "SummaryBadge": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "tone": {
+            "default": "secondary",
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "SummaryBadge",
+        "type": "object"
+      },
+      "SummaryEntity": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "default": "data_source",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "SummaryEntity",
+        "type": "object"
+      },
+      "SummaryField": {
+        "properties": {
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "default": "text",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "value"
+        ],
+        "title": "SummaryField",
+        "type": "object"
+      },
+      "SummaryStat": {
+        "properties": {
+          "display": {
+            "title": "Display",
+            "type": "string"
+          },
+          "info": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Info"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "default": "text",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "display"
+        ],
+        "title": "SummaryStat",
+        "type": "object"
+      },
       "TableDependencyRequest": {
         "properties": {
           "time_index_meta_table_uid": {
@@ -2038,6 +3011,53 @@
           "time_index_meta_table_uid"
         ],
         "title": "TableDependencyRequest",
+        "type": "object"
+      },
+      "TableSearchDocumentResponse": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "TableSearchDocumentResponse",
+        "type": "object"
+      },
+      "TimeIndexStatsResponse": {
+        "properties": {
+          "multi_index_column_stats": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Index Column Stats"
+          },
+          "multi_index_stats": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Index Stats"
+          }
+        },
+        "required": [
+          "multi_index_stats",
+          "multi_index_column_stats"
+        ],
+        "title": "TimeIndexStatsResponse",
         "type": "object"
       },
       "UpdateBatchRequest": {
@@ -2371,6 +3391,22 @@
         "title": "UpdateRegistrationRequest",
         "type": "object"
       },
+      "UpgradeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "UpgradeRequest",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -2439,6 +3475,45 @@
           }
         },
         "summary": "Hello"
+      }
+    },
+    "/application-migrations/upgrade/": {
+      "post": {
+        "operationId": "upgrade_application_application_migrations_upgrade__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpgradeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upgrade Application",
+        "tags": [
+          "Runtime"
+        ]
       }
     },
     "/data-sources/": {
@@ -2689,6 +3764,49 @@
           }
         },
         "summary": "Update Source",
+        "tags": [
+          "DataSources"
+        ]
+      }
+    },
+    "/data-sources/{uid}/summary/": {
+      "get": {
+        "operationId": "source_summary_data_sources__uid__summary__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Summary",
         "tags": [
           "DataSources"
         ]
@@ -2989,6 +4107,45 @@
           }
         },
         "summary": "Register",
+        "tags": [
+          "MetaTables"
+        ]
+      }
+    },
+    "/meta-tables/run-query/": {
+      "post": {
+        "operationId": "run_query_meta_tables_run_query__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Query"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Query",
         "tags": [
           "MetaTables"
         ]
@@ -3337,6 +4494,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Direct connections are disabled pending API-mediated migrations."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -3349,58 +4509,6 @@
           }
         },
         "summary": "Migration Connection",
-        "tags": [
-          "MetaTables"
-        ]
-      }
-    },
-    "/meta-tables/{table_uid}/run-query/": {
-      "post": {
-        "operationId": "run_query_meta_tables__table_uid__run_query__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Table Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Sql",
-                "type": "string"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Run Query",
         "tags": [
           "MetaTables"
         ]
@@ -3471,6 +4579,238 @@
         ]
       }
     },
+    "/meta-tables/{table_uid}/search-document/": {
+      "get": {
+        "description": "Build a deterministic document from current, permission-filtered catalog metadata.",
+        "operationId": "get_table_search_document_meta_tables__table_uid__search_document__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Table Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableSearchDocumentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Table Search Document",
+        "tags": [
+          "MetaTables"
+        ]
+      }
+    },
+    "/meta-tables/{table_uid}/stats": {
+      "get": {
+        "description": "Read stored statistics for a visible time-index table without recomputing them.",
+        "operationId": "get_time_index_stats_meta_tables__table_uid__stats_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Table Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeIndexStatsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Time Index Stats",
+        "tags": [
+          "TimeIndexMetaTables",
+          "MetaTables"
+        ]
+      }
+    },
+    "/meta-tables/{table_uid}/update-graph/": {
+      "get": {
+        "operationId": "get_table_update_graph_meta_tables__table_uid__update_graph__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Table Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "both",
+              "enum": [
+                "upstream",
+                "downstream",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "update_uid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Update Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Table Update Graph Meta Tables  Table Uid  Update Graph  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Table Update Graph",
+        "tags": [
+          "MetaTables"
+        ]
+      }
+    },
+    "/meta-tables/{table_uid}/updates": {
+      "get": {
+        "description": "List the visible time-index table's producers for its Updates tab.",
+        "operationId": "list_table_updates_meta_tables__table_uid__updates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Table Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Table Updates",
+        "tags": [
+          "TimeIndexTableUpdates",
+          "MetaTables"
+        ]
+      }
+    },
     "/meta-tables/{table_uid}/validate-contract": {
       "post": {
         "description": "Validate a visible table's contract using local MetaTables grants.",
@@ -3524,6 +4864,224 @@
         "summary": "Validate Existing Contract",
         "tags": [
           "MetaTables"
+        ]
+      }
+    },
+    "/meta-tables/{uid}/access-history/": {
+      "get": {
+        "operationId": "table_access_history_meta_tables__uid__access_history__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Table Access History",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/meta-tables/{uid}/effective-access/": {
+      "get": {
+        "operationId": "effective_access_meta_tables__uid__effective_access__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_uid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Uid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "without_grant_uid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Without Grant Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Effective Access",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/meta-tables/{uid}/permissions": {
+      "get": {
+        "operationId": "table_permissions_meta_tables__uid__permissions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Table Permissions",
+        "tags": [
+          "Security"
+        ]
+      },
+      "put": {
+        "operationId": "set_table_permissions_meta_tables__uid__permissions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Table Permissions",
+        "tags": [
+          "Security"
         ]
       }
     },
@@ -3687,6 +5245,303 @@
         ]
       }
     },
+    "/namespaces/{uid}/permissions": {
+      "get": {
+        "operationId": "namespace_permissions_namespaces__uid__permissions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Namespace Permissions",
+        "tags": [
+          "Security"
+        ]
+      },
+      "put": {
+        "operationId": "set_namespace_permissions_namespaces__uid__permissions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Namespace Permissions",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/runtime-bootstrap/activate/": {
+      "post": {
+        "operationId": "activate_runtime_bootstrap_activate__post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activate",
+        "tags": [
+          "Runtime bootstrap"
+        ]
+      }
+    },
+    "/runtime-bootstrap/configure/": {
+      "post": {
+        "operationId": "configure_runtime_bootstrap_configure__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeSourceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Configure",
+        "tags": [
+          "Runtime bootstrap"
+        ]
+      }
+    },
+    "/runtime-bootstrap/destroy-local/": {
+      "post": {
+        "operationId": "destroy_local_runtime_bootstrap_destroy_local__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestroyLocalInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Destroy Local",
+        "tags": [
+          "Runtime bootstrap"
+        ]
+      }
+    },
+    "/runtime-bootstrap/hosted/select/": {
+      "post": {
+        "description": "Select a registered hosted DataSource without changing the active local runtime.",
+        "operationId": "select_hosted_before_switch_runtime_bootstrap_hosted_select__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeSourceSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Select Hosted Before Switch",
+        "tags": [
+          "Runtime bootstrap"
+        ]
+      }
+    },
+    "/runtime-bootstrap/migrate/": {
+      "post": {
+        "operationId": "migrate_runtime_bootstrap_migrate__post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Migrate",
+        "tags": [
+          "Runtime bootstrap"
+        ]
+      }
+    },
+    "/runtime-bootstrap/select/": {
+      "post": {
+        "operationId": "select_hosted_runtime_source_runtime_bootstrap_select__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeSourceSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Select Hosted Runtime Source",
+        "tags": [
+          "Runtime bootstrap"
+        ]
+      }
+    },
     "/runtime-context/": {
       "get": {
         "operationId": "runtime_context_runtime_context__get",
@@ -3694,7 +5549,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeContext"
+                }
               }
             },
             "description": "Successful Response"
@@ -3706,9 +5563,21 @@
         ]
       }
     },
-    "/table-update-runs/": {
-      "get": {
-        "operationId": "list_runs_table_update_runs__get",
+    "/runtime-migrations/{lease_uid}/release/": {
+      "post": {
+        "operationId": "release_migration_runtime_migrations__lease_uid__release__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lease_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lease Uid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3717,6 +5586,676 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Migration",
+        "tags": [
+          "Runtime"
+        ]
+      }
+    },
+    "/runtime-mode/": {
+      "post": {
+        "operationId": "select_runtime_runtime_mode__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Select Runtime",
+        "tags": [
+          "Runtime"
+        ]
+      }
+    },
+    "/runtime-source-candidates/": {
+      "get": {
+        "operationId": "list_candidates_runtime_source_candidates__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Candidates",
+        "tags": [
+          "Runtime DataSources"
+        ]
+      },
+      "post": {
+        "operationId": "create_candidate_runtime_source_candidates__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "mssql": "#/components/schemas/MSSQLSourceCreate",
+                    "mysql": "#/components/schemas/MySQLSourceCreate",
+                    "postgresql": "#/components/schemas/PostgreSQLSourceCreate",
+                    "timescale_db": "#/components/schemas/PostgreSQLSourceCreate"
+                  },
+                  "propertyName": "class_type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PostgreSQLSourceCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MySQLSourceCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MSSQLSourceCreate"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Candidate",
+        "tags": [
+          "Runtime DataSources"
+        ]
+      }
+    },
+    "/runtime-source-candidates/{uid}/": {
+      "delete": {
+        "operationId": "delete_candidate_runtime_source_candidates__uid___delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Candidate",
+        "tags": [
+          "Runtime DataSources"
+        ]
+      },
+      "get": {
+        "operationId": "retrieve_candidate_runtime_source_candidates__uid___get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retrieve Candidate",
+        "tags": [
+          "Runtime DataSources"
+        ]
+      },
+      "patch": {
+        "operationId": "update_candidate_runtime_source_candidates__uid___patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourcePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Candidate",
+        "tags": [
+          "Runtime DataSources"
+        ]
+      }
+    },
+    "/runtime-source-candidates/{uid}/summary/": {
+      "get": {
+        "operationId": "candidate_summary_runtime_source_candidates__uid__summary__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Candidate Summary",
+        "tags": [
+          "Runtime DataSources"
+        ]
+      }
+    },
+    "/runtime-source-candidates/{uid}/validate/": {
+      "post": {
+        "operationId": "validate_candidate_runtime_source_candidates__uid__validate__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Candidate",
+        "tags": [
+          "Runtime DataSources"
+        ]
+      }
+    },
+    "/security/access-history/": {
+      "get": {
+        "operationId": "security_history_security_access_history__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "pattern": "^(table|namespace)$",
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Security History",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/security/namespaces/": {
+      "post": {
+        "operationId": "create_namespace_security_namespaces__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NamespaceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Namespace",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/security/reconcile/": {
+      "post": {
+        "description": "Repair native grants; a failed repair leaves SQL admission disabled.",
+        "operationId": "reconcile_database_permissions_security_reconcile__post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reconcile Database Permissions",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/security/resources/": {
+      "get": {
+        "operationId": "security_resources_security_resources__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Security Resources",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/table-update-runs/": {
+      "get": {
+        "operationId": "list_runs_table_update_runs__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "root_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Root Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unfinished",
+                    "succeeded",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Runs",
@@ -3802,6 +6341,261 @@
           }
         },
         "summary": "Get Run",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/table-update-runs/{run_uid}/graph/": {
+      "get": {
+        "operationId": "get_run_graph_table_update_runs__run_uid__graph__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Graph",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/table-update-runs/{run_uid}/logs/": {
+      "get": {
+        "operationId": "run_logs_table_update_runs__run_uid__logs__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "debug",
+                    "info",
+                    "warning",
+                    "error",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_uid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Logs",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/table-update-runs/{run_uid}/node-state/": {
+      "patch": {
+        "operationId": "report_node_progress_table_update_runs__run_uid__node_state__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeProgressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Node Progress",
         "tags": [
           "TimeIndexTableUpdates"
         ]
@@ -4143,6 +6937,45 @@
         "summary": "Register Time Index",
         "tags": [
           "MetaTables"
+        ]
+      }
+    },
+    "/time-index-meta-tables/run-query/": {
+      "post": {
+        "operationId": "time_index_run_query_time_index_meta_tables_run_query__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Query"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Time Index Run Query",
+        "tags": [
+          "TimeIndexMetaTables"
         ]
       }
     },
@@ -4581,6 +7414,7 @@
     },
     "/time-index-meta-tables/{table_uid}/get-stats/": {
       "get": {
+        "description": "Read stored statistics for a visible time-index table without recomputing them.",
         "operationId": "get_time_index_stats_time_index_meta_tables__table_uid__get_stats__get",
         "parameters": [
           {
@@ -4599,9 +7433,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Time Index Stats Time Index Meta Tables  Table Uid  Get Stats  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TimeIndexStatsResponse"
                 }
               }
             },
@@ -4720,58 +7552,6 @@
         ]
       }
     },
-    "/time-index-meta-tables/{table_uid}/run-query/": {
-      "post": {
-        "operationId": "time_index_run_query_time_index_meta_tables__table_uid__run_query__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Table Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Sql",
-                "type": "string"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Time Index Run Query",
-        "tags": [
-          "TimeIndexMetaTables"
-        ]
-      }
-    },
     "/time-index-meta-tables/{table_uid}/schema-graph": {
       "get": {
         "operationId": "time_index_get_schema_graph_time_index_meta_tables__table_uid__schema_graph_get",
@@ -4833,6 +7613,116 @@
         },
         "summary": "Time Index Get Schema Graph",
         "tags": [
+          "TimeIndexMetaTables"
+        ]
+      }
+    },
+    "/time-index-meta-tables/{table_uid}/search-document/": {
+      "get": {
+        "description": "Build a deterministic document from current, permission-filtered catalog metadata.",
+        "operationId": "time_index_get_table_search_document_time_index_meta_tables__table_uid__search_document__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Table Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableSearchDocumentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Time Index Get Table Search Document",
+        "tags": [
+          "TimeIndexMetaTables"
+        ]
+      }
+    },
+    "/time-index-meta-tables/{table_uid}/updates": {
+      "get": {
+        "description": "List the visible time-index table's producers for its Updates tab.",
+        "operationId": "list_table_updates_time_index_meta_tables__table_uid__updates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Table Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Table Updates",
+        "tags": [
+          "TimeIndexTableUpdates",
           "TimeIndexMetaTables"
         ]
       }
@@ -5466,6 +8356,169 @@
           }
         },
         "summary": "Insert Data Into Table",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/time-index-table-updates/{update_uid}/logs/": {
+      "get": {
+        "operationId": "update_logs_time_index_table_updates__update_uid__logs__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "update_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Update Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "debug",
+                    "info",
+                    "warning",
+                    "error",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_uid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Logs",
         "tags": [
           "TimeIndexTableUpdates"
         ]

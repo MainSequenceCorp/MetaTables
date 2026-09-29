@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from sqlalchemy.exc import DisconnectionError, InterfaceError, OperationalError, TimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 
-from api.backend.persistence.database import catalog_database_url, create_catalog_engine
+from api.backend.persistence.database import create_catalog_engine
 
 
 @lru_cache(maxsize=1)
@@ -21,9 +21,13 @@ def catalog_session_factory(request: Request = None) -> sessionmaker[Session]:
     try:
         if request is not None:
             state = request.app.state.runtime
-            if state.config.local_mode and state.workspace is not None:
-                return _session_factory(state.workspace.catalog_url, True)
-        return _session_factory(catalog_database_url())
+            if state.bootstrap is not None:
+                if not state.bootstrap.active:
+                    raise HTTPException(503, "Initialize the runtime DataSource in Settings first.")
+                return state.bootstrap.factory
+            if state.binding.catalog_url:
+                return _session_factory(state.binding.catalog_url, bool(state.binding.workspace))
+        raise RuntimeError("No runtime DataSource is active.")
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
 
@@ -32,7 +36,19 @@ def catalog_session(request: Request = None) -> Iterator[Session]:
     factory = catalog_session_factory(request)
     with factory() as session:
         try:
+            from api.app.runtime import data_source_provider
+            from api.backend.backends.access import install_session_security
+            from api.backend.backends.registry import backend_for
+            from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
+            if request is not None and request.app.state.runtime.bootstrap is not None:
+                provider = data_source_provider(request.app.state.runtime)
+                if isinstance(provider, CatalogDataSourceProvider):
+                    bound = CatalogDataSourceProvider(provider.session_factory, provider.secret_resolver,
+                        binding=provider.binding, session=session)
+                    install_session_security(session, lambda: backend_for(bound.get(bound.default_uid())))
             yield session
+            if session.info.pop("physical_write_pending", False):
+                session.commit()
         except (DisconnectionError, InterfaceError, OperationalError, TimeoutError) as exc:
             raise HTTPException(
                 status_code=503, detail="MetaTables catalog is unavailable."

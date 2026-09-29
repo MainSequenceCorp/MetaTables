@@ -15,18 +15,18 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
+    TimeIndexDeleteError,
+    TimeIndexDeleteOutcomeUnknown,
+    TimeIndexDeleteSnapshot,
+    TimeIndexQueryError,
+    delete_time_index_tail,
+)
 from api.backend.contracts.values import coerce_selection
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_time_index_delete import (
-    TimeIndexDeleteError,
-    TimeIndexDeleteOutcomeUnknown,
-    TimeIndexDeleteSnapshot,
-    delete_postgresql_time_index_tail,
-)
-from api.backend.integrations.postgresql_time_index_queries import TimeIndexQueryError
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
@@ -45,7 +45,7 @@ class DeleteAfterDateRequest(BaseModel):
 
 
 def physical_time_index_deleter() -> Callable[..., TimeIndexDeleteSnapshot]:
-    return delete_postgresql_time_index_tail
+    return delete_time_index_tail
 
 
 @router.post("/{table_uid}/delete-after-date/")
@@ -75,6 +75,8 @@ def delete_after_date(
         source = sources.get(
             table.data_source_uid,
         )
+        from api.backend.backends.operations import caller_table_source
+        source = caller_table_source(source, session, actor, write=True, table_uid=table.uid)
         selection = coerce_selection(
             {
                 "dimension_filters": payload.dimension_filters,

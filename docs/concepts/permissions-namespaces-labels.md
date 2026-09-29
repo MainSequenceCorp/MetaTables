@@ -1,50 +1,37 @@
 # Permissions, namespaces, and labels
 
-Authentication identifies the caller. The API separately resolves current
-active application Team membership, then checks resource grants.
-An SDK workload credential for storage does not confer a human's table access.
+See the dedicated [Security model](../security/index.md) for the administration
+and Reader/Writer matrices, [sharing APIs](../security/ownership-and-sharing.md),
+audit history, platform-fact freshness, and schema-execution limits.
 
-Table and namespace grants are keyed by public User or Team UIDs. A grant can
-allow view or edit; edit implies view. List, graph, and search operations filter
-out invisible resources. Object operations commonly return 404 for missing or
-invisible records so they do not disclose resource existence.
+Tables use direct User/Team grants and live grants from their current namespace.
+Writer includes Reader and gives full table ownership. The API filters lists,
+counts, search, and lineage using the same grants; hidden resources generally
+return 404. Organization admins manage Settings and global Security but still
+need explicit table grants for ordinary data operations.
 
-Hosted requests carry SDK-verified caller identity. Local requests use the
-authenticated SDK User. Both modes use the same grant predicates in the connected
-catalog; no additional platform membership or policy row is needed for admission.
+## Namespaces
 
-## Namespace propagation
+A catalog namespace groups table access. Namespace reads require a namespace
+grant or access to at least one current member table. Counts show visible tables
+only. Namespace Reader/Writer grants are administered in global Security and
+apply live to current and future member tables. Revocation or a namespace move
+removes that contribution; independent direct or Team grants remain effective.
+Moving a table requires its Writer and destination namespace Writer, or admin
+authority for the destination. Table Writer alone cannot change global grants.
 
-Namespace list/detail reads require a view grant to the namespace or access to
-at least one assigned table in the connected catalog. Namespace
-counts and table pages include only visible tables. A namespace grant can expose
-an empty namespace; a grant to a different resource does not expose it.
+## Labels
 
-Namespace grants can be copied to existing and future member tables. This is
-additive materialization. Revoking a namespace grant does not automatically erase
-rights already copied onto tables. Review and revoke the table grants explicitly
-when removing those rights. Moving a table between namespaces does not imply a
-blanket revocation of existing table grants.
-
-## Labels and public availability
-
-Labels classify resources; they do not authorize operations. The catalog owns
-catalog-wide unique label names and normalized slugs, and table links. Supported table PATCH operations
-can replace the label set.
-
-Grant repositories and namespace-management logic currently exist inside the
-server. The inherited client grant, permission-inspection, and add/remove-label
-actions do not have matching public HTTP routes. Their CLI forms are hidden and
-fail before transport. Do not treat an internal repository method as a public
-API feature; see the [capability reference](../reference/capabilities.md).
+Labels classify resources and never authorize an operation. The catalog owns
+unique label names, normalized slugs, and table links. Supported table PATCH
+operations replace the label set. Inherited SDK add/remove-label actions remain
+unsupported; consult the [capability reference](../reference/capabilities.md).
 
 ## Destructive operations
 
-Deletion requires edit access, including access to every affected catalog table
-in a cascade. Explicit confirmation and schema-management
-protection overrides apply only to Alembic-managed tables; ordinary table
-protection remains enforced. PostgreSQL cascade
-can also affect database dependents outside the catalog, so the physical role's
-privileges remain part of the operation's boundary. SQLite rejects a physical
-drop with unselected dependent tables and drops selected children before parents;
-cyclic dependencies require explicit migration handling.
+Deletion requires Writer on every affected table and retains lifecycle,
+protection, and dependency checks. External deletion only unregisters its catalog
+entry. Managed storage is dropped restrictively: unselected database dependents
+cause failure rather than an unrestricted physical cascade. System and permission
+tables cannot be registered as ordinary user tables. Direct application migration
+connections are disabled in both runtime modes.

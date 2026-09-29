@@ -127,6 +127,7 @@ def project_meta_tables(
             "contract_fragment": foreign_key.contract_fragment,
         }
 
+    writable_uids = set(session.scalars(select(MetaTable.uid).where(MetaTable.uid.in_(uids), GrantRepository.table_access_predicate(actor, edit=True))))
     sources = sources or {}
     result = []
     for table in rows:
@@ -144,6 +145,8 @@ def project_meta_tables(
             }
         item = {
             "uid": str(table.uid),
+            "effective_access": "writer" if table.uid in writable_uids else "reader",
+            "permissions": {"read": True, "write": table.uid in writable_uids, "manage_access": actor.is_admin or table.uid in writable_uids},
             "data_source": {
                 "uid": str(table.data_source_uid),
                 "data_source_uid": str(table.data_source_uid),

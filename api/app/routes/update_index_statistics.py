@@ -11,17 +11,17 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
+    PhysicalIndexStatistics,
+    PhysicalIndexStatisticsError,
+    fetch_index_statistics,
+)
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.index_statistics import IndexStatisticsError, merge_index_statistics
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_time_index_stats import (
-    PhysicalIndexStatistics,
-    PhysicalIndexStatisticsError,
-    fetch_postgresql_index_statistics,
-)
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/time-index-table-updates", tags=["TimeIndexTableUpda
 
 
 def physical_index_statistics_reader() -> Callable[..., PhysicalIndexStatistics]:
-    return fetch_postgresql_index_statistics
+    return fetch_index_statistics
 
 
 @router.get("/{table_uid}/set-last-update-index-time/")
@@ -61,6 +61,8 @@ def set_last_update_index_time(
         source = sources.get(
             source_uid,
         )
+        from api.backend.backends.operations import caller_table_source
+        source = caller_table_source(source, session, actor)
         physical = physical_read(
             source=source,
             physical_schema=physical_schema,

@@ -16,12 +16,14 @@ physical databases.
 A catalog record describes a table; the table's rows live in its DataSource.
 The Main Sequence SDK supplies platform authentication, identity, repository
 context, and platform Secrets. MetaTables owns its table behavior and storage
-adapters. Local development runs the same API with SQLite catalog and table files.
+adapters. Local development runs the same API with one SQLite database for system metadata and table rows. Initialize it explicitly
+through Settings; startup never runs Alembic.
 
 ## Start here
 
 - [Install and connect](docs/client/installation-and-connection.md), including the current local SDK prerequisite.
 - [Understand the concepts](docs/concepts/architecture.md) and [identity and scope](docs/concepts/identity-and-scope.md).
+- [Understand the security model](docs/security/index.md): administration, Reader/Writer table ownership, sharing, and implementation status.
 - [Follow the market-data tutorial](docs/client/tutorial.md) with its complete examples folder.
 - [Define and migrate managed tables](docs/client/define-and-migrate-tables.md).
 - [Register existing tables](docs/client/register-existing-tables.md).
@@ -33,6 +35,20 @@ The [documentation index](docs/index.md) separates client, API, operations, and
 contributor guides. The [capability reference](docs/reference/capabilities.md)
 records implemented and unavailable operations, including inherited methods and
 CLI commands. Runnable guide assets live in [examples](examples/README.md).
+
+## Client skills
+
+Copy the installed client's skills into a consuming application explicitly:
+
+```bash
+metatables copy-metatables-skills --path /path/to/application
+```
+
+The command uses the Main Sequence SDK helper, writes to
+`.agents/skills/metatables/`, and records the client version. It works without
+login or an API. Use `--dry-run` to preview the copy, or put global `--json` before
+the command for structured output. See [installation](docs/client/installation-and-connection.md#copy-client-skills-into-an-application)
+for refresh behavior and the bundled references.
 
 ## Development
 

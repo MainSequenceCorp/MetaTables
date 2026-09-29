@@ -13,27 +13,27 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
+    PhysicalTableDeleteError,
+    PhysicalTableDeleteOutcomeUnknown,
+    drop_table,
+)
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_table_delete import (
-    PhysicalTableDeleteError,
-    PhysicalTableDeleteOutcomeUnknown,
-    drop_postgresql_table,
-)
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
-from api.backend.persistence.models import MetaTable, MetaTableForeignKey
+from api.backend.persistence.models import MetaTable, MetaTableForeignKey, MetaTableGrant
 from api.backend.persistence.physical_operations import PhysicalOperationRepository
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
 
 def physical_table_deleter() -> Callable[..., None]:
-    return drop_postgresql_table
+    return drop_table
 
 
 def _journal_reconciliation(session: Session, operation_uid: UUID) -> None:
@@ -83,6 +83,13 @@ def destroy_meta_table(
     )
     if inbound is not None:
         raise HTTPException(status_code=409, detail="MetaTable has inbound foreign-key references.")
+    if table.management_mode == "external_registered":
+        for grant in list(session.scalars(select(MetaTableGrant).where(MetaTableGrant.meta_table_uid == table_uid))):
+            GrantRepository(session).revoke_table_grant(table_uid=table_uid, principal_kind=grant.principal_kind,
+                principal_uid=grant.principal_uid, actor_user_uid=actor.user_uid)
+        session.delete(table)
+        session.commit()
+        return Response(status_code=204)
     repository = PhysicalOperationRepository(session)
     try:
         operation, _created = repository.plan(
@@ -144,6 +151,7 @@ def destroy_meta_table(
             raise CatalogInvariantError("Catalog binding or deletion protection changed after physical deletion")
         operation = repository.record_applied(operation_uid=operation_uid)
         operation.meta_table_uid = None
+        GrantRepository(session).revoke_all_table_grants(table_uid, actor_user_uid=actor.user_uid)
         session.delete(current)
         session.commit()
     except (CatalogInvariantError, SQLAlchemyError) as exc:

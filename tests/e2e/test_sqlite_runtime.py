@@ -50,6 +50,15 @@ def test_vite_registries_through_real_local_api(api_runtime, tmp_path):
             assert response.history[0].status_code == 307
             assert response.url.startswith(proxy_url + "/api/meta-tables/")
             assert response.json()["count"] == 0
+            response = requests.get(proxy_url + "/api/runtime-context/", timeout=3)
+            assert response.status_code == 200, response.text
+            context = response.json()
+            assert context["local_mode"] is True
+            assert context["api_endpoint"] == api_runtime.url
+            assert context["hosted_environment"] is None
+            assert context["data_source_selection"] == "runtime_binding"
+            assert context["data_source_error"] is None
+            assert context["data_source"]["class_type"] == "sqlite"
             for path in ("namespaces/?limit=200&offset=0", "time-index-table-updates/?limit=25&offset=0&search=prices"):
                 response = requests.get(proxy_url + "/api/" + path, timeout=3)
                 assert response.status_code == 200, response.text
@@ -106,10 +115,11 @@ def api_runtime(request, tmp_path, monkeypatch):
         classmethod(
             lambda cls: SimpleNamespace(
                 uid=str(user),
-                is_active=True,
+                is_active=True, is_organization_admin=True, active_team_uids=[],
             )
         ),
     )
+    monkeypatch.setattr(User, "get_by_uid", classmethod(lambda cls, uid: User.get_authenticated_user_details()))
     if request.param.startswith("sqlite"):
         monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("SQLite must not request Secrets"))
         monkeypatch.setattr(
@@ -117,8 +127,6 @@ def api_runtime(request, tmp_path, monkeypatch):
         )
     monkeypatch.setenv("METATABLES_LOCAL_STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.delenv("METATABLES_LOCAL_TABLES_FILE", raising=False)
-    if request.param == "sqlite_override":
-        monkeypatch.setenv("METATABLES_LOCAL_TABLES_FILE", str(tmp_path / "custom-tables.sqlite"))
     monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
     monkeypatch.delenv("LOCAL_DATA_SOURCES_FILE", raising=False)
     monkeypatch.delenv("METATABLES_DATA_SOURCE_UID", raising=False)
@@ -132,8 +140,11 @@ def api_runtime(request, tmp_path, monkeypatch):
     listener.bind(("127.0.0.1", 0))
     listener.listen(128)
     port = listener.getsockname()[1]
+    configuration_file = tmp_path / "configuration.yaml"
+    configuration_file.write_text("local_mode_available: true\n")
     if request.param.startswith("sqlite"):
         config = RuntimeConfig(
+            configuration_path=configuration_file,
             local_mode=True,
             bind_host="127.0.0.1",
             bind_port=port,
@@ -146,65 +157,19 @@ def api_runtime(request, tmp_path, monkeypatch):
         if not url or not catalog_url:
             listener.close()
             pytest.skip("Run scripts/test_postgresql.py for the PostgreSQL adapter")
+        from sqlalchemy import create_engine
         from sqlalchemy.engine import make_url
-        from sqlalchemy.orm import Session
 
-        from api.app import runtime
         from api.app.auth import boundary
-        from api.app.auth.caller_assertions import AuthenticatedCaller
-        from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
-        from api.backend.integrations.data_source_provider import LocalDataSourceClient
-        from api.backend.integrations.runtime_data_sources import (
-            ConnectionSettings,
-            RuntimeDataSource,
-        )
-        from api.backend.persistence.actor_membership import ActorMembershipRepository
-        from api.backend.persistence.catalog import CatalogRepository
-        from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
-
         parsed = make_url(url)
         assert parsed.host == "127.0.0.1" and parsed.database == "metatables_test_physical"
-        uid = uuid4()
-        capabilities = DataSourceCapabilities(
-            uid=uid,
-            storage_access_mode="read_write",
-            default_schema="public",
-            enabled_capabilities=CAPABILITIES
-            - {
-                "supports_timescale_extension",
-                "supports_hypertables",
-                "supports_retention_policy",
-                "supports_compression_policy",
-            },
-        )
-        settings = ConnectionSettings(
-            host=parsed.host,
-            port=parsed.port,
-            database_name=parsed.database,
-            database_user=parsed.username,
-            password=None,
-            ssl_mode="disable",
-            default_schema="public",
-            default_charset=None,
-            connection_timezone=None,
-            tls_ca_certificate=None,
-            tls_client_certificate=None,
-            tls_client_key=None,
-        )
-        physical = RuntimeDataSource(
-            uid, "postgresql", "AVAILABLE", capabilities, settings
-        )
-        monkeypatch.setattr(
-            runtime, "_hosted_data_sources", lambda: LocalDataSourceClient({uid: physical})
-        )
-        monkeypatch.setenv("METATABLES_DATA_SOURCE_UID", str(uid))
-        monkeypatch.setenv("METATABLES_CATALOG_DATABASE_URL", catalog_url)
-        engine = create_catalog_engine(catalog_url)
-        upgrade_catalog(engine)
-        with Session(engine) as session:
-            pass
-            session.commit()
-        engine.dispose()
+        monkeypatch.setattr("mainsequence.client.Secret.get_by_uid", lambda uid: SimpleNamespace(value=__import__('pydantic').SecretStr('test-caller-password-seed')))
+        cleanup_engine = create_engine(parsed.set(drivername="postgresql+psycopg2"))
+        with cleanup_engine.begin() as connection:
+            connection.exec_driver_sql("DROP SCHEMA IF EXISTS metatables CASCADE")
+            connection.exec_driver_sql("DROP SCHEMA public CASCADE")
+            connection.exec_driver_sql("CREATE SCHEMA public")
+        cleanup_engine.dispose()
         monkeypatch.setattr(
             boundary,
             "configured_verifier",
@@ -224,7 +189,7 @@ def api_runtime(request, tmp_path, monkeypatch):
             return session
 
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
-        config = RuntimeConfig(local_mode=False)
+        config = RuntimeConfig(local_mode=False, configuration_path=configuration_file)
     app = create_app(config)
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     thread = threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True)
@@ -239,6 +204,23 @@ def api_runtime(request, tmp_path, monkeypatch):
         monkeypatch.setenv("METATABLES_LOCAL_TOKEN", token)
     else:
         monkeypatch.delenv("METATABLES_LOCAL_TOKEN", raising=False)
+    headers = {"X-MetaTables-Local-Token": token} if config.local_mode else {"X-MainSequence-Caller-Assertion": "verified-test-ingress"}
+    def initialize():
+        context = requests.get(url + "/runtime-context/", headers=headers, timeout=5).json()
+        if not context["bootstrap"]["active"]:
+            if request.param == "sqlite_override":
+                candidate = dict(display_name="Custom SQLite", class_type="sqlite", configuration={"path": str(tmp_path / "custom-tables.sqlite")})
+            elif request.param == "postgresql":
+                candidate = dict(display_name="PostgreSQL runtime", class_type="postgresql", configuration={
+                    "host": parsed.host, "port": parsed.port, "database_name": parsed.database,
+                    "database_user": parsed.username, "ssl_mode": "disable", "password_secret_uid": str(uuid4())})
+            else:
+                candidate = context["bootstrap"]["candidate"]
+            response = requests.post(url + "/runtime-bootstrap/configure/", headers=headers, json=candidate, timeout=5)
+            assert response.status_code == 200, response.text
+            response = requests.post(url + "/runtime-bootstrap/migrate/", headers=headers, timeout=30)
+            assert response.status_code == 200, response.text
+    initialize()
     result = SimpleNamespace(
         app=app, url=url, token=token, source=source, kind=request.param
     )
@@ -270,6 +252,7 @@ def api_runtime(request, tmp_path, monkeypatch):
             time.sleep(0.02)
         assert server.started
         result.app, result.source = app, source
+        initialize()
 
     result.restart = restart
     try:
@@ -304,11 +287,14 @@ def api_runtime(request, tmp_path, monkeypatch):
 
 
 def test_real_tutorial(api_runtime):
+    from alembic import command
+
+    from examples.tutorial.migrations import migration
     from examples.tutorial.operations import read_returns, seed_assets
     from examples.tutorial.tables import Asset, DailyClose, DailyReturn
     from examples.tutorial.updaters import run_pipeline
     from metatables import MetaTable
-    from metatables.cli.migrations import upgrade
+    from metatables.migrations import alembic_config_for_provider
     from metatables.runtime_context import get_runtime_context
 
     context = get_runtime_context()
@@ -321,15 +307,24 @@ def test_real_tutorial(api_runtime):
         if iteration:
             api_runtime.restart()
             assert get_runtime_context().data_source["uid"] == context.data_source["uid"]
-        upgrade(
-            target_revision="head",
-            provider="examples.tutorial.migrations:migration",
-            timeout=30,
-            ttl_seconds=900,
-            json_output=True,
-        )
+        # Test-only schema fixture: application callers cannot receive DB connections.
+        migration.ensure_alembic_registry()
+        prepared = migration.prepare_for_alembic()
+        uri = (f"sqlite:///{api_runtime.app.state.runtime.workspace.tables_path}"
+               if context.dialect == "sqlite" else os.environ["METATABLES_TEST_PHYSICAL_URL"].replace("postgresql+psycopg:", "postgresql+psycopg2:").replace("postgresql:", "postgresql+psycopg2:"))
+        config = alembic_config_for_provider(migration, sqlalchemy_url=uri)
+        config.set_main_option("sqlalchemy.echo", "false")
+        command.upgrade(config, "head")
+        migration.finalize_metatable_catalog(prepared=prepared, alembic_revision="0001")
         assert len(seed_assets()) == 3
         assert run_pipeline()["completed"]
+        if context.dialect == "sqlite":
+            from metatables import TableUpdateRun
+            runs = TableUpdateRun.filter()
+            assert runs
+            captured = [run.get_logs() for run in runs]
+            assert any(any(row.event == "metatables.update.completed" for row in page.rows) for page in captured)
+            assert all(page.availability == "available" for page in captured)
         for model, expected in ((Asset, 3), (DailyClose, 69), (DailyReturn, 66)):
             table = MetaTable.get(identifier=model.__metatable_identifier__)
             result = table.run_query(f'SELECT COUNT(*) AS n FROM "{table.physical_table_name}"')
@@ -357,7 +352,7 @@ def test_real_tutorial(api_runtime):
             compile_sqlalchemy_statement(
                 physical.insert().values(time_index=precise, symbol=symbol, adjusted_close=12.5),
                 operation="insert",
-                scope_tables=[{"meta_table_uid": price.uid, "access": "write"}],
+                data_source_uid=str(price.data_source_uid),
             )
         )
 
@@ -393,6 +388,81 @@ def test_real_tutorial(api_runtime):
         assert api_runtime.app.state.runtime.workspace.tables_path.name == "custom-tables.sqlite"
 
 
+@pytest.mark.parametrize("api_runtime", ["sqlite", "sqlite_override", "postgresql"], indirect=True)
+def test_example_setup_migrates_via_api_and_reuses_the_selected_runtime(api_runtime, monkeypatch):
+    from api.backend.persistence.models import MetaTableGrant
+    from examples.scripts.setup_metatables import setup_metatables
+    from examples.tutorial.operations import read_returns, seed_assets
+    from examples.tutorial.updaters import run_pipeline
+    from metatables import MetaTable
+
+    configuration = api_runtime.app.state.runtime.config.configuration_path
+    configuration.write_text(configuration.read_text() +
+        'application_migration_providers:\n  market-tutorial: examples.tutorial.migrations:migration\n')
+    assert MetaTable.filter() == []
+    first = setup_metatables()
+    assert first['migrated'] is True
+    assert first['revision'] == '0001'
+    assert len(first['tables']) == 4
+    assert all(table['provisioning_status'] == 'active' for table in first['tables'])
+    # The migration script creates no sample rows or producers.
+    asset = MetaTable.get(identifier='metatables_market_tutorial.asset')
+    assert asset.run_query(f'SELECT COUNT(*) AS n FROM "{asset.physical_table_name}"')['results'][0]['n'] == 0
+    assert len(seed_assets()) == 3
+    assert run_pipeline()['completed']
+    from metatables import TableUpdateRun
+    roots = TableUpdateRun.filter(root_only=True)
+    assert len(roots) == 1
+    saved_graph = roots[0].get_graph()
+    assert saved_graph['outcome'] == 'succeeded'
+    attempts = [node for node in saved_graph['nodes'] if node['kind'] == 'update']
+    assert len(attempts) == 2
+    assert all(node['state'] == 'succeeded' and node['run_uid'] for node in attempts)
+    assert len({node['run_uid'] for node in attempts}) == 2
+    assert len(read_returns('SPY')) == 22
+    api_runtime.restart()
+    assert roots[0].get_graph() == saved_graph
+    from examples.tutorial.updaters import RecordedPrices
+    with monkeypatch.context() as failure:
+        def fail_prices(self):
+            raise RuntimeError('intentional price failure')
+        failure.setattr(RecordedPrices, 'update', fail_prices)
+        with pytest.raises(RuntimeError, match='intentional price failure'):
+            run_pipeline()
+    failed_roots = TableUpdateRun.filter(root_only=True, outcome='failed')
+    assert len(failed_roots) == 1
+    failed_graph = failed_roots[0].get_graph()
+    assert {node['label']: node['state'] for node in failed_graph['nodes'] if node['kind'] == 'update'} == {
+        'DailyReturns': 'blocked', 'RecordedPrices': 'failed'}
+    assert roots[0].get_graph() == saved_graph
+    if api_runtime.kind.startswith('sqlite'):
+        for node in failed_graph['nodes']:
+            if node['kind'] == 'update':
+                logs = TableUpdateRun.get(uid=node['run_uid']).get_logs()
+                assert any(row.event == 'metatables.update.failed' for row in logs.rows)
+                assert all(row.run_uid == node['run_uid'] for row in logs.rows)
+    second = setup_metatables()
+    assert second['migrated'] is False
+    assert second['data_source_uid'] == first['data_source_uid']
+    assert {table['meta_table_uid'] for table in second['tables']} == {table['meta_table_uid'] for table in first['tables']}
+    assert len(read_returns('SPY')) == 22
+    headers = {'X-MetaTables-Local-Token': api_runtime.token} if api_runtime.kind.startswith('sqlite') else {'X-MainSequence-Caller-Assertion': 'verified-test-ingress'}
+    response = requests.post(api_runtime.url + '/application-migrations/upgrade/', headers=headers,
+                             json={'provider': 'unapproved.module:execute'}, timeout=5)
+    assert response.status_code == 404
+    response = requests.post(api_runtime.url + '/application-migrations/upgrade/', headers=headers,
+                             json={'provider': 'market-tutorial', 'data_source_uid': str(uuid4())}, timeout=5)
+    assert response.status_code == 422
+    with api_runtime.app.state.runtime.bootstrap.factory() as session:
+        for grant in session.query(MetaTableGrant).all():
+            grant.access_level = 'reader'
+        session.commit()
+    response = requests.post(api_runtime.url + '/application-migrations/upgrade/', headers=headers,
+                             json={'provider': 'market-tutorial'}, timeout=5)
+    assert response.status_code == 409
+    assert len(read_returns('SPY')) == 22
+
+
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 def test_local_runtime_rejects_wrong_source_and_keeps_descriptor_secret_free(api_runtime):
     import json
@@ -407,8 +477,7 @@ def test_local_runtime_rejects_wrong_source_and_keeps_descriptor_secret_free(api
     assert response.status_code == 200
     payload = response.json()
     workspace = api_runtime.app.state.runtime.workspace
-    assert str(workspace.catalog_path) not in response.text
-    assert str(workspace.tables_path) not in response.text
+    assert payload["bootstrap"]["candidate"]["configuration"]["path"] == str(workspace.tables_path)
     assert "connection" not in payload["data_source"]
     assert not {"environment_uid", "environment_name", "scope_uid", "scope_kind"}.intersection(payload)
     for changed in ("repository_branch", "commit_sha", "repository_root"):

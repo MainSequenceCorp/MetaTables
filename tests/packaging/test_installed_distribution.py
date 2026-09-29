@@ -26,18 +26,77 @@ def test_public_packages_and_cli_import_without_credentials():
     assert "serve" in result.output
 
 
+def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, monkeypatch):
+    import json
+    from importlib.metadata import version
+
+    import requests
+
+    from metatables.cli.app import app
+    from metatables.cli.skills import source_checkout_root
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(requests.Session, "request", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Skill copy attempted HTTP")))
+    bundle = files("metatables").joinpath("_client_skills")
+    # The regular source suite also runs this module; this gate applies to wheels.
+    if source_checkout_root() is None:
+        assert bundle.is_dir()
+    result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["updated_count"] == 2
+    assert payload["pinned_version"] == version("mainsequence-metatable")
+    if source_checkout_root() is None:
+        assert payload["source"] == "metatables/_client_skills"
+    installed = tmp_path / ".agents/skills/metatables"
+    assert (installed / "metatables-meta-tables/SKILL.md").is_file()
+    assert (installed / "metatables-meta-tables/references/examples/tables.py").is_file()
+    assert (installed / "metatables-time-index-table-updates/SKILL.md").is_file()
+
+
 def test_migration_templates_are_installed():
     for resource in ("env.py.mako", "script.py.mako"):
         assert files("metatables.migrations.templates").joinpath(resource).is_file()
     assert files("api.backend.migrations").joinpath("script.py.mako").is_file()
 
 
-def test_catalog_migrates_without_repository_configuration(tmp_path, monkeypatch):
+def test_api_deployment_name_is_readable_outside_the_checkout(tmp_path, monkeypatch):
+    from metatables.endpoint import deployment_name
+
+    expected = deployment_name()
+    monkeypatch.chdir(tmp_path)
+    assert deployment_name() == expected
+    import os
+    if os.environ.get("METATABLES_SOURCE_CHECKOUT"):
+        import yaml
+        workflow = yaml.safe_load(files("metatables").joinpath("_api_workflow.yaml").read_text())
+        source_path = workflow['resources'][0]['spec']['source_path']
+        assert Path(source_path).parent.name == expected
+        deployment = yaml.safe_load(files('api.metatables').joinpath('configuration.yaml').read_text())
+        assert deployment['local_mode_available'] is False
+        assert deployment['application_migration_providers']['market-tutorial'] == 'examples.tutorial.migrations:migration'
+
+
+def test_tutorial_provider_and_revision_are_installed():
+    from alembic.script import ScriptDirectory
+
+    from metatables.migrations import (
+        alembic_config_for_provider,
+        load_alembic_metatable_migration_provider,
+    )
+
+    provider = load_alembic_metatable_migration_provider('examples.tutorial.migrations:migration')
+    config = alembic_config_for_provider(provider, sqlalchemy_url='sqlite://')
+    assert ScriptDirectory.from_config(config).get_heads() == ['0001']
+    assert files('examples.tutorial').joinpath('data/yahoo_spy_qqq_iwm_2026-06-15_2026-07-17.csv').is_file()
+
+
+def test_catalog_migrates_without_repository_configuration(tmp_path):
     from api.backend.persistence.models import Base
 
     url = f"sqlite:///{tmp_path / 'catalog.sqlite'}"
-    monkeypatch.setenv("METATABLES_CATALOG_DATABASE_URL", url)
     config = Config()
+    config.set_main_option("sqlalchemy.url", url)
     config.set_main_option("script_location", str(files("api.backend.migrations")))
     command.upgrade(config, "head")
     engine = create_engine(url)

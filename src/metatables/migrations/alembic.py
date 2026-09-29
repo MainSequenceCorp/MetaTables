@@ -98,6 +98,7 @@ def build_metatable_migration_provider(
     script_location: str = "migrations:",
     version_location_prefix: str = "migrations:versions",
     after_register_metatables: Callable[[Any], Any] | None = None,
+    supported_dialects: Sequence[str] = ("postgresql", "sqlite"),
     include_name_hook: Any | None = None,
     include_object_hook: Any | None = None,
 ) -> Any:
@@ -119,6 +120,7 @@ def build_metatable_migration_provider(
         version_path=version_location,
         metatable_models=build_metatable_model_registry(metatable_models),
         after_register_metatables=after_register_metatables,
+        supported_dialects=tuple(supported_dialects),
         include_name_hook=include_name_hook,
         include_object_hook=include_object_hook,
     )

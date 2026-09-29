@@ -8,11 +8,10 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from api.backend.backends.operations import PhysicalSnapshotPage, fetch_time_index_tail
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_snapshot import PhysicalSnapshotPage
-from api.backend.integrations.postgresql_time_index import fetch_postgresql_time_index_tail
 from api.backend.persistence.models import MetaTable, MetaTableColumn, TimeIndexTable
 from api.backend.persistence.table_queries import TableQueryRepository
 
@@ -29,7 +28,7 @@ def read_time_index_tail(
     dimension_filters: Mapping[str, Sequence[object]] | None,
     columns: Sequence[str] | None,
     authorize_operation: Callable[[TrustedActorFacts, MetaTable], bool],
-    physical_fetch: Callable[..., PhysicalSnapshotPage] = fetch_postgresql_time_index_tail,
+    physical_fetch: Callable[..., PhysicalSnapshotPage] = fetch_time_index_tail,
 ) -> PhysicalSnapshotPage:
     """Read one visible active time-index table through its current DataSource."""
     with session_factory() as session:
@@ -46,6 +45,8 @@ def read_time_index_tail(
                 select(MetaTableColumn.name).where(MetaTableColumn.meta_table_uid == table_uid)
             )
         )
+        column_types = dict(session.execute(select(MetaTableColumn.name, MetaTableColumn.data_type)
+            .where(MetaTableColumn.meta_table_uid == table_uid)).all())
         source_uid = table.data_source_uid
         schema = table.physical_schema
         name = table.physical_table_name
@@ -55,6 +56,9 @@ def read_time_index_tail(
     source = data_source_client.get(
         source_uid,
     )
+    from api.backend.backends.operations import caller_table_source
+    with session_factory() as session:
+        source = caller_table_source(source, session, actor)
     return physical_fetch(
         source=source,
         physical_schema=schema or None,
@@ -66,5 +70,6 @@ def read_time_index_tail(
         columns=columns,
         limit=limit,
         offset=offset,
+        column_types=column_types,
         ascending=ascending,
     )

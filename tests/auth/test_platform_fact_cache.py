@@ -1,0 +1,183 @@
+"""Platform lookups are bounded; request proofs and catalog grants remain live."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from threading import Barrier, Event
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from api.app.auth import boundary
+from api.app.platform_cache import PLATFORM_FACTS_TTL_SECONDS, PlatformCache
+from api.app.routes.runtime_context import cached_environment
+from api.app.runtime import LocalIdentity, RuntimeConfig, RuntimeState
+
+
+@pytest.fixture(params=[True, False], ids=["developer", "hosted"])
+def caller(monkeypatch, request):
+    from mainsequence.client.models_user import User
+
+    local = request.param
+    user, team = uuid4(), uuid4()
+    now, calls, proofs = [0.0], [], []
+    current = SimpleNamespace(uid=str(user), is_active=True,
+                              is_organization_admin=True, active_team_uids=[team])
+    def lookup(cls, *args):
+        calls.append(args)
+        return current
+    monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(lookup))
+    monkeypatch.setattr(User, "get_by_uid", classmethod(lookup))
+    def verify(assertion):
+        proofs.append(assertion)
+        return SimpleNamespace(user_uid=assertion, environment_uid=None)
+    monkeypatch.setattr(boundary, "configured_verifier", lambda: SimpleNamespace(verify=verify))
+    state = RuntimeState(config=RuntimeConfig(local_mode=local),
+                         identity=LocalIdentity(user) if local else None,
+                         actor_facts_cache=PlatformCache(clock=lambda: now[0]))
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=state)),
+                          headers={boundary.ASSERTION_HEADER: str(user)})
+    return SimpleNamespace(request=req, current=current, calls=calls, proofs=proofs,
+                           now=now, team=team, user=user, local=local)
+
+
+def test_facts_last_one_hour_without_sliding_expiry(caller):
+    f = caller
+    assert PLATFORM_FACTS_TTL_SECONDS == 3600
+    first = boundary.admit_request(f.request)
+    f.current.active_team_uids = []
+    f.current.is_organization_admin = False
+    for instant in (1, 60, 1800, 3599):
+        f.now[0] = instant
+        cached = boundary.admit_request(f.request)
+        assert cached == first and cached.is_admin and cached.active_team_uids == {f.team}
+    assert len(f.calls) == 1
+    f.now[0] = 3600
+    fresh = boundary.admit_request(f.request)
+    assert not fresh.is_admin and fresh.active_team_uids == frozenset()
+    assert len(f.calls) == 2
+    if not f.local:
+        assert len(f.proofs) == 6  # A fact-cache hit does not skip caller verification.
+
+
+@pytest.mark.parametrize("failure", ["inactive", "wrong_user", "missing_facts", "unavailable"])
+def test_expired_facts_do_not_supply_access_when_refresh_fails(caller, monkeypatch, failure):
+    from mainsequence.client.models_user import User
+
+    f = caller
+    assert boundary.admit_request(f.request).is_admin
+    f.now[0] = 3600
+    if failure == "inactive":
+        f.current.is_active = False
+    elif failure == "wrong_user":
+        f.current.uid = str(uuid4())
+    elif failure == "missing_facts":
+        f.current.active_team_uids = None
+    else:
+        def unavailable(cls, *args):
+            raise RuntimeError("private diagnostics")
+        monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(unavailable))
+        monkeypatch.setattr(User, "get_by_uid", classmethod(unavailable))
+    for _ in range(2):
+        with pytest.raises(HTTPException) as error:
+            boundary.admit_request(f.request)
+        assert error.value.status_code == 503
+        assert "private diagnostics" not in error.value.detail
+
+
+def test_runtime_replacement_does_not_reuse_another_runtimes_facts(caller):
+    f = caller
+    assert boundary.admit_request(f.request).is_admin
+    f.current.is_organization_admin = False
+    f.request.app.state.runtime = replace(f.request.app.state.runtime, actor_facts_cache=PlatformCache())
+    assert not boundary.admit_request(f.request).is_admin
+    assert len(f.calls) == 2
+
+
+def test_hosted_users_have_separate_facts_and_missing_proof_is_rejected(caller):
+    f = caller
+    if f.local:
+        pytest.skip("Hosted caller assertions only")
+    assert boundary.admit_request(f.request).is_admin
+    other = uuid4()
+    f.current.uid, f.current.is_organization_admin = str(other), False
+    f.request.headers[boundary.ASSERTION_HEADER] = str(other)
+    assert not boundary.admit_request(f.request).is_admin
+    f.request.headers[boundary.ASSERTION_HEADER] = str(f.user)
+    assert boundary.admit_request(f.request).is_admin
+    f.request.headers.clear()
+    with pytest.raises(HTTPException) as error:
+        boundary.admit_request(f.request)
+    assert error.value.status_code == 401 and len(f.calls) == 2
+
+
+def test_concurrent_cold_and_expired_requests_share_one_sdk_lookup(caller, monkeypatch):
+    f = caller
+    original = boundary.sdk_actor_facts
+    for instant in (0, 3600):
+        f.now[0] = instant
+        entered, release, start = Event(), Event(), Barrier(8)
+        def load(*args, **kwargs):
+            entered.set()
+            assert release.wait(5)
+            return original(*args, **kwargs)
+        monkeypatch.setattr(boundary, "sdk_actor_facts", load)
+        def admit():
+            start.wait(timeout=5)
+            return boundary.admit_request(f.request)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [pool.submit(admit) for _ in range(8)]
+            assert entered.wait(5)
+            release.set()
+            assert all(result.result(timeout=5).is_admin for result in futures)
+        assert len(f.calls) == (1 if instant == 0 else 2)
+
+
+def test_environment_metadata_is_cached_and_expiry_does_not_preserve_verified_status(monkeypatch):
+    from mainsequence.client.models_user import OrganizationEnvironment
+
+    uid, other = uuid4(), uuid4()
+    now, calls, available = [0.0], [], [True]
+    def lookup(cls, supplied_uid, timeout=None):
+        calls.append(supplied_uid)
+        if not available[0]:
+            raise RuntimeError("private details")
+        return SimpleNamespace(uid=supplied_uid, name="Development", is_production=False,
+                               required_repository_branch="main")
+    monkeypatch.setattr(OrganizationEnvironment, "get_by_uid", classmethod(lookup))
+    cache = PlatformCache(clock=lambda: now[0])
+    assert cached_environment(cache, uid).status == "verified"
+    for _ in range(3):
+        assert cached_environment(cache, uid).name == "Development"
+    assert cached_environment(cache, other).uid == str(other)
+    assert cached_environment(cache, None).status == "not_configured"
+    assert calls == [str(uid), str(other)]
+    now[0], available[0] = 3600, False
+    for _ in range(3):
+        assert cached_environment(cache, uid).status == "unavailable"
+    assert len(calls) == 3
+    now[0], available[0] = 7200, True
+    assert cached_environment(cache, uid).status == "verified"
+    assert len(calls) == 4
+
+
+def test_cache_is_bounded_and_failed_lookup_can_recover():
+    cache = PlatformCache(max_entries=2)
+    assert cache.get("a", lambda: 1) == 1
+    assert cache.get("b", lambda: 2) == 2
+    assert cache.get("c", lambda: 3) == 3
+    def fail():
+        raise RuntimeError("unavailable")
+    with pytest.raises(RuntimeError):
+        cache.get("a", fail)  # Oldest key was evicted, never served stale.
+    assert cache.get("a", lambda: 4) == 4
+
+
+def test_startup_seed_keeps_its_original_deadline():
+    now = [3599.0]
+    cache = PlatformCache(clock=lambda: now[0])
+    cache.seed("developer", "startup", expires_at=3600)
+    assert cache.get("developer", lambda: "refreshed") == "startup"
+    now[0] = 3600
+    assert cache.get("developer", lambda: "refreshed") == "refreshed"

@@ -43,8 +43,6 @@
     "MetaTableMigrationConnectionRequest",
     "MetaTableOperation",
     "MetaTableOperationLimits",
-    "MetaTableOperationScope",
-    "MetaTableOperationScopeTable",
     "MetaTablePhysicalContract",
     "MetaTableRegistrationRequest",
     "MetaTableRequestFields",
@@ -122,7 +120,7 @@
       "method": "check_connection",
       "defined_by": "DataSource",
       "status": "implemented",
-      "note": "Uses the application-owned DataSource registry API.",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
       "routes": [
         {
           "method": "POST",
@@ -145,7 +143,7 @@
       "method": "configure",
       "defined_by": "DataSource",
       "status": "implemented",
-      "note": "Uses the application-owned DataSource registry API.",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
       "routes": [
         {
           "method": "PATCH",
@@ -159,7 +157,7 @@
       "method": "create",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
-      "note": "Uses the application-owned DataSource registry API.",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
       "routes": [
         {
           "method": "POST",
@@ -182,7 +180,7 @@
       "method": "delete",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
-      "note": "Uses the application-owned DataSource registry API.",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
       "routes": [
         {
           "method": "DELETE",
@@ -305,7 +303,7 @@
       "method": "patch",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
-      "note": "Uses the application-owned DataSource registry API.",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
       "routes": [
         {
           "method": "PATCH",
@@ -328,7 +326,7 @@
       "method": "register",
       "defined_by": "DataSource",
       "status": "implemented",
-      "note": "Uses the application-owned DataSource registry API.",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
       "routes": [
         {
           "method": "POST",
@@ -624,6 +622,22 @@
     },
     {
       "model": "MetaTable",
+      "method": "get_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
       "method": "get_action_url",
       "defined_by": "DetailActionObjectMixin",
       "status": "internal",
@@ -665,6 +679,22 @@
     },
     {
       "model": "MetaTable",
+      "method": "get_effective_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/effective-access/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
       "method": "get_object_url",
       "defined_by": "_MetaTablesBaseObjectOrm",
       "status": "internal",
@@ -699,7 +729,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation"
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
       ]
     },
     {
@@ -722,8 +752,8 @@
       "model": "MetaTable",
       "method": "issue_migration_connection",
       "defined_by": "MetaTable",
-      "status": "tested",
-      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "status": "unsupported",
+      "note": "Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending.",
       "routes": [
         {
           "method": "POST",
@@ -731,7 +761,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+        "tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin"
       ]
     },
     {
@@ -877,6 +907,26 @@
     },
     {
       "model": "MetaTable",
+      "method": "revoke_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
       "method": "run_query",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -884,7 +934,7 @@
       "routes": [
         {
           "method": "POST",
-          "path": "/meta-tables/{table_uid}/run-query/"
+          "path": "/meta-tables/run-query/"
         }
       ],
       "tests": [
@@ -899,6 +949,26 @@
       "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
       "routes": [],
       "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "set_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
     },
     {
       "model": "MetaTable",
@@ -947,7 +1017,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation"
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
       ]
     },
     {
@@ -1062,6 +1132,37 @@
     },
     {
       "model": "TableUpdateRun",
+      "method": "get_graph",
+      "status": "tested",
+      "note": "Reads the captured invocation graph and exact node attempts under current table grants.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/{run_uid}/graph/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime"
+      ],
+      "defined_by": "TableUpdateRun"
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get_logs",
+      "status": "tested",
+      "note": "Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/{run_uid}/logs/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_run_logs.py::test_runner_capture_history_filter_pagination_restart_and_revocation"
+      ]
+    },
+    {
+      "model": "TableUpdateRun",
       "method": "get_object_url",
       "defined_by": "_MetaTablesBaseObjectOrm",
       "status": "internal",
@@ -1132,6 +1233,22 @@
       "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
       "routes": [],
       "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "set_node_state",
+      "status": "tested",
+      "note": "Reports calculation start or an explicit skipped outcome for an admitted run node.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/table-update-runs/{run_uid}/node-state/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime"
+      ],
+      "defined_by": "TableUpdateRun"
     },
     {
       "model": "TimeIndexMetaTable",
@@ -1436,6 +1553,22 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "get_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "get_action_url",
       "defined_by": "DetailActionObjectMixin",
       "status": "internal",
@@ -1525,6 +1658,22 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "get_effective_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/effective-access/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "get_last_observation",
       "defined_by": "TimeIndexMetaTable",
       "status": "tested",
@@ -1591,7 +1740,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation"
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
       ]
     },
     {
@@ -1614,8 +1763,8 @@
       "model": "TimeIndexMetaTable",
       "method": "issue_migration_connection",
       "defined_by": "MetaTable",
-      "status": "tested",
-      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "status": "unsupported",
+      "note": "Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending.",
       "routes": [
         {
           "method": "POST",
@@ -1623,7 +1772,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+        "tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin"
       ]
     },
     {
@@ -1787,6 +1936,26 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "revoke_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "run_query",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -1794,7 +1963,7 @@
       "routes": [
         {
           "method": "POST",
-          "path": "/time-index-meta-tables/{table_uid}/run-query/"
+          "path": "/time-index-meta-tables/run-query/"
         }
       ],
       "tests": [
@@ -1809,6 +1978,26 @@
       "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
       "routes": [],
       "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "set_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
     },
     {
       "model": "TimeIndexMetaTable",
@@ -1857,7 +2046,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation"
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
       ]
     },
     {
@@ -2079,6 +2268,21 @@
       "note": "Client helper; requires its documented input and registered-table context.",
       "routes": [],
       "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_logs",
+      "status": "tested",
+      "note": "Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/logs/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_run_logs.py::test_runner_capture_history_filter_pagination_restart_and_revocation"
+      ]
     },
     {
       "model": "TimeIndexTableUpdate",
@@ -2481,20 +2685,22 @@
   ],
   "cli": [
     {
+      "command": "copy-metatables-skills",
+      "status": "tested",
+      "hidden": false,
+      "note": "Offline client skill copying delegated to the SDK scaffold helper; bundles matching guide/example resources, supports dry-run and global JSON output, and records the installed version.",
+      "tests": [
+        "tests/packaging/test_client_skills.py::test_copy_and_refresh_preserve_other_namespaces_and_deliver_portable_references",
+        "tests/packaging/test_client_skills.py::test_dry_run_reports_version_and_destinations_without_creating_project",
+        "tests/packaging/test_installed_distribution.py::test_client_skills_copy_from_installed_bundle_outside_checkout"
+      ]
+    },
+    {
       "command": "code-repository time-index-table-updates list",
       "hidden": false,
       "status": "implemented",
       "note": "Lists updates in the active API scope; repository UID overrides are rejected.",
       "tests": []
-    },
-    {
-      "command": "local-storage adopt",
-      "hidden": false,
-      "status": "tested",
-      "note": "Copies an explicitly selected earlier local workspace, migrates its catalog and rebinds scope IDs without overwriting originals. Stop the API and migration clients first.",
-      "tests": [
-        "tests/catalog/test_remove_organization.py::test_cli_adoption_preserves_catalog_and_physical_data"
-      ]
     },
     {
       "command": "meta-table add-label",
@@ -2753,22 +2959,22 @@
     {
       "command": "migrations current",
       "hidden": false,
-      "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "status": "unsupported",
+      "note": "Fails before transport or reservations pending API-mediated application migrations.",
       "tests": []
     },
     {
       "command": "migrations downgrade",
       "hidden": false,
-      "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "status": "unsupported",
+      "note": "Fails before transport or reservations pending API-mediated application migrations.",
       "tests": []
     },
     {
       "command": "migrations revision",
       "hidden": false,
       "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "note": "Only --no-autogenerate offline revision authoring is available. Database autogeneration is blocked, including explicit URL overrides.",
       "tests": []
     },
     {
@@ -2781,8 +2987,8 @@
     {
       "command": "migrations upgrade",
       "hidden": false,
-      "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "status": "unsupported",
+      "note": "Fails before transport or reservations pending API-mediated application migrations.",
       "tests": []
     },
     {

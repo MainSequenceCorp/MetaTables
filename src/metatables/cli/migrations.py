@@ -7,8 +7,9 @@ import pathlib
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from contextlib import contextmanager
-from types import SimpleNamespace
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from functools import wraps
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
 import click
 import typer
 
-from metatables.runtime_context import get_runtime_context
+from metatables.endpoint import api_endpoint_scope
 
 
 def _migration_function(name: str):
@@ -57,6 +58,26 @@ TIME_INDEX_META_TABLE_COLLECTION_ENDPOINT = "/time-index-meta-tables/"
 FINALIZE_MANAGED_ENDPOINT = "/meta-tables/finalize-managed/"
 DEFAULT_SCAFFOLD_CODE_REPOSITORY_ROOT = pathlib.Path(".")
 DEFAULT_SCAFFOLD_SOURCE_ROOT = pathlib.Path("src")
+
+_migration_connections: ContextVar[ExitStack | None] = ContextVar("migration_connections", default=None)
+
+
+def _close_migration_connections(function):
+    @wraps(function)
+    def run(*args, **kwargs):
+        with api_endpoint_scope(), ExitStack() as connections:
+            token = _migration_connections.set(connections)
+            try:
+                return function(*args, **kwargs)
+            finally:
+                _migration_connections.reset(token)
+    return run
+
+
+def _track_migration_connection(connection):
+    stack = _migration_connections.get()
+    if stack is not None and getattr(connection, "runtime_lease_uid", None):
+        stack.callback(connection.close)
 
 
 class _AlembicOutput:
@@ -456,57 +477,10 @@ def _prepare_alembic_config(
     alembic_output: _AlembicOutput,
     prepare_provider_metatables: bool = True,
 ) -> tuple[Any, Any]:
-    _emit_status("Ensuring Alembic registry MetaTable...")
-    registry_meta_table = migration.ensure_alembic_registry(
-        timeout=timeout,
-        on_metatable_reserved=_emit_metatable_reservation,
+    raise typer.BadParameter(
+        "Application-table migrations are unavailable until API-mediated execution "
+        "is implemented. Direct migration connections are disabled in every runtime."
     )
-
-    if prepare_provider_metatables:
-        _emit_status("Preparing platform-managed MetaTable reservations...")
-        prepared = migration.prepare_for_alembic(
-            timeout=timeout,
-            on_metatable_reservation_request=_emit_metatable_reservation_request,
-            on_metatable_reservation_status=_emit_status,
-            on_metatable_reserved=_emit_metatable_reservation,
-        )
-    else:
-        _emit_status("Skipping provider MetaTable reservations for read-only Alembic command.")
-        prepared = SimpleNamespace(
-            data_source_uid=migration._resolve_provider_data_source_uid(),
-            meta_table_uids=[],
-            owner_role_name=None,
-        )
-    _emit_status(
-        "Prepared migration scope "
-        f"data_source_uid={prepared.data_source_uid} "
-        f"provider_meta_table_count={len(prepared.meta_table_uids)}"
-    )
-    _emit_status(
-        "Requesting migration connection through Alembic registry MetaTable "
-        f"uid={_meta_table_uid(registry_meta_table)} ttl_seconds={ttl_seconds}..."
-    )
-    connection = registry_meta_table.issue_migration_connection(
-        MetaTableMigrationConnectionRequest(
-            package=migration.package,
-            migration_namespace=migration.migration_namespace,
-            migration_provider_key=migration.migration_provider_key,
-            ttl_seconds=ttl_seconds,
-        ),
-        timeout=timeout,
-    )
-    _emit_status("Migration connection acquired.")
-    _emit_status("Building Alembic config...")
-    config = alembic_config_for_provider(
-        migration,
-        sqlalchemy_url=connection.uri,
-        owner_role_name=connection.owner_role_name or prepared.owner_role_name,
-        stdout=alembic_output,
-        output_buffer=alembic_output,
-    )
-    config.attributes["metatables_migration_tls"] = getattr(connection, "tls", None)
-    _emit_status("Alembic config built.")
-    return prepared, config
 
 
 def _build_revision_alembic_config(
@@ -519,39 +493,17 @@ def _build_revision_alembic_config(
     alembic_output: _AlembicOutput,
 ) -> Any:
     _emit_status("Building local Alembic config for revision...")
-    owner_role_name = None
-    tls_material = None
-    if requires_database and sqlalchemy_url in (None, ""):
-        _emit_status("Ensuring Alembic registry MetaTable for revision...")
-        registry_meta_table = migration.ensure_alembic_registry(
-            timeout=timeout,
-            on_metatable_reserved=_emit_metatable_reservation,
+    if requires_database:
+        raise typer.BadParameter(
+            "Application-table autogeneration is unavailable until API-mediated "
+            "execution is implemented. Use --no-autogenerate to author an offline revision."
         )
-        _emit_status(
-            "Requesting revision migration connection through Alembic registry MetaTable "
-            f"uid={_meta_table_uid(registry_meta_table)} ttl_seconds={ttl_seconds}..."
-        )
-        connection = registry_meta_table.issue_migration_connection(
-            MetaTableMigrationConnectionRequest(
-                package=migration.package,
-                migration_namespace=migration.migration_namespace,
-                migration_provider_key=migration.migration_provider_key,
-                ttl_seconds=ttl_seconds,
-            ),
-            timeout=timeout,
-        )
-        _emit_status("Revision migration connection acquired.")
-        sqlalchemy_url = connection.uri
-        owner_role_name = connection.owner_role_name
-        tls_material = getattr(connection, "tls", None)
     config = alembic_config_for_provider(
         migration,
-        sqlalchemy_url=sqlalchemy_url or "postgresql://",
-        owner_role_name=owner_role_name,
+        sqlalchemy_url="postgresql://",
         stdout=alembic_output,
         output_buffer=alembic_output,
     )
-    config.attributes["metatables_migration_tls"] = tls_material
     _emit_status("Local Alembic config built.")
     return config
 
@@ -805,6 +757,7 @@ def scaffold(
 
 
 @migrations.command("current")
+@_close_migration_connections
 def current(
     provider: str | None = typer.Option(
         None,
@@ -815,32 +768,16 @@ def current(
     timeout: float | None = typer.Option(None, "--timeout"),
     ttl_seconds: int = typer.Option(900, "--ttl-seconds", min=60, max=3600),
 ) -> None:
-    """Read current Alembic revision through a scoped migration credential."""
+    """Unavailable pending API-mediated application migrations."""
 
-    get_runtime_context()
-    command = _load_alembic_command("current")
-    migration = _load_migration(provider)
-    alembic_output = _AlembicOutput()
-    _, config = _prepare_alembic_config(
-        migration,
-        timeout=timeout,
-        ttl_seconds=ttl_seconds,
-        alembic_output=alembic_output,
-        prepare_provider_metatables=False,
+    raise typer.BadParameter(
+        "Application-table migrations are unavailable until API-mediated execution "
+        "is implemented. Direct migration connections are disabled in every runtime."
     )
-    _emit_alembic_script_context(config)
-    _emit_status("Starting Alembic current now...")
-    with _forward_alembic_logging():
-        command.current(config, verbose=verbose)
-    if not alembic_output.has_visible_output:
-        _emit_status(
-            "Alembic current produced no revision output. The version table is "
-            "empty or Alembic found no current revision for this migration scope."
-        )
-    _emit_status("Alembic current finished.")
 
 
 @migrations.command("revision")
+@_close_migration_connections
 def revision(
     message: str | None = typer.Option(
         None,
@@ -881,7 +818,11 @@ def revision(
 ) -> None:
     """Create a normal Alembic revision for the selected provider."""
 
-    get_runtime_context()
+    if autogenerate:
+        raise typer.BadParameter(
+            "Application-table autogeneration is unavailable until API-mediated execution "
+            "is implemented. Use --no-autogenerate to author an offline revision."
+        )
     command = _load_alembic_command("revision")
     migration = _load_migration(provider)
     resolved_message = (message or "").strip() or "migration"
@@ -924,6 +865,7 @@ def revision(
 
 
 @migrations.command("upgrade")
+@_close_migration_connections
 def upgrade(
     target_revision: str = typer.Argument("head", help="Target Alembic revision."),
     provider: str | None = typer.Option(
@@ -935,48 +877,16 @@ def upgrade(
     ttl_seconds: int = typer.Option(900, "--ttl-seconds", min=60, max=3600),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
 ) -> None:
-    """Run Alembic upgrade directly and finalize reserved MetaTables."""
+    """Unavailable pending API-mediated application migrations."""
 
-    get_runtime_context()
-    command = _load_alembic_command("upgrade")
-    migration = _load_migration(provider)
-    alembic_output = _AlembicOutput()
-    prepared, config = _prepare_alembic_config(
-        migration,
-        timeout=timeout,
-        ttl_seconds=ttl_seconds,
-        alembic_output=alembic_output,
-    )
-    _emit_alembic_script_context(config, target_revision=target_revision)
-    _emit_status(f"Starting Alembic upgrade now target={target_revision}...")
-    with _forward_alembic_logging():
-        command.upgrade(config, target_revision)
-    _emit_status("Finalizing MetaTable catalog after upgrade...")
-    finalize_response = migration.finalize_metatable_catalog(
-        prepared=prepared,
-        alembic_revision=target_revision,
-        timeout=timeout,
-        on_metatable_finalized=_emit_metatable_finalization,
-        on_metatable_finalize_status=_emit_status,
-    )
-    _emit_status("MetaTable catalog finalization finished.")
-    _emit(
-        {
-            "ok": True,
-            "revision": target_revision,
-            "package": migration.package,
-            "migration_namespace": migration.migration_namespace,
-            "meta_table_uids": prepared.meta_table_uids,
-            "finalized_count": finalize_response.finalized_count,
-            "active_count": finalize_response.active_count,
-            "reserved_count": finalize_response.reserved_count,
-            "failed_count": finalize_response.failed_count,
-        },
-        json_output=json_output,
+    raise typer.BadParameter(
+        "Application-table migrations are unavailable until API-mediated execution "
+        "is implemented. Direct migration connections are disabled in every runtime."
     )
 
 
 @migrations.command("downgrade")
+@_close_migration_connections
 def downgrade(
     target_revision: str = typer.Argument(..., help="Target Alembic downgrade revision."),
     provider: str | None = typer.Option(
@@ -988,42 +898,9 @@ def downgrade(
     ttl_seconds: int = typer.Option(900, "--ttl-seconds", min=60, max=3600),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
 ) -> None:
-    """Run Alembic downgrade directly and finalize reserved MetaTables."""
+    """Unavailable pending API-mediated application migrations."""
 
-    get_runtime_context()
-    command = _load_alembic_command("downgrade")
-    migration = _load_migration(provider)
-    alembic_output = _AlembicOutput()
-    prepared, config = _prepare_alembic_config(
-        migration,
-        timeout=timeout,
-        ttl_seconds=ttl_seconds,
-        alembic_output=alembic_output,
-    )
-    _emit_alembic_script_context(config, target_revision=target_revision)
-    _emit_status(f"Starting Alembic downgrade now target={target_revision}...")
-    with _forward_alembic_logging():
-        command.downgrade(config, target_revision)
-    _emit_status("Finalizing MetaTable catalog after downgrade...")
-    finalize_response = migration.finalize_metatable_catalog(
-        prepared=prepared,
-        alembic_revision=target_revision,
-        timeout=timeout,
-        on_metatable_finalized=_emit_metatable_finalization,
-        on_metatable_finalize_status=_emit_status,
-    )
-    _emit_status("MetaTable catalog finalization finished.")
-    _emit(
-        {
-            "ok": True,
-            "revision": target_revision,
-            "package": migration.package,
-            "migration_namespace": migration.migration_namespace,
-            "meta_table_uids": prepared.meta_table_uids,
-            "finalized_count": finalize_response.finalized_count,
-            "active_count": finalize_response.active_count,
-            "reserved_count": finalize_response.reserved_count,
-            "failed_count": finalize_response.failed_count,
-        },
-        json_output=json_output,
+    raise typer.BadParameter(
+        "Application-table migrations are unavailable until API-mediated execution "
+        "is implemented. Direct migration connections are disabled in every runtime."
     )

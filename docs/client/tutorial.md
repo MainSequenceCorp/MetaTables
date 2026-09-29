@@ -1,7 +1,7 @@
 # Tutorial: from recorded prices to a readable table
 
 Build a small data pipeline with the MetaTables Python client. You will define
-three tables, migrate them through the API, load recorded prices, calculate daily
+three table contracts, load recorded prices, calculate daily
 returns, and read the result without running a producer.
 
 The complete code is in [examples/tutorial](../examples/tutorial/README.md).
@@ -62,7 +62,7 @@ The in-memory frames use the same grain as a pandas MultiIndex, with `time_index
 first and dtype `datetime64[ns, UTC]`. `adjusted_close` and `daily_return` are
 payload columns, not index dimensions.
 
-## 3. Migrate the tables
+## 3. Application schema prerequisite
 
 Start the [local API](../operations/local-runtime.md) from this checkout, and use
 the same API URL, private local token, and SDK login in the tutorial shell. SQLite
@@ -70,32 +70,33 @@ stores both catalog and rows; an unregistered branch such as `test` works. A
 hosted API uses the same commands with its configured source and permissions.
 
 ```bash
-export METATABLES_API_URL=http://127.0.0.1:8001
+export METATABLES_API_URL=http://127.0.0.1:18473
 ```
 
-The launcher upgrades the catalog automatically. The following migration command
-creates the application tables through the API-authorized Alembic target. Keep
-the API and migration client on the same filesystem in local mode.
-
-The example includes a [provider](../examples/tutorial/migrations/__init__.py),
-a [registry](../examples/tutorial/migrations/registry.py) selecting exactly these
-three models, and a complete [initial revision](../examples/tutorial/migrations/versions/metatables_market_tutorial/0001_create_market_tutorial_tables.py).
-Read that revision, then run:
+In Settings, check the runtime DataSource and explicitly choose **Run MetaTables
+migrations**, or select an already initialized database. Startup does not migrate.
+These are system migrations only. The tutorial's application migrations run
+through a deployment-approved provider inside the API in both modes:
 
 ```bash
-metatables migrations upgrade --provider examples.tutorial.migrations:migration head
-metatables migrations current --provider examples.tutorial.migrations:migration
+python -m examples.scripts.setup_metatables --development-client .local/development-client.json
 ```
 
-Expect revision `0001`. Upgrade reserves the provider registry and table catalog
-rows, applies the physical schema, finalizes them, and binds their metadata.
-`current` may resolve a registry and obtain migration credentials. The provider's
-Alembic version table is a fourth physical table used for migration bookkeeping.
-Do not call model `.register()` or `Base.metadata.create_all()` as an alternative
-to this catalog-aware workflow.
+Omit `--development-client` to use hosted deployment discovery. The API deployment
+must install `examples.tutorial.migrations` and enable its `market-tutorial` alias
+in `application_migration_providers`; the developer checkout already does so.
+The script reserves missing catalog bindings, applies outstanding Alembic revisions,
+and finalizes tables. It does not seed rows or run producers and receives no DB connection.
 
-Later schema changes need a new revision; the included revision is a fixed schema
-snapshot, so changing today's models cannot rewrite its historical meaning.
+The [provider](../examples/tutorial/migrations/__init__.py),
+[registry](../examples/tutorial/migrations/registry.py), and
+[initial revision](../examples/tutorial/migrations/versions/metatables_market_tutorial/0001_create_market_tutorial_tables.py)
+are the reviewed code executed by the API. Review them alongside
+[the migration boundary](define-and-migrate-tables.md). Every `seed`, `update`, and
+`read` command runs migration setup first, requiring Writer access to each existing
+provider table. VS Code launches also use `--prepare-data` to seed and run producers
+before reading. An independent `TimeIndexTableRef` reader needs Reader access only
+and does not run setup. Preview works immediately without an API.
 
 ## 4. Seed the instrument table
 
@@ -173,8 +174,8 @@ python -m scripts.test_postgresql -q tests/examples/test_tutorial.py
 
 The tests check fixture counts, per-symbol calculations, incremental boundaries,
 UTC precision, provider scope, and the immutable migration on temporary SQLite.
-The SQLite API test exercises real loopback HTTP, the migrated catalog, scoped
-Alembic execution, seeding, producers, and independent reads. It stubs SDK identity
+The SQLite API test exercises real loopback HTTP, the migrated catalog, deployment-approved application migrations, seeding, producers, and independent reads.
+It also verifies that the public migration connection path stays blocked. It stubs SDK identity
 while forbidding platform physical credentials and PostgreSQL connections.
 Two complete runs preserve 3 assets, 69 prices, and 66 returns. The PostgreSQL
 run additionally verifies hosted-dialect schema, uniqueness, and foreign keys.

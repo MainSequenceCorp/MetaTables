@@ -168,7 +168,7 @@ def test_tutorial_migration_seed_and_observations_in_postgresql():
             command.check(config)
 
             resource = SimpleNamespace(
-                uid=str(uuid4()), physical_schema=None, physical_table_name=Asset.__tablename__
+                uid=str(uuid4()), data_source_uid=str(uuid4()), physical_schema=None, physical_table_name=Asset.__tablename__
             )
             operation = seed_operation(resource, dialect="postgresql")
             for _ in range(2):

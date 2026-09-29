@@ -14,14 +14,14 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
+    TimeIndexQueryError,
+    fetch_time_index_query,
+)
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_time_index_queries import (
-    TimeIndexQueryError,
-    fetch_postgresql_time_index_query,
-)
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.models import MetaTable, MetaTableColumn, TimeIndexTable, UpdateNode
 from api.backend.persistence.table_queries import TableQueryRepository
@@ -50,7 +50,7 @@ class RangeRead(DimensionSelection):
 
 
 def physical_time_index_reader() -> Callable[..., dict | list]:
-    return fetch_postgresql_time_index_query
+    return fetch_time_index_query
 
 
 def _visible_table(
@@ -86,6 +86,8 @@ def _read(
         source = sources.get(
             table.data_source_uid,
         )
+        from api.backend.backends.operations import caller_table_source
+        source = caller_table_source(source, session, actor)
         params: dict[str, Any] = {
             "source": source,
             "physical_schema": table.physical_schema,
@@ -110,6 +112,7 @@ def _read(
             )
         from api.backend.contracts.values import coerce_selection
         column_types = dict(session.execute(select(MetaTableColumn.name, MetaTableColumn.data_type).where(MetaTableColumn.meta_table_uid == table.uid)).all())
+        params["column_types"] = column_types
         return physical_read(**coerce_selection(params, column_types))
     except DataSourceAdmissionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc

@@ -6,19 +6,41 @@ stores connection settings and platform Secret UIDs, never password or private-k
 values. The API resolves current Secret values when opening a connection.
 
 PostgreSQL, TimescaleDB, MySQL and Microsoft SQL Server (MSSQL) support this
-management lifecycle. MySQL and MSSQL do not yet support table operations or
-default selection. See the [engine support matrix](../concepts/data-sources.md#supported-engines-and-operations).
+management lifecycle and the complete table workflow on the selected runtime source. See the [engine support matrix](../concepts/data-sources.md#supported-engines-and-operations).
+The caller selects `class_type`; the API does not infer an engine from the host
+name or inspect a database server to choose one. Validation connects with the
+selected driver and runs `SELECT 1`. For `timescale_db`, that probe does not
+verify that the TimescaleDB extension is installed in the target database.
+
+Initialize the runtime through [Settings bootstrap](../operations/catalog-migrations.md)
+before using this registry API. The active runtime DataSource hosts the system catalog
+and default application tables. It exposes `can_manage: false` here in both modes;
+configuration, inspection and selection belong to Settings. Other registrations cannot
+replace it by setting `is_default`.
+
+The Admin site's **Data Sources** section also manages pre-bootstrap runtime candidates
+through `/runtime-source-candidates/`. These registrations can be created before the
+hosted catalog exists. Settings lists eligible PostgreSQL, TimescaleDB, MySQL and MSSQL candidates and
+selects one by UID through `/runtime-bootstrap/hosted/select/` while Local is active or
+`/runtime-bootstrap/select/` in Hosted mode. Selection does not itself switch runtime mode.
+
+Registry management mutations are hosted-only. Local mode exposes the workspace SQLite
+source as read-only metadata with `can_manage: false`; all POST, PATCH and DELETE
+operations below return `409 local_data_source_is_runtime_managed`. Hosted mode
+rejects SQLite records with `hosted_runtime_rejects_local_storage`, including
+records introduced outside this API. The same binding guards table operations
+and migration connections before credentials or file paths can be returned.
 
 ## Install drivers on the API server
 
-PostgreSQL/TimescaleDB use the included psycopg2 driver. SQLite is built in. For
-MySQL and MSSQL, install the corresponding extras in the environment running the
-API, using the same package revision as the API:
+PostgreSQL/TimescaleDB use the included psycopg2 driver. The package also includes
+pyodbc for MSSQL; SQLite is built in. For MySQL, install its optional extra in
+the environment running the API, using the same package revision as the API:
 
 ```sh
-python -m pip install 'mainsequence-metatable[mysql,mssql]'
+python -m pip install 'mainsequence-metatable[mysql]'
 # From a source checkout instead:
-python -m pip install -e '.[mysql,mssql]'
+python -m pip install -e '.[mysql]'
 ```
 
 MSSQL also requires **Microsoft ODBC Driver 18 for SQL Server** and the operating
@@ -26,7 +48,7 @@ system's ODBC driver manager. Follow Microsoft's installation instructions for
 [Linux](https://learn.microsoft.com/en-us/sql/connect/odbc/linux-mac/installing-the-microsoft-odbc-driver-for-sql-server)
 or [macOS](https://learn.microsoft.com/en-us/sql/connect/odbc/linux-mac/install-microsoft-odbc-driver-sql-server-macos).
 The API uses the installed driver name `ODBC Driver 18 for SQL Server`.
-The Admin browser and Python HTTP client need no database drivers.
+The Admin browser and Python HTTP client do not connect to databases directly.
 
 The API host must be able to reach the registered database. Password and TLS Secret
 UIDs must be accessible through the API process's ordinary SDK Secret context.
@@ -46,7 +68,7 @@ uses no Secret and does not need a registered branch.
 
 Responses include `uid`, `display_name`, `class_type`, `status`,
 `storage_access_mode`, `is_default`, `can_manage`, `created_at`, `configuration`,
-and `capabilities`. Only the creator receives configuration and Secret UIDs;
+and `capabilities`. Only Organization admins receive configuration and Secret UIDs;
 others receive `configuration: null` and `can_manage: false`. SQLite configuration
 is always hidden and its file path is controlled by the launcher.
 
@@ -59,7 +81,9 @@ check: explicitly validate after registration or a configuration change.
 ## Connection configuration
 
 All remote engines require `host`, `database_name`, and `database_user`.
-`password_secret_uid` is an optional UUID referencing a platform Secret.
+`password_secret_uid` is a UUID referencing a platform Secret. It is required
+for the selected hosted runtime, including databases that otherwise permit
+passwordless administrator connections: caller credentials are derived from it.
 Plaintext passwords, connection strings, arbitrary driver options, and unknown
 fields are rejected. Ports must be between 1 and 65535.
 
@@ -93,7 +117,7 @@ In MetaTables Admin, open **Data Sources → Register source**, choose an engine
 fill in connection settings and Secret UIDs, and save. The form supplies the
 engine's defaults and only its supported TLS options. Open the saved source to
 validate, edit, disable, or remove it. Table-capable sources also offer default
-selection. MySQL and MSSQL display their current table-operation limitation.
+selection. All hosted engines use the same bootstrap and table APIs.
 
 For a configuration edit, submit the complete configuration rather than a nested
 partial patch. The registration's engine cannot change; create another registration
@@ -104,7 +128,8 @@ for a different engine. The default schema of a referenced source cannot change.
 - `403`: another caller tried to manage the registration or replace its default.
 - `404`: the registration does not exist.
 - `409`: a source is disabled during validation, referenced/default during deletion,
-  has a protected schema, or lacks table capabilities for default selection.
+  has a protected schema, lacks table capabilities for default selection, or the
+  operation conflicts with the runtime's fixed storage binding.
 - `422`: invalid engine, configuration, field type, or Secret UID.
 - `503`: connection validation failed, including unavailable drivers or Secrets.
   Driver diagnostics and credentials are not returned. Validation failure records
@@ -113,3 +138,32 @@ for a different engine. The default schema of a referenced source cannot change.
 Remote probes use ten-second connection/query timeouts. Default replacement and
 deletion protections are checked by the API, including pending physical operations.
 Removing a registration never provisions, drops or deletes a database or Secret.
+
+## Database privileges and SQL behavior
+
+The runtime database must already exist. Its API database user needs permission
+to create and alter system tables, constraints and indexes during explicit setup,
+and the corresponding privileges for approved application migrations. MySQL 8.4
+uses the selected database as its SQL schema. SQL Server 2022 uses `dbo` for the
+system schema; application providers may use approved schemas in that database.
+
+The API database login manages native caller identities as well as schema. PostgreSQL
+requires `CREATEROLE`, ownership of the runtime database and management rights on
+`mt_owner` if it already exists. It stores the catalog in the private `metatables`
+schema. MySQL requires account/role administration, privilege disclosure and grant
+rights on the selected database, `TRIGGER` visibility, and permission to cancel
+other caller sessions. SQL Server requires login/user/role administration,
+`VIEW DEFINITION` and grant management. Managed database services must provide
+these capabilities; missing permissions leave caller SQL disabled.
+
+Hosted sources require a password Secret to derive per-User database credentials.
+MySQL global mandatory roles are unsupported. Registration admits ordinary tables
+only; it does not transfer external ownership. Privileged routines and triggers
+must not provide owner access, and registered foreign keys must use `RESTRICT` or
+`NO ACTION`. Setup and schema changes verify these safeguards, while the database
+checks permissions during each query. See [security](../security/index.md).
+
+MySQL uses `pyformat` parameters and SQL Server uses ordered `qmark` parameters.
+Both share the normal compiled SQL endpoint and limits. SQL Server upserts use a
+parameterized `MERGE` with `HOLDLOCK`; MySQL uses `ON DUPLICATE KEY UPDATE`.
+Timescale extension operations remain specific to TimescaleDB.

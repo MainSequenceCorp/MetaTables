@@ -1,0 +1,268 @@
+"""Source-bound operations consumed by shared routes and application services."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from api.backend.backends.contracts import (
+    PhysicalConnectionUnavailable,
+    PhysicalIndexStatistics,
+    PhysicalIndexStatisticsError,
+    PhysicalIntrospectionError,
+    PhysicalSnapshotError,
+    PhysicalSnapshotPage,
+    PhysicalTableDeleteError,
+    PhysicalTableDeleteOutcomeUnknown,
+    PhysicalTableError,
+    PhysicalTableOutcomeUnknown,
+    SQLExecutionError,
+    TimeIndexDeleteError,
+    TimeIndexDeleteOutcomeUnknown,
+    TimeIndexDeleteSnapshot,
+    TimeIndexQueryError,
+    TimeIndexReadError,
+    TimeIndexWriteError,
+    TimeIndexWriteOutcomeUnknown,
+    TimeIndexWriteSnapshot,
+)
+from api.backend.backends.registry import backend_for
+from api.backend.integrations.runtime_data_sources import RuntimeDataSource
+
+
+def caller_table_source(source, session, actor, *, write=False, table_uid=None):
+    """Use a caller's database identity for server-generated table operations."""
+    from dataclasses import replace
+    backend = backend_for(source)
+    identity = backend.access.admit_committed(session, actor, write=write)
+    if table_uid is not None:
+        from api.backend.domain.data_source_rules import DataSourceAdmissionError
+        from api.backend.persistence.grants import GrantRepository
+        from api.backend.persistence.models import MetaTable
+        table = session.get(MetaTable, table_uid)
+        if (table is None or table.data_source_uid != source.uid or table.provisioning_status != "active"
+                or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=write)):
+            raise DataSourceAdmissionError("table_access_changed", "Table access changed.", status_code=404)
+    return replace(source, execution_identity=identity)
+
+
+def fetch_index_statistics(
+    *,
+    source: RuntimeDataSource,
+    physical_schema: str | None,
+    physical_table_name: str,
+    time_index_name: str,
+    identity_dimensions: tuple[str, ...],
+    max_coordinates: int = 10000,
+):
+    return backend_for(source).tables.statistics(
+        physical_schema=physical_schema,
+        physical_table_name=physical_table_name,
+        time_index_name=time_index_name,
+        identity_dimensions=identity_dimensions,
+        max_coordinates=max_coordinates,
+    )
+
+
+def fetch_time_index_tail(
+    *,
+    source: RuntimeDataSource,
+    physical_schema: str | None,
+    physical_table_name: str,
+    time_index_name: str,
+    identity_dimensions: Sequence[str],
+    allowed_columns: Sequence[str],
+    dimension_filters: Mapping[str, Sequence[object]] | None,
+    columns: Sequence[str] | None,
+    limit: int,
+    offset: int,
+    ascending: bool = False,
+    column_types: Mapping[str, str] | None = None,
+):
+    return backend_for(source).tables.tail(
+        physical_schema=physical_schema,
+        physical_table_name=physical_table_name,
+        time_index_name=time_index_name,
+        identity_dimensions=identity_dimensions,
+        allowed_columns=allowed_columns,
+        dimension_filters=dimension_filters,
+        columns=columns,
+        limit=limit,
+        offset=offset,
+        ascending=ascending,
+        column_types=column_types,
+    )
+
+
+def drop_tables(*, source, tables):
+    return backend_for(source).tables.drop_many(tables=tables)
+
+
+def create_physical_table(
+    *,
+    source: RuntimeDataSource,
+    schema_name: str | None,
+    table_name: str,
+    contract: Mapping[str, Any],
+    management_mode: str = "platform_managed",
+    foreign_key_targets: Mapping[str, tuple[str, str]] | None = None,
+    if_not_exists: bool = True,
+):
+    return backend_for(source).tables.create(
+        schema_name=schema_name,
+        table_name=table_name,
+        contract=contract,
+        management_mode=management_mode,
+        foreign_key_targets=foreign_key_targets,
+        if_not_exists=if_not_exists,
+    )
+
+
+def write_time_index_chunk(
+    *,
+    source: RuntimeDataSource,
+    physical_schema: str | None,
+    physical_table_name: str,
+    time_index_name: str,
+    identity_dimensions: Sequence[str],
+    allowed_columns: Sequence[str],
+    records: Sequence[Mapping[str, object]],
+    overwrite: bool,
+    column_types: Mapping[str, str] | None = None,
+):
+    return backend_for(source).tables.write_chunk(
+        physical_schema=physical_schema,
+        physical_table_name=physical_table_name,
+        time_index_name=time_index_name,
+        identity_dimensions=identity_dimensions,
+        allowed_columns=allowed_columns,
+        records=records,
+        overwrite=overwrite,
+        column_types=column_types,
+    )
+
+
+def execute_sql(
+    *,
+    source,
+    identity,
+    sql_text,
+    operation="select",
+    parameters=None,
+    parameter_types=None,
+    max_rows=1000,
+    offset=0,
+    statement_timeout_ms=15000,
+    raw_query=False,
+):
+    return backend_for(source).sql.execute(
+        identity=identity,
+        sql_text=sql_text,
+        operation=operation,
+        parameters=parameters,
+        parameter_types=parameter_types,
+        max_rows=max_rows,
+        offset=offset,
+        statement_timeout_ms=statement_timeout_ms,
+        raw_query=raw_query,
+    )
+
+
+def fetch_table_snapshot(
+    *,
+    source: RuntimeDataSource,
+    physical_schema: str | None,
+    physical_table_name: str,
+    limit: int,
+    offset: int,
+    statement_timeout_ms: int = 15000,
+    column_types: Mapping[str, str] | None = None,
+):
+    return backend_for(source).tables.snapshot(
+        physical_schema=physical_schema,
+        physical_table_name=physical_table_name,
+        limit=limit,
+        offset=offset,
+        statement_timeout_ms=statement_timeout_ms,
+        column_types=column_types,
+    )
+
+
+def fetch_time_index_query(
+    *,
+    source: RuntimeDataSource,
+    physical_schema: str | None,
+    physical_table_name: str,
+    time_index_name: str,
+    identity_dimensions: Sequence[str],
+    allowed_columns: Sequence[str],
+    start_date: object | None = None,
+    end_date: object | None = None,
+    great_or_equal: bool = True,
+    less_or_equal: bool = True,
+    dimension_filters: Mapping[str, Sequence[object]] | None = None,
+    index_coordinates: Sequence[Mapping[str, object]] | None = None,
+    dimension_range_map: Sequence[Mapping[str, object]] | None = None,
+    columns: Sequence[str] | None = None,
+    limit: int = 500,
+    offset: int = 0,
+    latest: bool = False,
+    column_types: Mapping[str, str] | None = None,
+):
+    return backend_for(source).tables.query(
+        physical_schema=physical_schema,
+        physical_table_name=physical_table_name,
+        time_index_name=time_index_name,
+        identity_dimensions=identity_dimensions,
+        allowed_columns=allowed_columns,
+        start_date=start_date,
+        end_date=end_date,
+        great_or_equal=great_or_equal,
+        less_or_equal=less_or_equal,
+        dimension_filters=dimension_filters,
+        index_coordinates=index_coordinates,
+        dimension_range_map=dimension_range_map,
+        columns=columns,
+        limit=limit,
+        offset=offset,
+        latest=latest,
+        column_types=column_types,
+    )
+
+
+def introspect_physical_table(
+    *, source: RuntimeDataSource, physical_schema: str | None, physical_table_name: str
+):
+    return backend_for(source).tables.introspect(
+        physical_schema=physical_schema, physical_table_name=physical_table_name
+    )
+
+
+def drop_table(*, source: RuntimeDataSource, physical_schema: str | None, physical_table_name: str):
+    return backend_for(source).tables.drop(
+        physical_schema=physical_schema, physical_table_name=physical_table_name
+    )
+
+
+def delete_time_index_tail(
+    *,
+    source: RuntimeDataSource,
+    physical_schema: str | None,
+    physical_table_name: str,
+    time_index_name: str,
+    identity_dimensions: Sequence[str],
+    after_date: object | None,
+    dimension_filters: Mapping[str, Sequence[object]] | None,
+    index_coordinates: Sequence[Mapping[str, object]] | None,
+    dimension_range_map: Sequence[Mapping[str, object]] | None,
+):
+    return backend_for(source).tables.delete_tail(
+        physical_schema=physical_schema,
+        physical_table_name=physical_table_name,
+        time_index_name=time_index_name,
+        identity_dimensions=identity_dimensions,
+        after_date=after_date,
+        dimension_filters=dimension_filters,
+        index_coordinates=index_coordinates,
+        dimension_range_map=dimension_range_map,
+    )

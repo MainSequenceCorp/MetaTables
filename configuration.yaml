@@ -1,0 +1,6 @@
+# Developer checkout capability. Shared deployments must set this to false.
+# Runtime selection is kept in ignored .local/runtime-selection.json.
+local_mode_available: true
+# Reviewed, installed providers the API may execute on its selected runtime.
+application_migration_providers:
+  market-tutorial: examples.tutorial.migrations:migration

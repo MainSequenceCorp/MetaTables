@@ -13,10 +13,9 @@ from api.app.auth.local_actor import catalog_session
 from api.app.main import create_app
 from api.app.runtime import RuntimeConfig
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, MetaTableInheritedGrant, Namespace
+from api.backend.persistence.models import Base, Namespace
 
 
 @pytest.fixture
@@ -26,9 +25,6 @@ def namespaces_app(tmp_path, stub_source_metadata):
     env, user, team = (uuid4() for _ in range(3))
     with Session(engine) as session:
         pass
-        members = ActorMembershipRepository(session)
-        members.set_team(team_uid=team, active=True)
-        members.set_team_membership(team_uid=team, user_uid=user, member=True)
         rows = {}
         for name, environment in (
             ("Alpha", env), ("Beta", env), ("Hidden", env),
@@ -53,10 +49,10 @@ def namespaces_app(tmp_path, stub_source_metadata):
 
     app = create_app(RuntimeConfig.from_environment({}))
     app.dependency_overrides[catalog_session] = sessions
-    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user)
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, active_team_uids=frozenset({team}))
     try:
         with TestClient(app) as http:
-            yield SimpleNamespace(http=http, engine=engine, env=env,
+            yield SimpleNamespace(http=http, app=app, engine=engine, env=env,
                                   user=user, team=team, rows=rows)
     finally:
         engine.dispose()
@@ -74,10 +70,6 @@ def add_table(f, *, namespace="Alpha", name="prices", visible=True):
             GrantRepository(session).set_table_grant(
                 table_uid=table.uid, principal_kind="user", principal_uid=f.user, can_view=True, can_edit=False,
             )
-        else:
-            session.execute(delete(MetaTableInheritedGrant).where(
-                MetaTableInheritedGrant.meta_table_uid == table.uid
-            ))
         session.commit()
         return table.uid
 
@@ -100,15 +92,15 @@ def test_namespace_list_search_paging_and_slash_alias(namespaces_app):
     assert f.http.get("/namespaces/?search=absent").json()["count"] == 0
 
 
-def test_namespace_detail_and_counts_exclude_hidden_tables(namespaces_app):
+def test_namespace_grants_make_all_member_tables_visible(namespaces_app):
     f = namespaces_app
     add_table(f, name="visible")
     add_table(f, name="hidden", visible=False)
     response = f.http.get(f"/namespaces/{f.rows['Alpha']}/")
     assert response.status_code == 200
-    assert response.json()["relational_table_count"] == 1
+    assert response.json()["relational_table_count"] == 2
     assert response.json()["time_index_table_count"] == 0
-    assert f.http.get("/namespaces/").json()["results"][0]["relational_table_count"] == 1
+    assert f.http.get("/namespaces/").json()["results"][0]["relational_table_count"] == 2
 
 
 def test_namespace_tables_filter_page_and_project_real_rows(namespaces_app):
@@ -121,9 +113,9 @@ def test_namespace_tables_filter_page_and_project_real_rows(namespaces_app):
     response = f.http.get(path + "?limit=1&offset=0")
     assert response.status_code == 200
     page = response.json()
-    assert page["count"] == 2 and page["next"] and len(page["results"]) == 1
+    assert page["count"] == 3 and page["next"] and len(page["results"]) == 1
     second = f.http.get(page["next"]).json()
-    assert second["previous"] and second["next"] is None
+    assert second["previous"] and second["next"]
     assert second["results"][0]["uid"] != page["results"][0]["uid"]
     filtered = f.http.get(path + "?search=prices&kind=relational").json()
     assert filtered["count"] == 1 and filtered["results"][0]["uid"] == str(first)
@@ -134,11 +126,7 @@ def test_namespace_visible_through_table_grant_and_revocation(namespaces_app):
     f = namespaces_app
     add_table(f, namespace="Hidden")
     assert f.http.get(f"/namespaces/{f.rows['Hidden']}/").status_code == 200
-    with Session(f.engine) as session:
-        ActorMembershipRepository(session).set_team_membership(
-            team_uid=f.team, user_uid=f.user, member=False
-        )
-        session.commit()
+    f.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=f.user)
     assert f.http.get(f"/namespaces/{f.rows['Beta']}/").status_code == 404
     assert f.http.get("/namespaces/").json()["count"] == 2
 

@@ -15,9 +15,14 @@ import pandas as pd
 import psycopg2
 import pytest
 
-from api.backend.database_operations import database_operations, postgresql, temporal, timescaledb
-from api.backend.database_operations.runtime import DatabaseOperationError
-from api.backend.database_operations.validation import DatabaseValidationError
+from api.backend.backends.adapters.maintenance import (
+    database_operations,
+    postgresql,
+    temporal,
+    timescaledb,
+)
+from api.backend.backends.adapters.maintenance.runtime import DatabaseOperationError
+from api.backend.backends.adapters.maintenance.validation import DatabaseValidationError
 from api.backend.domain.data_source_rules import (
     CAPABILITIES,
     DataSourceAdmissionError,

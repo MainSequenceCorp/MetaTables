@@ -1,7 +1,7 @@
 """MetaTables command line interface.
 
-The table commands call this package's client models. The SDK supplies only
-authentication, DataSource resources, and CodeRepository context.
+The table commands call this package's client models. The SDK supplies
+authentication, identity, platform Secrets, and Git source context.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import json
 import os
 import socket
 from contextlib import contextmanager
-from functools import wraps
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -47,20 +46,6 @@ app.add_typer(time_index_table, name="time-index-table")
 app.add_typer(code_repository, name="code-repository")
 code_repository.add_typer(updates, name="time-index-table-updates")
 app.add_typer(migrations, name="migrations")
-local_storage = typer.Typer(help="Manage API-owned local storage")
-app.add_typer(local_storage, name="local-storage")
-@local_storage.command("adopt")
-def adopt_storage(legacy_directory: Path):
-    """Adopt an earlier local workspace after stopping its API. Originals remain intact."""
-    from mainsequence.code_repository_context import get_git_source_context
-
-    from api.backend.integrations.local_storage_adoption import adopt_local_storage
-    try:
-        workspace = adopt_local_storage(legacy_directory, source=get_git_source_context())
-    except (RuntimeError, ValueError) as exc:
-        raise typer.BadParameter(str(exc)) from exc
-    typer.echo(f"Adopted local workspace: {workspace.catalog_path.parent}")
-
 _json_output = False
 
 
@@ -74,15 +59,45 @@ def main(
     ctx.obj = {"json_output": json_output}
 
 
+@app.command("copy-metatables-skills")
+def copy_metatables_skills(
+    path: Path = typer.Option(Path("."), "--path", help="Consuming project directory; defaults to the current directory."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show the copy plan without writing to the project."),
+) -> None:
+    """Copy packaged client skills into a consuming project's .agents/skills/metatables/."""
+    from .skills import copy_client_skills
+
+    try:
+        payload = copy_client_skills(path, dry_run=dry_run)
+    except (OSError, RuntimeError, ValueError, ImportError) as exc:
+        if _json_output:
+            typer.echo(json.dumps({"error": str(exc), "dry_run": dry_run}))
+        else:
+            typer.echo(f"MetaTables: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if _json_output:
+        _print(payload)
+    else:
+        action = "Would update" if dry_run else "Updated"
+        typer.echo(f"{action} {payload['updated_count']} client skills in {payload['destination_root']} (MetaTables {payload['pinned_version']}).")
+        for skill in payload["updated"]:
+            typer.echo(f"  {skill['name']}")
+
+
 @app.command("serve")
 def serve(
     local: bool = typer.Option(False, "--local", help="Run the standalone local runtime."),
-    port: int = typer.Option(8001, "--port", min=1, max=65535),
-    migrate: bool = typer.Option(False, "--migrate", help="Upgrade the catalog schema before starting."),
+    port: int = typer.Option(18473, "--port", min=1, max=65535),
+    configuration: Path | None = typer.Option(None, "--configuration", help="Deployment configuration.yaml path."),
 ) -> None:
     """Run the MetaTables API for local Python library clients."""
     if not local:
         raise typer.BadParameter("Select --local to run the local runtime.")
+    from api.app.configuration import DeploymentConfiguration
+    try:
+        DeploymentConfiguration.load(configuration).require_development()
+    except RuntimeError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     token = os.environ.get("METATABLES_LOCAL_TOKEN", "")
     if len(token) < 40 or not token.isascii():
         raise typer.BadParameter("Set METATABLES_LOCAL_TOKEN to a generated private token of at least 40 ASCII characters.")
@@ -91,16 +106,14 @@ def serve(
         listener.bind(("127.0.0.1", port))
         listener.listen(128)
         os.environ.update({
-            "METATABLES_LOCAL_RUNTIME": "true",
             "METATABLES_LOCAL_BIND_HOST": "127.0.0.1",
             "METATABLES_LOCAL_BIND_PORT": str(port),
             "METATABLES_LOCAL_LISTENER_FD": str(listener.fileno()),
         })
         from api.app.runtime import RuntimeConfig
 
-        config = RuntimeConfig.from_environment()
-        # Local startup always upgrades its selected catalog through the common
-        # packaged Alembic history. --migrate remains accepted for existing scripts.
+        config = RuntimeConfig.from_environment(local_mode=True, configuration_path=configuration)
+        # Initialization is explicit through Settings in both runtime modes.
         import uvicorn
 
         from api.app.main import create_app
@@ -115,11 +128,10 @@ def serve(
 @contextmanager
 def _client_transport():
     """Configure only MetaTables models; do not redirect SDK platform calls."""
-    root = os.environ.get("METATABLES_API_URL", "").rstrip("/")
-    if not root:
-        raise RuntimeError("Set METATABLES_API_URL to the MetaTables service API base URL.")
     from mainsequence.cli.config import get_tokens
     from mainsequence.client.utils import loaders
+
+    from metatables.endpoint import api_endpoint_scope
 
     tokens = get_tokens()
     access = str(tokens.get("access") or os.environ.get("MAINSEQUENCE_ACCESS_TOKEN") or "")
@@ -128,23 +140,17 @@ def _client_transport():
         raise RuntimeError("No MainSequence session. Run 'mainsequence login' first.")
     previous_provider = loaders.provider
     previous_auth_mode = os.environ.get("MAINSEQUENCE_AUTH_MODE")
-    model_module = import_module("metatables.models")
-    model_classes = tuple(getattr(model_module, name) for name in ("MetaTable", "TimeIndexMetaTable", "TimeIndexTableUpdate"))
-    previous_roots = {cls: cls.ROOT_URL for cls in model_classes}
     try:
         os.environ["MAINSEQUENCE_AUTH_MODE"] = "jwt"
         loaders.use_jwt(access=access, refresh=refresh or None)
-        for cls in model_classes:
-            cls.ROOT_URL = root
-        yield
+        with api_endpoint_scope():
+            yield
     finally:
         loaders.provider = previous_provider
         if previous_auth_mode is None:
             os.environ.pop("MAINSEQUENCE_AUTH_MODE", None)
         else:
             os.environ["MAINSEQUENCE_AUTH_MODE"] = previous_auth_mode
-        for cls, old_root in previous_roots.items():
-            cls.ROOT_URL = old_root
 
 
 def _execute(operation):
@@ -390,21 +396,8 @@ def list_updates(
     _execute(lambda: TimeIndexTableUpdate.filter(timeout=timeout))
 
 
-# Migration lifecycle commands need the same MetaTables transport as table
-# commands. Scaffold is local and intentionally does not require a session.
-for _migration_command in migrations.registered_commands:
-    if _migration_command.name == "scaffold":
-        continue
-    _original_callback = _migration_command.callback
-
-    def _with_transport(callback):
-        @wraps(callback)
-        def wrapped(*args, **kwargs):
-            with _client_transport():
-                return callback(*args, **kwargs)
-        return wrapped
-
-    _migration_command.callback = _with_transport(_original_callback)
+# Migration commands currently either author offline files or fail before
+# transport. Reintroduce request transport only with API-mediated execution.
 
 
 if __name__ == "__main__":

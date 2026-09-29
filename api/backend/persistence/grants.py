@@ -1,20 +1,19 @@
-"""Local MetaTable grant mutations and the scoped object predicate."""
-
+"""Application-owned grants, live namespace inheritance, and durable audit."""
 from __future__ import annotations
 
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import and_, exists, false, or_, select
+from sqlalchemy import and_, exists, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import (
+    GrantAudit,
     MetaTable,
     MetaTableGrant,
-    MetaTableInheritedGrant,
     Namespace,
     NamespaceGrant,
 )
@@ -22,337 +21,126 @@ from api.backend.persistence.models import (
 PrincipalKind = Literal["user", "team"]
 
 
+def principal_predicate(model, actor):
+    return or_(
+        and_(model.principal_kind == "user", model.principal_uid == actor.user_uid),
+        and_(model.principal_kind == "team", model.principal_uid.in_(actor.active_team_uids)),
+    )
+
+
 class GrantRepository:
-    """Internal catalog operations; callers own transactions and operation admission."""
+    """Internal mutations; HTTP operations recheck admission under the catalog lock."""
+    def revoke_all_table_grants(self, table_uid, *, actor_user_uid):
+        for grant in list(self.session.scalars(select(MetaTableGrant).where(MetaTableGrant.meta_table_uid == table_uid))):
+            self.revoke_table_grant(table_uid=table_uid, principal_kind=grant.principal_kind,
+                                   principal_uid=grant.principal_uid, actor_user_uid=actor_user_uid)
 
     def __init__(self, session: Session):
         self.session = session
 
-    def _table(
-        self, *, table_uid: UUID
-    ) -> MetaTable:
-        table = self.session.get(MetaTable, table_uid)
-        if (
-            table is None
-        ):
-            raise CatalogInvariantError("MetaTable does not exist in the catalog")
-        return table
+    def _target(self, kind, uid):
+        target = self.session.get(MetaTable if kind == "table" else Namespace, uid)
+        if target is None:
+            raise CatalogInvariantError("Resource does not exist in the catalog")
+        return target
 
-    def set_table_grant(
-        self,
-        *,
-        table_uid: UUID,
-        principal_kind: PrincipalKind,
-        principal_uid: UUID,
-        can_view: bool,
-        can_edit: bool,
-        granted_by_user_uid: UUID | None = None,
-    ) -> MetaTableGrant:
-        if principal_kind not in ("user", "team"):
-            raise CatalogInvariantError("Grant principal_kind must be user or team")
-        if not isinstance(principal_uid, UUID):
-            raise CatalogInvariantError("Grant principal_uid must be a UUID")
-        if not isinstance(can_view, bool) or not isinstance(can_edit, bool):
-            raise CatalogInvariantError("Grant permissions must be booleans")
-        if can_edit and not can_view:
-            raise CatalogInvariantError("An edit grant must include view")
-        if not can_view:
-            raise CatalogInvariantError("An empty grant must be revoked")
+    def _set(self, kind, uid, principal_kind, principal_uid, can_view, can_edit, granted_by_user_uid):
+        if principal_kind not in ("user", "team") or not isinstance(principal_uid, UUID):
+            raise CatalogInvariantError("Invalid grant principal")
+        if type(can_view) is not bool or type(can_edit) is not bool or not can_view:
+            raise CatalogInvariantError("A Reader or Writer grant is required; revoke empty grants")
         lock_catalog(self.session)
-        self._table(
-            table_uid=table_uid,
-        )
-        grant = self.session.scalar(
-            select(MetaTableGrant)
-            .where(
-                MetaTableGrant.meta_table_uid == table_uid,
-                MetaTableGrant.principal_kind == principal_kind,
-                MetaTableGrant.principal_uid == principal_uid,
-            )
-            .with_for_update()
-        )
+        self._target(kind, uid)
+        model, target_column = self._model(kind)
+        grant = self.session.scalar(select(model).where(target_column == uid,
+            model.principal_kind == principal_kind, model.principal_uid == principal_uid).with_for_update())
+        access = "writer" if can_edit else "reader"
+        previous = grant.access_level if grant else None
         if grant is None:
-            grant = MetaTableGrant(
-                meta_table_uid=table_uid,
-                principal_kind=principal_kind,
-                principal_uid=principal_uid,
-                can_view=can_view,
-                can_edit=can_edit,
-                granted_by_user_uid=granted_by_user_uid,
-            )
+            grant = model(**{target_column.key: uid}, principal_kind=principal_kind,
+                          principal_uid=principal_uid, access_level=access, granted_by_user_uid=granted_by_user_uid)
             self.session.add(grant)
-        else:
-            grant.can_view = can_view
-            grant.can_edit = can_edit
-            grant.granted_by_user_uid = granted_by_user_uid
+        elif previous != access:
+            grant.access_level, grant.granted_by_user_uid = access, granted_by_user_uid
+        if previous != access:
+            self.session.add(GrantAudit(target_kind=kind, target_uid=uid, principal_kind=principal_kind,
+                principal_uid=principal_uid, previous_access=previous, new_access=access, actor_user_uid=granted_by_user_uid))
         self.session.flush()
         return grant
 
-    def revoke_table_grant(
-        self,
-        *,
-        table_uid: UUID,
-        principal_kind: PrincipalKind,
-        principal_uid: UUID,
-    ) -> bool:
-        if principal_kind not in ("user", "team") or not isinstance(principal_uid, UUID):
-            raise CatalogInvariantError("Invalid grant principal")
+    @staticmethod
+    def _model(kind):
+        return (MetaTableGrant, MetaTableGrant.meta_table_uid) if kind == "table" else (NamespaceGrant, NamespaceGrant.namespace_uid)
+
+    def _revoke(self, kind, uid, principal_kind, principal_uid, actor_user_uid):
         lock_catalog(self.session)
-        self._table(
-            table_uid=table_uid,
-        )
-        grant = self.session.scalar(
-            select(MetaTableGrant)
-            .where(
-                MetaTableGrant.meta_table_uid == table_uid,
-                MetaTableGrant.principal_kind == principal_kind,
-                MetaTableGrant.principal_uid == principal_uid,
-            )
-            .with_for_update()
-        )
+        self._target(kind, uid)
+        model, target_column = self._model(kind)
+        grant = self.session.scalar(select(model).where(target_column == uid,
+            model.principal_kind == principal_kind, model.principal_uid == principal_uid).with_for_update())
         if grant is None:
             return False
+        self.session.add(GrantAudit(target_kind=kind, target_uid=uid, principal_kind=principal_kind,
+            principal_uid=principal_uid, previous_access=grant.access_level, new_access=None, actor_user_uid=actor_user_uid))
         self.session.delete(grant)
         self.session.flush()
         return True
 
-    def _namespace(
-        self, *, namespace_uid: UUID
-    ) -> Namespace:
-        namespace = self.session.get(Namespace, namespace_uid)
-        if (
-            namespace is None
-        ):
-            raise CatalogInvariantError("Namespace does not exist in the catalog")
-        return namespace
+    def set_table_grant(self, *, table_uid, principal_kind, principal_uid, can_view=True, can_edit=False, granted_by_user_uid=None):
+        return self._set("table", table_uid, principal_kind, principal_uid, can_view, can_edit, granted_by_user_uid)
 
-    def set_namespace_grant(
-        self,
-        *,
-        namespace_uid: UUID,
-        principal_kind: PrincipalKind,
-        principal_uid: UUID,
-        can_view: bool,
-        can_edit: bool,
-        granted_by_user_uid: UUID | None = None,
-    ) -> tuple[NamespaceGrant, int]:
-        """Upsert a Namespace grant and apply it to every assigned table."""
-        if principal_kind not in ("user", "team") or not isinstance(principal_uid, UUID):
-            raise CatalogInvariantError("Invalid grant principal")
-        if not isinstance(can_view, bool) or not isinstance(can_edit, bool):
-            raise CatalogInvariantError("Grant permissions must be booleans")
-        if can_edit and not can_view:
-            raise CatalogInvariantError("An edit grant must include view")
-        if not can_view:
-            raise CatalogInvariantError("An empty grant must be revoked")
-        lock_catalog(self.session)
-        self._namespace(
-            namespace_uid=namespace_uid,
-        )
-        grant = self.session.scalar(
-            select(NamespaceGrant)
-            .where(
-                NamespaceGrant.namespace_uid == namespace_uid,
-                NamespaceGrant.principal_kind == principal_kind,
-                NamespaceGrant.principal_uid == principal_uid,
-            )
-            .with_for_update()
-        )
-        if grant is None:
-            grant = NamespaceGrant(
-                namespace_uid=namespace_uid,
-                principal_kind=principal_kind,
-                principal_uid=principal_uid,
-                can_view=can_view,
-                can_edit=can_edit,
-                granted_by_user_uid=granted_by_user_uid,
-            )
-            self.session.add(grant)
-        else:
-            grant.can_view = can_view
-            grant.can_edit = can_edit
-            grant.granted_by_user_uid = granted_by_user_uid
-        self.session.flush()
-        table_uids = self.session.scalars(
-            select(MetaTable.uid).where(
-                MetaTable.namespace_uid == namespace_uid,
-            )
-        ).all()
-        for table_uid in table_uids:
-            self._materialize_grant(table_uid=table_uid, grant=grant)
-        self.session.flush()
-        return grant, len(table_uids)
+    def revoke_table_grant(self, *, table_uid, principal_kind, principal_uid, actor_user_uid=None):
+        return self._revoke("table", table_uid, principal_kind, principal_uid, actor_user_uid)
 
-    def revoke_namespace_grant(
-        self,
-        *,
-        namespace_uid: UUID,
-        principal_kind: PrincipalKind,
-        principal_uid: UUID,
-    ) -> bool:
-        """Stop future propagation; already copied table grants remain."""
-        if principal_kind not in ("user", "team") or not isinstance(principal_uid, UUID):
-            raise CatalogInvariantError("Invalid grant principal")
-        lock_catalog(self.session)
-        self._namespace(
-            namespace_uid=namespace_uid,
-        )
-        grant = self.session.scalar(
-            select(NamespaceGrant)
-            .where(
-                NamespaceGrant.namespace_uid == namespace_uid,
-                NamespaceGrant.principal_kind == principal_kind,
-                NamespaceGrant.principal_uid == principal_uid,
-            )
-            .with_for_update()
-        )
-        if grant is None:
-            return False
-        self.session.delete(grant)
-        self.session.flush()
-        return True
+    def set_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, can_view=True, can_edit=False, granted_by_user_uid=None):
+        grant = self._set("namespace", namespace_uid, principal_kind, principal_uid, can_view, can_edit, granted_by_user_uid)
+        return grant, self.session.scalar(select(func.count()).select_from(MetaTable).where(MetaTable.namespace_uid == namespace_uid))
 
-    def _materialize_grant(self, *, table_uid: UUID, grant: NamespaceGrant) -> None:
-        copied = self.session.scalar(
-            select(MetaTableInheritedGrant)
-            .where(
-                MetaTableInheritedGrant.meta_table_uid == table_uid,
-                MetaTableInheritedGrant.source_namespace_uid == grant.namespace_uid,
-                MetaTableInheritedGrant.principal_kind == grant.principal_kind,
-                MetaTableInheritedGrant.principal_uid == grant.principal_uid,
-            )
-            .with_for_update()
-        )
-        if copied is None:
-            copied = MetaTableInheritedGrant(
-                meta_table_uid=table_uid,
-                source_namespace_uid=grant.namespace_uid,
-                principal_kind=grant.principal_kind,
-                principal_uid=grant.principal_uid,
-            )
-            self.session.add(copied)
-        copied.can_view = grant.can_view
-        copied.can_edit = grant.can_edit
-        copied.granted_by_user_uid = grant.granted_by_user_uid
-        self.session.flush()
-
-    def apply_namespace_grants_to_table(
-        self,
-        *,
-        table_uid: UUID,
-        namespace_uid: UUID,
-    ) -> int:
-        """Apply current grants after assignment, retaining earlier copied grants."""
-        lock_catalog(self.session)
-        table = self._table(
-            table_uid=table_uid,
-        )
-        self._namespace(
-            namespace_uid=namespace_uid,
-        )
-        if table.namespace_uid != namespace_uid:
-            raise CatalogInvariantError("MetaTable is not assigned to this Namespace")
-        grants = self.session.scalars(
-            select(NamespaceGrant).where(NamespaceGrant.namespace_uid == namespace_uid)
-        ).all()
-        for grant in grants:
-            self._materialize_grant(table_uid=table_uid, grant=grant)
-        return len(grants)
-
-    def propagate_namespace_grants(
-        self, *, namespace_uid: UUID
-    ) -> tuple[int, int]:
-        """Return (table count, copied grant count) for explicit reapplication."""
-        lock_catalog(self.session)
-        self._namespace(
-            namespace_uid=namespace_uid,
-        )
-        table_uids = self.session.scalars(
-            select(MetaTable.uid).where(
-                MetaTable.namespace_uid == namespace_uid,
-            )
-        ).all()
-        grants = self.session.scalars(
-            select(NamespaceGrant).where(NamespaceGrant.namespace_uid == namespace_uid)
-        ).all()
-        for table_uid in table_uids:
-            for grant in grants:
-                self._materialize_grant(table_uid=table_uid, grant=grant)
-        return len(table_uids), len(table_uids) * len(grants)
+    def revoke_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, actor_user_uid=None):
+        return self._revoke("namespace", namespace_uid, principal_kind, principal_uid, actor_user_uid)
 
     @staticmethod
-    def namespace_view_predicate(actor: TrustedActorFacts):
-        """Expose only granted namespaces or those containing visible tables."""
+    def namespace_access_predicate(actor, *, edit=False):
         if not actor.user_active:
             return false()
-        principal = or_(
-            and_(NamespaceGrant.principal_kind == "user", NamespaceGrant.principal_uid == actor.user_uid),
-            and_(NamespaceGrant.principal_kind == "team", NamespaceGrant.principal_uid.in_(actor.active_team_uids)),
-        )
-        granted = exists(select(NamespaceGrant.uid).where(
+        return exists(select(NamespaceGrant.uid).where(
             NamespaceGrant.namespace_uid == Namespace.uid,
-            NamespaceGrant.can_view.is_(True), principal,
-        ))
-        visible_tables = exists(select(MetaTable.uid).where(
-            MetaTable.namespace_uid == Namespace.uid,
-            GrantRepository.table_access_predicate(actor),
-        ))
-        return and_(
-            or_(granted, visible_tables),
-        )
+            (NamespaceGrant.can_edit if edit else NamespaceGrant.can_view),
+            principal_predicate(NamespaceGrant, actor)))
 
     @staticmethod
-    def table_access_predicate(actor: TrustedActorFacts, *, edit: bool = False):
-        """Composable SQL predicate for detail, list, count, and search queries."""
+    def namespace_view_predicate(actor):
+        return or_(GrantRepository.namespace_access_predicate(actor), exists(select(MetaTable.uid).where(
+            MetaTable.namespace_uid == Namespace.uid, GrantRepository.table_access_predicate(actor))))
+
+    def may_assign_namespace(self, *, namespace_uid, actor):
+        return actor.user_active and (actor.is_admin or self.session.scalar(select(Namespace.uid).where(
+            Namespace.uid == namespace_uid, self.namespace_access_predicate(actor, edit=True))) is not None)
+
+    @staticmethod
+    def table_access_predicate(actor: TrustedActorFacts, *, edit=False):
         if not actor.user_active:
             return false()
+        direct = exists(select(MetaTableGrant.uid).where(
+            MetaTableGrant.meta_table_uid == MetaTable.uid,
+            (MetaTableGrant.can_edit if edit else MetaTableGrant.can_view),
+            principal_predicate(MetaTableGrant, actor)))
+        inherited = exists(select(NamespaceGrant.uid).where(
+            NamespaceGrant.namespace_uid == MetaTable.namespace_uid,
+            (NamespaceGrant.can_edit if edit else NamespaceGrant.can_view),
+            principal_predicate(NamespaceGrant, actor)))
+        return or_(direct, inherited)
 
-        def matching_principal(grant_model):
-            return or_(
-                and_(
-                    grant_model.principal_kind == "user",
-                    grant_model.principal_uid == actor.user_uid,
-                ),
-                *(
-                    [
-                        and_(
-                            grant_model.principal_kind == "team",
-                            grant_model.principal_uid.in_(actor.active_team_uids),
-                        )
-                    ]
-                    if actor.active_team_uids
-                    else []
-                ),
-            )
+    def may_access_table(self, *, table_uid, actor, edit=False):
+        return self.session.scalar(select(MetaTable.uid).where(MetaTable.uid == table_uid,
+            self.table_access_predicate(actor, edit=edit)).limit(1)) is not None
 
-        matching_grants = []
-        for grant_model in (MetaTableGrant, MetaTableInheritedGrant):
-            permission_column = grant_model.can_edit if edit else grant_model.can_view
-            matching_grants.append(
-                exists(
-                    select(grant_model.uid).where(
-                        grant_model.meta_table_uid == MetaTable.uid,
-                        permission_column.is_(True),
-                        matching_principal(grant_model),
-                    )
-                )
-            )
-        return and_(
-            or_(*matching_grants),
-        )
-
-    def may_access_table(
-        self, *, table_uid: UUID, actor: TrustedActorFacts, edit: bool = False
-    ) -> bool:
-        """Default deny; actor facts must come from verified local admission."""
-        return (
-            self.session.scalar(
-                select(MetaTable.uid)
-                .where(
-                    MetaTable.uid == table_uid,
-                    self.table_access_predicate(actor, edit=edit),
-                )
-                .limit(1)
-            )
-            is not None
-        )
+    def contributions(self, *, table, actor=None):
+        direct = select(MetaTableGrant).where(MetaTableGrant.meta_table_uid == table.uid)
+        inherited = select(NamespaceGrant).where(NamespaceGrant.namespace_uid == table.namespace_uid)
+        if actor is not None:
+            direct = direct.where(principal_predicate(MetaTableGrant, actor))
+            inherited = inherited.where(principal_predicate(NamespaceGrant, actor))
+        return [{"grant_uid": str(g.uid), "source": source, "namespace_uid": str(table.namespace_uid) if source == "namespace" else None,
+                 "principal_kind": g.principal_kind, "principal_uid": str(g.principal_uid), "access_level": g.access_level}
+                for source, query in (("direct", direct), ("namespace", inherited)) for g in self.session.scalars(query)]

@@ -5,9 +5,9 @@ from uuid import uuid4
 
 import pytest
 
+from api.backend.backends.adapters.source_validation import validate_connection
 from api.backend.integrations.catalog_data_sources import resolve_source
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
-from api.backend.integrations.source_validation import validate_connection
 
 
 def source(engine, **configuration):

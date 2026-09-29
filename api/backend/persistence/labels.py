@@ -93,7 +93,7 @@ class LabelRepository:
             label = self.session.scalar(
                 select(Label).where(
                     Label.slug == slug,
-                    Label.is_active.is_(True),
+                    Label.is_active.__eq__(True),
                 )
             )
             if label is None and create_missing:

@@ -13,9 +13,8 @@ from api.app.auth.boundary import AdmittedCaller, admit_request
 from api.app.auth.local_actor import catalog_session
 from api.app.main import app
 from api.app.routes.table_delete import data_source_provider, physical_table_deleter
+from api.backend.backends.adapters.postgresql_table_delete import PhysicalTableDeleteError
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.integrations.postgresql_table_delete import PhysicalTableDeleteError
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base, PhysicalOperation
@@ -33,14 +32,15 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
         pass
         table = CatalogRepository(session).register_table(TableRegistration(
              data_source_uid=source_uid, physical_table_name="observations",
-            management_mode="external_registered", schema_management_mode="external_registered",
-            provisioning_status="active",
+            management_mode="platform_managed", schema_management_mode="backend_managed",
+            provisioning_status="reserved",
         ))
+        table.provisioning_status = "active"
         table_uid = table.uid
         hidden = CatalogRepository(session).register_table(TableRegistration(
              data_source_uid=source_uid, physical_table_name="hidden",
-            management_mode="external_registered", schema_management_mode="external_registered",
-            provisioning_status="active",
+            management_mode="platform_managed", schema_management_mode="backend_managed",
+            provisioning_status="reserved",
         ))
         hidden_uid = hidden.uid
         GrantRepository(session).set_table_grant(
@@ -76,7 +76,7 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
     app.dependency_overrides[physical_table_deleter] = lambda: physical_drop
     try:
         with TestClient(app) as client:
-            monkeypatch.setattr(MetaTable, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 MetaTable, "_sdk_owned_query_context",
@@ -115,9 +115,10 @@ def test_physical_drop_failure_preserves_catalog(tmp_path):
         pass
         table = CatalogRepository(session).register_table(TableRegistration(
              data_source_uid=source_uid, physical_table_name="observations",
-            management_mode="external_registered", schema_management_mode="external_registered",
-            provisioning_status="active",
+            management_mode="platform_managed", schema_management_mode="backend_managed",
+            provisioning_status="reserved",
         ))
+        table.provisioning_status = "active"
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
@@ -175,9 +176,10 @@ def test_delete_reconciles_if_protection_changes_during_physical_drop(tmp_path):
         pass
         table = CatalogRepository(session).register_table(TableRegistration(
              data_source_uid=source_uid, physical_table_name="observations",
-            management_mode="external_registered", schema_management_mode="external_registered",
-            provisioning_status="active",
+            management_mode="platform_managed", schema_management_mode="backend_managed",
+            provisioning_status="reserved",
         ))
+        table.provisioning_status = "active"
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,

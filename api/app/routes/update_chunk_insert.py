@@ -18,16 +18,16 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_introspection import data_source_provider
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.data_source_provider import DataSourceProvider
-from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-from api.backend.integrations.postgresql_time_index_write import (
+from api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
     TimeIndexWriteError,
     TimeIndexWriteOutcomeUnknown,
     TimeIndexWriteSnapshot,
-    write_postgresql_time_index_chunk,
+    write_time_index_chunk,
 )
+from api.backend.domain.data_source_rules import DataSourceAdmissionError
+from api.backend.domain.permission_rules import TrustedActorFacts
+from api.backend.integrations.data_source_provider import DataSourceProvider
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
@@ -47,7 +47,7 @@ class ChunkUpload(BaseModel):
 
 
 def physical_chunk_writer() -> Callable[..., TimeIndexWriteSnapshot]:
-    return write_postgresql_time_index_chunk
+    return write_time_index_chunk
 
 
 def _decode_chunk(encoded: str) -> list[dict]:
@@ -103,8 +103,13 @@ def insert_data_into_table(
         source = sources.get(
             table.data_source_uid,
         )
+        from api.backend.backends.operations import caller_table_source
+        source = caller_table_source(source, session, actor, write=True, table_uid=table.uid)
+        if update.output_table_uid != table.uid:
+            raise HTTPException(409, "Update output changed during admission.")
         from api.backend.contracts.values import coerce_record
         column_types = dict(session.execute(select(MetaTableColumn.name, MetaTableColumn.data_type).where(MetaTableColumn.meta_table_uid == table.uid)).all())
+        allowed_columns = tuple(column_types)
         records = [coerce_record(row, column_types) for row in records]
         snapshot = physical_write(
             source=source,
@@ -113,6 +118,7 @@ def insert_data_into_table(
             time_index_name=specialization.time_index_name,
             identity_dimensions=tuple(specialization.index_names[1:]),
             allowed_columns=allowed_columns,
+            column_types=column_types,
             records=records,
             overwrite=payload.overwrite,
         )

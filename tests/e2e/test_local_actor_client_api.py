@@ -13,14 +13,13 @@ from api.app.auth.boundary import AdmittedCaller, admit_request
 from api.app.auth.local_actor import catalog_session
 from api.app.main import app
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base, MetaTableForeignKey
 from metatables import MetaTable
 
 
-def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, monkeypatch):
+def test_client_detail_validation_uses_platform_membership_and_revocation(tmp_path, monkeypatch):
     from metatables import models
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
@@ -35,15 +34,6 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
     with Session(engine) as session:
         catalog = CatalogRepository(session)
         pass
-        members = ActorMembershipRepository(session)
-        members.set_team(
-             team_uid=team_uid, active=True
-        )
-        members.set_team_membership(
-            team_uid=team_uid,
-            user_uid=user_uid,
-            member=True,
-        )
         table = catalog.register_table(
             TableRegistration(
                 data_source_uid=data_source_uid,
@@ -91,7 +81,7 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
 
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=user_uid,
+        user_uid=user_uid, active_team_uids=frozenset({team_uid}),
     )
     try:
         with TestClient(app) as client:
@@ -103,7 +93,7 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
                     params=payload.get("params"),
                 )
 
-            monkeypatch.setattr(MetaTable, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(models, "make_request", in_process_request)
             public_table = MetaTable(
@@ -145,13 +135,7 @@ def test_client_detail_validation_uses_local_member_and_revocation(tmp_path, mon
                 session.commit()
             assert public_table.get_schema_graph(include_incoming=True)["edges"] == []
 
-            with Session(engine) as session:
-                ActorMembershipRepository(session).set_team_membership(
-                    team_uid=team_uid,
-                    user_uid=user_uid,
-                    member=False,
-                )
-                session.commit()
+            app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user_uid)
             denied = client.post(
                 f"/meta-tables/{table_uid}/validate-contract",
                 json={"table_contract": contract},

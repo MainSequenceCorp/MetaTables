@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime
 import gc
 import json
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,7 @@ from metatables.instrumentation import tracer
 
 # Client and ORM Models
 from metatables.models import BaseUpdateStatistics
+from metatables.run_logging import configure_run_logging, platform_job_reference, run_log_context
 
 if TYPE_CHECKING:
     from .updaters import TimeIndexTableUpdater
@@ -234,16 +236,39 @@ class UpdateRunner:
         update_only_tree: bool = False,
         override_update_stats: BaseUpdateStatistics | None = None,
         execution_trace_id: str | None = None,
+        root_run_uid: str | None = None,
     ):
+        configure_run_logging()
         self.updater = table_updater
         self.logger = self.updater.logger
-        self.update_tree = update_tree
+        self.update_tree = update_tree or update_only_tree
         self.update_only_tree = update_only_tree
-        if self.update_tree:
-            self.update_only_tree = False
 
         self.override_update_stats = override_update_stats
         self.execution_trace_id = execution_trace_id or str(uuid4())
+        self.root_run_uid = root_run_uid
+        self.graph_plan = None
+        self._planned_dependencies = None
+
+    def _prepare_run_graph(self):
+        """Freeze the validated source plan before admitting the root run."""
+        update_map = {}
+        if self.update_tree:
+            _, frame, update_map = self._ensure_dependency_tree_matches_current_declarations()
+            self._planned_dependencies = (frame.copy(deep=True), dict(update_map))
+        producers = {uid: item["updater"] for uid, item in update_map.items()}
+        producers[_require_uid(self.updater.table_update, "TimeIndexTableUpdate")] = self.updater
+        nodes = []
+        for uid, producer in sorted(producers.items()):
+            upstream, inputs = set(), set()
+            for dependency in (producer.dependencies() or {}).values():
+                if dependency.dependency_kind == "table_update":
+                    upstream.add(_require_uid(dependency.table_update, "TimeIndexTableUpdate"))
+                else:
+                    inputs.add(str(dependency.output_table_uid))
+            nodes.append({"update_uid": uid, "update_hash": producer.update_hash,
+                          "upstream_update_uids": sorted(upstream), "input_table_uids": sorted(inputs)})
+        self.graph_plan = {"update_tree": self.update_tree, "update_only_tree": self.update_only_tree, "nodes": nodes}
 
     def _pre_update_routines(self, table_update: dict | None = None) -> tuple[dict[str, Any], Any]:
         """
@@ -334,8 +359,44 @@ class UpdateRunner:
         """Execute one TimeIndexTableUpdater update, including pre/post routines."""
         table_update_run = self.updater.update_manager.table_update.set_start_of_execution(
             trace_id=self.execution_trace_id,
+            job_run_uid=platform_job_reference(),
+            admission_uid=str(uuid4()),
+            root_run_uid=self.root_run_uid,
+            graph_plan=self.graph_plan,
         )
+        if getattr(table_update_run, "root_run_uid", None):
+            self.root_run_uid = table_update_run.root_run_uid
 
+        error_on_last_update = True
+        capture_state = {"status": "unavailable"}
+        try:
+            with run_log_context(
+                table_update_run, update_uid=self.updater.update_manager.table_update.uid,
+                output_table_uid=self.updater.output_table_uid,
+                update_hash=self.updater.update_hash, execution_uid=self.execution_trace_id,
+            ) as capture_state:
+                result = self._execute_started_update(table_update_run, override_update_stats)
+                error_on_last_update = result[0]
+                return result
+        finally:
+            original_error = sys.exc_info()[0] is not None
+            try:
+                completion = self.updater.update_manager.table_update.set_end_of_execution(
+                    table_update_run_uid=table_update_run.uid,
+                    error_on_update=error_on_last_update,
+                    log_capture_status=capture_state["status"],
+                )
+                # Dependency completion must be durable before admitting its consumers.
+                if hasattr(completion, "result"):
+                    completion.result()
+                self.updater.update_manager.set_table_update_lazy(include_relations_detail=True)
+                self.updater.run_post_update_routines(error_on_last_update=error_on_last_update)
+            except Exception:
+                if not original_error:
+                    raise
+                self.logger.exception("Failed to record completion or run cleanup; preserving updater failure.")
+
+    def _execute_started_update(self, table_update_run, override_update_stats):
         # Ensure metadata is fully loaded with relationship details before proceeding.
         self.updater.update_manager.set_table_update_lazy(include_relations_detail=True)
 
@@ -353,20 +414,9 @@ class UpdateRunner:
             update_result = self._update_local(
                 table_update_run=table_update_run,
             )
-        except Exception as e:
+        except Exception:
             error_on_last_update = True
-            raise e
-        finally:
-            self.updater.update_manager.table_update.set_end_of_execution(
-                table_update_run_uid=table_update_run.uid,
-                error_on_update=error_on_last_update,
-            )
-
-            # Always set last relations details after the run completes.
-            self.updater.update_manager.set_table_update_lazy(include_relations_detail=True)
-
-            self.updater.run_post_update_routines(error_on_last_update=error_on_last_update)
-
+            raise
         return error_on_last_update, update_result
 
     @staticmethod
@@ -468,12 +518,16 @@ class UpdateRunner:
         if self.update_tree:
             self._verify_tree_is_updated()
             if self.update_only_tree:
+                if getattr(table_update_run, "root_run_uid", None):
+                    table_update_run.set_node_state("skipped", reason="dependencies_only")
                 self.logger.info(
                     f"Dependency tree for {self.updater} updated. Halting run as requested."
                 )
                 return None
 
         # 2. Execute the core data calculation
+        if getattr(table_update_run, "root_run_uid", None):
+            table_update_run.set_node_state("running")
         with tracer.start_as_current_span("Update Calculation") as update_span:
             try:
                 update_result = self.updater._execute_local_update(
@@ -503,7 +557,10 @@ class UpdateRunner:
         Backend dependency metadata is ordering/state only; it is not used to
         cold-rebuild executable TimeIndexTableUpdater instances.
         """
-        _, dependencies_df, update_map = self._ensure_dependency_tree_matches_current_declarations()
+        if self._planned_dependencies is not None:
+            dependencies_df, update_map = self._planned_dependencies
+        else:
+            _, dependencies_df, update_map = self._ensure_dependency_tree_matches_current_declarations()
 
         if dependencies_df.empty:
             self.logger.debug("No dependencies to update.")
@@ -785,6 +842,7 @@ class UpdateRunner:
                         table_updater=updater_to_update,
                         update_tree=False,
                         execution_trace_id=self.execution_trace_id,
+                        root_run_uid=self.root_run_uid,
                     )
                     dep_runner._start_update()
                 except Exception as e:
@@ -807,6 +865,7 @@ class UpdateRunner:
         tracer_instrumentator = TracerInstrumentator()
         tracer = tracer_instrumentator.build_tracer()
         error_to_raise = None
+        previous_context = cvars.get_contextvars()
 
         try:
             self.updater.verify_and_build_remote_objects()
@@ -827,6 +886,7 @@ class UpdateRunner:
                     span.set_attribute("physical_table_name", physical_table_name)
                 # 1. Prepare the execution environment and dependency metadata.
                 _ = self._setup_execution_environment()
+                self._prepare_run_graph()
                 self.logger.debug("Execution environment and dependency metadata are set.")
 
                 # 2. Trigger the core update process
@@ -846,6 +906,8 @@ class UpdateRunner:
             self.logger.exception("An unexpected error occurred during the update run.")
             error_to_raise = e
         finally:
+            cvars.clear_contextvars()
+            cvars.bind_contextvars(**previous_context)
             # Clean up temporary attributes on the TimeIndexTableUpdater instance
             if hasattr(self.updater, "update_tracker"):
                 del self.updater.update_tracker

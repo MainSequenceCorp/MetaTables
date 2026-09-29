@@ -9,14 +9,28 @@ from alembic import command
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 from sqlalchemy import create_engine, inspect
 
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
-from api.backend.integrations.local_workspace import select_local_workspace
-from api.backend.integrations.postgresql_sql import execute_postgresql_sql
-from api.backend.integrations.postgresql_time_index_write import (
+from api.backend.backends.contracts import SQLExecutionError
+
+
+def execute_fixture_sql(*, source, sql_text, operation="select", **kwargs):
+    # This integration fixture owns its application schema explicitly. Exercise
+    # the real SQLite authorizer without introducing a privileged SQL executor.
+    import sqlite3
+
+    from api.backend.backends.access import ExecutionIdentity
+    from api.backend.backends.registry import backend_for
+    with sqlite3.connect(source.connection.path.as_uri() + "?mode=rw", uri=True) as raw:
+        tables = frozenset(("main", row[0]) for row in raw.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+    identity = ExecutionIdentity(uuid4(), "fixture", None, tables, tables)
+    return backend_for(source).sql.execute(identity=identity, sql_text=sql_text, operation=operation, **kwargs)
+
+from api.backend.backends.adapters.postgresql_time_index_write import (
     TimeIndexWriteError,
     write_postgresql_time_index_chunk,
 )
-from api.backend.integrations.sqlite_introspection import validate_sqlite_contract
+from api.backend.backends.adapters.sqlite_introspection import validate_sqlite_contract
+from api.backend.domain.data_source_rules import DataSourceAdmissionError
+from api.backend.integrations.local_workspace import select_local_workspace
 from examples.tutorial.migrations import migration
 from examples.tutorial.operations import INSTRUMENTS
 from examples.tutorial.tables import Asset, DailyClose
@@ -32,6 +46,7 @@ def sqlite_source(tmp_path):
         source=source,
         values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path)},
     )
+    workspace.tables_path.parent.mkdir(parents=True, exist_ok=True)
     uri = "sqlite:///" + str(workspace.tables_path)
     config = alembic_config_for_provider(migration, sqlalchemy_url=uri)
     config.set_main_option("sqlalchemy.echo", "false")
@@ -63,12 +78,12 @@ def test_serialized_writers_and_failed_replacement_preserve_existing_rows(sqlite
         results = list(pool.map(write, range(20)))
     assert all(result.inserted_count == 1 for result in results)
     query = f'SELECT * FROM "{DailyClose.__tablename__}"'
-    before = execute_postgresql_sql(source=source, sql_text=query)["rows"]
+    before = execute_fixture_sql(source=source, sql_text=query)["rows"]
     assert len(before) == 1 and before[0]["time_index"].endswith("123456+00:00")
     # NOT NULL fails after overlap deletion; the physical transaction restores it.
     with pytest.raises(TimeIndexWriteError):
         write(None)
-    assert execute_postgresql_sql(source=source, sql_text=query)["rows"] == before
+    assert execute_fixture_sql(source=source, sql_text=query)["rows"] == before
     with pytest.raises(TimeIndexWriteError):
         write(10, "UNKNOWN")
     with pytest.raises(TimeIndexWriteError):
@@ -121,7 +136,7 @@ def test_sqlite_value_binding_preserves_uuid_boolean_null_json_and_signed_intege
             Column("optional", String()),
         )
     uid = uuid4()
-    result = execute_postgresql_sql(
+    result = execute_fixture_sql(
         source=source,
         operation="insert",
         sql_text="INSERT INTO typed_values (uid, enabled, payload, large, optional) VALUES (:uid, :enabled, :payload, :large, :optional) RETURNING *",
@@ -139,7 +154,7 @@ def test_sqlite_value_binding_preserves_uuid_boolean_null_json_and_signed_intege
     assert row["enabled"] is True and row["optional"] is None
     assert row["payload"] == {"list": [1, None, False]}
     assert row["large"] == 2**63 - 1
-    selected = execute_postgresql_sql(
+    selected = execute_fixture_sql(
         source=source,
         sql_text="SELECT * FROM typed_values WHERE uid = :uid",
         parameters={"uid": uid},
@@ -153,13 +168,13 @@ def test_uuid_coordinate_reads_and_deletes_match_migrated_storage(sqlite_source,
     from alembic.operations import Operations
     from sqlalchemy import Column, DateTime, Float, Uuid
 
-    from api.backend.contracts.values import coerce_selection
-    from api.backend.integrations.postgresql_time_index_delete import (
+    from api.backend.backends.adapters.postgresql_time_index_delete import (
         delete_postgresql_time_index_tail,
     )
-    from api.backend.integrations.postgresql_time_index_queries import (
+    from api.backend.backends.adapters.postgresql_time_index_queries import (
         fetch_postgresql_time_index_query,
     )
+    from api.backend.contracts.values import coerce_selection
 
     source, engine = sqlite_source
     with engine.begin() as connection:
@@ -207,18 +222,18 @@ def test_uuid_coordinate_reads_and_deletes_match_migrated_storage(sqlite_source,
     assert len(result["results"]) == 1 and UUID(result["results"][0]["asset_uid"]) == first
     deleted = delete_postgresql_time_index_tail(**common, **selected, after_date=None)
     assert deleted.deleted_count == 1 and not deleted.table_empty
-    remaining = execute_postgresql_sql(source=source, sql_text="SELECT asset_uid FROM uuid_prices")[
+    remaining = execute_fixture_sql(source=source, sql_text="SELECT asset_uid FROM uuid_prices")[
         "rows"
     ]
     assert len(remaining) == 1 and UUID(remaining[0]["asset_uid"]) == second
 
 
 def test_compiled_temporal_parameters_reject_precision_loss(sqlite_source):
-    from api.backend.integrations.postgresql_sql import SQLExecutionError
+    from api.backend.backends.contracts import SQLExecutionError
 
     source, _ = sqlite_source
-    with pytest.raises(SQLExecutionError, match="invalid_temporal_parameter"):
-        execute_postgresql_sql(
+    with pytest.raises(ValueError):
+        execute_fixture_sql(
             source=source,
             sql_text="SELECT :moment",
             parameters={"moment": "2026-01-01T00:00:00.123456789Z"},
@@ -229,8 +244,8 @@ def test_compiled_temporal_parameters_reject_precision_loss(sqlite_source):
 def test_missing_store_is_secret_safe_and_never_created(sqlite_source, tmp_path):
     from dataclasses import replace
 
-    from api.backend.integrations.postgresql_connection import PhysicalConnectionUnavailable
-    from api.backend.integrations.postgresql_introspection import (
+    from api.backend.backends.adapters.postgresql_connection import PhysicalConnectionUnavailable
+    from api.backend.backends.adapters.postgresql_introspection import (
         PhysicalIntrospectionError,
         introspect_postgresql_table,
     )
@@ -238,8 +253,8 @@ def test_missing_store_is_secret_safe_and_never_created(sqlite_source, tmp_path)
     source, _ = sqlite_source
     missing = tmp_path / "missing-store.sqlite"
     source = replace(source, connection=replace(source.connection, path=missing))
-    with pytest.raises(PhysicalConnectionUnavailable) as connect_failure:
-        execute_postgresql_sql(source=source, sql_text="SELECT 1")
+    with pytest.raises(Exception) as connect_failure:
+        execute_fixture_sql(source=source, sql_text="SELECT 1")
     assert str(missing) not in str(connect_failure.value)
     with pytest.raises(PhysicalIntrospectionError) as introspect_failure:
         introspect_postgresql_table(

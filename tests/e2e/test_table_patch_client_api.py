@@ -13,7 +13,6 @@ from api.app.auth.boundary import AdmittedCaller, admit_request
 from api.app.auth.local_actor import catalog_session
 from api.app.main import app
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base
@@ -59,7 +58,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
     )
     try:
         with TestClient(app) as client:
-            monkeypatch.setattr(MetaTable, "ROOT_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 MetaTable,
@@ -81,6 +80,10 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                 management_mode="external_registered",
                 physical_table_name="observations",
             )
+            with Session(engine) as session:
+                namespace, _ = CatalogRepository(session).get_or_create_namespace(name="Research")
+                GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user", principal_uid=user_uid, can_edit=True)
+                session.commit()
             changed = public.patch(
                 identifier="observations_v2",
                 namespace="Research",
@@ -115,6 +118,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                     principal_kind="user",
                     principal_uid=user_uid,
                 )
+                GrantRepository(session).revoke_namespace_grant(namespace_uid=stored.namespace_uid, principal_kind="user", principal_uid=user_uid)
                 session.commit()
             denied = client.patch(
                 f"/meta-tables/{table_uid}/", json={"description": "must not change"}

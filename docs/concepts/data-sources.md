@@ -8,8 +8,10 @@ use the same source. Physical table identity is source UID, schema and table nam
 The API owns source registration and chooses its table-workflow default. The
 Python client and Admin site use the same management API for PostgreSQL, MySQL,
 and Microsoft SQL Server (MSSQL). TimescaleDB is a PostgreSQL engine variant.
-Local startup registers a SQLite source scoped to the current Git workspace.
-SQLite requires no platform Secret or registered branch.
+Local bootstrap explicitly initializes one SQLite runtime source for the Git workspace.
+It requires no platform Secret or registered branch. Remote source management is
+available only in hosted mode; local mode rejects registration and mutation of
+DataSources and cannot select a remote default or explicit remote UID.
 
 ## Supported engines and operations
 
@@ -17,23 +19,30 @@ SQLite requires no platform Secret or registered branch.
 | --- | --- | --- | --- | --- |
 | PostgreSQL | `postgresql` | Supported | Supported | `5432` / `public` |
 | TimescaleDB | `timescale_db` | Supported | Supported, including Timescale capabilities | `5432` / `public` |
-| MySQL | `mysql` | Supported | Not implemented | `3306` / database name |
-| Microsoft SQL Server | `mssql` | Supported | Not implemented | `1433` / `dbo` |
-| SQLite | `sqlite` | Launcher registration; API validation and management | Supported within the [local SQL limits](../operations/local-runtime.md) | API-controlled file / `public` |
+| MySQL | `mysql` | Supported | Supported | `3306` / database name |
+| Microsoft SQL Server | `mssql` | Supported | Supported | `1433` / `dbo` |
+| SQLite | `sqlite` | Local runtime registration; read-only metadata in the management API | Supported within the [local SQL limits](../operations/local-runtime.md) | Bound workspace file / `public` |
 
-MySQL and MSSQL support connection management. Successful connection validation
-means the API can connect and execute `SELECT 1`; it does not enable table
-operations. They advertise no table capabilities and cannot be the table-workflow
-default. The API rejects unsupported operations rather than treating these engines
-as PostgreSQL. DuckDB remains unsupported.
+Every hosted engine can be selected as the runtime DataSource. Settings explicitly
+initializes the system schema and registers that same connection. A connection
+probe proves connectivity; migration and schema verification are separate steps.
+Only the selected source can execute table operations. Other registrations are
+candidates, not additional execution databases. DuckDB remains unsupported.
 
 See the [DataSource API guide](../api/data-sources.md) for configuration fields,
 engine-specific examples, error behavior and API-server driver installation.
 
-The catalog connection is configured separately with
-`METATABLES_CATALOG_DATABASE_URL`; it must be available before source lookup.
-A registered source marked `is_default` supplies `/runtime-context/`.
-`METATABLES_DATA_SOURCE_UID` can select another registered source in hosted mode.
+The [runtime binding](architecture.md) selects one DataSource containing MetaTables'
+system catalog and default application tables. Settings configures and inspects it
+before catalog tables exist, then explicitly runs system Alembic and registers the
+source. An existing compatible source can be selected without migration. This is the
+same flow for local SQLite and every hosted engine.
+
+Source configuration is temporarily held in API memory. Only successful initialization
+saves its catalog record, and successful activation saves its public connection pointer
+for restart. Startup never upgrades. The active runtime source cannot be retargeted,
+disabled, deleted or replaced by changing a registry default. See
+[initialization and upgrades](../operations/catalog-migrations.md).
 
 ## Register a database
 
@@ -58,7 +67,6 @@ source = DataSource.register(
         "password_secret_uid": "00000000-0000-0000-0000-000000000001",
         "tls_ca_secret_uid": "00000000-0000-0000-0000-000000000002",
     },
-    is_default=True,
 )
 source.check_connection()
 source.configure(storage_access_mode="read_only")
@@ -71,8 +79,10 @@ connection is opened and are not cached in the registry or returned by its API.
 
 ## Register MySQL or MSSQL
 
-Both use ordinary password Secret UIDs. Install the matching driver on the API
-server before validating a connection; client installations do not need drivers.
+Both use ordinary password Secret UIDs. Install the MySQL Python extra or the
+Microsoft ODBC Driver 18 system package on the API server, respectively, before
+validating a connection. The MetaTables package includes pyodbc; the Python
+client uses HTTP and does not open database connections directly.
 
 ```python
 from metatables import DataSource
@@ -112,26 +122,29 @@ the API server.
 
 ## Manage registrations
 
-MetaTables Admin's Data Sources page supports registration, configuration,
-validation, default selection for table-capable engines, disablement and removal. Registered sources expose
+In hosted mode, MetaTables Admin's Data Sources page supports registration, configuration,
+validation, disablement and removal of additional sources. The runtime source is managed through Settings. Registered sources expose
 supported capabilities. Capability flags are derived from the implemented adapter;
 callers cannot enable unsupported database operations.
 
-All admitted callers can inspect public source metadata. Only the creator can
-manage a registration or view its configuration and Secret references. Replacing
-an existing default also requires ownership of that default. These are application
-User UID checks, without platform ownership columns or policy.
+All admitted callers can inspect public source metadata. Application admins can
+manage registrations and view their configuration and Secret UIDs. Selecting a
+new default is also an admin action. The local SQLite file path remains hidden
+even from admins on the DataSource record and summary routes.
 
 `read_only` prevents storage writes; `disabled` prevents storage access and Secret
 resolution. Connection validation updates the source's availability status. The
-creator can correct configuration and validate again. Referenced sources and the
+admin can correct configuration and validate again. Referenced sources and the
 current default cannot be removed. Source removal preserves database contents and
 platform Secrets. Changing credentials means updating the referenced platform
 Secret or selecting another Secret UID.
 
 The management API is `/data-sources/`, `/data-sources/{uid}/` and
 `POST /data-sources/{uid}/validate/`. Local SQLite file paths are controlled by the
-API launcher and are never writable through these endpoints.
+API launcher and are never writable through these endpoints. Local metadata has
+`can_manage: false`; Admin displays the fixed workspace source without registration
+or mutation controls. Hosted APIs reject SQLite sources even if a row was restored
+or inserted directly into the catalog.
 
 To use the Admin site, open **Data Sources → Register source**, select the engine,
 fill in the connection fields and Secret UIDs, and save. Engine selection sets the

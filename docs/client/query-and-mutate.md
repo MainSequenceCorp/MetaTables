@@ -7,31 +7,41 @@ its capabilities must permit the operation.
 ## Parameterized SQL
 
 Use `metatables.compiled_sql.v1.compile_sqlalchemy_statement(...)` to compile a
-SQLAlchemy Core statement with bound parameters and explicit MetaTable scope.
+SQLAlchemy Core statement with bound parameters. A request selects one DataSource;
+the database applies your Reader and Writer grants to every table it touches.
 [The query example](../examples/query.py) selects account rows by name:
 
 ```python
 from examples.query import find_accounts
 
-result = find_accounts("account-table-uuid", "Savings")
+result = find_accounts("runtime-data-source-uuid", "Savings")
 ```
 
-The compiler discovers the effective API dialect: PostgreSQL uses `pyformat`
-parameters and SQLite uses named parameters. The `compiled-sql.v1` payload
-includes that dialect and each scoped table's read/write access. The API rejects
-a dialect mismatch before execution. For offline compilation, pass `dialect=`
-explicitly. Use `dialect_insert` from the same module for dialect-aware upserts. The API checks those table grants
-and rejects scopes spanning multiple DataSources. Temporal parameters carry type
-information so values have an unambiguous wire representation.
+The compiler can obtain the DataSource and dialect from the API runtime context.
+For offline compilation, supply both `data_source_uid=` and `dialect=`. PostgreSQL
+and MySQL use `pyformat`, SQL Server uses ordered `qmark`, and SQLite uses named
+parameters. The API checks the wire dialect and the runtime binding. There is no
+list of declared table scopes and no SQL parser in the API.
 
-Declared scope is an authorization input, not a complete SQL sandbox. Execution
-does not prove that every SQL reference is listed in the scope. Database-role
-privileges and server operation limits constrain the actual SQL. Do not use this
-interface to execute untrusted arbitrary SQL on a privileged connection.
+Use `dialect_upsert(table, values, key_columns=[...])` for a single-row upsert.
+Keys must identify a primary or unique key; MySQL also requires other unique
+constraints to identify the same row. Temporal parameters carry type information.
+For PostgreSQL inserts, the compiler replaces an explicit `None` UUID primary key
+with `DEFAULT`; the database must define that default.
 
-`run_query(...)` is a read-only SQL path and applies its own validation and limits.
-Compiled insert/update/upsert/delete operations require write access. Use bound
-parameters rather than interpolating user values into SQL strings.
+`table.run_query(sql)` submits a read-only request using that table's DataSource.
+It can query any table you can read in the same runtime. Compiled operations with
+`operation="select"` also use the read identity; insert/update/upsert/delete select
+the write identity. The operation label does not classify or rewrite your SQL.
+Database permissions prevent writes to Reader tables, reserved tables and provider
+version tables. Sharing, schema changes and table deletion remain API operations.
+
+Bind values instead of interpolating user input. Requests have row and time limits.
+A full page indicates that more rows may exist. PostgreSQL, SQLite and MySQL reject
+multiple statements. SQL Server accepts a batch under the same restricted identity;
+an explicit commit inside a write batch can persist writes before a later error.
+Use the supported table operations when an operation needs their transaction and
+journal guarantees. See [database access](../security/index.md#sql-and-schema-boundary).
 
 ## Metadata and search
 

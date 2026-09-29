@@ -40,13 +40,13 @@ def test_external_registration_preserves_physical_name_and_lifecycle():
     assert request.provisioning is None
 
 
-def test_compiled_example_keeps_user_input_bound_and_declares_table_scope():
+def test_compiled_example_keeps_user_input_bound_and_selects_source():
     uid = str(uuid4())
     query = account_query(uid, "O'Reilly", dialect="postgresql")
     assert "O'Reilly" not in query.statement.sql
     assert "O'Reilly" in query.statement.parameters.values()
-    assert query.scope.tables[0].meta_table_uid == uid
-    assert query.scope.tables[0].access == "read"
+    assert query.data_source_uid == uid
+    assert "scope" not in query.model_dump()
 
 
 def test_updater_example_is_incremental_and_matches_output_grain():

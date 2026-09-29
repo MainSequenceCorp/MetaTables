@@ -1,0 +1,320 @@
+"""Exercise discovery at the public SDK boundary, with no platform side effects."""
+
+import json
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from metatables import DataSource, MetaTable, TimeIndexMetaTable, endpoint
+
+
+def workflow(name):
+    return f'''api_version: "2.3.0"
+name: unrelated-workflow-title
+resources:
+  - key: unrelated-resource-key
+    kind: fastapi
+    spec:
+      source_path: api/{name}/main.py
+      automatic_deployment: true
+'''
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch):
+    monkeypatch.delenv("METATABLES_API_URL", raising=False)
+    monkeypatch.delenv("METATABLES_LOCAL_TOKEN", raising=False)
+    endpoint.reset_api_endpoint()
+    yield
+    endpoint.reset_api_endpoint()
+
+
+@pytest.fixture
+def platform(monkeypatch):
+    from mainsequence import code_repository_context
+    from mainsequence.client import ResourceRelease
+
+    calls = []
+    release = ResourceRelease(uid="release-uid", name="research-api", release_kind="fastapi")
+    access = SimpleNamespace(
+        resource_release_uid=release.uid, release_kind="fastapi",
+        routing=SimpleNamespace(state="routable"),
+        runtime_access=SimpleNamespace(state="ready", can_request=True, retry_after_ms=None),
+        access={"rpc_url": "https://release.test/api/", "mode": "token", "token": "release-credential"},
+    )
+    def lookup(**kwargs):
+        calls.append(("lookup", kwargs))
+        return [release]
+    def resolve(self, **kwargs):
+        calls.append(("access", kwargs))
+        return access
+    monkeypatch.setattr(endpoint, "_workflow_text", lambda: workflow(release.name))
+    monkeypatch.setattr(ResourceRelease, "filter_admin", lookup)
+    monkeypatch.setattr(ResourceRelease, "resolve_runtime_access", resolve)
+    monkeypatch.setattr(code_repository_context, "get_code_repository_context",
+                        lambda: pytest.fail("Discovery inferred the consuming branch"))
+    return SimpleNamespace(calls=calls, release=release, access=access, cls=ResourceRelease)
+
+
+def test_workflow_is_single_name_source_and_ignores_consumer_cwd(tmp_path, monkeypatch):
+    original = endpoint.deployment_name()
+    (tmp_path / '.mainsequence/workflows').mkdir(parents=True)
+    (tmp_path / '.mainsequence/workflows/metatables-api.yaml').write_text(workflow('wrong-api'))
+    monkeypatch.chdir(tmp_path)
+    assert endpoint.deployment_name() == original
+
+
+def test_all_models_resolve_once_without_consuming_branch(platform):
+    assert MetaTable.get_object_url() == "https://release.test/api/meta-tables"
+    assert DataSource.get_object_url() == "https://release.test/api/data-sources"
+    assert TimeIndexMetaTable.get_object_url() == "https://release.test/api/time-index-meta-tables"
+    assert [name for name, _ in platform.calls] == ["lookup", "access"]
+    assert platform.calls[0][1] == {"name": "research-api", "release_kind": "fastapi", "timeout": 30}
+
+
+def test_override_skips_discovery_and_cannot_be_overridden_by_model_root(monkeypatch):
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18473/prefix/")
+    monkeypatch.setattr(endpoint, "_workflow_text", lambda: pytest.fail("Read workflow"))
+    monkeypatch.setattr(MetaTable, "ROOT_URL", "https://wrong.test")
+    assert MetaTable.get_object_url() == "http://127.0.0.1:18473/prefix/meta-tables"
+
+
+@pytest.mark.parametrize("url", ["localhost:18473", "ftp://example.test", "https://u:private@example.test", "https://example.test/?token=private", "https://example.test/#fragment", "http://example.test:0", "http://example.test:99999", "http://example.test/white space"])
+def test_invalid_explicit_url_never_falls_back(monkeypatch, url):
+    monkeypatch.setenv("METATABLES_API_URL", url)
+    monkeypatch.setattr(endpoint, "_discover", lambda _: pytest.fail("Fallback"))
+    with pytest.raises(endpoint.ApiResolutionError) as failure:
+        endpoint.get_api_url()
+    assert "private" not in str(failure.value)
+
+
+def test_concurrent_first_calls_share_one_discovery(platform, monkeypatch):
+    started, proceed = threading.Event(), threading.Event()
+    discover = endpoint._discover
+    def blocked(generation):
+        started.set()
+        assert proceed.wait(5)
+        return discover(generation)
+    monkeypatch.setattr(endpoint, "_discover", blocked)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(endpoint.get_api_url) for _ in range(8)]
+        assert started.wait(5)
+        proceed.set()
+        assert {future.result() for future in futures} == {"https://release.test/api"}
+    assert [name for name, _ in platform.calls] == ["lookup", "access"]
+
+
+def test_failure_can_retry_and_ambiguity_is_not_cached(platform, monkeypatch):
+    lookup = platform.cls.filter_admin
+    for matches, message in (([], "No visible"), ([platform.release] * 2, "More than one")):
+        monkeypatch.setattr(platform.cls, "filter_admin", lambda **kw: matches)
+        with pytest.raises(endpoint.ApiResolutionError, match=message):
+            endpoint.get_api_url()
+    monkeypatch.setattr(platform.cls, "filter_admin", lookup)
+    assert endpoint.get_api_url() == "https://release.test/api"
+
+
+def test_override_reset_and_rename_reacquire_workflow(platform, monkeypatch):
+    endpoint.get_api_url()
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18473")
+    assert endpoint.get_api_url() == "http://127.0.0.1:18473"
+    platform.release.name = "renamed-api"
+    monkeypatch.delenv("METATABLES_API_URL")
+    assert endpoint.resolve_api_endpoint().deployment_name == "renamed-api"
+    platform.release.name = "another-api"
+    endpoint.reset_api_endpoint()
+    assert endpoint.resolve_api_endpoint().deployment_name == "another-api"
+    assert [kw['name'] for name, kw in platform.calls if name == 'lookup'] == ['research-api', 'renamed-api', 'another-api']
+
+
+def test_operation_is_pinned_but_next_operation_observes_override(platform, monkeypatch):
+    with endpoint.api_endpoint_scope():
+        assert endpoint.get_api_url() == "https://release.test/api"
+        monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18473")
+        endpoint.reset_api_endpoint()
+        assert DataSource.get_object_url() == "https://release.test/api/data-sources"
+    assert endpoint.get_api_url() == "http://127.0.0.1:18473"
+
+
+def test_ready_url_does_not_cache_runtime_state_or_expired_credentials(platform):
+    from mainsequence.client import Secret
+
+    from metatables.transport import api_loaders
+
+    platform_headers = dict(Secret.build_session().headers)
+    target = endpoint.resolve_api_endpoint()
+    assert not hasattr(target, "token") and not hasattr(target, "data_source")
+    assert api_loaders.refresh_headers()["Authorization"] == "Bearer release-credential"
+    assert MetaTable.build_session() is not Secret.build_session()
+    platform.access.access["token"] = "renewed-release-credential"
+    assert api_loaders.refresh_headers(force=True)["Authorization"] == "Bearer renewed-release-credential"
+    assert dict(Secret.build_session().headers) == platform_headers
+    assert [name for name, _ in platform.calls] == ["lookup", "access", "access"]
+
+
+def test_access_cannot_retarget_existing_endpoint(platform):
+    from mainsequence.client.utils import AuthError
+
+    from metatables.transport import api_loaders
+
+    endpoint.resolve_api_endpoint()
+    platform.access.access["rpc_url"] = "https://another.test/"
+    with pytest.raises(AuthError, match="endpoint changed"):
+        api_loaders.refresh_headers(force=True)
+    assert endpoint.get_api_url() == "https://release.test/api"
+
+
+def test_unavailable_and_mismatched_release_are_not_cached(platform):
+    platform.access.runtime_access.state = "unavailable"
+    with pytest.raises(endpoint.ApiResolutionError, match="unavailable"):
+        endpoint.get_api_url()
+    platform.access.runtime_access.state = "ready"
+    platform.access.resource_release_uid = "wrong"
+    with pytest.raises(endpoint.ApiResolutionError, match="different deployment"):
+        endpoint.get_api_url()
+
+
+def test_waking_respects_retry_hint_and_does_not_repeat_name_lookup(platform, monkeypatch):
+    platform.access.runtime_access.state = 'waking'
+    platform.access.runtime_access.retry_after_ms = 500
+    delays = []
+    def ready_after_sleep(delay):
+        delays.append(delay)
+        platform.access.runtime_access.state = 'ready'
+    monkeypatch.setattr(endpoint.time, 'sleep', ready_after_sleep)
+    assert endpoint.get_api_url() == 'https://release.test/api'
+    assert delays == [0.5]
+    assert [name for name, _ in platform.calls] == ['lookup', 'access', 'access']
+
+
+def test_starting_runtime_has_bounded_timeout(platform, monkeypatch):
+    platform.access.runtime_access.state = 'waking'
+    clock = iter([0, 1, 31, 31])
+    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: next(clock))
+    monkeypatch.setattr(endpoint.time, 'sleep', lambda _: None)
+    with pytest.raises(endpoint.ApiResolutionError, match='timeout'):
+        endpoint.get_api_url()
+
+
+def test_runtime_descriptor_remains_fresh_at_cached_endpoint(platform, monkeypatch):
+    from mainsequence.client import utils
+    from requests import Response
+
+    from metatables.runtime_context import get_runtime_context
+
+    sources = iter(['first-source', 'second-source'])
+    urls = []
+    def request(**kwargs):
+        urls.append(kwargs['url'])
+        result = Response()
+        result.status_code = 200
+        result._content = json.dumps({
+            'git_source': None, 'dialect': 'postgresql', 'paramstyle': 'pyformat',
+            'data_source': {'uid': next(sources)}, 'default_schema': 'public', 'capabilities': [],
+        }).encode()
+        return result
+    monkeypatch.setattr(utils, 'make_request', request)
+    assert get_runtime_context().data_source['uid'] == 'first-source'
+    assert get_runtime_context().data_source['uid'] == 'second-source'
+    assert urls == ['https://release.test/api/runtime-context/'] * 2
+    assert [name for name, _ in platform.calls] == ['lookup', 'access']
+
+
+def test_migration_cleanup_keeps_original_api_after_config_changes(monkeypatch):
+    from uuid import uuid4
+
+    from requests import Response
+
+    from metatables import models
+    from metatables.models import MetaTableMigrationConnection
+
+    monkeypatch.setenv('METATABLES_API_URL', 'https://first.test')
+    connection = MetaTableMigrationConnection(ok=True, data_source_uid='source', dialect='postgresql',
+        credential_kind='role', uri='postgresql://localhost/test', runtime_lease_uid=uuid4())
+    connection._api_endpoint = endpoint.resolve_api_endpoint()
+    monkeypatch.setenv('METATABLES_API_URL', 'https://second.test')
+    calls = []
+    def request(**kwargs):
+        calls.append(kwargs['url'])
+        result = Response()
+        result.status_code = 200
+        return result
+    monkeypatch.setattr(models, 'make_request', request)
+    connection.close()
+    assert calls[0].startswith('https://first.test/runtime-migrations/')
+    assert endpoint.get_api_url() == 'https://second.test'
+    assert connection.runtime_lease_uid is None
+    assert '_api_endpoint' not in connection.model_dump()
+
+
+def test_inherited_sdk_detail_actions_pin_the_metatables_target(monkeypatch):
+    from uuid import uuid4
+
+    from mainsequence.client import base
+    from requests import Response
+
+    monkeypatch.setenv('METATABLES_API_URL', 'https://first.test')
+    original = MetaTable.get_action_url
+    def select_then_reconfigure(self, action):
+        url = original(self, action)
+        monkeypatch.setenv('METATABLES_API_URL', 'https://second.test')
+        return url
+    monkeypatch.setattr(MetaTable, 'get_action_url', select_then_reconfigure)
+    def request(**kwargs):
+        assert kwargs['url'].startswith('https://first.test/')
+        assert endpoint.get_api_url() == 'https://first.test'
+        result = Response()
+        result.status_code = 200
+        result._content = b'{}'
+        return result
+    monkeypatch.setattr(base, 'make_request', request)
+    table = TimeIndexMetaTable.model_construct(uid=str(uuid4()))
+    table._request_detail_action(r_type='POST', action_name='add-label')
+    assert endpoint.get_api_url() == 'https://second.test'
+
+
+@pytest.mark.parametrize('bad', ['{}', 'resources: []', workflow('one') + workflow('two').split('resources:')[1], workflow('one').replace('true', 'false')])
+def test_missing_or_ambiguous_workflow_target_fails_before_sdk_lookup(platform, monkeypatch, bad):
+    monkeypatch.setattr(endpoint, '_workflow_text', lambda: bad)
+    with pytest.raises(endpoint.ApiResolutionError, match='exactly one automatic'):
+        endpoint.get_api_url()
+    assert platform.calls == []
+
+
+def test_fork_discards_inherited_cache_and_scope(platform):
+    if not hasattr(os, "fork"):
+        pytest.skip("fork unavailable")
+    with endpoint.api_endpoint_scope():
+        endpoint.get_api_url()
+        read, write = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.close(read)
+                platform.calls.clear()
+                endpoint.get_api_url()
+                os.write(write, json.dumps([name for name, _ in platform.calls]).encode())
+                os._exit(0)
+            except BaseException:
+                os._exit(1)
+        os.close(write)
+        result = os.read(read, 1024)
+        os.close(read)
+        _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert json.loads(result) == ["lookup", "access"]
+
+
+def test_example_launches_have_explicit_local_and_automatic_hosted_targets():
+    project = Path(__file__).resolve().parents[2]
+    launches = json.loads((project / '.vscode/launch.json').read_text())["configurations"]
+    local = next(row for row in launches if row['name'] == 'MetaTables Examples: Local API')
+    hosted = next(row for row in launches if row['name'] == 'MetaTables Examples: Hosted deployment')
+    assert '--development-client' in local['args']
+    assert '--development-client' not in hosted['args']
+    assert hosted['env']['METATABLES_API_URL'] == hosted['env']['METATABLES_LOCAL_TOKEN'] == ''
+    assert local['module'] == hosted['module'] == 'examples.tutorial'

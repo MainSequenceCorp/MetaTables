@@ -9,17 +9,17 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | Command | Arguments / options | Purpose |
 | --- | --- | --- |
 | `metatables code-repository time-index-table-updates list` | code_repository_id, --filter, --show-filters, --timeout |  |
-| `metatables local-storage adopt` | legacy_directory | Adopt an earlier local workspace after stopping its API. Originals remain intact. |
+| `metatables copy-metatables-skills` | --path, --dry-run | Copy packaged client skills into a consuming project's .agents/skills/metatables/. |
 | `metatables meta-table delete` | uid, --timeout |  |
 | `metatables meta-table detail` | uid, --timeout |  |
 | `metatables meta-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |
 | `metatables meta-table run_query` | uid, sql, --timeout |  |
-| `metatables migrations current` | --provider, --verbose/-v, --timeout, --ttl-seconds | Read current Alembic revision through a scoped migration credential. |
-| `metatables migrations downgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run Alembic downgrade directly and finalize reserved MetaTables. |
+| `metatables migrations current` | --provider, --verbose/-v, --timeout, --ttl-seconds | Unavailable pending API-mediated application migrations. |
+| `metatables migrations downgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Unavailable pending API-mediated application migrations. |
 | `metatables migrations revision` | --message/-m, --autogenerate, --provider, --rev-id, --head, --timeout, --ttl-seconds, --sqlalchemy-url, --json | Create a normal Alembic revision for the selected provider. |
 | `metatables migrations scaffold` | --package, --namespace, --metadata, --module, --code-repository-root, --source-root, --base, --models, --alembic-version-name, --alembic-version-identifier, --alembic-version-schema, --alembic-version-table-name, --force, --json | Create a MetaTables migration package skeleton. |
-| `metatables migrations upgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run Alembic upgrade directly and finalize reserved MetaTables. |
-| `metatables serve` | --local, --port, --migrate | Run the MetaTables API for local Python library clients. |
+| `metatables migrations upgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Unavailable pending API-mediated application migrations. |
+| `metatables serve` | --local, --port, --configuration | Run the MetaTables API for local Python library clients. |
 | `metatables time-index-table delete` | uid, --full-delete-selected, --full-delete-downstream-tables, --delete-with-no-table, --override-protection, --timeout |  |
 | `metatables time-index-table detail` | uid, --timeout |  |
 | `metatables time-index-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |

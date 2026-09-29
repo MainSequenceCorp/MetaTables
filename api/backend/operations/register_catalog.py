@@ -17,7 +17,7 @@ from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.labels import LabelRepository
 from api.backend.persistence.locking import lock_catalog
-from api.backend.persistence.models import MetaTable, TimeIndexTable
+from api.backend.persistence.models import MetaTable, Namespace, TimeIndexTable
 
 
 @dataclass(frozen=True)
@@ -101,7 +101,9 @@ def register_catalog_entry(
     raw_physical = raw_contract.get("physical") or {}
     if not isinstance(raw_physical, Mapping):
         raise CatalogInvariantError("table_contract.physical must be an object")
-    schema = payload.get("physical_schema") or raw_physical.get("schema") or source.connection.default_schema
+    from api.backend.backends.registry import backend_for
+    catalog = backend_for(source).catalog
+    schema = catalog.registration_schema(source, payload.get("physical_schema") or raw_physical.get("schema"))
     name = payload.get("physical_table_name") or raw_physical.get("table_name")
     if not name and management_mode == 'platform_managed':
         identifier = payload.get('identifier')
@@ -117,7 +119,7 @@ def register_catalog_entry(
     if not isinstance(name, str) or not name.strip():
         raise CatalogInvariantError('physical_table_name is required')
     name = name.strip()
-    if raw_physical.get("schema") not in (None, "", schema):
+    if raw_physical.get("schema") and catalog.registration_schema(source, raw_physical["schema"]) != schema:
         raise CatalogInvariantError("physical_schema conflicts with table_contract")
     if raw_physical.get("table_name") not in (None, "", name):
         raise CatalogInvariantError("physical_table_name conflicts with table_contract")
@@ -154,6 +156,9 @@ def register_catalog_entry(
     namespace_name = payload.get("namespace")
     repository = CatalogRepository(session)
     if isinstance(namespace_name, str) and namespace_name.strip():
+        namespace = session.scalar(select(Namespace).where(Namespace.name == namespace_name.strip().lower()))
+        if not actor.is_admin and (namespace is None or not GrantRepository(session).may_assign_namespace(namespace_uid=namespace.uid, actor=actor)):
+            raise CatalogInvariantError("Writer access to the destination namespace is required")
         namespace, _ = repository.get_or_create_namespace(
             name=namespace_name,
         )

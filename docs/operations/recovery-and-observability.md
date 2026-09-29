@@ -42,6 +42,12 @@ outcomes rather than assuming catalog rollback restores physical objects.
 
 ## Logs and diagnostics
 
+[ADR 0005](../adr/api/0005-run-logs-and-local-file-capture.md) accepts a shared
+run-log API with local JSONL file capture and hosted retrieval through the SDK.
+The API serves run logs through the selected runtime reader. See
+[Run logs](run-logs.md) for capture prerequisites, query limits and availability.
+Log bodies remain outside the catalog database.
+
 Use request/resource UIDs, provider keys, update hashes, run UIDs, operation UIDs,
 and safe error codes to correlate work. Never log connection responses, caller
 assertions, migration passwords, or TLS keys. SDK logging/tracing integration is

@@ -2,18 +2,82 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "MetaTables: API (8001) + Admin (5175)",
+      "name": "MetaTables: API (18473) + Admin (19473)",
       "type": "debugpy",
       "request": "launch",
       "python": "${workspaceFolder}/.venv/bin/python",
       "program": "${workspaceFolder}/${config:metatables.adminPath}/scripts/dev.py",
       "cwd": "${workspaceFolder}",
-      "args": ["--sdk-session-source", "vscode", "--backend-dir", "${workspaceFolder}", "--api-port", "8001", "--admin-port", "5175"],
+      "args": [
+        "--sdk-session-source",
+        "vscode",
+        "--backend-dir",
+        "${workspaceFolder}",
+        "--configuration",
+        "${workspaceFolder}/configuration.yaml",
+        "--api-port",
+        "18473",
+        "--admin-port",
+        "19473"
+      ],
       "console": "integratedTerminal",
-      "envFile": "${workspaceFolder}/${config:metatables.adminPath}/.vscode/local-debug.env",
+      "redirectOutput": true,
+      "envFile": "${workspaceFolder}/.env",
       "env": {
         "PYTHONPATH": "${workspaceFolder}/src:${workspaceFolder}"
       },
+      "subProcess": true,
+      "justMyCode": true
+    },
+    {
+      "name": "MetaTables Examples: Local API",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "examples.tutorial",
+      "cwd": "${workspaceFolder}",
+      "args": [
+        "read",
+        "--prepare-data",
+        "--symbol",
+        "SPY",
+        "--development-client",
+        "${workspaceFolder}/.local/development-client.json"
+      ],
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src:${workspaceFolder}",
+        "MAINSEQUENCE_AUTH_MODE": "jwt"
+      },
+      "console": "internalConsole",
+      "internalConsoleOptions": "openOnSessionStart",
+      "redirectOutput": true,
+      "subProcess": true,
+      "justMyCode": true
+    },
+    {
+      "name": "MetaTables Examples: Hosted deployment",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "examples.tutorial",
+      "cwd": "${workspaceFolder}",
+      "args": [
+        "read",
+        "--prepare-data",
+        "--symbol",
+        "SPY"
+      ],
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src:${workspaceFolder}",
+        "MAINSEQUENCE_AUTH_MODE": "jwt",
+        "METATABLES_API_URL": "",
+        "METATABLES_LOCAL_TOKEN": ""
+      },
+      "console": "internalConsole",
+      "internalConsoleOptions": "openOnSessionStart",
+      "redirectOutput": true,
       "subProcess": true,
       "justMyCode": true
     }

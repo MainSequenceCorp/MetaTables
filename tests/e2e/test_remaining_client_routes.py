@@ -14,16 +14,13 @@ from sqlalchemy.orm import Session
 from api.app.auth.boundary import AdmittedCaller, admit_request
 from api.app.auth.local_actor import catalog_session
 from api.app.main import app
-from api.app.routes.migration_connection import migration_issuer
 from api.app.routes.table_cascade import cascade_deleter
 from api.app.routes.table_introspection import data_source_provider, physical_introspector
 from api.app.routes.table_registration import physical_creator
 from api.app.routes.table_sql import sql_executor
+from api.backend.backends.contracts import SQLExecutionError
 from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
-from api.backend.integrations.postgresql_migrations import MigrationCredential
-from api.backend.integrations.postgresql_sql import SQLExecutionError
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base, PhysicalOperation, TimeIndexTable
@@ -53,10 +50,17 @@ def closed_app(tmp_path, monkeypatch):
         connection=ConnectionSettings(host='localhost', port=5432, database_name='fixture', database_user='fixture',
             password=None, ssl_mode='disable', default_schema='public', default_charset=None,
             connection_timezone=None, tls_ca_certificate=None, tls_client_certificate=None, tls_client_key=None))
+    from api.backend.backends.access import ExecutionIdentity
+    from api.backend.backends.postgresql_access import PostgreSQLAccess
+    monkeypatch.setattr(PostgreSQLAccess, 'admit_committed', lambda self, session, actor, **kw:
+        ExecutionIdentity(actor.user_uid, 'wire-test', None, frozenset(), frozenset()))
     calls = []
     class Sources:
         def get(self, uid, **scope):
-            assert uid == source_uid and scope == {}
+            if uid != source_uid:
+                from api.backend.domain.data_source_rules import DataSourceAdmissionError
+                raise DataSourceAdmissionError('execution_source_mismatch', 'Wrong runtime source', status_code=409)
+            assert scope == {}
             calls.append(('source', uid))
             return source
     def session_dep():
@@ -80,7 +84,7 @@ def closed_app(tmp_path, monkeypatch):
                 return http.request(r_type, target.path + ('?' + target.query if target.query else ''), json=(payload or {}).get('json'),
                                     params=(payload or {}).get('params'))
             for cls in (MetaTable, TimeIndexMetaTable):
-                monkeypatch.setattr(cls, 'ROOT_URL', 'https://metatables.test')
+                monkeypatch.setenv("METATABLES_API_URL", 'https://metatables.test')
                 monkeypatch.setattr(cls, 'build_session', classmethod(lambda cls: object()))
                 monkeypatch.setattr(cls, '_sdk_owned_query_context', classmethod(lambda cls, *args: {'code_repository_branch_uid': str(uuid4())}))
                 monkeypatch.setattr(cls, '_with_sdk_owned_create_context', classmethod(lambda cls, operation, values: values))
@@ -139,28 +143,18 @@ def test_public_sql_and_migration_connection_check_local_scope(closed_app):
         return {'ok': True, 'rows': [{'value': 7}], 'truncated': False, 'row_count': 1,
                 'pagination': {'limit': 1, 'offset': 0, 'returned_count': 1, 'has_more': False, 'next_offset': None}}
     app.dependency_overrides[sql_executor] = lambda: execute
-    assert table.run_query('SELECT value FROM example')['results'] == [{'value': 7}]
-    assert table.run_query('DELETE FROM example')['ok'] is False
+    assert table.run_query(f'SELECT value FROM {table.physical_table_name}')['results'] == [{'value': 7}]
+    assert f.http.post('/meta-tables/run-query/', json={'data_source_uid': str(f.source.uid), 'sql': 'DELETE FROM example'}).status_code == 400
     compiled = {'operation': 'select', 'statement': {'sql': 'SELECT %(v)s AS value', 'parameters': {'v': 7}},
-                'scope': {'tables': [{'meta_table_uid': table.uid}]}}
+                'data_source_uid': str(f.source.uid)}
     assert MetaTable.execute_operation(compiled)['rows'] == [{'value': 7}]
-    mixed = {**compiled, 'scope': {**compiled['scope'], 'data_source_uid': str(uuid4())}}
+    mixed = {**compiled, 'data_source_uid': str(uuid4())}
     assert f.http.post('/meta-tables/execute-operation/', json=mixed).status_code == 409
     reserved = MetaTable.bulk_create([reservation(f.source.uid)])[0]
-    def issue(**kwargs):
-        assert kwargs['schema_names'] == frozenset({'public'})
-        assert kwargs['actor_user_uid'] == f.user
-        f.calls.append(('issue', kwargs))
-        return MigrationCredential(data_source_uid=f.source.uid, role_name='migration', owner_role_name='owner',
-            password='fixture:/ secret', expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
-            database_name='fixture', application_name='fixture')
-    app.dependency_overrides[migration_issuer] = lambda: issue
-    credential = reserved.issue_migration_connection(package='example', migration_namespace='data')
-    assert credential.ok and credential.role_name == 'migration'
-    from sqlalchemy.engine import make_url
-    assert make_url(credential.uri).password == 'fixture:/ secret'
     response = f.http.post(f'/meta-tables/{reserved.uid}/migration-connection/', json={})
-    assert response.headers['cache-control'] == 'no-store'
+    assert response.status_code == 409
+    assert response.json()['detail']['code'] == 'direct_migration_connections_disabled'
+    assert not any(item[0] == 'issue' for item in f.calls)
     with Session(f.engine) as session:
         GrantRepository(session).revoke_table_grant(table_uid=UUID(reserved.uid),
             principal_kind='user', principal_uid=f.user)
@@ -198,66 +192,6 @@ def test_inherited_collection_create_and_pagination_keep_all_results(closed_app)
     second = f.http.get(first.json()['next'])
     assert second.status_code == 200 and second.json()['next'] is None
     assert {item['uid'] for response in (first, second) for item in response.json()['results']} == {one.uid, two.uid}
-
-
-def test_real_client_registration_sql_and_cascade_in_disposable_database(closed_app):
-    import os
-    from dataclasses import replace
-    from urllib.parse import unquote, urlsplit
-
-    import psycopg2
-    from psycopg2 import sql
-
-    from api.backend.integrations.postgresql_cascade_delete import drop_postgresql_tables
-    from api.backend.integrations.postgresql_introspection import introspect_postgresql_table
-    from api.backend.integrations.postgresql_sql import execute_postgresql_sql
-    from api.backend.integrations.postgresql_tables import create_physical_table
-    url = os.getenv('METATABLES_TEST_PHYSICAL_URL')
-    if not url:
-        pytest.skip('METATABLES_TEST_PHYSICAL_URL is not set')
-    parsed = urlsplit(url)
-    assert parsed.hostname in {'localhost', '127.0.0.1'} and parsed.path == '/metatables_test_physical'
-    f = closed_app
-    schema = 'mt_http_' + uuid4().hex[:12]
-    source = replace(f.source, connection=replace(f.source.connection, host=parsed.hostname,
-        port=parsed.port or 5432, database_name='metatables_test_physical',
-        database_user=unquote(parsed.username or 'postgres'), password=unquote(parsed.password or '')))
-    class Sources:
-        def get(self, uid, **scope):
-            assert uid == source.uid
-            assert scope == {}
-            return source
-    app.dependency_overrides[data_source_provider] = lambda: Sources()
-    app.dependency_overrides[physical_creator] = lambda: create_physical_table
-    app.dependency_overrides[physical_introspector] = lambda: introspect_postgresql_table
-    app.dependency_overrides[sql_executor] = lambda: execute_postgresql_sql
-    app.dependency_overrides[cascade_deleter] = lambda: drop_postgresql_tables
-    admin = psycopg2.connect(url)
-    try:
-        table = MetaTable.register(data_source_uid=str(source.uid), management_mode='platform_managed',
-            physical_schema=schema, identifier='physical', table_contract={**CONTRACT,
-                'columns': [{'name': 'uid', 'data_type': 'uuid', 'primary_key': True},
-                            {'name': 'value', 'data_type': 'int64'}]})
-        assert table.provisioning_status == 'active'
-        relation = f'"{schema}"."{table.physical_table_name}"'
-        operation = {'operation': 'insert', 'statement': {'sql': f'INSERT INTO {relation} (uid, value) VALUES (%(uid)s::UUID, %(v)s) RETURNING uid, value',
-                    'parameters': {'uid': None, 'v': 7}}, 'scope': {'tables': [{'meta_table_uid': table.uid, 'access': 'write'}]}}
-        inserted = MetaTable.execute_operation(operation)
-        assert inserted['rows'][0]['value'] == 7 and inserted['rows'][0]['uid']
-        assert table.run_query(f'SELECT value FROM {relation}')['results'] == [{'value': 7}]
-        with admin, admin.cursor() as cursor:
-            cursor.execute(sql.SQL('CREATE VIEW {} AS SELECT * FROM {}').format(
-                sql.Identifier(schema, 'outside_catalog_view'), sql.Identifier(schema, table.physical_table_name)))
-        deleted = table.delete_with_cascade(confirm_cascade_delete=True)
-        assert deleted.deleted_meta_tables[0].physical_table_drop_cascade
-        with admin, admin.cursor() as cursor:
-            cursor.execute('SELECT to_regclass(%s)', (f'{schema}.outside_catalog_view',))
-            assert cursor.fetchone()[0] is None
-        assert f.http.get(f'/meta-tables/{table.uid}/').status_code == 404
-    finally:
-        with admin, admin.cursor() as cursor:
-            cursor.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(schema)))
-        admin.close()
 
 
 def test_response_hydration_looks_up_only_visible_sources_and_preserves_orphans(closed_app, monkeypatch):
@@ -298,7 +232,7 @@ def test_inherited_update_and_run_reads_use_output_grants(closed_app, monkeypatc
         node_uid, run_uid = str(node.uid), str(run.uid)
         session.commit()
     for cls in (TimeIndexTableUpdate, TableUpdateRun, TimeIndexTableUpdateDetails):
-        monkeypatch.setattr(cls, 'ROOT_URL', 'https://metatables.test')
+        monkeypatch.setenv("METATABLES_API_URL", 'https://metatables.test')
     node = TimeIndexTableUpdate.get(pk=node_uid)
     assert node.output_table.uid == table.uid
     patched = node.patch(ogm_dependencies_linked=True)
@@ -346,7 +280,7 @@ def test_update_delete_removes_only_update_history_and_links(closed_app, monkeyp
         node_uid, parent_uid, run_uid, child_uid = node.uid, parent.uid, run.uid, child.uid
         session.get(UpdateDetails, node.uid).active_update = True
         session.commit()
-    monkeypatch.setattr(TimeIndexTableUpdate, 'ROOT_URL', 'https://metatables.test')
+    monkeypatch.setenv("METATABLES_API_URL", 'https://metatables.test')
     node = TimeIndexTableUpdate.get(pk=str(node_uid))
     before = len(f.calls)
     assert f.http.delete(f'/time-index-table-updates/{node_uid}/').status_code == 409

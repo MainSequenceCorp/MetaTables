@@ -13,6 +13,13 @@ inherited method guarantees an endpoint.
 
 ## Change workflow
 
+Architecture decisions live under `docs/adr/client/` or `docs/adr/api/`, according
+to the component that owns the behavior. Use one project-wide ADR number sequence,
+state decision and implementation status separately, and update the ADR index and
+site navigation. Link decisions across components instead of mixing client
+transport selection with API runtime or storage policy. Keep platform SDK
+decisions in the SDK repository.
+
 1. Update behavior and relevant tests together.
 2. Update the authored concept/workflow pages and the capability inventory.
 3. Keep runnable examples in `examples/` and exercise them in `tests/examples`.
@@ -38,7 +45,34 @@ validates local Markdown links, heading links, Python-block syntax, and skill
 references. These checks complement behavioral example tests; compiling a code
 block alone does not establish that its network prerequisites exist.
 
-Repository skills point to maintained guides and source-of-truth examples. Update
-those references when moving pages, and preserve their distinct scope: table
-contracts, migration lifecycle, or updater production. Use the supported-capability
-inventory when deciding whether an operation can be promised.
+## Client usage skills
+
+The skills under `.agents/skills/client/` guide applications consuming the installed
+MetaTables Python client. Their scope is application authoring and client usage.
+Client-library development, this repository's tooling, and API/server implementation
+belong to their component documentation and project instructions.
+
+| Skill path | Client workflow |
+| --- | --- |
+| `.agents/skills/client/metatables-meta-tables/SKILL.md` | SQLAlchemy contracts, external registration, governed queries and client access operations. |
+| `.agents/skills/client/metatables-time-index-table-updates/SKILL.md` | Producers, dependencies, incremental frames and existing-table readers. |
+
+The Main Sequence SDK scaffold owns the application migration workflow skill.
+This package owns the migration implementation, CLI, and detailed contracts but
+does not ship a second agent skill for that workflow.
+
+Keep invocation names stable and folder names aligned with their skill names.
+Preserve the distinct workflows and update sibling/documentation references when
+moving files. Guides and examples referenced by these skills belong to the
+MetaTables source distribution; a consuming application's working directory may
+not contain them. Use the matching client version's supported-capability inventory
+when deciding whether an operation can be promised.
+
+`metatables copy-metatables-skills` uses the SDK scaffold-copy helper to deliver
+only these client skills into a consuming project's `.agents/skills/metatables/`
+namespace. The package build and editable CLI use the same resource builder.
+It snapshots the referenced guides/examples and their linked local documents
+under each skill's `references/` directory; edit the original files above rather
+than generated bundle contents. Include supporting files in the skill folder
+when they are maintained specifically for that skill. The installed-wheel test
+and distribution checker verify delivery outside this checkout.

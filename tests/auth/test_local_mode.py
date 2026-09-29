@@ -19,13 +19,12 @@ from api.app.auth.caller_assertions import AuthenticatedCaller, InvalidCallerAss
 from api.app.main import create_app
 from api.app.runtime import LocalIdentity, RuntimeConfig
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.actor_membership import ActorMembershipRepository
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.models import Base
 
 TOKEN = "t" * 48
-BASE_URL = "http://127.0.0.1:8001"
+BASE_URL = "http://127.0.0.1:18473"
 REAL_VALIDATE_LISTENER = runtime.validate_local_listener
 
 
@@ -36,6 +35,12 @@ def fake_listener_for_asgi_transport(monkeypatch, tmp_path):
     monkeypatch.setenv("METATABLES_LOCAL_STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
     monkeypatch.delenv("METATABLES_DATA_SOURCE_UID", raising=False)
+    from api.app.bootstrap import RuntimeBootstrap
+    original = RuntimeBootstrap.__init__
+    def initialize(self, *args):
+        original(self, *args)
+        self.saved_path = tmp_path / "runtime-data-sources.json"
+    monkeypatch.setattr(RuntimeBootstrap, "__init__", initialize)
 
 
 
@@ -46,22 +51,21 @@ def make_local_identity(monkeypatch, tmp_path):
     from api.backend.integrations.local_workspace import LocalWorkspace
     source = get_git_source_context()
     def make(user, scope):
-        workspace = LocalWorkspace(scope, source, tmp_path / "runtime-catalog.sqlite", tmp_path / "tables.sqlite")
+        workspace = LocalWorkspace(scope, source, tmp_path / "metatables.sqlite")
         return LocalIdentity(user, workspace)
     return make
 
 
 def local_config(**changes: str) -> RuntimeConfig:
     values = {
-        "METATABLES_LOCAL_RUNTIME": "true",
         "METATABLES_LOCAL_BIND_HOST": "127.0.0.1",
-        "METATABLES_LOCAL_BIND_PORT": "8001",
+        "METATABLES_LOCAL_BIND_PORT": "18473",
         "METATABLES_LOCAL_LISTENER_FD": "9",
         "METATABLES_LOCAL_TOKEN": TOKEN,
         "METATABLES_LOCAL_ALLOWED_ORIGINS": "http://localhost:8090,http://127.0.0.1:8090",
     }
     values.update(changes)
-    return RuntimeConfig.from_environment(values)
+    return RuntimeConfig.from_environment(values, local_mode=True)
 
 
 def test_single_local_runtime_switch_and_derived_profile():
@@ -75,10 +79,9 @@ def test_single_local_runtime_switch_and_derived_profile():
     assert local.profile == "local"
 
 
-@pytest.mark.parametrize("value", ["", "TRUE", "False", "1", "yes", "local"])
+@pytest.mark.parametrize("value", ["", "true", "false", "TRUE", "False", "1", "yes", "local"])
 def test_runtime_switch_rejects_values_other_than_true_and_false(value):
-    with pytest.raises(RuntimeError, match="METATABLES_LOCAL_RUNTIME must be true or false"):
-        RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": value})
+    assert RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": value}).profile == "hosted"
 
 
 def local_client(config: RuntimeConfig) -> TestClient:
@@ -183,6 +186,7 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
     identity = make_local_identity(uuid4(), uuid4())
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
     with local_client(local_config()) as client:
+        assert client.post("/runtime-bootstrap/migrate/").status_code == 200
         engine = create_engine(identity.workspace.catalog_url)
         try:
             with Session(engine) as session:
@@ -192,7 +196,7 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
                 session.add_all((shown, empty, hidden, foreign))
                 session.flush()
                 session.add_all(NamespaceGrant(namespace_uid=row.uid, principal_kind="user",
-                    principal_uid=identity.user_uid, can_view=True, can_edit=False) for row in (empty,))
+                    principal_uid=identity.user_uid, access_level="reader") for row in (empty,))
                 namespace_uid, hidden_uid, foreign_uid = shown.uid, hidden.uid, foreign.uid
                 for name, granted in (("visible", True), ("inaccessible", False)):
                     table = CatalogRepository(session).register_table(TableRegistration(
@@ -262,10 +266,13 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
         )
         session.commit()
         table_uid = table.uid
-    monkeypatch.setattr(local_actor, "catalog_database_url", lambda: "test")
     monkeypatch.setattr(local_actor, "_session_factory", lambda _url, *args: sessionmaker(engine))
     try:
         with local_client(local_config()) as client:
+            from dataclasses import replace
+
+            from api.backend.integrations.runtime_binding import RuntimeStorageBinding
+            client.app.state.runtime = replace(client.app.state.runtime, bootstrap=None, binding=RuntimeStorageBinding("sqlite:///fixture", identity.workspace))
             url = f"/meta-tables/{table_uid}/validate-contract"
             headers = {"Origin": "http://localhost:8090"}
             assert client.post(url, json={"table_contract": contract}, headers=headers).status_code == 200
@@ -317,10 +324,13 @@ def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatc
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: pytest.fail("SDK called"))
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'hosted.sqlite'}")
     Base.metadata.create_all(engine)
-    monkeypatch.setattr(local_actor, "catalog_database_url", lambda: "test")
     monkeypatch.setattr(local_actor, "_session_factory", lambda _url, *args: sessionmaker(engine))
     try:
         with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
+            from dataclasses import replace
+
+            from api.backend.integrations.runtime_binding import RuntimeStorageBinding
+            client.app.state.runtime = replace(client.app.state.runtime, bootstrap=None, binding=RuntimeStorageBinding("postgresql://fixture/catalog"))
             headers = {"X-MainSequence-Caller-Assertion": "verified"}
             filters = { "limit": 10}
             assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 200
@@ -340,9 +350,7 @@ def test_local_startup_and_listener_configuration_fail_closed(monkeypatch):
     with pytest.raises(RuntimeError):
         local_config(METATABLES_LOCAL_BIND_HOST="0.0.0.0")
     with pytest.raises(RuntimeError):
-        RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": "true"})
-    with pytest.raises(RuntimeError, match="METATABLES_LOCAL_RUNTIME must be true or false"):
-        RuntimeConfig.from_environment({"METATABLES_LOCAL_RUNTIME": "yes"})
+        RuntimeConfig.from_environment({}, local_mode=True)
     with pytest.raises(RuntimeError, match="listener configuration"):
         local_config(METATABLES_LOCAL_LISTENER_FD="")
     with pytest.raises(RuntimeError, match="Hosted runtime credentials"):
@@ -420,6 +428,8 @@ def test_sdk_identity_comes_from_authenticated_user_and_git_source(monkeypatch):
             lambda cls: SimpleNamespace(
                 uid=str(user_uid),
                 is_active=True,
+                is_organization_admin=True,
+                active_team_uids=[],
             )
         ),
     )
@@ -438,3 +448,8 @@ def test_browser_origin_allowlist_is_explicit_and_configurable():
     for value in ('*', 'https://example.com:9009', 'http://localhost', 'http://localhost:9009/path', 'http://user@localhost:9009'):
         with pytest.raises(RuntimeError, match='allowed origins'):
             local_config(METATABLES_LOCAL_ALLOWED_ORIGINS=value)
+
+
+@pytest.fixture(autouse=True)
+def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
+    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))

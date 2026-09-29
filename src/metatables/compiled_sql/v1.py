@@ -3,7 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
+
+_DIALECTS = {"postgresql": (postgresql, "pyformat"), "sqlite": (sqlite, "named"),
+             "mysql": (mysql, "pyformat"), "mssql": (mssql, "qmark")}
 
 from metatables.dtype_codec import DATE, TIMESTAMP_TZ, sqlalchemy_type_to_token
 from metatables.models import (
@@ -13,8 +16,6 @@ from metatables.models import (
     MetaTableCompiledSQLParamstyle,
     MetaTableOperation,
     MetaTableOperationLimits,
-    MetaTableOperationScope,
-    MetaTableOperationScopeTable,
     MetaTableStatementPayload,
 )
 
@@ -25,19 +26,12 @@ def build_operation(
     sql: str,
     parameters: Mapping[str, Any] | Sequence[Any] | None = None,
     parameter_types: Mapping[str, str] | None = None,
-    scope: MetaTableOperationScope | Mapping[str, Any],
+    data_source_uid: str,
     dialect: MetaTableCompiledSQLDialect = "postgresql",
     paramstyle: MetaTableCompiledSQLParamstyle = "pyformat",
     limits: MetaTableOperationLimits | Mapping[str, Any] | None = None,
 ) -> MetaTableCompiledSQLOperation:
-    """
-    Build and validate the MetaTables API compiled-sql.v1 operation contract.
-
-    This is the client-side protocol object. It is intentionally plain SQL plus
-    bound parameters and declared MetaTable scope, not a serialized SQLAlchemy
-    object. The execution data source is optional because the backend can derive
-    it from the scoped MetaTables.
-    """
+    """Build bound SQL for one DataSource; the database enforces table grants."""
 
     if parameters is None:
         statement_parameters: dict[str, Any] | list[Any] = {}
@@ -56,11 +50,7 @@ def build_operation(
             parameter_types=dict(parameter_types) if parameter_types is not None else None,
             paramstyle=paramstyle,
         ),
-        scope=(
-            scope
-            if isinstance(scope, MetaTableOperationScope)
-            else MetaTableOperationScope(**scope)
-        ),
+        data_source_uid=data_source_uid,
         limits=(
             limits
             if limits is None or isinstance(limits, MetaTableOperationLimits)
@@ -74,69 +64,74 @@ def compile_sqlalchemy_statement(
     *,
     operation: MetaTableOperation,
     data_source_uid: str | None = None,
-    scope_tables: Sequence[MetaTableOperationScopeTable | Mapping[str, Any]],
     limits: MetaTableOperationLimits | Mapping[str, Any] | None = None,
     dialect: MetaTableCompiledSQLDialect | None = None,
     paramstyle: MetaTableCompiledSQLParamstyle | None = None,
     compile_kwargs: Mapping[str, Any] | None = None,
 ) -> MetaTableCompiledSQLOperation:
-    """
-    Compile a SQLAlchemy/Core statement into the MetaTables API compiled-sql.v1 payload.
-
-    ``data_source_uid`` optionally selects the canonical DataSource connection.
-    If it is omitted, the backend derives the connection from ``scope_tables``
-    and rejects a scope that spans multiple data sources. ``scope_tables`` is
-    also the declared MetaTable permission scope for the operation.
-    """
-
-    if dialect is None:
+    """Compile SQLAlchemy SQL for the selected runtime DataSource."""
+    runtime = None
+    if data_source_uid is None or dialect is None:
         from metatables.runtime_context import get_runtime_context
         runtime = get_runtime_context()
+    if data_source_uid is None:
+        data_source_uid = str(runtime.data_source.uid)
+
+    if dialect is None:
         dialect = runtime.dialect
-    expected_paramstyle = "named" if dialect == "sqlite" else "pyformat"
+    if dialect not in _DIALECTS:
+        raise ValueError("Unsupported SQL dialect")
+    module, expected_paramstyle = _DIALECTS[dialect]
     paramstyle = paramstyle or expected_paramstyle
-    if dialect not in {"postgresql", "sqlite"} or paramstyle != expected_paramstyle:
+    if paramstyle != expected_paramstyle:
         raise ValueError("Compiled SQL dialect and paramstyle do not match.")
 
     resolved_compile_kwargs = {"render_postcompile": True}
     if compile_kwargs:
         resolved_compile_kwargs.update(dict(compile_kwargs))
 
+    if dialect == "postgresql":
+        from sqlalchemy import Uuid, literal_column
+        from sqlalchemy.sql.dml import Insert
+        if isinstance(statement, Insert) and statement._values:
+            defaults = {}
+            for key, value in statement._values.items():
+                column = statement.table.c[str(key)] if isinstance(key, str) else key
+                if (column.primary_key and isinstance(column.type, Uuid)
+                        and getattr(value, "value", object()) is None):
+                    defaults[key] = literal_column("DEFAULT")
+            if defaults:
+                statement = statement.values(defaults)
+
     compiled = statement.compile(
-        dialect=(sqlite if dialect == "sqlite" else postgresql).dialect(paramstyle=paramstyle),
-        **({"schema_translate_map": {"public": "main"}, "render_schema_translate": True} if dialect == "sqlite" else {}),
+        dialect=module.dialect(paramstyle=paramstyle),
+        **({"schema_translate_map": {"public": "main"}, "render_schema_translate": True} if dialect == "sqlite" else {"schema_translate_map": {"public": "dbo"}, "render_schema_translate": True} if dialect == "mssql" else {}),
         compile_kwargs=resolved_compile_kwargs,
     )
     parameter_types = _compiled_sqlalchemy_parameter_types(compiled)
     parameters = dict(compiled.params)
-    if dialect == "sqlite":
+    if dialect in {"sqlite", "mysql", "mssql"}:
         from datetime import datetime, timezone
         for name, processor in compiled._bind_processors.items():
             if name in parameters:
                 value = parameters[name]
                 if isinstance(value, datetime):
                     if value.tzinfo is None:
-                        raise ValueError("SQLite timestamps require a UTC offset.")
+                        raise ValueError("Timestamps require a UTC offset.")
                     value = value.astimezone(timezone.utc)
                 parameters[name] = value if isinstance(value, datetime) else processor(value)
 
-    scope = MetaTableOperationScope(
-        data_source_uid=data_source_uid,
-        tables=[
-            (
-                table
-                if isinstance(table, MetaTableOperationScopeTable)
-                else MetaTableOperationScopeTable(**table)
-            )
-            for table in scope_tables
-        ]
-    )
+    if paramstyle == "qmark":
+        order = compiled.positiontup or []
+        parameters = [parameters[name] for name in order]
+        parameter_types = {str(i): parameter_types[name] for i, name in enumerate(order) if name in parameter_types}
+
     return build_operation(
         operation=operation,
         sql=str(compiled),
         parameters=parameters,
         parameter_types=parameter_types,
-        scope=scope,
+        data_source_uid=data_source_uid,
         dialect=dialect,
         paramstyle=paramstyle,
         limits=limits,
@@ -188,6 +183,37 @@ def dialect_insert(table, *, dialect=None):
     if dialect is None:
         from metatables.runtime_context import get_runtime_context
         dialect = get_runtime_context().dialect
-    if dialect not in {"postgresql", "sqlite"}:
+    if dialect not in _DIALECTS:
         raise ValueError("Unsupported SQL dialect")
-    return (sqlite if dialect == "sqlite" else postgresql).insert(table)
+    if dialect == "mssql":
+        from sqlalchemy import insert
+        return insert(table)
+    return _DIALECTS[dialect][0].insert(table)
+
+
+def dialect_upsert(table, values, *, key_columns, update_columns=None, dialect=None):
+    """One-row upsert with explicit conflict identity for every supported dialect.
+
+    Keys must identify a physical primary/unique key. MySQL additionally requires
+    every other unique constraint to identify the same row. The API still admits
+    the generated statement through its ordinary governed SQL path.
+    """
+    if dialect is None:
+        from metatables.runtime_context import get_runtime_context
+        dialect = get_runtime_context().dialect
+    values = dict(values)
+    keys = tuple(key_columns)
+    updates = tuple(update_columns) if update_columns is not None else tuple(n for n in values if n not in keys)
+    if not keys or not updates or not set(keys + updates) <= set(values) or set(keys) & set(updates):
+        raise ValueError('Upsert requires supplied key columns and separate update columns')
+    if dialect == 'mssql':
+        from .mssql import Upsert
+        return Upsert(table, values, keys, updates)
+    statement = dialect_insert(table, dialect=dialect).values(**values)
+    if dialect == 'mysql':
+        return statement.on_duplicate_key_update(**{name: statement.inserted[name] for name in updates})
+    return statement.on_conflict_do_update(index_elements=[table.c[name] for name in keys],
+        set_={name: statement.excluded[name] for name in updates})
+
+
+__all__ += ['dialect_insert', 'dialect_upsert']

@@ -1,20 +1,56 @@
 # Operate a hosted API
 
-Serve `api.app.main:app` with hosted execution and a configured PostgreSQL
-catalog. The distribution includes the API package and catalog migrations.
-Configure trusted platform ingress, the SDK caller verifier, and the API’s SDK
-session for platform Secret access before enabling storage traffic.
+The repository's `.mainsequence/workflows/metatables-api.yaml` declares the
+automatic FastAPI deployment at `api/metatables/main.py`. Its deployment-specific
+`configuration.yaml` disables local controls. The workflow uses no release or
+branch UIDs. Apply it through the platform's repository workflow lifecycle;
+installing or debugging the Python client does not deploy the API.
+
+The Python package bundles this same workflow for [client discovery](../client/installation-and-connection.md).
+Workflow API `2.3.0` derives a FastAPI release name from the directory containing
+`source_path`, so the declared directory is also the client's exact lookup name.
+Do not maintain a separate name constant in consuming projects. After changing
+that source path, publish/install a matching package build. Ambiguous visible
+names must be resolved before clients can use automatic selection.
+
+Serve `api.app.main:app` with hosted execution and one runtime DataSource. Start one
+worker per runtime instance, configure the ordinary SDK session and caller verifier,
+and set `local_mode_available: false` in `configuration.yaml` on shared deployments.
 
 ```bash
-export METATABLES_LOCAL_RUNTIME=false
-# Configure METATABLES_CATALOG_DATABASE_URL and the SDK using deployment secrets.
-# Optional: override the catalog default after registering a source.
-# export METATABLES_DATA_SOURCE_UID=your-metatables-data-source-uuid
-uvicorn api.app.main:app --host 0.0.0.0 --port 8001
+uvicorn api.app.main:app --host 0.0.0.0 --port 18473
 ```
 
-Leaving `METATABLES_LOCAL_RUNTIME` unset also selects hosted execution. No separate
-runtime profile setting is required.
+No database is required just to open Settings. Register a PostgreSQL, TimescaleDB, MySQL or MSSQL
+connection with platform Secret UIDs under **Admin → Data Sources**. Then select it
+from the registered DataSources list in **Settings → Runtime → DataSource**. In the
+developer launcher, this selection can be saved while Local mode remains active;
+**Switch to Hosted** is a separate action.
+If MetaTables is absent or outdated, explicitly click **Run MetaTables migrations**.
+If its schema is already compatible, choose **Use this DataSource**. The selected
+database stores both the system catalog and user tables; the source registration is
+saved there only after migrations succeed. See [bootstrap and upgrades](catalog-migrations.md).
+
+`GET /runtime-context/` reports `bootstrap.status`, candidate configuration, migration
+revisions and activation state without querying catalog memberships. Pending bootstrap
+returns HTTP 200 with a null active DataSource; application routes remain unavailable.
+This lets the Vite site show Settings even on the first launch. Once active, the descriptor
+supplies the source UID, dialect, schema and capabilities to both clients.
+
+Registrations live in private `.local/runtime-source-candidates.json`. Selection saves
+public connection settings and Secret references to `.local/runtime-data-sources.json`.
+Persist that directory across restarts. Startup verifies
+the existing schema and reopens the selected source; it never upgrades. An incompatible
+or unreachable database leaves Settings available and application operations blocked.
+
+The active source cannot be replaced through `is_default` or independently redirected
+through a catalog environment variable. Reconfigure it through Settings as one complete
+runtime binding. Other registrations are candidates for Settings; operations execute
+only against the selected source. The catalog and application tables stay in that
+one database. Changing the selected source does not transfer tables or catalog state.
+
+The verified hosted Environment remains display metadata supplied through ordinary SDK
+interfaces. Selecting storage does not change SDK context or Environment requirements.
 
 The ingress must provide signed caller assertions. Unsigned User UIDs and the
 runtime's own workload token cannot identify the human requesting a table
@@ -22,25 +58,19 @@ operation. The SDK verifies caller proof; MetaTables applies local resource poli
 
 ## Application grants
 
-Provision application Team membership through a trusted server-side
-administration process using `ActorMembershipRepository`. Configure deletion
-protection on individual tables. The service has no public Team membership provisioning
-endpoint. Authenticated callers need no separate membership admission row.
-
-Table and namespace grants are also API-owned catalog facts. The internal
-repositories implement them, but inherited client sharing actions are not public
-administration endpoints. Keep provisioning inputs trusted and scoped. The
-[permission model](../concepts/permissions-namespaces-labels.md) describes propagation
-and revocation behavior.
+Platform Users, Teams and their membership are resolved through the SDK. MetaTables
+stores Reader/Writer grants on tables and namespaces. Manage those grants through
+Admin and the [security API](../security/permissions.md), and configure deletion
+protection on individual tables. The [permission model](../concepts/permissions-namespaces-labels.md)
+describes live inheritance and revocation.
 
 ## Source and physical operation readiness
 
-Register a [DataSource](../concepts/data-sources.md) through the API and mark it as
-default, or set `METATABLES_DATA_SOURCE_UID` to a registered source UID. The runtime
-descriptor supplies client authoring defaults. MetaTables owns the source
-configuration, capabilities, and catalog grants; platform Secrets supply credential
-values through the ordinary SDK resource API. Secret access requires a registered
-repository branch with an Environment, as it does for other SDK Secret operations.
+Register the runtime DataSource under **Admin → Data Sources**, then select and initialize
+it through Settings. Additional [DataSources](../concepts/data-sources.md) in an active
+hosted catalog use the regular registry API. The runtime
+descriptor supplies authoring defaults from the selected binding. Platform Secret access
+retains its normal SDK Environment requirement.
 
 DataSources are resolved from the application catalog. Platform Secret values are fetched
 for each physical operation after resource authorization; it is not cached across
@@ -53,7 +83,6 @@ Read-only or disabled source modes must remain enforced even when a catalog acto
 has edit rights. A catalog row staying visible after source revocation does not
 mean a physical operation remains authorized.
 
-The catalog and physical database need independent backups, migration procedures,
-and failure handling. A root HTTP response is not proof those dependencies are
+Back up the runtime database as a unit. System migrations and application-provider migrations have independent histories. A root HTTP response is not proof those dependencies are
 ready. Hosted platform integration must be verified in its actual environment;
 isolated tests do not establish deployment readiness.

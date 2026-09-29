@@ -1,5 +1,7 @@
 """Resolve registered sources and ordinary platform Secrets at connection time."""
 
+from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -8,13 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
+from api.backend.integrations.runtime_binding import RuntimeStorageBinding
 from api.backend.integrations.runtime_data_sources import (
     ConnectionSettings,
     DataSourceIntegrationError,
     DataSourceMetadata,
+    MSSQLConnectionSettings,
     RuntimeDataSource,
     SQLiteConnectionSettings,
-    MSSQLConnectionSettings,
 )
 from api.backend.persistence.models import DataSource
 
@@ -100,21 +103,12 @@ def resolve_secret(uid):
 
 
 def capabilities_for(engine):
-    if engine in {"mysql", "mssql"}:
-        # Registration/validation do not imply implemented table workflows.
-        return frozenset()
-    if engine not in {"sqlite", "postgresql", "timescale_db"}:
-        raise DataSourceIntegrationError("unsupported_data_source_engine")
-    enabled = CAPABILITIES
-    if engine != "timescale_db":
-        enabled = enabled - {"supports_timescale_extension", "supports_hypertables",
-                             "supports_compression_policy", "supports_retention_policy"}
-    if engine == "sqlite":
-        enabled = enabled - {"supports_postgresql_connection"}
-    return enabled
+    from api.backend.backends.registry import engine_descriptor
+    return engine_descriptor(engine).capabilities
 
 
-def resolve_source(row, secret_resolver=resolve_secret):
+def resolve_source(row, secret_resolver=resolve_secret, *, binding=None):
+    (binding or RuntimeStorageBinding()).validate_source(row)
     if row.storage_access_mode == "disabled":
         raise DataSourceIntegrationError("data_source_runtime_access_disabled")
     if row.class_type == "sqlite":
@@ -148,28 +142,43 @@ def resolve_source(row, secret_resolver=resolve_secret):
 
 
 class CatalogDataSourceProvider:
-    def __init__(self, session_factory, secret_resolver=resolve_secret):
-        self.session_factory = session_factory
+    def __init__(self, session_factory, secret_resolver=resolve_secret, *, binding=None, session=None):
+        self.session_factory = (lambda: nullcontext(session)) if session is not None else session_factory
+        self.session = session
         self.secret_resolver = secret_resolver
+        self.binding = binding or RuntimeStorageBinding()
 
     def default_uid(self):
         with self.session_factory() as session:
-            uid = session.scalar(select(DataSource.uid).where(DataSource.is_default.is_(True)))
-            if uid is None:
+            row = session.scalar(select(DataSource).where(DataSource.is_default.__eq__(True)))
+            if row is None:
                 raise DataSourceIntegrationError("default_data_source_not_configured")
-            return uid
+            self.binding.validate_source(row)
+            return row.uid
 
     def metadata(self, uid):
         with self.session_factory() as session:
             row = session.get(DataSource, uid)
             if row is None:
                 return None
+            self.binding.validate_source(row)
             return DataSourceMetadata(uid=row.uid, class_type=row.class_type,
-                display_name=row.display_name, status=row.status, storage_access_mode=row.storage_access_mode)
+                display_name=row.display_name, status=row.status, storage_access_mode=row.storage_access_mode,
+                default_schema=row.configuration.get("default_schema", "public"),
+                enabled_capabilities=capabilities_for(row.class_type))
 
     def get(self, uid):
+        self.binding.require_execution_source(uid)
         with self.session_factory() as session:
             row = session.get(DataSource, uid)
             if row is None:
                 raise DataSourceIntegrationError("data_source_not_available")
-            return resolve_source(row, self.secret_resolver)
+            source = resolve_source(row, self.secret_resolver, binding=self.binding)
+            if self.session is not None and self.binding.source_uid == uid:
+                from api.backend.backends.contracts import OperationContext
+                from api.backend.backends.registry import engine_descriptor
+                borrowed = engine_descriptor(source.class_type).borrow_request_transaction
+                source = replace(source, operation_context=OperationContext(
+                    source_uid=source.uid, owner='request' if borrowed else 'adapter',
+                    session=self.session if borrowed else None))
+            return source

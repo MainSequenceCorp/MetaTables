@@ -73,7 +73,7 @@ def run_mainsequence_alembic_env(
         return {
             "target_metadata": migration.target_metadata,
             "version_table": migration.version_table,
-            "version_table_schema": (None if connection is not None and connection.dialect.name == "sqlite" else migration.version_table_schema),
+            "version_table_schema": context.config.attributes.get("metatables_version_table_schema", None if connection is not None and connection.dialect.name == "sqlite" else migration.version_table_schema),
             "include_schemas": uses_named_schemas(),
             "include_name": include_name,
             "include_object": include_object,

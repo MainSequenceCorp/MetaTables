@@ -9,12 +9,12 @@ This inventory records the support status of public resource methods and CLI com
 | Method | Status | Routes | Evidence / limitation |
 | --- | --- | --- | --- |
 | `DataSource.build_session` | internal |  | Shared serialization and transport plumbing. |
-| `DataSource.check_connection` | implemented | `POST /data-sources/{uid}/validate/` | Uses the application-owned DataSource registry API. |
+| `DataSource.check_connection` | implemented | `POST /data-sources/{uid}/validate/` | Hosted source management. Local workspace DataSources are read-only and reject mutations. |
 | `DataSource.class_name` | internal |  | Shared serialization and transport plumbing. |
-| `DataSource.configure` | implemented | `PATCH /data-sources/{uid}/` | Uses the application-owned DataSource registry API. |
-| `DataSource.create` | implemented | `POST /data-sources/` | Uses the application-owned DataSource registry API. |
+| `DataSource.configure` | implemented | `PATCH /data-sources/{uid}/` | Hosted source management. Local workspace DataSources are read-only and reject mutations. |
+| `DataSource.create` | implemented | `POST /data-sources/` | Hosted source management. Local workspace DataSources are read-only and reject mutations. |
 | `DataSource.date_to_string` | internal |  | Shared serialization and transport plumbing. |
-| `DataSource.delete` | implemented | `DELETE /data-sources/{uid}/` | Uses the application-owned DataSource registry API. |
+| `DataSource.delete` | implemented | `DELETE /data-sources/{uid}/` | Hosted source management. Local workspace DataSources are read-only and reject mutations. |
 | `DataSource.destroy_by_uid` | implemented |  | Uses the application-owned DataSource registry API. |
 | `DataSource.filter` | implemented | `GET /data-sources/` | Uses the application-owned DataSource registry API. |
 | `DataSource.get` | implemented | `GET /data-sources/` | Uses the application-owned DataSource registry API. |
@@ -25,9 +25,9 @@ This inventory records the support status of public resource methods and CLI com
 | `DataSource.get_or_none` | implemented |  | Uses the application-owned DataSource registry API. |
 | `DataSource.insert_data_into_table` | tested |  | Uses the common MetaTables API path for the effective DataSource in both modes. Tests: `tests/e2e/test_sqlite_runtime.py::test_real_tutorial` |
 | `DataSource.iter_filter` | implemented |  | Uses the application-owned DataSource registry API. |
-| `DataSource.patch` | implemented | `PATCH /data-sources/{uid}/` | Uses the application-owned DataSource registry API. |
+| `DataSource.patch` | implemented | `PATCH /data-sources/{uid}/` | Hosted source management. Local workspace DataSources are read-only and reject mutations. |
 | `DataSource.patch_by_uid` | implemented |  | Uses the application-owned DataSource registry API. |
-| `DataSource.register` | implemented | `POST /data-sources/` | Uses the application-owned DataSource registry API. |
+| `DataSource.register` | implemented | `POST /data-sources/` | Hosted source management. Local workspace DataSources are read-only and reject mutations. |
 | `DataSource.request_to_datetime` | internal |  | Shared serialization and transport plumbing. |
 | `DataSource.serialize_for_json` | internal |  | Shared serialization and transport plumbing. |
 | `MetaTable.add_label` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
@@ -52,15 +52,17 @@ This inventory records the support status of public resource methods and CLI com
 | `MetaTable.filter_by_body` | tested | `POST /meta-tables/filter/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_table_filter_client_api.py::test_public_body_filter_hydrates_visible_tables_and_counts_before_page` |
 | `MetaTable.finalize_managed` | tested | `POST /meta-tables/finalize-managed/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_managed_finalize_client_api.py::test_public_finalize_managed_reconciles_and_activates_reserved_table` |
 | `MetaTable.get` | implemented | `GET /meta-tables/{table_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
+| `MetaTable.get_access` | tested | `GET /meta-tables/{uid}/permissions` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
 | `MetaTable.get_action_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `MetaTable.get_app_label` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `MetaTable.get_by_uid` | implemented | `GET /meta-tables/{table_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
 | `MetaTable.get_detail_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
+| `MetaTable.get_effective_access` | tested | `GET /meta-tables/{uid}/effective-access/` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
 | `MetaTable.get_object_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `MetaTable.get_or_none` | implemented | `GET /meta-tables/{table_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
-| `MetaTable.get_schema_graph` | tested | `GET /meta-tables/{table_uid}/schema-graph` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation` |
+| `MetaTable.get_schema_graph` | tested | `GET /meta-tables/{table_uid}/schema-graph` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation` |
 | `MetaTable.introspect` | tested | `POST /meta-tables/{table_uid}/introspect/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_table_introspection_client_api.py::test_client_introspection_checks_grant_and_persists_snapshot` |
-| `MetaTable.issue_migration_connection` | tested | `POST /meta-tables/{table_uid}/migration-connection/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
+| `MetaTable.issue_migration_connection` | unsupported | `POST /meta-tables/{table_uid}/migration-connection/` | Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending. Tests: `tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin` |
 | `MetaTable.iter_filter` | implemented | `GET /meta-tables/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
 | `MetaTable.list_users_can_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `MetaTable.list_users_can_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
@@ -74,12 +76,14 @@ This inventory records the support status of public resource methods and CLI com
 | `MetaTable.remove_team_from_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `MetaTable.remove_team_from_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `MetaTable.request_to_datetime` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
-| `MetaTable.run_query` | tested | `POST /meta-tables/{table_uid}/run-query/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
+| `MetaTable.revoke_access` | tested | `GET /meta-tables/{uid}/permissions`<br>`PUT /meta-tables/{uid}/permissions` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
+| `MetaTable.run_query` | tested | `POST /meta-tables/run-query/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
 | `MetaTable.serialize_for_json` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
+| `MetaTable.set_access` | tested | `GET /meta-tables/{uid}/permissions`<br>`PUT /meta-tables/{uid}/permissions` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
 | `MetaTable.users_can_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `MetaTable.users_can_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `MetaTable.validate_contract` | tested | `POST /meta-tables/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_client_api_contract.py::test_public_client_uses_real_http_transport_to_fastapi` |
-| `MetaTable.validate_existing_contract` | tested | `POST /meta-tables/{table_uid}/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation` |
+| `MetaTable.validate_existing_contract` | tested | `POST /meta-tables/{table_uid}/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation` |
 | `TableUpdateRun.build_session` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TableUpdateRun.class_name` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TableUpdateRun.create` | implemented | `POST /table-update-runs/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
@@ -90,6 +94,8 @@ This inventory records the support status of public resource methods and CLI com
 | `TableUpdateRun.get` | implemented | `GET /table-update-runs/{run_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
 | `TableUpdateRun.get_app_label` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TableUpdateRun.get_by_uid` | implemented | `GET /table-update-runs/{run_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
+| `TableUpdateRun.get_graph` | tested | `GET /table-update-runs/{run_uid}/graph/` | Reads the captured invocation graph and exact node attempts under current table grants. Tests: `tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime` |
+| `TableUpdateRun.get_logs` | tested | `GET /table-update-runs/{run_uid}/logs/` | Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate. Tests: `tests/e2e/test_run_logs.py::test_runner_capture_history_filter_pagination_restart_and_revocation` |
 | `TableUpdateRun.get_object_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TableUpdateRun.get_or_none` | implemented | `GET /table-update-runs/{run_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
 | `TableUpdateRun.iter_filter` | implemented | `GET /table-update-runs/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
@@ -97,6 +103,7 @@ This inventory records the support status of public resource methods and CLI com
 | `TableUpdateRun.patch_by_uid` | unsupported |  | Generic inherited method has no matching collection/detail API route. |
 | `TableUpdateRun.request_to_datetime` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TableUpdateRun.serialize_for_json` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
+| `TableUpdateRun.set_node_state` | tested | `PATCH /table-update-runs/{run_uid}/node-state/` | Reports calculation start or an explicit skipped outcome for an admitted run node. Tests: `tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime` |
 | `TimeIndexMetaTable.add_label` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `TimeIndexMetaTable.add_team_to_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `TimeIndexMetaTable.add_team_to_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
@@ -122,6 +129,7 @@ This inventory records the support status of public resource methods and CLI com
 | `TimeIndexMetaTable.filter_by_body` | tested | `POST /time-index-meta-tables/filter/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_table_filter_client_api.py::test_public_body_filter_hydrates_visible_tables_and_counts_before_page` |
 | `TimeIndexMetaTable.finalize_managed` | tested | `POST /time-index-meta-tables/finalize-managed/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_managed_finalize_client_api.py::test_public_finalize_managed_reconciles_and_activates_reserved_table` |
 | `TimeIndexMetaTable.get` | implemented | `GET /time-index-meta-tables/{table_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
+| `TimeIndexMetaTable.get_access` | tested | `GET /meta-tables/{uid}/permissions` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
 | `TimeIndexMetaTable.get_action_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexMetaTable.get_app_label` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexMetaTable.get_by_uid` | implemented | `GET /time-index-meta-tables/{table_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
@@ -129,13 +137,14 @@ This inventory records the support status of public resource methods and CLI com
 | `TimeIndexMetaTable.get_data_between_dates_from_table_update` | tested | `POST /time-index-meta-tables/get-data-between-dates-from-table-update/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_time_index_reads_client_api.py::test_public_time_index_reads_use_visible_table_and_update` |
 | `TimeIndexMetaTable.get_data_updates` | tested | `GET /time-index-meta-tables/{table_uid}/get-stats/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation` |
 | `TimeIndexMetaTable.get_detail_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
+| `TimeIndexMetaTable.get_effective_access` | tested | `GET /meta-tables/{uid}/effective-access/` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
 | `TimeIndexMetaTable.get_last_observation` | tested | `POST /time-index-meta-tables/{table_uid}/get-last-observation/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_time_index_reads_client_api.py::test_public_time_index_reads_use_visible_table_and_update` |
 | `TimeIndexMetaTable.get_object_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexMetaTable.get_or_create` | tested | `POST /time-index-meta-tables/get-or-create/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create` |
 | `TimeIndexMetaTable.get_or_none` | implemented | `GET /time-index-meta-tables/{table_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
-| `TimeIndexMetaTable.get_schema_graph` | tested | `GET /time-index-meta-tables/{table_uid}/schema-graph` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation` |
+| `TimeIndexMetaTable.get_schema_graph` | tested | `GET /time-index-meta-tables/{table_uid}/schema-graph` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation` |
 | `TimeIndexMetaTable.introspect` | tested | `POST /time-index-meta-tables/{table_uid}/introspect/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_table_introspection_client_api.py::test_client_introspection_checks_grant_and_persists_snapshot` |
-| `TimeIndexMetaTable.issue_migration_connection` | tested | `POST /time-index-meta-tables/{table_uid}/migration-connection/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
+| `TimeIndexMetaTable.issue_migration_connection` | unsupported | `POST /time-index-meta-tables/{table_uid}/migration-connection/` | Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending. Tests: `tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin` |
 | `TimeIndexMetaTable.iter_filter` | implemented | `GET /time-index-meta-tables/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
 | `TimeIndexMetaTable.list_users_can_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `TimeIndexMetaTable.list_users_can_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
@@ -151,12 +160,14 @@ This inventory records the support status of public resource methods and CLI com
 | `TimeIndexMetaTable.remove_team_from_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `TimeIndexMetaTable.remove_team_from_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `TimeIndexMetaTable.request_to_datetime` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
-| `TimeIndexMetaTable.run_query` | tested | `POST /time-index-meta-tables/{table_uid}/run-query/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
+| `TimeIndexMetaTable.revoke_access` | tested | `GET /meta-tables/{uid}/permissions`<br>`PUT /meta-tables/{uid}/permissions` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
+| `TimeIndexMetaTable.run_query` | tested | `POST /time-index-meta-tables/run-query/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
 | `TimeIndexMetaTable.serialize_for_json` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
+| `TimeIndexMetaTable.set_access` | tested | `GET /meta-tables/{uid}/permissions`<br>`PUT /meta-tables/{uid}/permissions` | Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_access_roundtrip` |
 | `TimeIndexMetaTable.users_can_edit` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `TimeIndexMetaTable.users_can_view` | unsupported |  | No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH. |
 | `TimeIndexMetaTable.validate_contract` | tested | `POST /time-index-meta-tables/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_client_api_contract.py::test_public_client_uses_real_http_transport_to_fastapi` |
-| `TimeIndexMetaTable.validate_existing_contract` | tested | `POST /time-index-meta-tables/{table_uid}/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_local_member_and_revocation` |
+| `TimeIndexMetaTable.validate_existing_contract` | tested | `POST /time-index-meta-tables/{table_uid}/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation` |
 | `TimeIndexTableUpdate.batch_set_end_of_execution` | tested | `PATCH /time-index-table-updates/batch-set-end-of-execution/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation` |
 | `TimeIndexTableUpdate.build_session` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexTableUpdate.class_name` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
@@ -174,6 +185,7 @@ This inventory records the support status of public resource methods and CLI com
 | `TimeIndexTableUpdate.get_app_label` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexTableUpdate.get_by_uid` | implemented | `GET /time-index-table-updates/{update_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
 | `TimeIndexTableUpdate.get_data_between_dates_from_api` | implemented |  | Client helper; requires its documented input and registered-table context. |
+| `TimeIndexTableUpdate.get_logs` | tested | `GET /time-index-table-updates/{update_uid}/logs/` | Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate. Tests: `tests/e2e/test_run_logs.py::test_runner_capture_history_filter_pagination_restart_and_revocation` |
 | `TimeIndexTableUpdate.get_object_url` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexTableUpdate.get_or_create` | tested | `POST /time-index-table-updates/get-or-create/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_update_registration_client_api.py::test_update_get_or_create_is_idempotent_and_revocation_is_immediate` |
 | `TimeIndexTableUpdate.get_or_none` | implemented | `GET /time-index-table-updates/{update_uid}/` | Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed. |
@@ -212,8 +224,8 @@ This inventory records the support status of public resource methods and CLI com
 
 | Command | Status | Visibility | Limitation |
 | --- | --- | --- | --- |
+| `copy-metatables-skills` | tested | visible | Offline client skill copying delegated to the SDK scaffold helper; bundles matching guide/example resources, supports dry-run and global JSON output, and records the installed version. |
 | `code-repository time-index-table-updates list` | implemented | visible | Lists updates in the active API scope; repository UID overrides are rejected. |
-| `local-storage adopt` | tested | visible | Copies an explicitly selected earlier local workspace, migrates its catalog and rebinds scope IDs without overwriting originals. Stop the API and migration clients first. |
 | `meta-table add-label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta-table add_label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta-table add_team_to_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |
@@ -250,11 +262,11 @@ This inventory records the support status of public resource methods and CLI com
 | `meta_table remove_team_from_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta_table remove_team_from_view` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta_table run_query` | implemented | hidden | Uses the client/runtime workflow described in the CLI reference. |
-| `migrations current` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
-| `migrations downgrade` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
-| `migrations revision` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
+| `migrations current` | unsupported | visible | Fails before transport or reservations pending API-mediated application migrations. |
+| `migrations downgrade` | unsupported | visible | Fails before transport or reservations pending API-mediated application migrations. |
+| `migrations revision` | implemented | visible | Only --no-autogenerate offline revision authoring is available. Database autogeneration is blocked, including explicit URL overrides. |
 | `migrations scaffold` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
-| `migrations upgrade` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
+| `migrations upgrade` | unsupported | visible | Fails before transport or reservations pending API-mediated application migrations. |
 | `serve` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
 | `time-index-table add-label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table add_team_to_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |

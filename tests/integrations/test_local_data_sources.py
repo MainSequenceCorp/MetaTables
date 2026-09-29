@@ -19,6 +19,9 @@ def scope(tmp_path):
 def test_workspace_branch_and_checkout_isolation(scope):
     source, values = scope
     first = select_local_workspace(source=source, values=values)
+    assert first.catalog_path == first.tables_path
+    assert not first.catalog_path.exists()
+    first.catalog_path.parent.mkdir(parents=True)
     first.catalog_path.write_bytes(b'persisted')
     again = select_local_workspace(source=replace(source, commit_sha='b' * 40), values=values)
     assert again.uid == first.uid and again.catalog_path.read_bytes() == b'persisted'
@@ -28,20 +31,6 @@ def test_workspace_branch_and_checkout_isolation(scope):
         assert other.uid != first.uid
         assert other.data_source.uid != first.data_source.uid
         assert other.catalog_path != first.catalog_path and other.tables_path != first.tables_path
-
-
-def test_explicit_file_override_is_exclusive_and_keeps_catalog_separate(scope, tmp_path):
-    source, values = scope
-    target = tmp_path / 'custom.sqlite'
-    values = {**values, 'METATABLES_LOCAL_TABLES_FILE': str(target)}
-    workspace = select_local_workspace(source=source, values=values)
-    assert workspace.tables_path == target
-    assert workspace.catalog_path != target
-    with pytest.raises(RuntimeError, match='different workspace'):
-        select_local_workspace(source=replace(source, repository_branch='other'), values=values)
-    with pytest.raises(RuntimeError, match='separate'):
-        select_local_workspace(source=source,
-            values={**values, 'METATABLES_CATALOG_DATABASE_URL': f'sqlite:///{target}'})
 
 
 @pytest.mark.parametrize('setting,value', [
@@ -78,3 +67,28 @@ def test_concurrent_workspace_selection_reads_only_complete_scope_markers(scope)
     with ThreadPoolExecutor(max_workers=8) as pool:
         workspaces = list(pool.map(select, range(20)))
     assert len({workspace.uid for workspace in workspaces}) == 1
+
+
+def test_selection_never_creates_files_or_runs_migrations(scope):
+    source, values = scope
+    workspace = select_local_workspace(source=source, values=values)
+    assert workspace.catalog_path == workspace.tables_path
+    assert not workspace.tables_path.exists()
+    assert not workspace.tables_path.parent.exists()
+
+
+def test_explicit_file_binding_rejects_another_workspace(scope):
+    from api.backend.integrations.local_workspace import bind_workspace_files
+    source, values = scope
+    workspace = select_local_workspace(source=source, values=values)
+    bind_workspace_files(workspace)
+    with pytest.raises(RuntimeError, match="different workspace"):
+        bind_workspace_files(replace(workspace, uid=uuid4()))
+
+
+def test_workspace_has_one_database_path(scope):
+    from dataclasses import fields
+    source, values = scope
+    workspace = select_local_workspace(source=source, values=values)
+    assert {field.name for field in fields(workspace)} == {"uid", "source", "database_path"}
+    assert workspace.catalog_path == workspace.tables_path == workspace.database_path
