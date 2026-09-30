@@ -23,6 +23,14 @@ only. Both spellings also work without the trailing slash, without redirecting.
 
 ## Import and bounded relation reads
 
+`GET /data-sources/{source_uid}/relations/` lists the visible tables and views in
+the configured default schema, or the optional `physical_schema` query parameter.
+It returns the canonical schema and each relation's name, kind, existing
+`meta_table_uid`, `importable` flag and `blocked_reason`. This administrator-only
+read discovers names without reflecting every column or changing the catalog.
+Discovery is bounded by the shared deadline and 8 MiB response limit, but not by
+the import operation's 200-relation batch limit.
+
 `POST /meta-tables/import-from-data-source/` accepts a registered `data_source_uid`,
 optional `physical_schema`, `relation_names`, `exclude_relation_names`, `namespace`,
 `include_views`, `follow_foreign_keys`, `refresh_existing`, `dry_run`, and `strict`.

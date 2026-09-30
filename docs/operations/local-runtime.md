@@ -2,8 +2,9 @@
 
 Local development uses the same API, client resources, contracts, migrations,
 producers and readers as hosted execution. Its runtime DataSource is one persistent
-SQLite file containing both MetaTables' system tables and application rows. Git
-checkout and branch determine the default workspace; unregistered branches work.
+SQLite file containing MetaTables' system tables, credentials and application rows.
+All Git branches in the checkout use this same local runtime. Branches do not select
+databases. MetaTables owns storage selection; the Main Sequence SDK is unchanged.
 
 ## Launch
 
@@ -67,10 +68,16 @@ The default file is:
 ```
 
 `METATABLES_LOCAL_STORAGE_DIR` changes the root before workspace selection. Settings
-can configure an absolute SQLite file. An initialized file carries a workspace marker;
-another checkout or branch cannot claim it. Commit changes within a branch reuse its
-storage; another branch receives another workspace. Selected file pointers are keyed
-by workspace identity, so returning to a branch restores its source.
+can configure an absolute SQLite file. The default workspace identity uses the
+checkout and repository, excluding Git branch, ref and commit. The selected file is
+stored under the single `local` entry in `.local/runtime-data-sources.json`. Branch
+changes and restarts reuse it, its credentials and its DataSource UID. Git context
+still describes the running code; changing that context requires restarting the API.
+
+Existing files retain their paths, storage markers and IDs. A single legacy saved
+file is adopted intact and its selection is rewritten to `local`. When multiple
+legacy files exist, choose the intended file in Settings; startup does not guess,
+merge catalogs or create an empty replacement. Old unselected files are preserved.
 
 The runtime source remains fixed while active. The Data Sources page displays it but
 cannot retarget, disable or delete it. Source selection belongs to Settings, where the
@@ -99,6 +106,14 @@ the same file. Application migration connections are blocked; see the
 
 
 ## Local credentials
+
+Encrypted credentials remain with their DataSource registrations in the same local
+database across branch changes and schema migrations. Bootstrap does not copy
+registration metadata from the saved candidate registry into a local catalog.
+If an earlier version already created an orphaned credential reference, recover
+that specific credential from its original catalog or re-enter it through **Edit
+source**. Discovery and import report `credential_not_found` with recovery
+instructions; a restart alone cannot repair an already missing record.
 
 Catalog revision `0006_local_credentials` adds private credential tables. On an
 existing checkout, restart the API and run the pending **MetaTables migrations**

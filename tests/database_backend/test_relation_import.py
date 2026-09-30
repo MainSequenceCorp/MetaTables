@@ -190,6 +190,61 @@ def external_api(engine, source, relations, external_credentials, tmp_path):
         catalog_engine.dispose()
 
 
+def test_discovery_lists_tables_and_views_before_import(external_api, source, monkeypatch):
+    from api.backend.backends.relation_tables import RelationTables
+
+    http = external_api.http
+    with monkeypatch.context() as guard:
+        guard.setattr(RelationTables, "introspect_relations", lambda *a, **kw: pytest.fail(
+            "Listing names must not reflect columns or plan imports"
+        ))
+        response = http.get(f"/data-sources/{source.uid}/relations/")
+    assert response.status_code == 200, response.text
+    rows = response.json()["relations"]
+    assert [(row["name"], row["relation_kind"]) for row in rows] == [
+        ("customer_view", "view"), ("customers", "table"), ("Order Details", "table"),
+    ]
+    assert all(row["importable"] and row["meta_table_uid"] is None for row in rows)
+    with external_api.factory() as session:
+        assert session.scalar(sa.select(sa.func.count()).select_from(MetaTable)) == 0
+        assert not session.get(SQLSecurityState, 1).ready
+
+    # Choosing one FK-bearing table must not silently import its referenced table.
+    imported = http.post("/meta-tables/import-from-data-source/", json=dict(
+        data_source_uid=str(source.uid), relation_names=["Order Details"],
+        follow_foreign_keys=False, dry_run=False,
+    ))
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["committed"]
+    assert imported.json()["counts"]["created"] == 1
+    assert [row["name"] for row in imported.json()["relations"]] == ["Order Details"]
+    rows = http.get(f"/data-sources/{source.uid}/relations/").json()["relations"]
+    selected = next(row for row in rows if row["name"] == "Order Details")
+    assert selected["meta_table_uid"] == imported.json()["relations"][0]["meta_table_uid"]
+    assert selected["importable"]
+    assert next(row for row in rows if row["name"] == "customers")["meta_table_uid"] is None
+
+    external_api.app.dependency_overrides[trusted_actor_facts] = lambda: replace(
+        external_api.actor, is_admin=False
+    )
+    assert http.get(f"/data-sources/{source.uid}/relations/").status_code == 403
+
+
+def test_discovery_does_not_apply_the_import_batch_limit(external_api, source, monkeypatch):
+    from api.backend.backends.relation_tables import RelationTables
+
+    discover = RelationTables.discover_relations
+
+    def large_catalog(self, **kwargs):
+        schema, names = discover(self, **kwargs)
+        return schema, names | {f"table_{index:04}": "table" for index in range(250)}
+
+    monkeypatch.setattr(RelationTables, "discover_relations", large_catalog)
+    response = external_api.http.get(f"/data-sources/{source.uid}/relations/")
+    assert response.status_code == 200, response.text
+    assert len(response.json()["relations"]) == 253
+
+
 def test_external_import_preview_read_refresh_and_unregistration(external_api, engine, source):
     http = external_api.http
     body = dict(data_source_uid=str(source.uid), relation_names=["Order Details", "customer_view"])
