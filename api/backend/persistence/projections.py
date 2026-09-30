@@ -99,7 +99,7 @@ def resolved_foreign_key_targets(
 
 
 def materialize_contract_projection(
-    session: Session, *, table: MetaTable, contract: dict, foreign_key_targets: list[UUID]
+    session: Session, *, table: MetaTable, contract: dict, foreign_key_targets: list[UUID] | None
 ) -> None:
     """Insert projections with the table in its caller-owned transaction."""
     for column in contract["columns"]:
@@ -130,6 +130,13 @@ def materialize_contract_projection(
                 expression=index["expression"],
                 contract_fragment=index,
             )
+        )
+    # A replacement must expose its new keys inside this transaction before
+    # validating references to itself, including newly reflected composite keys.
+    session.flush()
+    if foreign_key_targets is None:
+        foreign_key_targets = resolved_foreign_key_targets(
+            session, data_source_uid=table.data_source_uid, contract=contract
         )
     for foreign_key, target_uid in zip(contract["foreign_keys"], foreign_key_targets, strict=True):
         session.add(

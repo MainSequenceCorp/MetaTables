@@ -25,11 +25,17 @@ from api.backend.persistence.database import (
     create_catalog_engine,
     upgrade_catalog,
 )
-from api.backend.persistence.models import DataSource, MetaTable, MetaTableGrant, SQLSecurityState
+from api.backend.persistence.models import (
+    DataSource,
+    MetaTable,
+    MetaTableForeignKey,
+    MetaTableGrant,
+    SQLSecurityState,
+)
 
 
 @pytest.fixture
-def relations(engine, source):
+def relations(request, engine, source):
     schema = None if source.class_type == "sqlite" else source.connection.default_schema
     metadata = sa.MetaData()
     customers = sa.Table(
@@ -47,6 +53,18 @@ def relations(engine, source):
         sa.Column("amount", sa.Numeric(12, 2)),
         schema=schema,
     )
+    hierarchy = None
+    if getattr(request, "param", None) == "self_referencing":
+        hierarchy = sa.Table(
+            "hierarchy", metadata,
+            sa.Column("id", sa.Integer, primary_key=True),
+            sa.Column("code", sa.String(20), unique=True),
+            sa.Column("parent_code", sa.String(20)),
+            schema=schema,
+        )
+        hierarchy.append_constraint(sa.ForeignKeyConstraint(
+            [hierarchy.c.parent_code], [hierarchy.c.code], name="hierarchy_parent_fk",
+        ))
     with engine.begin() as conn:
         metadata.create_all(conn)
         conn.execute(customers.insert(), [dict(id=1, name="Alice"), dict(id=2, name="Bob")])
@@ -54,6 +72,8 @@ def relations(engine, source):
             orders.insert(),
             [dict(id=1, customer_id=1, amount=12.5), dict(id=2, customer_id=2, amount=20)],
         )
+        if hierarchy is not None:
+            conn.execute(hierarchy.insert(), dict(id=1, code="root"))
         preparer = conn.dialect.identifier_preparer
         qualified = preparer.format_table(customers)
         view = (preparer.quote(schema) + "." if schema else "") + "customer_view"
@@ -188,6 +208,39 @@ def external_api(engine, source, relations, external_credentials, tmp_path):
     finally:
         sa.event.remove(sa.Engine, "before_cursor_execute", audit)
         catalog_engine.dispose()
+
+
+@pytest.mark.parametrize("relations", ["self_referencing"], indirect=True)
+def test_self_referencing_import_reimport_and_writer_refresh(external_api, engine, source, relations):
+    api = external_api
+    hierarchy = next(table for table in relations.tables.values() if table.name == "hierarchy")
+    body = dict(data_source_uid=str(source.uid), relation_names=["hierarchy"],
+                follow_foreign_keys=False)
+    preview = api.http.post("/meta-tables/import-from-data-source/", json=body)
+    assert preview.status_code == 200 and preview.json()["counts"]["would_create"] == 1
+    imported = api.http.post("/meta-tables/import-from-data-source/", json={**body, "dry_run": False})
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["committed"] and imported.json()["counts"]["created"] == 1
+    uid = imported.json()["relations"][0]["meta_table_uid"]
+    repeated = api.http.post("/meta-tables/import-from-data-source/", json={**body, "dry_run": False})
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["counts"]["unchanged"] == 1
+    assert repeated.json()["relations"][0]["meta_table_uid"] == uid
+    with engine.begin() as connection:
+        name = connection.dialect.identifier_preparer.format_table(hierarchy)
+        connection.exec_driver_sql(f"ALTER TABLE {name} ADD note VARCHAR(20)")
+    refreshed = api.http.post(f"/meta-tables/{uid}/introspect/")
+    assert refreshed.status_code == 200, refreshed.text
+    assert "note" in api.http.post(f"/meta-tables/{uid}/read/", json={}).json()["columns"]
+    with api.factory() as session:
+        edges = list(session.scalars(sa.select(MetaTableForeignKey).where(
+            MetaTableForeignKey.source_table_uid == UUID(uid),
+        )))
+        assert len(edges) == 1
+        assert edges[0].target_table_uid == UUID(uid)
+        assert edges[0].source_columns == ["parent_code"]
+        assert edges[0].target_columns == ["code"]
+        assert not session.get(SQLSecurityState, 1).ready
 
 
 def test_discovery_lists_tables_and_views_before_import(external_api, source, monkeypatch):

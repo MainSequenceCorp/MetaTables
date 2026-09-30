@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
-from api.backend.contracts.table_contracts import ContractValidationError
+from api.backend.contracts.table_contracts import ContractValidationError, normalize_table_contract
 from api.backend.domain.catalog_rules import TableRegistration
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.models import (
@@ -104,6 +104,48 @@ def test_registration_persists_normalized_contract_and_projections(session):
     )
     assert foreign_key.target_table_uid == target.uid
     assert foreign_key.on_delete == "set null"
+
+
+@pytest.mark.parametrize("unique", [True, False])
+def test_refresh_self_reference_uses_new_composite_key_projection(session, unique):
+    from api.backend.operations.import_relations import replace_projection
+
+    row = CatalogRepository(session).register_table(_registration(
+        data_source_uid=uuid4(), name="hierarchy", contract=_contract("hierarchy"),
+    ))
+    session.commit()
+    value = normalize_table_contract({
+        "physical": {"table_name": "hierarchy"},
+        "columns": [{"name": name, "data_type": "int"} for name in (
+            "code", "version", "parent_code", "parent_version",
+        )],
+        "indexes": [{"name": "hierarchy_key", "columns": ["code", "version"], "unique": unique}],
+        "foreign_keys": [{
+            "source_columns": ["parent_code", "parent_version"],
+            "target_meta_table_uid": str(row.uid), "target_columns": ["code", "version"],
+        }],
+    }, management_mode="external_registered")
+    row.table_contract = value
+    if not unique:
+        with pytest.raises(ContractValidationError) as failure:
+            replace_projection(session, row, value)
+        assert failure.value.code == "foreign_key_target_columns_not_unique"
+        session.rollback()
+        assert {c.name for c in session.scalars(select(MetaTableColumn).where(
+            MetaTableColumn.meta_table_uid == row.uid,
+        ))} == {"uid", "target_uid"}
+        assert [c["name"] for c in row.table_contract["columns"]] == ["uid", "target_uid"]
+        return
+    replace_projection(session, row, value)
+    session.commit()
+    edge = session.scalar(select(MetaTableForeignKey).where(
+        MetaTableForeignKey.source_table_uid == row.uid,
+    ))
+    assert edge.target_table_uid == row.uid
+    assert edge.target_columns == ["code", "version"]
+    assert {c.name for c in session.scalars(select(MetaTableColumn).where(
+        MetaTableColumn.meta_table_uid == row.uid,
+    ))} == {"code", "version", "parent_code", "parent_version"}
 
 
 @pytest.mark.parametrize(

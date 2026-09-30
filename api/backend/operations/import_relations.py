@@ -335,9 +335,7 @@ def replace_projection(session, row, value):
         session,
         table=row,
         contract=value,
-        foreign_key_targets=resolved_foreign_key_targets(
-            session, data_source_uid=row.data_source_uid, contract=value
-        ),
+        foreign_key_targets=None,
     )
 
 
