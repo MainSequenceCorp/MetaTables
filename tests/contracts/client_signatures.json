@@ -311,6 +311,14 @@
     "_MetaTablesBaseObjectOrm.get_object_url": {
       "parameters": "cls, custom_endpoint_name=None",
       "returns": null
+    },
+    "MetaTable.import_from_data_source": {
+      "parameters": "cls, data_source_uid: str | UUID, *, relation_names: list[str] | None=None, physical_schema: str | None=None, namespace: str | None=None, exclude_relation_names: list[str] | None=None, include_views: bool=True, follow_foreign_keys: bool=True, refresh_existing: bool=True, dry_run: bool=True, strict: bool=True, timeout=None",
+      "returns": "dict[str, Any]"
+    },
+    "MetaTable.read_rows": {
+      "parameters": "self, *, columns: list[str] | None=None, filters: list[dict] | None=None, order_by: list[dict] | None=None, limit: int=100, offset: int=0, statement_timeout_ms: int=15000, timeout=None",
+      "returns": "dict[str, Any]"
     }
   }
 }

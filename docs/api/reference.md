@@ -22,6 +22,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/execute-operation/` | Execute Operation | 200 |
 | POST | `/meta-tables/filter/` | Filter Meta Tables | 200 |
 | POST | `/meta-tables/finalize-managed/` | Finalize Managed | 200 |
+| POST | `/meta-tables/import-from-data-source/` | Import Source | 200 |
 | POST | `/meta-tables/register/` | Register | 200 |
 | POST | `/meta-tables/run-query/` | Run Query | 200 |
 | POST | `/meta-tables/validate-contract` | Validate Contract | 200 |
@@ -31,6 +32,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/{table_uid}/delete-with-cascade/` | Delete With Cascade | 200 |
 | POST | `/meta-tables/{table_uid}/introspect/` | Introspect Meta Table | 200 |
 | POST | `/meta-tables/{table_uid}/migration-connection/` | Migration Connection | 200 |
+| POST | `/meta-tables/{table_uid}/read/` | Read Rows | 200 |
 | GET | `/meta-tables/{table_uid}/schema-graph` | Get Schema Graph | 200 |
 | GET | `/meta-tables/{table_uid}/search-document/` | Get Table Search Document | 200 |
 | GET | `/meta-tables/{table_uid}/stats` | Get Time Index Stats | 200 |

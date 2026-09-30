@@ -36,7 +36,7 @@ def test_external_registration_keeps_quoted_columns_and_normalizes_projection() 
         }
     ]
     normalized = normalize_table_contract(contract, management_mode="external_registered")
-    assert normalized["physical"] == {"schema": "analytics", "table_name": "asset"}
+    assert normalized["physical"] == {"schema": "analytics", "table_name": "asset", "relation_kind": "table"}
     assert [column["name"] for column in normalized["columns"]] == [
         "uid",
         "MONTO_COMISIÓN",

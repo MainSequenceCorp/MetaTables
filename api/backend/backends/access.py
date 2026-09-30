@@ -232,6 +232,15 @@ class DatabaseAccess:
         )
         return ExecutionIdentity(actor.user_uid, role, password, readable, writable)
 
+    def admit_relation_read(self, session, actor, table, *, external):
+        from api.backend.persistence.grants import GrantRepository
+        if not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor):
+            raise SQLExecutionError(code="relation_read_denied")
+        require_data_source_access(self.source, access="read")
+        if table.data_source_uid != self.source.uid:
+            raise SQLExecutionError(code="relation_source_mismatch")
+        return None if external else self.admit_committed(session, actor, write=False)
+
     def admit_committed(self, session, actor, *, write):
         """Return with the catalog lock held and native permissions published.
 
@@ -255,15 +264,50 @@ def install_session_security(session, resolver):
 
 
 def _changed(session, *_):
-    relevant = (MetaTable, MetaTableGrant, Namespace, NamespaceGrant)
-    # External connection registrations do not participate in the runtime's
-    # table grants. Saving them must not initialize or repair SQL admission.
-    if any(
-        isinstance(row, relevant)
-        or isinstance(row, DataSource) and (row.is_runtime or row.is_default)
-        for row in session.new | session.dirty | session.deleted
+    resolver = session.info.get("sql_security_resolver")
+    relevant_types = (MetaTable, MetaTableGrant, Namespace, NamespaceGrant, DataSource)
+    if resolver is None or not any(
+        isinstance(row, relevant_types) for row in session.new | session.dirty | session.deleted
     ):
-        session.info["sql_security_changed"] = True
+        return
+    source_uid = resolver().source.uid
+
+    def runtime_table(uid):
+        table = session.get(MetaTable, uid)
+        return table is not None and table.data_source_uid == source_uid
+
+    with session.no_autoflush:
+        for row in session.new | session.dirty | session.deleted:
+            relevant = (
+                isinstance(row, MetaTable)
+                and row.data_source_uid == source_uid
+                or isinstance(row, MetaTableGrant)
+                and runtime_table(row.meta_table_uid)
+                or isinstance(row, DataSource)
+                and (row.is_runtime or row.is_default)
+            )
+            if isinstance(row, (Namespace, NamespaceGrant)):
+                uid = row.uid if isinstance(row, Namespace) else row.namespace_uid
+                relevant = (
+                    session.scalar(
+                        select(MetaTable.uid)
+                        .where(
+                            MetaTable.data_source_uid == source_uid, MetaTable.namespace_uid == uid
+                        )
+                        .limit(1)
+                    )
+                    is not None
+                )
+                state = session.get(SQLSecurityState, 1)
+                if state and state.manifest:
+                    access = resolver().access
+                    relevant = relevant or any(
+                        access.role("namespace", uid, write) in state.manifest.get("roles", {})
+                        for write in (False, True)
+                    )
+            if relevant:
+                session.info["sql_security_changed"] = True
+                break
 
 
 def _before_commit(session):

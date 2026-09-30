@@ -21,6 +21,28 @@ does not query physical rows or change catalog state. The inherited
 `/time-index-meta-tables/{uid}/search-document/` route accepts time-index tables
 only. Both spellings also work without the trailing slash, without redirecting.
 
+## Import and bounded relation reads
+
+`POST /meta-tables/import-from-data-source/` accepts a registered `data_source_uid`,
+optional `physical_schema`, `relation_names`, `exclude_relation_names`, `namespace`,
+`include_views`, `follow_foreign_keys`, `refresh_existing`, `dry_run`, and `strict`.
+Preview and strict mode default to true. Discovery/import requires an active
+administrator; refreshing existing rows also requires their Writer grant.
+The result separates planned changes, committed changes, relation failures,
+warnings, stale visibility, and runtime read-admission status.
+
+`POST /meta-tables/{table_uid}/read/` accepts `columns`, typed `filters`, `order_by`,
+`limit`, `offset`, and `statement_timeout_ms`. It returns `rows`, `columns`,
+`has_more`, `limit`, and `offset`. Reader/Writer grants authorize each request.
+Only registered columns can be selected, and values are bound parameters.
+Non-runtime sources use their stored account for this generated SELECT; arbitrary
+SQL and managed mutations retain the runtime source restriction. No external
+DDL, DML, permission initialization, role creation, or grants are performed.
+
+`POST /meta-tables/{table_uid}/introspect/` refreshes imported definitions and
+projections with Writer authorization. See the [import guide](../client/register-existing-tables.md)
+for limits, lifecycle, views, Python calls and Vite navigation.
+
 ## Table update pipelines
 
 `GET /meta-tables/{table_uid}/update-graph/` serves the admin table Updates diagram.
@@ -96,8 +118,9 @@ follow the same contract.
 Requests declare no table scope. The API submits SQL unchanged through the selected
 backend's restricted identity. Native table privileges, or SQLite's engine
 callback, enforce all reads and writes, including CTEs and subqueries. Setup and
-schema operations establish safeguards before queries are admitted. Views cannot
-be registered, elevated routines cannot provide an escape, and cascading foreign
+schema operations establish safeguards before queries are admitted. Imported views
+are read-only and validated by the engine adapter; elevated routines cannot provide
+an escape, and cascading foreign
 keys are not supported on registered PostgreSQL/MySQL/MSSQL tables. Result pages
 are fetched from the cursor without rewriting the statement.
 

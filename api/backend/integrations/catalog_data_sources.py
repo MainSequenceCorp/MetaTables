@@ -146,8 +146,11 @@ class CatalogDataSourceProvider:
                 default_schema=row.configuration.get("default_schema", "public"),
                 )
 
-    def get(self, uid):
-        self.binding.require_execution_source(uid)
+    def get(self, uid, *, purpose="runtime"):
+        if purpose not in {"runtime", "relation_read", "relation_inspection"}:
+            raise DataSourceIntegrationError("invalid_source_purpose")
+        if purpose == "runtime":
+            self.binding.require_execution_source(uid)
         with self.session_factory() as session:
             row = session.get(DataSource, uid)
             if row is None:

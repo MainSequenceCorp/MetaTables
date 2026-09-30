@@ -6,6 +6,9 @@ automatic FastAPI deployment at `api/metatables/main.py`. Its deployment-specifi
 branch UIDs. Apply it through the platform's repository workflow lifecycle;
 installing or debugging the Python client does not deploy the API.
 
+The FastAPI target declares `min_scale: 1`, requesting at least one runtime
+replica. The platform applies this setting on the next successful deployment.
+
 The Python package bundles this same workflow for [client discovery](../client/installation-and-connection.md).
 Workflow API `2.3.0` derives a FastAPI release name from the directory containing
 `source_path`, so the declared directory is also the client's exact lookup name.

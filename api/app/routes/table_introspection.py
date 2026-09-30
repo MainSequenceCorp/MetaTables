@@ -17,6 +17,7 @@ from api.backend.backends.operations import (
     PhysicalIntrospectionError,
     introspect_physical_table,
 )
+from api.backend.backends.relation_tables import RelationError
 from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.domain.permission_rules import TrustedActorFacts
@@ -68,12 +69,16 @@ def introspect_meta_table(
             authorize_operation=lambda _actor, _table: True,
             physical_introspect=inspect_physical,
         )
+    except DataSourceAdmissionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
     except CatalogInvariantError as exc:
         raise HTTPException(status_code=404, detail="MetaTable not found.") from exc
     except (DisconnectionError, InterfaceError, OperationalError, TimeoutError) as exc:
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
     except DataSourceIntegrationError as exc:
         raise HTTPException(status_code=503, detail="DataSource service is unavailable.") from exc
+    except RelationError as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from None
     except PhysicalIntrospectionError as exc:
         raise HTTPException(status_code=409, detail=exc.code) from exc
     session.commit()

@@ -367,9 +367,9 @@ def test_update_run_cannot_finish_under_another_update(session):
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"physical_table_name": "asset;DROP"}, "SQL identifier"),
-        ({"physical_table_name": "Column 0"}, "SQL identifier"),
-        ({"physical_table_name": "9first"}, "SQL identifier"),
+        ({"physical_table_name": "bad\x00name"}, "external relation name"),
+        ({"physical_table_name": "x" * 129}, "external relation name"),
+        ({"physical_table_name": ""}, "external relation name"),
         ({"physical_schema": "bad\x00schema"}, "physical_schema"),
         ({"physical_schema": 3}, "physical_schema must be a string"),
         ({"table_contract": ["invalid"]}, "table_contract must be an object"),

@@ -35,6 +35,11 @@ class SQLiteAccess(DatabaseAccess):
         kind = connection.exec_driver_sql(
             "SELECT type FROM sqlite_master WHERE name=?", (name,)
         ).scalar()
+        if kind == "view":
+            if table.table_contract.get("physical", {}).get("relation_kind", "table") != "view":
+                raise SQLExecutionError(code="relation_kind_mismatch")
+            self.backend.tables.relations.validate_runtime_view(connection, "main", name)
+            return False
         if kind != "table":
             raise SQLExecutionError(code="ordinary_table_required")
         if not any(

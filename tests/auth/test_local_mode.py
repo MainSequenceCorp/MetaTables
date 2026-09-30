@@ -35,6 +35,9 @@ def fake_listener_for_asgi_transport(monkeypatch, tmp_path):
     monkeypatch.setenv("METATABLES_LOCAL_STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
     monkeypatch.delenv("METATABLES_DATA_SOURCE_UID", raising=False)
+    from api.backend.integrations import credential_keys
+    from api.backend.integrations.credential_keys import FileKeyProvider
+    monkeypatch.setattr(credential_keys, "key_provider", lambda *_: FileKeyProvider(tmp_path / "keys"))
     from api.app.bootstrap import RuntimeBootstrap
     original = RuntimeBootstrap.__init__
     def initialize(self, *args):
@@ -186,7 +189,8 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
     identity = make_local_identity(uuid4(), uuid4())
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
     with local_client(local_config()) as client:
-        assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+        migrated = client.post("/runtime-bootstrap/migrate/")
+        assert migrated.status_code == 200, migrated.text
         engine = create_engine(identity.workspace.catalog_url)
         try:
             with Session(engine) as session:

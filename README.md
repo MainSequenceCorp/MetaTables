@@ -1,3 +1,14 @@
+<p align="center">
+  <img src="docs/assets/branding/metatables.svg" alt="MetaTables logo" width="80" height="80" />
+</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/branding/mainsequence-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/branding/mainsequence-light.png" />
+    <img src="docs/assets/branding/mainsequence-light.png" alt="Main Sequence logo" width="280" />
+  </picture>
+</p>
+
 # MetaTables
 
 MetaTables is a Python client and API for describing, registering, querying, and

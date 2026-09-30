@@ -154,6 +154,7 @@ class SourceRecord(BaseModel):
     status: str
     is_default: bool
     can_manage: bool
+    can_import: bool = False
     created_at: datetime
     configuration: SourceConfiguration | None
 
@@ -170,7 +171,7 @@ def payload(row, actor, binding, request=None):
     owner = actor.is_admin
     return dict(uid=row.uid, display_name=row.display_name, class_type=row.class_type,
                 storage_access_mode=row.storage_access_mode, status=row.status,
-                is_default=row.is_default, can_manage=owner and row.class_type != "sqlite" and row.uid != binding.source_uid and not selected_source(row.uid, request), created_at=row.created_at,
+                is_default=row.is_default, can_import=actor.is_admin, can_manage=owner and row.class_type != "sqlite" and row.uid != binding.source_uid and not selected_source(row.uid, request), created_at=row.created_at,
                 configuration=row.configuration if owner and row.class_type != "sqlite" else None)
 
 

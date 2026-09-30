@@ -138,6 +138,11 @@ class PostgreSQLAccess(DatabaseAccess):
             text("SELECT oid, relkind FROM pg_class WHERE oid=to_regclass(:relation)"),
             {"relation": relation},
         ).first()
+        if row is not None and row.relkind == "v":
+            if table.table_contract.get("physical", {}).get("relation_kind", "table") != "view":
+                raise SQLExecutionError(code="relation_kind_mismatch")
+            self.backend.tables.relations.validate_runtime_view(connection, schema, table.physical_table_name)
+            return False
         if row is None or row.relkind not in {"r", "p"}:
             raise SQLExecutionError(code="ordinary_table_required")
         cascade = connection.execute(

@@ -88,3 +88,18 @@ across the catalog or restore access to an orphaned table.
 
 See [ownership, grants, and inheritance](ownership-and-sharing.md) for examples
 of shared ownership and revocation.
+
+
+## Imported tables and views
+
+Discovery and creation of external registrations require an administrator.
+Reader/Writer and namespace inheritance govern imported output. Writer permits
+metadata refresh, sharing and unregistration; it never makes an imported view
+writable. External reads use the stored connection account through the bounded
+relation reader. They create no database roles, grants, helper objects or tables
+in the external database, even with a privileged account configured as read-only.
+Only the runtime catalog stores registrations and application grants.
+
+Runtime views use native permission checks and adapter dependency validation.
+SQLite permits view-only output through the bounded reader; its arbitrary SQL
+path still requires underlying table grants to prevent CTE origin spoofing.

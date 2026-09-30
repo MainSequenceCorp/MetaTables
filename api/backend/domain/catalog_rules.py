@@ -65,7 +65,7 @@ class TableRegistration:
             return ""
         if not isinstance(schema, str):
             raise CatalogInvariantError("physical_schema must be a string")
-        return schema.strip()
+        return schema if self.management_mode == "external_registered" else schema.strip()
 
     def normalized_identifier(self) -> str | None:
         value = (self.identifier or "").strip()
@@ -82,7 +82,11 @@ class TableRegistration:
         table_name = (
             self.physical_table_name.strip() if isinstance(self.physical_table_name, str) else ""
         )
-        if not table_name or len(table_name) > 63 or not IDENTIFIER_RE.fullmatch(table_name):
+        if self.management_mode == "external_registered":
+            table_name = self.physical_table_name
+            if not table_name or len(table_name) > 128 or "\x00" in table_name:
+                raise CatalogInvariantError("Invalid external relation name")
+        elif not table_name or len(table_name) > 63 or not IDENTIFIER_RE.fullmatch(table_name):
             raise CatalogInvariantError(
                 "physical_table_name must be an unqualified SQL identifier of 1–63 characters"
             )

@@ -13,7 +13,7 @@ from api.backend.domain.catalog_rules import CatalogInvariantError
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
 from api.backend.persistence.locking import lock_catalog
-from api.backend.persistence.models import MetaTable
+from api.backend.persistence.models import DataSource, MetaTable
 from api.backend.persistence.table_queries import TableQueryRepository
 
 
@@ -34,17 +34,38 @@ def introspect_table(
         if table is None or not authorize_operation(actor, table):
             raise CatalogInvariantError("MetaTable introspection is not authorized")
         binding = (table.data_source_uid, table.physical_schema, table.physical_table_name)
+        source_row = session.get(DataSource, table.data_source_uid)
+        external = source_row is not None and not source_row.is_runtime
+        imported = external or bool((table.introspection_snapshot or {}).get("relation_kind"))
 
     source = data_source_client.get(
         binding[0],
+        purpose="relation_inspection",
     )
-    snapshot = physical_introspect(
-        source=source,
-        physical_schema=binding[1] or None,
-        physical_table_name=binding[2],
-    )
+    if imported:
+        from api.backend.backends.registry import backend_for
+        from api.backend.backends.relation_tables import RelationContext
 
-    with session_factory() as session, (session.begin_nested() if session.in_transaction() else session.begin()):
+        tables = backend_for(source).tables
+        with session_factory() as session:
+            context = tables.context_for_catalog(session, RelationContext.start())
+        snapshot = tables.introspect_relations(
+            schema=binding[1],
+            names=[binding[2]],
+            context=context,
+            external=external,
+        )[binding[2]]
+    else:
+        snapshot = physical_introspect(
+            source=source,
+            physical_schema=binding[1] or None,
+            physical_table_name=binding[2],
+        )
+
+    with (
+        session_factory() as session,
+        session.begin_nested() if session.in_transaction() else session.begin(),
+    ):
         lock_catalog(session)
         table = TableQueryRepository(session).get_visible(
             table_uid=table_uid, actor=actor, edit=True
@@ -58,6 +79,10 @@ def introspect_table(
         )
         if current_binding != binding:
             raise CatalogInvariantError("MetaTable physical binding changed during introspection")
+        if imported:
+            from api.backend.operations.import_relations import refresh_snapshot
+
+            refresh_snapshot(session, table, snapshot, actor)
         table.introspection_snapshot = snapshot
         session.flush()
     return snapshot

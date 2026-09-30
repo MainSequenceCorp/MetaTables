@@ -748,6 +748,252 @@
         "title": "HostedEnvironment",
         "type": "object"
       },
+      "ImportRelations": {
+        "additionalProperties": false,
+        "properties": {
+          "data_source_uid": {
+            "format": "uuid",
+            "title": "Data Source Uid",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "exclude_relation_names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Exclude Relation Names",
+            "type": "array"
+          },
+          "follow_foreign_keys": {
+            "default": true,
+            "title": "Follow Foreign Keys",
+            "type": "boolean"
+          },
+          "include_views": {
+            "default": true,
+            "title": "Include Views",
+            "type": "boolean"
+          },
+          "namespace": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace"
+          },
+          "physical_schema": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Physical Schema"
+          },
+          "refresh_existing": {
+            "default": true,
+            "title": "Refresh Existing",
+            "type": "boolean"
+          },
+          "relation_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relation Names"
+          },
+          "strict": {
+            "default": true,
+            "title": "Strict",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data_source_uid"
+        ],
+        "title": "ImportRelations",
+        "type": "object"
+      },
+      "ImportResult": {
+        "properties": {
+          "committed": {
+            "title": "Committed",
+            "type": "boolean"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "data_source_uid": {
+            "format": "uuid",
+            "title": "Data Source Uid",
+            "type": "string"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "namespace": {
+            "title": "Namespace",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "physical_schema": {
+            "title": "Physical Schema",
+            "type": "string"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedRelation"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
+          "stale": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Stale",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data_source_uid",
+          "physical_schema",
+          "namespace",
+          "dry_run",
+          "committed",
+          "ok",
+          "relations",
+          "warnings",
+          "stale",
+          "counts"
+        ],
+        "title": "ImportResult",
+        "type": "object"
+      },
+      "ImportedRelation": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "meta_table_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta Table Uid"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "read_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "available",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Status"
+          },
+          "relation_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "table",
+                  "view"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relation Kind"
+          },
+          "status": {
+            "enum": [
+              "would_create",
+              "would_update",
+              "created",
+              "updated",
+              "unchanged",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "relation_kind",
+          "status",
+          "meta_table_uid"
+        ],
+        "title": "ImportedRelation",
+        "type": "object"
+      },
       "Limits": {
         "properties": {
           "max_rows": {
@@ -1950,6 +2196,66 @@
         "title": "RangeRead",
         "type": "object"
       },
+      "ReadRelation": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/RelationFilter"
+            },
+            "maxItems": 50,
+            "title": "Filters",
+            "type": "array"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "order_by": {
+            "items": {
+              "$ref": "#/components/schemas/RelationOrder"
+            },
+            "maxItems": 20,
+            "title": "Order By",
+            "type": "array"
+          },
+          "statement_timeout_ms": {
+            "default": 15000,
+            "maximum": 60000.0,
+            "minimum": 1.0,
+            "title": "Statement Timeout Ms",
+            "type": "integer"
+          }
+        },
+        "title": "ReadRelation",
+        "type": "object"
+      },
       "RegistrationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2058,7 +2364,7 @@
           "physical_table_name": {
             "anyOf": [
               {
-                "maxLength": 63,
+                "maxLength": 128,
                 "type": "string"
               },
               {
@@ -2118,6 +2424,101 @@
           "table_contract"
         ],
         "title": "RegistrationRequest",
+        "type": "object"
+      },
+      "RelationFilter": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "operator": {
+            "default": "eq",
+            "enum": [
+              "eq",
+              "ne",
+              "lt",
+              "le",
+              "gt",
+              "ge",
+              "in",
+              "is_null"
+            ],
+            "title": "Operator",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "RelationFilter",
+        "type": "object"
+      },
+      "RelationOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "direction": {
+            "default": "asc",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "RelationOrder",
+        "type": "object"
+      },
+      "RelationRows": {
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "columns",
+          "has_more",
+          "limit",
+          "offset"
+        ],
+        "title": "RelationRows",
         "type": "object"
       },
       "ReservationRequest": {
@@ -2297,7 +2698,7 @@
           "physical_table_name": {
             "anyOf": [
               {
-                "maxLength": 63,
+                "maxLength": 128,
                 "type": "string"
               },
               {
@@ -2953,6 +3354,11 @@
       },
       "SourceRecord": {
         "properties": {
+          "can_import": {
+            "default": false,
+            "title": "Can Import",
+            "type": "boolean"
+          },
           "can_manage": {
             "title": "Can Manage",
             "type": "boolean"
@@ -4408,6 +4814,47 @@
         ]
       }
     },
+    "/meta-tables/import-from-data-source/": {
+      "post": {
+        "operationId": "import_source_meta_tables_import_from_data_source__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRelations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Source",
+        "tags": [
+          "MetaTables"
+        ]
+      }
+    },
     "/meta-tables/register/": {
       "post": {
         "operationId": "register_meta_tables_register__post",
@@ -4844,6 +5291,59 @@
           }
         },
         "summary": "Migration Connection",
+        "tags": [
+          "MetaTables"
+        ]
+      }
+    },
+    "/meta-tables/{table_uid}/read/": {
+      "post": {
+        "operationId": "read_rows_meta_tables__table_uid__read__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Table Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadRelation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationRows"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Rows",
         "tags": [
           "MetaTables"
         ]

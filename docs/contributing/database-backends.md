@@ -57,3 +57,19 @@ routines and column-grant drift, PostgreSQL initialization with `CREATEROLE` and
 no superuser, real TimescaleDB hypertables, and interrupted MySQL permission
 reconciliation. The MySQL driver extra stays below PyMySQL 1.2: its RSA full-auth
 handshake must work for newly created caller accounts, as these tests verify.
+
+
+The relation-import suite runs discovery, dry-run, strict/partial import,
+foreign-key expansion, idempotent identity reuse, view reads, Writer refresh,
+revocation, Python client transport, and catalog-only unregistration. It tests
+external accounts with actual SELECT-only privileges as well as privileged
+accounts configured read-only. An execution listener rejects physical writes,
+DDL and permission mutations sent to the external database. Runtime view tests
+exercise output-only grants and reject direct/CTE access to ungranted base tables.
+
+On a memory-constrained development host, run SQL Server separately:
+
+```sh
+python -m scripts.test_databases --engines sqlite postgresql timescale_db mysql
+python -m scripts.test_databases --engines mssql
+```

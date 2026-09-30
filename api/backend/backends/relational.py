@@ -90,7 +90,10 @@ def logical_type(value):
     raise PhysicalIntrospectionError("unsupported_physical_type")
 
 
-class RelationalTables:
+from api.backend.backends.relation_tables import RelationTables
+
+
+class RelationalTables(RelationTables):
     def __init__(self, backend):
         self.backend = backend
         self.source = backend.source

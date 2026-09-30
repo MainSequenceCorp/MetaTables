@@ -320,6 +320,7 @@ def _temporal_parameter_names(parameters: dict[str, Any] | list[Any]) -> set[str
 
 
 class MetaTablePhysicalContract(BasePydanticModel):
+    relation_kind: Literal["table", "view"] = "table"
     schema_: str | None = Field(
         default=None,
         alias="schema",
@@ -1769,6 +1770,65 @@ class MetaTable(
         return self._post_detail_action(
             "validate-contract",
             payload,
+            timeout=timeout,
+        )
+
+    @classmethod
+    def import_from_data_source(
+        cls,
+        data_source_uid: str | UUID,
+        *,
+        relation_names: list[str] | None = None,
+        physical_schema: str | None = None,
+        namespace: str | None = None,
+        exclude_relation_names: list[str] | None = None,
+        include_views: bool = True,
+        follow_foreign_keys: bool = True,
+        refresh_existing: bool = True,
+        dry_run: bool = True,
+        strict: bool = True,
+        timeout=None,
+    ) -> dict[str, Any]:
+        """Preview or import external definitions; never change the source database."""
+        return MetaTable._post_action(
+            "import-from-data-source",
+            dict(
+                data_source_uid=str(data_source_uid),
+                relation_names=relation_names,
+                physical_schema=physical_schema,
+                namespace=namespace,
+                exclude_relation_names=exclude_relation_names or [],
+                include_views=include_views,
+                follow_foreign_keys=follow_foreign_keys,
+                refresh_existing=refresh_existing,
+                dry_run=dry_run,
+                strict=strict,
+            ),
+            timeout=timeout,
+        )
+
+    def read_rows(
+        self,
+        *,
+        columns: list[str] | None = None,
+        filters: list[dict] | None = None,
+        order_by: list[dict] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        statement_timeout_ms: int = 15000,
+        timeout=None,
+    ) -> dict[str, Any]:
+        """Read this granted table/view using structured inputs, including read-only sources."""
+        return MetaTable._post_action(
+            f"{self._public_uid()}/read",
+            dict(
+                columns=columns,
+                filters=filters or [],
+                order_by=order_by or [],
+                limit=limit,
+                offset=offset,
+                statement_timeout_ms=statement_timeout_ms,
+            ),
             timeout=timeout,
         )
 

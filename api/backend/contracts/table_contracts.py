@@ -47,6 +47,14 @@ def _required_string(value: Any, *, field: str, max_length: int | None = None) -
     return normalized
 
 
+def external_identifier(value, *, field):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value or len(value) > 128 or "\x00" in value:
+        raise ContractValidationError("Expected 1–128 non-NUL characters", code="invalid_identifier", field=field)
+    return value
+
+
 def _optional_identifier(value: Any, *, field: str) -> str | None:
     if value is None or isinstance(value, str) and not value.strip():
         return None
@@ -87,14 +95,15 @@ def _column_name(value: Any, *, field: str) -> str:
     return normalized
 
 
-def _column_list(value: Any, *, field: str) -> list[str]:
+def _column_list(value: Any, *, field: str, external: bool = False) -> list[str]:
     if not isinstance(value, list) or not value:
         raise ContractValidationError(
             f"{field} must be a non-empty list of column names.",
             code="invalid_column_list",
             field=field,
         )
-    return [_column_name(item, field=f"{field}[]") for item in value]
+    normalize = external_identifier if external else _column_name
+    return [normalize(item, field=f"{field}[]") for item in value]
 
 
 def _normalize_columns(columns: Any, *, management_mode: str | None) -> list[dict[str, Any]]:
@@ -113,7 +122,7 @@ def _normalize_columns(columns: Any, *, management_mode: str | None) -> list[dic
                 code="invalid_column",
                 field="table_contract.columns",
             )
-        name = _column_name(column.get("name"), field=f"table_contract.columns[{position}].name")
+        name = (external_identifier(column.get("name"), field="columns.name") if management_mode == "external_registered" else _column_name(column.get("name"), field=f"table_contract.columns[{position}].name"))
         if name in seen_names:
             raise ContractValidationError(
                 f"Duplicate column name {name!r}.",
@@ -133,7 +142,7 @@ def _normalize_columns(columns: Any, *, management_mode: str | None) -> list[dic
                 field=f"table_contract.columns[{position}].backend_type",
                 max_length=128,
             )
-            if not SAFE_POSTGRES_TYPE_RE.match(backend_type):
+            if management_mode != "external_registered" and not SAFE_POSTGRES_TYPE_RE.match(backend_type):
                 raise ContractValidationError(
                     "backend_type contains unsupported characters.",
                     code="invalid_backend_type",
@@ -176,7 +185,7 @@ def _normalize_columns(columns: Any, *, management_mode: str | None) -> list[dic
     return result
 
 
-def _normalize_indexes(indexes: Any, *, column_names: set[str]) -> list[dict[str, Any]]:
+def _normalize_indexes(indexes: Any, *, column_names: set[str], external: bool = False) -> list[dict[str, Any]]:
     if indexes in (None, ""):
         return []
     if not isinstance(indexes, list):
@@ -196,7 +205,7 @@ def _normalize_indexes(indexes: Any, *, column_names: set[str]) -> list[dict[str
         expression = index.get("expression")
         columns = index.get("columns") or []
         if expression in (None, ""):
-            columns = _column_list(columns, field=f"table_contract.indexes[{position}].columns")
+            columns = _column_list(columns, field=f"table_contract.indexes[{position}].columns", external=external)
             missing = [name for name in columns if name not in column_names]
             if missing:
                 raise ContractValidationError(
@@ -205,7 +214,7 @@ def _normalize_indexes(indexes: Any, *, column_names: set[str]) -> list[dict[str
                     field="table_contract.indexes",
                 )
         elif columns:
-            columns = _column_list(columns, field=f"table_contract.indexes[{position}].columns")
+            columns = _column_list(columns, field=f"table_contract.indexes[{position}].columns", external=external)
         result.append(
             {
                 "name": index.get("name"),
@@ -218,7 +227,7 @@ def _normalize_indexes(indexes: Any, *, column_names: set[str]) -> list[dict[str
     return result
 
 
-def _normalize_foreign_keys(foreign_keys: Any, *, column_names: set[str]) -> list[dict[str, Any]]:
+def _normalize_foreign_keys(foreign_keys: Any, *, column_names: set[str], external: bool = False) -> list[dict[str, Any]]:
     if foreign_keys in (None, ""):
         return []
     if not isinstance(foreign_keys, list):
@@ -237,7 +246,7 @@ def _normalize_foreign_keys(foreign_keys: Any, *, column_names: set[str]) -> lis
             )
         source_columns = _column_list(
             foreign_key.get("source_columns"),
-            field=f"table_contract.foreign_keys[{position}].source_columns",
+            field=f"table_contract.foreign_keys[{position}].source_columns", external=external,
         )
         missing = [name for name in source_columns if name not in column_names]
         if missing:
@@ -253,7 +262,7 @@ def _normalize_foreign_keys(foreign_keys: Any, *, column_names: set[str]) -> lis
         )
         target_columns = _column_list(
             foreign_key.get("target_columns"),
-            field=f"table_contract.foreign_keys[{position}].target_columns",
+            field=f"table_contract.foreign_keys[{position}].target_columns", external=external,
         )
         if len(source_columns) != len(target_columns):
             raise ContractValidationError(
@@ -307,12 +316,13 @@ def normalize_table_contract(
             code="invalid_physical",
             field="table_contract.physical",
         )
-    physical_schema = _optional_schema(
-        physical.get("schema"), field="table_contract.physical.schema"
-    )
-    physical_table_name = _optional_identifier(
-        physical.get("table_name"), field="table_contract.physical.table_name"
-    )
+    physical_schema = (external_identifier(physical.get("schema") or None, field="table_contract.physical.schema") if management_mode == "external_registered" else _optional_schema(physical.get("schema"), field="table_contract.physical.schema"))
+    physical_table_name = (external_identifier(physical.get("table_name"), field="table_contract.physical.table_name")
+                           if management_mode == "external_registered" else _optional_identifier(
+                               physical.get("table_name"), field="table_contract.physical.table_name"))
+    relation_kind = physical.get("relation_kind", "table")
+    if relation_kind not in {"table", "view"} or (relation_kind == "view" and management_mode != "external_registered"):
+        raise ContractValidationError("Invalid physical relation kind", code="invalid_relation_kind", field="physical.relation_kind")
     is_platform_managed = management_mode == "platform_managed"
     if (
         is_platform_managed
@@ -332,9 +342,9 @@ def normalize_table_contract(
         )
     columns = _normalize_columns(payload.get("columns"), management_mode=management_mode)
     column_names = {column["name"] for column in columns}
-    indexes = _normalize_indexes(payload.get("indexes", []), column_names=column_names)
+    indexes = _normalize_indexes(payload.get("indexes", []), column_names=column_names, external=management_mode == "external_registered")
     foreign_keys = _normalize_foreign_keys(
-        payload.get("foreign_keys", []), column_names=column_names
+        payload.get("foreign_keys", []), column_names=column_names, external=management_mode == "external_registered"
     )
     return {
         **dict(payload),
@@ -342,6 +352,7 @@ def normalize_table_contract(
         "physical": {
             **dict(physical),
             "schema": physical_schema,
+            "relation_kind": relation_kind,
             "table_name": physical_table_name,
         },
         "columns": columns,

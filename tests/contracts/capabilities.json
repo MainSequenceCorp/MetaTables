@@ -734,6 +734,21 @@
     },
     {
       "model": "MetaTable",
+      "method": "import_from_data_source",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/import-from-data-source/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
+    },
+    {
+      "model": "MetaTable",
       "method": "introspect",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -825,6 +840,21 @@
         }
       ],
       "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "read_rows",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
     },
     {
       "model": "MetaTable",
@@ -1745,6 +1775,21 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "import_from_data_source",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/import-from-data-source/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "introspect",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -1854,6 +1899,21 @@
         }
       ],
       "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "read_rows",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
     },
     {
       "model": "TimeIndexMetaTable",

@@ -11,9 +11,10 @@ from api.backend.backends.adapters import (
     postgresql_time_index_stats,
     postgresql_time_index_write,
 )
+from api.backend.backends.relation_tables import RelationTables
 
 
-class NativeTables:
+class NativeTables(RelationTables):
     def __init__(self, source):
         self.source = source
 

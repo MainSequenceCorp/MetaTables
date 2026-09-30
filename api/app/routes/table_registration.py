@@ -38,7 +38,7 @@ class RegistrationRequest(BaseModel):
     management_mode: Literal['platform_managed', 'external_registered'] = 'platform_managed'
     table_contract: dict[str, Any]
     physical_schema: str | None = Field(default=None, max_length=128)
-    physical_table_name: str | None = Field(default=None, max_length=63)
+    physical_table_name: str | None = Field(default=None, max_length=128)
     identifier: str | None = Field(default=None, max_length=255)
     namespace: str | None = Field(default=None, max_length=255)
     description: str | None = None

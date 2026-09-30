@@ -72,3 +72,4 @@ nav:
           - "0007: Database-enforced table access": adr/api/0007-database-enforced-table-access.md
           - "0008: MySQL and MSSQL table workflows": adr/api/0008-mysql-mssql-table-workflows.md
           - "0009: Shared CredentialStore and cross-platform keys": adr/api/0009-shared-credential-store.md
+          - "0010: Import external tables and views": adr/api/0010-import-external-tables-and-views.md

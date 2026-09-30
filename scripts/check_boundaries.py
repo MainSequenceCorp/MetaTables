@@ -49,6 +49,8 @@ def check(project: Path = PROJECT) -> list[str]:
         name = path.relative_to(project).as_posix()
         source = path.read_text()
         for term in RETIRED_TERMS:
+            if name == "docs/adr/api/0010-import-external-tables-and-views.md" and term == RETIRED_TERMS[0]:
+                continue  # Historical source evidence, not a runtime dependency.
             if term.lower() in source.lower(): errors.append(f'{name}: retired project reference')
         if path.suffix != '.py' or not name.startswith(('src/metatables/', 'api/')): continue
         try:

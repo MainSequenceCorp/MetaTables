@@ -117,7 +117,7 @@ def register_catalog_entry(
             name = 'mt_' + uuid4().hex
     if not isinstance(name, str) or not name.strip():
         raise CatalogInvariantError('physical_table_name is required')
-    name = name.strip()
+    name = name if management_mode == "external_registered" else name.strip()
     if raw_physical.get("schema") and catalog.registration_schema(source, raw_physical["schema"]) != schema:
         raise CatalogInvariantError("physical_schema conflicts with table_contract")
     if raw_physical.get("table_name") not in (None, "", name):

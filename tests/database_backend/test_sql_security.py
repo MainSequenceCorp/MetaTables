@@ -119,7 +119,9 @@ def test_query_api_preserves_database_diagnostics(api_client, source):
     assert result.status_code == 400, result.text
     error = result.json()["detail"]
     assert error["code"] == "compiled_sql_database_error"
-    assert "unknown_column" in error["detail"]
+    # A MySQL login without any object grants cannot select its default database.
+    # Both failures must retain the database diagnostic, not just our error code.
+    assert "unknown_column" in error["detail"] or (source.class_type == "mysql" and "Access denied" in error["detail"])
     assert error["detail"] != error["code"]
 
 

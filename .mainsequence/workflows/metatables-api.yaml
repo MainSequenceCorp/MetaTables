@@ -6,4 +6,5 @@ resources:
     spec:
       source_path: api/metatables/main.py
       automatic_deployment: true
+      min_scale: 1
       revision_retention_count: 3

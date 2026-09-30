@@ -56,7 +56,7 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
     class Sources:
         calls = 0
 
-        def get(self, uid, ):
+        def get(self, uid, *, purpose="runtime"):
             self.calls += 1
             assert uid == source_uid
             return object()

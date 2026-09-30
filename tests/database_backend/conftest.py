@@ -201,7 +201,7 @@ def api_client(engine, source, monkeypatch, tmp_path):
             ),
         )
         return SimpleNamespace(
-            get=lambda uid: (
+            get=lambda uid, **kwargs: (
                 selected if uid == source.uid else (_ for _ in ()).throw(ValueError("wrong source"))
             ),
             default_uid=lambda: source.uid,

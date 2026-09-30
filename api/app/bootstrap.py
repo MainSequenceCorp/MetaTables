@@ -240,8 +240,13 @@ class RuntimeBootstrap:
                     for registered in session.scalars(select(DataSource)):
                         binding.validate_source(registered)
                     for model in (MetaTable, PhysicalOperation):
-                        if session.scalar(select(model.uid).where(model.data_source_uid != row.uid).limit(1)):
-                            raise BootstrapError("Runtime catalog references another DataSource.")
+                        query = select(model.uid).where(model.data_source_uid != row.uid)
+                        if model is MetaTable:
+                            query = query.where(MetaTable.management_mode != "external_registered")
+                        if session.scalar(query.limit(1)):
+                            raise BootstrapError("Managed runtime catalog references another DataSource.")
+                    if session.scalar(select(MetaTable.uid).where(~MetaTable.data_source_uid.in_(select(DataSource.uid))).limit(1)):
+                        raise BootstrapError("MetaTable references an unregistered DataSource.")
                     self.uid = row.uid
                     self.status = "ready"
         except (BootstrapError, CatalogConfigurationError) as exc:

@@ -130,7 +130,7 @@ class CatalogRepository:
             schema_management_mode=registration.schema_management_mode,
             provisioning_status=registration.provisioning_status,
             physical_schema=registration.canonical_schema(),
-            physical_table_name=registration.physical_table_name.strip(),
+            physical_table_name=registration.physical_table_name if registration.management_mode == "external_registered" else registration.physical_table_name.strip(),
             table_contract=normalized_contract or {},
             protect_from_deletion=protected,
             migration_package=registration.migration_package,

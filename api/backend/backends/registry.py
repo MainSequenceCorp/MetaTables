@@ -8,6 +8,12 @@ from api.backend.backends.catalog import PostgreSQLCatalog, SQLiteCatalog
 from api.backend.backends.contracts import CatalogBackend, DatabaseBackend
 from api.backend.backends.hosted import MSSQLCatalog, MySQLCatalog
 from api.backend.backends.native import PostgreSQLBackend, SQLiteBackend, TimescaleBackend
+from api.backend.backends.relation_tables import (
+    MSSQLRelations,
+    MySQLRelations,
+    PostgreSQLRelations,
+    SQLiteRelations,
+)
 from api.backend.backends.relational import MSSQLBackend, MySQLBackend
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
@@ -19,6 +25,7 @@ class EngineDescriptor:
     paramstyle: str
     factory: type
     catalog: CatalogBackend
+    relation_adapter: type
     borrow_request_transaction: bool = False
 
     def validate_connection(self, source):
@@ -34,6 +41,7 @@ ENGINES = {
         "named",
         SQLiteBackend,
         SQLiteCatalog(),
+        SQLiteRelations,
         borrow_request_transaction=True,
     ),
     "postgresql": EngineDescriptor(
@@ -42,6 +50,7 @@ ENGINES = {
         "pyformat",
         PostgreSQLBackend,
         PostgreSQLCatalog(),
+        PostgreSQLRelations,
     ),
     "timescale_db": EngineDescriptor(
         "timescale_db",
@@ -49,9 +58,10 @@ ENGINES = {
         "pyformat",
         TimescaleBackend,
         PostgreSQLCatalog(),
+        PostgreSQLRelations,
     ),
-    "mysql": EngineDescriptor("mysql", "mysql", "pyformat", MySQLBackend, MySQLCatalog()),
-    "mssql": EngineDescriptor("mssql", "mssql", "qmark", MSSQLBackend, MSSQLCatalog()),
+    "mysql": EngineDescriptor("mysql", "mysql", "pyformat", MySQLBackend, MySQLCatalog(), MySQLRelations),
+    "mssql": EngineDescriptor("mssql", "mssql", "qmark", MSSQLBackend, MSSQLCatalog(), MSSQLRelations),
 }
 
 

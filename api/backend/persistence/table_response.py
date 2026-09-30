@@ -174,6 +174,7 @@ def project_meta_tables(
             "physical_schema": table.physical_schema,
             "physical_table_name": table.physical_table_name,
             "table_contract": table.table_contract,
+            "relation_kind": table.table_contract.get("physical", {}).get("relation_kind", "table"),
             "contract_version": table.contract_version,
             "introspection_snapshot": table.introspection_snapshot,
             "protect_from_deletion": table.protect_from_deletion,

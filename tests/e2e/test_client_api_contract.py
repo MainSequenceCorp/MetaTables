@@ -165,6 +165,7 @@ def test_public_client_validates_contract_through_asgi(monkeypatch, asgi_client)
     assert result["ok"] is True
     assert result["contract_version"] == "relational-table.v1"
     assert result["normalized_contract"]["physical"] == {
+        "relation_kind": "table",
         "schema": "analytics",
         "table_name": "orders",
     }

@@ -1,34 +1,93 @@
-# Register an existing table
+# Import existing tables and views
 
-External registration binds a relation that another owner already manages. It
-verifies the physical relation and stores catalog metadata without creating the
-relation or taking over schema evolution.
+Import records definitions in the current MetaTables catalog. The source keeps
+ownership of its data and schema. A read-only external source needs SELECT and
+metadata visibility for the objects to import; MetaTables creates nothing there.
 
-[The external-table example](../examples/external_table.py) describes
-`public.external_positions` with SQLAlchemy and exposes a `register(...)`
-function. Discover the appropriate source through the SDK, then pass its UID:
+## Discover and import
+
+An administrator can open **Data Sources → source → Import**, preview a schema,
+select relations, and import them. The source's configured schema is the default.
+Foreign-key targets in that schema are included unless excluded. Preview is also
+the default in Python:
 
 ```python
-from metatables import DataSource
-from examples.external_table import register
+from metatables import MetaTable
 
-source = DataSource.get_by_uid("your-data-source-uuid")
-table = register(source.uid)
+source_uid = "your-registered-data-source-uuid"
+preview = MetaTable.import_from_data_source(source_uid)
+
+result = MetaTable.import_from_data_source(
+    source_uid,
+    relation_names=["positions", "current_positions"],
+    namespace="research",
+    dry_run=False,
+)
 ```
 
-The relation must already exist, the runtime must be granted source access, and
-the caller must satisfy catalog authorization. Choose a stable physical name,
-explicit namespace, useful description, and an identifier unique within the effective API scope.
+`strict=True` prevents all catalog changes if any relation cannot be imported.
+With `strict=False`, valid relations can be committed and failures are reported
+individually. Inspect `committed`, `ok`, `relations`, `warnings`, and `counts`.
+Repeated imports reuse physical identities; refreshing preserves UIDs, grants,
+labels, namespace, descriptions, and ownership. Imports create relational
+MetaTables, including when the inherited method is called on TimeIndexMetaTable.
 
-The result uses `management_mode="external_registered"`,
-`schema_management_mode="external_registered"`, and active provisioning. The
-DataSource's storage access mode is checked before physical work, which uses
-the selected engine's registration and introspection implementation. A Python contract passing validation does not establish that the physical
-relation matches it.
+Use exact physical names, including case and spaces. A view is recorded as
+`table_contract.physical.relation_kind="view"`. Views and tables without primary
+keys are supported. The limit is 200 relations including foreign-key expansion,
+with a 60-second deadline. Large schemas require an explicit smaller selection.
+System/catalog objects, materialized views, synonyms and foreign tables are
+excluded from this workflow.
 
-Ordinary deletion removes the external catalog registration; it does not drop the
-external physical relation. Catalog references and protection can still block
-unregistration. Schema changes must be coordinated with the external owner,
-then reflected into the catalog through the supported introspection/registration
-workflow. Keep any associated foreign-key models together so physical references
-can be resolved consistently.
+## Read rows and refresh definitions
+
+Readers and Writers can open the table's **Rows** tab. External DataSources also
+provide a registered table/view picker in their **Query builder** tab. Python
+uses the same bounded endpoint:
+
+```python
+from metatables import MetaTable
+
+table = MetaTable.get_by_uid("imported-table-uuid")
+page = table.read_rows(
+    columns=["symbol", "quantity"],
+    filters=[{"column": "symbol", "operator": "eq", "value": "SPY"}],
+    order_by=[{"column": "symbol", "direction": "asc"}],
+    limit=100,
+)
+print(page["rows"])
+
+# Requires Writer access; refreshes metadata only.
+table.introspect()
+```
+
+Supported scalar predicates are `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in`, and
+`is_null`. JSON and binary columns support null predicates only. Return values
+include ISO date/time strings and base64 binary values. Reads default to 100 rows,
+are capped at 1,000 rows and 8 MiB, and never accept SQL fragments, joins, or
+caller-supplied physical names. New physical columns remain hidden until refresh.
+The Rows tab's **Refresh definition from source** action requires Writer access.
+Pagination over changing data or without a unique ordering is not a stable snapshot.
+
+External reads use the registered source account after checking MetaTable or
+namespace grants. These application grants do not create roles or permissions in
+the external database. Runtime SQL security can remain uninitialized while
+external imports and reads work. Arbitrary SQL remains restricted to the selected
+runtime DataSource and its database-enforced caller permissions.
+
+For SQLite runtime views, bounded reads allow only the approved view's output.
+Arbitrary SQL still requires grants on its underlying tables: SQLite's view-origin
+callback can be spoofed with a CTE name and must not grant that access implicitly.
+
+## Ownership and lifecycle
+
+The external owner applies physical schema changes. Import refresh or introspect
+then updates MetaTables definitions and projections. Stale scan results are only
+visibility warnings; they never delete a registration. Ordinary unregistration
+removes catalog metadata and preserves the physical table/view. Dependency and
+protection checks still apply. Views never receive write privileges.
+
+If authoring a contract for an existing table on the selected runtime source,
+[the external-table example](../examples/external_table.py) remains available.
+Use import for discovery and for registered non-runtime sources. Raw SQL and
+external physical writes are outside this workflow.

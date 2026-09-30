@@ -23,7 +23,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from api.backend.backends.catalog_types import catalog_string as String
 from api.backend.backends.catalog_types import catalog_text as Text
-from api.backend.backends.catalog_types import credential_text
+from api.backend.backends.catalog_types import credential_text, relation_name_type
 
 
 def utc_now() -> datetime:
@@ -189,7 +189,7 @@ class MetaTable(Base):
     schema_management_mode: Mapped[str] = mapped_column(String(32), nullable=False)
     provisioning_status: Mapped[str] = mapped_column(String(16), nullable=False)
     physical_schema: Mapped[str] = mapped_column(String(128), nullable=False, default="")
-    physical_table_name: Mapped[str] = mapped_column(String(63), nullable=False)
+    physical_table_name: Mapped[str] = mapped_column(relation_name_type(), nullable=False)
     table_contract: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     contract_version: Mapped[str] = mapped_column(
         String(64), nullable=False, default="relational-table.v1"

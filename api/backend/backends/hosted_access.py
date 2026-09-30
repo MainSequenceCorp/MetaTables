@@ -50,6 +50,12 @@ class HostedAccess(DatabaseAccess):
         }:
             raise SQLExecutionError(code="catalog_table_registration_denied")
         schema = self.backend.catalog.registration_schema(self.source, table.physical_schema)
+        import sqlalchemy as sa
+        if table.physical_table_name in sa.inspect(connection).get_view_names(schema=schema):
+            if table.table_contract.get("physical", {}).get("relation_kind", "table") != "view":
+                raise SQLExecutionError(code="relation_kind_mismatch")
+            self.backend.tables.relations.validate_runtime_view(connection, schema, table.physical_table_name)
+            return False
         # Existing adapter inspection runs once here, never during caller SQL.
         try:
             self.backend.catalog.validate_relations(
