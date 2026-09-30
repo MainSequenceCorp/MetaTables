@@ -66,6 +66,14 @@ class DatabaseAccess:
     def complete(self, cursor):
         pass
 
+    def result_cursor(self, connection):
+        return connection.cursor()
+
+    def close_result(self, connection, cursor, *, incomplete=False):
+        if incomplete:
+            self.cancel(connection, cursor)
+        cursor.close()
+
     def validate_table(self, connection, table):
         """Run only on registration/schema changes or explicit reconciliation."""
         raise NotImplementedError
@@ -180,7 +188,7 @@ class DatabaseAccess:
     def apply(self, session, desired, previous):
         raise NotImplementedError
 
-    def admit(self, session, actor, *, write):
+    def admit(self, session, actor, *, write, reconcile=True):
         if not actor.user_active:
             raise SQLExecutionError(code="sql_caller_inactive")
         require_data_source_access(self.source, access='write' if write else 'read')
@@ -198,6 +206,9 @@ class DatabaseAccess:
             ).encode()
         ).hexdigest()
         teams = sorted(str(t) for t in actor.active_team_uids)
+        if not reconcile and (state.pending or principal is None or principal.teams != teams
+                              or principal.credential_revision != revision):
+            raise SQLExecutionError(code="sql_admission_refresh_required")
         if principal is None:
             principal = SQLPrincipal(
                 user_uid=actor.user_uid, teams=teams, credential_revision=revision
@@ -242,18 +253,26 @@ class DatabaseAccess:
         return None if external else self.admit_committed(session, actor, write=False)
 
     def admit_committed(self, session, actor, *, write):
-        """Return with the catalog lock held and native permissions published.
+        """Shared execution guard, exclusive reconciliation, then fresh admission.
 
-        New logins and MySQL's pending grant work must commit before opening a
-        caller connection. Reacquiring the lock can reveal newer pending work,
-        so recheck admission instead of executing with an earlier snapshot.
+        The guard lives until the caller transaction ends. Never upgrade it:
+        release the read-only transaction before exclusive reconciliation.
         """
+        from metatables.transfer_contract import remaining_seconds
         for _ in range(3):
+            remaining_seconds()
             session.expire_all()
+            self.backend.catalog.lock_shared(session, write=write)
+            try:
+                return self.admit(session, actor, write=write, reconcile=False)
+            except SQLExecutionError as exc:
+                if exc.code != "sql_admission_refresh_required":
+                    raise
+            if session.new or session.dirty or session.deleted:
+                raise SQLExecutionError(code="sql_admission_requires_clean_transaction")
+            session.rollback()
             self.backend.catalog.lock(session)
-            identity = self.admit(session, actor, write=write)
-            if not session.info.get("sql_admission_uncommitted"):
-                return identity
+            self.admit(session, actor, write=write)
             session.commit()
         raise SQLExecutionError(code="sql_permission_reconciliation_pending")
 

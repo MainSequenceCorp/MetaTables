@@ -45,7 +45,7 @@ class RangeRead(DimensionSelection):
     less_or_equal: bool | None = True
     columns: list[str] | None = Field(default=None, max_length=128)
     offset: int = Field(default=0, ge=0, le=1_000_000)
-    limit: int = Field(default=500, ge=1, le=14_000)
+    limit: int = Field(default=500, ge=1, le=10_000)
     table_update_uid: UUID | None = None
 
 
@@ -87,7 +87,7 @@ def _read(
             table.data_source_uid,
         )
         from api.backend.backends.operations import caller_table_source
-        source = caller_table_source(source, session, actor)
+        source = caller_table_source(source, session, actor, table_uid=table_uid)
         params: dict[str, Any] = {
             "source": source,
             "physical_schema": table.physical_schema,

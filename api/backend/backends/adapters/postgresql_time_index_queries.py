@@ -182,7 +182,7 @@ def fetch_postgresql_time_index_query(
     latest: bool = False,
 ) -> dict[str, Any] | list[dict[str, Any]]:
     """Return a page or the latest row for each selected index coordinate."""
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 14_000:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10_000:
         raise TimeIndexQueryError("invalid_range_limit")
     if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= 1_000_000:
         raise TimeIndexQueryError("invalid_range_offset")
@@ -256,8 +256,12 @@ def fetch_postgresql_time_index_query(
                     raise TimeIndexQueryError("invalid_time_index_identity")
                 if requested is not None and not set(requested) <= physical_columns:
                     raise TimeIndexQueryError("invalid_range_columns")
+            from api.backend.backends.pages import collect_page
+
+            from .table_cursor import read_cursor
+            with read_cursor(conn) as cursor:
                 cursor.execute(statement, params)
-                fetched = cursor.fetchall()
+                fetched, has_more = collect_page(cursor.fetchone, 10_000 if latest else limit, latest=latest)
             conn.rollback()
         except (*DATABASE_ERRORS, TimeIndexQueryError) as exc:
             try:
@@ -277,5 +281,5 @@ def fetch_postgresql_time_index_query(
         "limit": limit,
         "offset": offset,
         "returned_count": len(rows),
-        "next_offset": offset + limit if len(fetched) > limit else None,
+        "next_offset": offset + len(rows) if has_more else None,
     }

@@ -704,6 +704,9 @@ class BaseTimeIndexTableUpdateManager:
     def protect_from_deletion(self, protect_from_deletion: bool = True) -> None:
         self.output_metadata.patch(protect_from_deletion=protect_from_deletion)
 
+    def iter_batches(self, **kwargs):
+        return self.output_metadata.iter_batches(**kwargs)
+
     def get_df_between_dates(self, *args, **kwargs) -> pd.DataFrame:
         return self.data_source.get_data_by_time_index(
             *args,

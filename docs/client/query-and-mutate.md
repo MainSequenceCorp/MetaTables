@@ -76,3 +76,7 @@ A `None` cutoff is allowed only with explicit dimension or coordinate scope.
 `delete_after_date(None)` without scope is rejected. Physical deletion is followed
 by recalculation of progress statistics; partial/uncertain failures require
 inspection rather than assuming the previous client statistics remain current.
+
+## Bounded results
+
+SQL previews expose truncation; relation consumers can use `MetaTable.iter_rows()` to process one bounded page at a time. Complete collectors stop on row, byte, or deadline limits. See [bounded transfers](bounded-transfers.md) for options, pagination consistency, and retry behavior.

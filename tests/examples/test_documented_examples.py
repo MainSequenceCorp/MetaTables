@@ -58,3 +58,20 @@ def test_updater_example_is_incremental_and_matches_output_grain():
     later = sample_balances(config, datetime(2026, 1, 2, tzinfo=timezone.utc))
     assert len(later) == 1 and later.iloc[0].balance == 103.0
     assert sample_balances(config, first.index.get_level_values("time_index").max()).empty
+
+
+def test_bounded_reader_example_consumes_each_page(monkeypatch):
+    from types import SimpleNamespace
+
+    from examples.bounded_reader import process_balances
+    from metatables import TimeIndexTableRef
+    first, second = pd.DataFrame({"balance": [1]}), pd.DataFrame({"balance": [2]})
+    def pages(**options):
+        assert options["page_size"] == 500
+        assert options["max_rows"] == 1_000_000
+        yield first
+        yield second
+    monkeypatch.setattr(TimeIndexTableRef, "from_uid", lambda uid: SimpleNamespace(iter_batches=pages))
+    consumed = []
+    process_balances(str(uuid4()), None, None, consumed.append)
+    assert consumed[0] is first and consumed[1] is second

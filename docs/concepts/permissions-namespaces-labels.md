@@ -35,3 +35,7 @@ entry. Managed storage is dropped restrictively: unselected database dependents
 cause failure rather than an unrestricted physical cascade. System and permission
 tables cannot be registered as ordinary user tables. Direct application migration
 connections are disabled in both runtime modes.
+
+## Permissions during data execution
+
+Data admission holds a shared catalog guard through physical work and catalog finalization on hosted backends. Permission/schema publication takes an exclusive guard and waits for affected admissions to finish. Reconciliation releases and reacquires admission before execution; it never upgrades a shared guard in place. Writes and statistics refresh on the same table also retain a table row lock through finalization. SQLite retains its native writer guard even for reads because WAL readers alone do not fence revocation. Main Sequence identity and membership-cache ownership are unchanged. See [ADR 0012](../adr/api/0012-bounded-data-transfer-and-safe-retries.md) for the protocol and verification limits.

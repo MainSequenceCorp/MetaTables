@@ -24,7 +24,6 @@ from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, TimeIndexTable
 from api.backend.persistence.table_queries import TableQueryRepository
 
@@ -62,7 +61,12 @@ def set_last_update_index_time(
             source_uid,
         )
         from api.backend.backends.operations import caller_table_source
-        source = caller_table_source(source, session, actor)
+        source = caller_table_source(source, session, actor, table_uid=table_uid, finalize=True)
+        if (table.data_source_uid != source_uid or table.physical_schema != physical_schema
+                or table.physical_table_name != physical_table_name
+                or specialization.time_index_name != time_index_name
+                or tuple(specialization.index_names[1:]) != identity_dimensions):
+            raise HTTPException(409, "Table changed during admission.")
         physical = physical_read(
             source=source,
             physical_schema=physical_schema,
@@ -77,7 +81,6 @@ def set_last_update_index_time(
     except PhysicalIndexStatisticsError as exc:
         raise HTTPException(status_code=409, detail=exc.code) from exc
 
-    lock_catalog(session)
     current = session.get(MetaTable, table_uid, with_for_update=True)
     specialization = session.get(TimeIndexTable, table_uid, with_for_update=True)
     if (

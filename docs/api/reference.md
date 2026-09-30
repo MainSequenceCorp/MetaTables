@@ -114,3 +114,5 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | PATCH | `/time-index-table-updates/{update_uid}/set-start-of-execution/` | Start Execution | 201 |
 | POST | `/time-index-table-updates/{update_uid}/table-dependencies/` | Connect Table Dependency | 204 |
 | POST | `/time-index-table-updates/{update_uid}/update-dependencies/` | Connect Update Dependency | 204 |
+| GET | `/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/` | Upload Receipt Status | 200 |
+| POST | `/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/reconcile/` | Reconcile Upload Receipt | 200 |

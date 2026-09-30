@@ -17,7 +17,7 @@ def test_explicit_bootstrap_creates_complete_catalog(engine):
     with engine.connect() as connection:
         assert (
             connection.scalar(sa.text("SELECT version_num FROM metatables_catalog_version"))
-            == "0007_external_relation_names"
+            == "0008_upload_receipts"
         )
 
 

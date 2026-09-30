@@ -124,6 +124,16 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         } or error.code.endswith("outcome_unknown")
         return JSONResponse(status_code=503 if unavailable else 400,
                             content={"detail": {"code": error.code, "detail": error.detail}})
+    from api.app.transfer import TransferMiddleware
+    from metatables.transfer_contract import TransferDeadlineError, TransferError
+
+    service.add_middleware(TransferMiddleware)
+
+    @service.exception_handler(TransferError)
+    async def transfer_error(request, error):
+        return JSONResponse(status_code=408 if isinstance(error, TransferDeadlineError) else 413,
+                            content={"detail": {"code": str(error)}})
+
     service.state.runtime = RuntimeState(config=selected)
     from api.app.runtime_control import RuntimeControl
     service.state.runtime_control = RuntimeControl(None, selected.configuration_path, None)

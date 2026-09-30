@@ -799,6 +799,19 @@
     },
     {
       "model": "MetaTable",
+      "method": "iter_rows",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [],
+      "note": "Bounded structured relation pages, offset consistency, no prefetch. Hosted driver verification remains pending."
+    },
+    {
+      "model": "MetaTable",
       "method": "list_users_can_edit",
       "defined_by": "PermissionManagedObjectMixin",
       "status": "unsupported",
@@ -1826,6 +1839,19 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "iter_batches",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/get-data-between-dates-from-remote/"
+        }
+      ],
+      "tests": [],
+      "note": "Typed time-index pages with collection row/byte/deadline budgets. Hosted driver verification remains pending."
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "iter_filter",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
@@ -1837,6 +1863,19 @@
         }
       ],
       "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "iter_rows",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [],
+      "note": "Inherited structured relation iterator. Hosted driver verification remains pending."
     },
     {
       "model": "TimeIndexMetaTable",
@@ -2463,6 +2502,19 @@
     },
     {
       "model": "TimeIndexTableUpdate",
+      "method": "reconcile_upload_receipt",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/reconcile/"
+        }
+      ],
+      "tests": [],
+      "note": "Administrator attestation after inspecting data; fences prior attempts before allowing controlled retry. Hosted driver verification remains pending."
+    },
+    {
+      "model": "TimeIndexTableUpdate",
       "method": "request_to_datetime",
       "defined_by": "BaseObjectOrm",
       "status": "internal",
@@ -2542,6 +2594,19 @@
       "tests": [
         "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
       ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "upload_receipt",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/"
+        }
+      ],
+      "tests": [],
+      "note": "Original caller and current edit grant required; durable outcomes retained indefinitely. Hosted driver verification remains pending."
     },
     {
       "model": "TimeIndexTableUpdate",

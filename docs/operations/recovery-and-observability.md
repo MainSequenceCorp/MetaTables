@@ -58,3 +58,9 @@ Distinguish HTTP availability, catalog readiness, caller admission, source grant
 physical capabilities, and actual database connectivity when diagnosing failures.
 The [testing guide](../contributing/testing.md) distinguishes isolated tests from
 real SQLite/PostgreSQL execution and hosted verification.
+
+## Data upload receipts
+
+Retain receipts and their reserved keys indefinitely; do not purge them on table deletion or age. A crashed request can leave `running` after a physical commit. Inspect data through Main Sequence, then use the administrator reconciliation action with evidence, never elapsed time alone. Resolve `applied` without another write, or `not_applied` before explicitly retrying a failed chunk. Reconciliation fences older pending attempts; uncertain writes are never automatically replayed. Refresh statistics after confirming an applied outcome. See the [recovery procedure](../client/bounded-transfers.md#upload-and-recover).
+
+The `metatables.transfer` logger records action, elapsed/queue time, and received/sent byte counts without payloads, SQL, or credentials. Correlate receipts using operation and chunk UUIDs. Measure database lock/fetch time and process RSS separately when diagnosing slow transfers; HTTP duration alone cannot identify the database bottleneck. No throughput claim is implied by the local tests.

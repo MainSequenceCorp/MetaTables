@@ -22,7 +22,7 @@ SDK_MODULES = frozenset({
     'mainsequence.instrumentation', 'mainsequence.logconf', 'mainsequence.server.caller_assertions',
 })
 SHARED_MODULES = frozenset({'metatables.local_connection', 'metatables.local_files', 'metatables.sdk_compat', 'metatables.update_configuration_contract',
-                           'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs'})
+                           'metatables.transfer_contract', 'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs'})
 # Read-only platform provenance for the initialization descriptor. These exact
 # identifiers are allowed only at the SDK admission/display boundary; catalog
 # models, constraints and storage policy remain forbidden from owning them.

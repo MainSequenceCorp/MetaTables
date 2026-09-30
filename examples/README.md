@@ -26,3 +26,7 @@ The [managed-table guide](../docs/client/define-and-migrate-tables.md) explains 
 to place models in your application's provider and generate revisions. Example
 tests distinguish pure/local checks from isolated API transport checks and live
 physical database checks; they do not claim hosted deployment verification.
+
+## Bounded consumption
+
+[bounded_reader.py](bounded_reader.py) processes an existing time-index output page by page. It uses only the installed library and Main Sequence API. See the [transfer guide](../docs/client/bounded-transfers.md) for budgets and receipt recovery.

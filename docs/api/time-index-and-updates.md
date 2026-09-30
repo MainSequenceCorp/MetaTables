@@ -96,3 +96,7 @@ The client runner supplies the already available platform JobRun reference when
 present, emits correlated records, and reports capture availability when finishing
 the run. This does not change run success/failure semantics. Existing runs without
 capture metadata remain readable as history and report logs as unavailable.
+
+## Bounded transfer contract
+
+`GET /runtime-context/?transfer_contract=1` publishes effective limits. Upload bodies optionally carry UUID `operation_id` and `chunk_key`, plus explicit `retry_failed`. Receipt status is `GET /time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/`; admin reconciliation is POST to the same path plus `reconcile/`, with `outcome` and an evidence description. [The transfer guide](../client/bounded-transfers.md) specifies authorization, retention, independent chunk commits, and mixed-version behavior.

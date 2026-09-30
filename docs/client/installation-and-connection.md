@@ -154,3 +154,7 @@ together with the API and client.
 table operations. Connection configuration references ordinary platform Secrets
 by UID; the API resolves their values through the SDK. See [DataSources](../concepts/data-sources.md).
 Earlier development databases require [recreation from the current baseline](../operations/catalog-migrations.md#development-schema-baseline).
+
+## Transfer contract upgrades
+
+Deploy catalog migration `0008_upload_receipts` and the matching API before updating writers. Receipt support is negotiated through transfer contract version 1; the development package version alone does not establish server support. See [compatibility and changed failure behavior](bounded-transfers.md#retries-and-compatibility).

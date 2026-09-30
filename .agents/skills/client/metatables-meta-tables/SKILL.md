@@ -104,3 +104,19 @@ against the actual workflow. Run relevant behavior tests and the example tests.
 State whether validation used local contracts, a disposable database, or a
 configured service. Never claim an end-to-end deployment result from an import
 check. Preserve published contracts unless the task authorizes their evolution.
+
+## Bounded transfers and recovery
+
+Read `docs/client/bounded-transfers.md` for transfer contract v1. Prefer
+`MetaTable.iter_rows()` for structured relation batches and
+`TimeIndexTableRef.iter_batches()` for typed time-index frames. Existing complete
+DataFrame readers have row, serialized-byte, and elapsed-time budgets; increase
+client collection budgets deliberately or narrow the selection. Offset pages do
+not provide a snapshot, and iterators do not prefetch.
+
+Uploads remain sequential, with at most 10,000 rows and byte checks per chunk.
+Each chunk commits independently. Preserve an explicit operation UUID and input
+for restart recovery. On an uncertain outcome, inspect `upload_receipt()` before
+resubmitting; do not assign a fresh key to bypass uncertainty. Administrator
+reconciliation requires verified physical evidence. This workflow uses the Main
+Sequence API and has no Artifact or temporary-URL dependency.

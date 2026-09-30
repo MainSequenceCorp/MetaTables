@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 import pandas as pd
 from fastapi.testclient import TestClient
@@ -19,13 +19,15 @@ from api.backend.backends.adapters.postgresql_time_index_write import TimeIndexW
 from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, TimeIndexTable
+from api.backend.persistence.models import Base, TimeIndexTable, UploadReceipt
 from api.backend.persistence.updates import UpdateRepository
 from metatables import TimeIndexTableUpdate
 
 
 def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path, monkeypatch):
-    from metatables import models
+    from metatables import models, upload
+    from metatables.transfer import DEFAULT_LIMITS
+    monkeypatch.setattr(upload, "effective_transfer_limits", lambda cls: DEFAULT_LIMITS)
 
     # This test covers the client wire and catalog admission with a fake physical
     # source. Real database caller admission is exercised by the engine matrix.
@@ -98,7 +100,7 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
             monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
             monkeypatch.setattr(TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
-                models, "make_request",
+                upload, "data_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")
                 ),
@@ -107,12 +109,28 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
                 {"observed_at": "2026-09-27T09:00:00Z", "asset_uid": "a", "value": 1},
                 {"observed_at": "2026-09-27T10:00:00Z", "asset_uid": "a", "value": 2},
             ])
-            TimeIndexTableUpdate.post_data_frame_in_chunks(
+            operation_id = TimeIndexTableUpdate.post_data_frame_in_chunks(
                 frame, chunk_size=1, table_update=SimpleNamespace(uid=str(update_uid)),
                 index_names=["observed_at", "asset_uid"], time_index_name="observed_at",
             )
             assert [len(call["records"]) for call in written] == [1, 1]
             assert all(call["overwrite"] is False for call in written)
+            # A lost response and a restarted client use the same retained key.
+            TimeIndexTableUpdate.post_data_frame_in_chunks(
+                frame, chunk_size=1, table_update=SimpleNamespace(uid=str(update_uid)),
+                operation_id=operation_id,
+            )
+            assert len(written) == 2
+            key = uuid5(UUID(operation_id), "rows-v1:0")
+            status_path = f"/time-index-table-updates/{update_uid}/upload-receipts/{key}/"
+            assert client.get(status_path).json()["status"] == "applied"
+            assert client.post(status_path + "reconcile/", json={
+                "outcome": "not_applied", "evidence": "Verified missing rows through the API"}).status_code == 403
+            with Session(engine) as session:
+                receipt = session.get(UploadReceipt, key)
+                assert receipt.actor_uid == user_uid
+                assert receipt.source_uid == source_uid
+
             with Session(engine) as session:
                 assert session.get(TimeIndexTable, table_uid).index_stats["_GLOBAL_"]["max"] == "2026-09-27T10:00:00+00:00"
                 GrantRepository(session).revoke_table_grant(
@@ -123,7 +141,8 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
             denied = client.post(f"/time-index-table-updates/{update_uid}/insert-data-into-table/", json={"data": "invalid"})
             assert denied.status_code == 404
             assert len(written) == 2
-            assert sources.calls == 2
+            assert sources.calls == 4
+            assert client.get(status_path).status_code == 404
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

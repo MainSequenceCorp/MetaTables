@@ -34,7 +34,8 @@ class RelationContext:
 
     @classmethod
     def start(cls, milliseconds=60000):
-        return cls(monotonic() + milliseconds / 1000)
+        from metatables.transfer_contract import remaining_seconds
+        return cls(monotonic() + remaining_seconds(milliseconds / 1000))
 
     def remaining(self):
         value = int((self.deadline - monotonic()) * 1000)
@@ -198,6 +199,8 @@ class RelationAdapter:
                 timer = Timer(context.remaining() / 1000, cancel)
                 timer.daemon = True
                 timer.start()
+                from metatables.transfer_contract import on_disconnect
+                unregister_cancel = on_disconnect(cancel)
                 try:
                     self.configure(connection, context)
                     yield connection
@@ -208,6 +211,7 @@ class RelationAdapter:
                         504 if timed_out else 503,
                     ) from None
                 finally:
+                    unregister_cancel()
                     timer.cancel()
                     timer.join()
                     connection.rollback()
@@ -764,8 +768,8 @@ class RelationTables:
         with adapter.connection(context) as connection:
             if admission is None:
                 adapter.require_external(connection, context)
-                result = connection.execute(statement).mappings().all()
-                rows = [wire_value(dict(row)) for row in result]
+                from .pages import sqlalchemy_page
+                rows, has_more = sqlalchemy_page(connection, statement, selection.limit, backend=adapter.backend)
             else:
                 admission = adapter.relation_identity(connection, admission, table)
                 compiled = statement.compile(
@@ -774,19 +778,21 @@ class RelationTables:
                 params = compiled.params
                 if compiled.positiontup:
                     params = [params[key] for key in compiled.positiontup]
-                rows = adapter.backend.sql.execute(
+                result = adapter.backend.sql.execute(
                     identity=admission,
                     sql_text=str(compiled),
                     parameters=params,
-                    max_rows=selection.limit + 1,
+                    max_rows=selection.limit,
                     statement_timeout_ms=context.remaining(),
-                )["rows"]
+                )
+                rows, has_more = result["rows"], result["truncated"]
         rows = [wire_value(row) for row in rows]
         return bounded_json(
             dict(
                 rows=rows[: selection.limit],
                 columns=selected,
-                has_more=len(rows) > selection.limit,
+                has_more=has_more,
+                next_offset=selection.offset + len(rows) if has_more else None,
                 limit=selection.limit,
                 offset=selection.offset,
             ),

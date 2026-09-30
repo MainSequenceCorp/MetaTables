@@ -29,15 +29,25 @@ from api.backend.backends.registry import backend_for
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 
-def caller_table_source(source, session, actor, *, write=False, table_uid=None):
+def caller_table_source(source, session, actor, *, write=False, table_uid=None, finalize=False):
     """Use a caller's database identity for server-generated table operations."""
     from dataclasses import replace
     backend = backend_for(source)
-    identity = backend.access.admit_committed(session, actor, write=write)
+    # Statistics refresh reads physical data but writes the borrowed SQLite
+    # catalog transaction. Acquire its native writer admission at the outset.
+    identity = backend.access.admit_committed(session, actor, write=write or finalize)
     if table_uid is not None:
         from api.backend.domain.data_source_rules import DataSourceAdmissionError
         from api.backend.persistence.grants import GrantRepository
         from api.backend.persistence.models import MetaTable
+        if write or finalize:
+            from sqlalchemy import select
+
+            from api.backend.persistence.models import TimeIndexTable
+            session.scalars(select(MetaTable).where(MetaTable.uid == table_uid)
+                .with_for_update().with_hint(MetaTable, "WITH (XLOCK, ROWLOCK)", "mssql")
+                .execution_options(populate_existing=True)).all()
+            session.get(TimeIndexTable, table_uid, with_for_update=True, populate_existing=True)
         table = session.get(MetaTable, table_uid)
         if (table is None or table.data_source_uid != source.uid or table.provisioning_status != "active"
                 or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=write)):

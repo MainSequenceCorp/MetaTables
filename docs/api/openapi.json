@@ -73,6 +73,18 @@
             "title": "Chunk Index",
             "type": "integer"
           },
+          "chunk_key": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Key"
+          },
           "chunk_stats": {
             "anyOf": [
               {
@@ -86,13 +98,31 @@
             "title": "Chunk Stats"
           },
           "data": {
+            "maxLength": 12000000,
             "minLength": 1,
             "title": "Data",
             "type": "string"
           },
+          "operation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
           "overwrite": {
             "default": false,
             "title": "Overwrite",
+            "type": "boolean"
+          },
+          "retry_failed": {
+            "default": false,
+            "title": "Retry Failed",
             "type": "boolean"
           },
           "total_chunks": {
@@ -2216,7 +2246,7 @@
           },
           "limit": {
             "default": 500,
-            "maximum": 14000.0,
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
@@ -2305,6 +2335,31 @@
           }
         },
         "title": "ReadRelation",
+        "type": "object"
+      },
+      "ReceiptResolution": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "maxLength": 1000,
+            "minLength": 10,
+            "title": "Evidence",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "applied",
+              "not_applied"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "evidence"
+        ],
+        "title": "ReceiptResolution",
         "type": "object"
       },
       "RegistrationRequest": {
@@ -3165,6 +3220,16 @@
             ],
             "title": "Runtime Switch Error"
           },
+          "transfer_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransferLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "user_uid": {
             "anyOf": [
               {
@@ -3817,6 +3882,103 @@
           "multi_index_column_stats"
         ],
         "title": "TimeIndexStatsResponse",
+        "type": "object"
+      },
+      "TransferLimits": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_receipts": {
+            "default": true,
+            "title": "Chunk Receipts",
+            "type": "boolean"
+          },
+          "collection_bytes": {
+            "default": 67108864,
+            "title": "Collection Bytes",
+            "type": "integer"
+          },
+          "collection_rows": {
+            "default": 100000,
+            "title": "Collection Rows",
+            "type": "integer"
+          },
+          "concurrent_requests": {
+            "default": 8,
+            "title": "Concurrent Requests",
+            "type": "integer"
+          },
+          "deadline_seconds": {
+            "default": 60,
+            "title": "Deadline Seconds",
+            "type": "integer"
+          },
+          "envelope_reserve_bytes": {
+            "default": 65536,
+            "title": "Envelope Reserve Bytes",
+            "type": "integer"
+          },
+          "max_chunk_rows": {
+            "default": 10000,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Chunk Rows",
+            "type": "integer"
+          },
+          "max_compressed_bytes": {
+            "default": 8000000,
+            "title": "Max Compressed Bytes",
+            "type": "integer"
+          },
+          "max_decoded_bytes": {
+            "default": 24000000,
+            "title": "Max Decoded Bytes",
+            "type": "integer"
+          },
+          "max_encoded_bytes": {
+            "default": 12000000,
+            "title": "Max Encoded Bytes",
+            "type": "integer"
+          },
+          "max_page_rows": {
+            "default": 10000,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Page Rows",
+            "type": "integer"
+          },
+          "max_request_bytes": {
+            "default": 12100000,
+            "minimum": 1024.0,
+            "title": "Max Request Bytes",
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": 8388608,
+            "title": "Max Response Bytes",
+            "type": "integer"
+          },
+          "max_row_bytes": {
+            "default": 1048576,
+            "title": "Max Row Bytes",
+            "type": "integer"
+          },
+          "queue_seconds": {
+            "default": 1,
+            "title": "Queue Seconds",
+            "type": "integer"
+          },
+          "receipt_retention": {
+            "default": "indefinite",
+            "title": "Receipt Retention",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "title": "TransferLimits",
         "type": "object"
       },
       "UpdateBatchRequest": {
@@ -6518,6 +6680,24 @@
     "/runtime-context/": {
       "get": {
         "operationId": "runtime_context_runtime_context__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "transfer_contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Transfer Contract"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6528,6 +6708,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Runtime Context",
@@ -8970,7 +9160,7 @@
     },
     "/time-index-table-updates/{update_uid}/insert-data-into-table/": {
       "post": {
-        "description": "Serialize catalog and physical writes in the catalog; ignore untrusted client statistics.",
+        "description": "Persist intent, then serialize writes to this table through finalization.",
         "operationId": "insert_data_into_table_time_index_table_updates__update_uid__insert_data_into_table__post",
         "parameters": [
           {
@@ -9431,6 +9621,128 @@
           }
         },
         "summary": "Connect Update Dependency",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/": {
+      "get": {
+        "description": "Inspect a retained outcome under the current caller and table edit grant.",
+        "operationId": "upload_receipt_status_time_index_table_updates__update_uid__upload_receipts__chunk_key___get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "update_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Update Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chunk_key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chunk Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upload Receipt Status Time Index Table Updates  Update Uid  Upload Receipts  Chunk Key   Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Receipt Status",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/reconcile/": {
+      "post": {
+        "description": "Record an administrator's verified outcome, fencing earlier attempts.\n\nEvidence is an operator attestation after inspection through table read APIs;\nit is never inferred from a timeout or from receipt age.",
+        "operationId": "reconcile_upload_receipt_time_index_table_updates__update_uid__upload_receipts__chunk_key__reconcile__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "update_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Update Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chunk_key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chunk Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reconcile Upload Receipt Time Index Table Updates  Update Uid  Upload Receipts  Chunk Key  Reconcile  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconcile Upload Receipt",
         "tags": [
           "TimeIndexTableUpdates"
         ]

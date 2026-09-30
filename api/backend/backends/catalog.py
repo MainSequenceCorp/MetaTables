@@ -57,8 +57,18 @@ class PostgreSQLCatalog:
         if configuration.default_schema != self.default_schema:
             raise ValueError(f"The runtime DataSource requires the {self.default_schema} schema.")
 
+    def _lock_timeout(self, session):
+        from metatables.transfer_contract import remaining_seconds
+        milliseconds = max(1, int(remaining_seconds() * 1000))
+        session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": str(milliseconds)})
+
     def lock(self, session):
+        self._lock_timeout(session)
         session.execute(text("SELECT id FROM metatables.sql_security_state WHERE id=1 FOR UPDATE")).all()
+
+    def lock_shared(self, session, *, write=False):
+        self._lock_timeout(session)
+        session.execute(text("SELECT id FROM metatables.sql_security_state WHERE id=1 FOR SHARE")).all()
 
     def initialize_namespace(self, connection):
         if connection.exec_driver_sql("SELECT to_regclass('public.metatables_catalog_version')").scalar():
@@ -263,8 +273,15 @@ class SQLiteCatalog(PostgreSQLCatalog):
                     time.sleep(0.05)
             yield
 
+    def lock_shared(self, session, *, write=False):
+        # WAL readers do not block permission publication. Keep SQLite's native
+        # writer guard for all admissions, including reads, to fence revocation.
+        return self.lock(session)
+
     def lock(self, session):
+        from metatables.transfer_contract import remaining_seconds
         connection = session.connection()
+        connection.exec_driver_sql(f"PRAGMA busy_timeout={max(1, int(remaining_seconds() * 1000))}")
         if not connection.connection.driver_connection.in_transaction:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 

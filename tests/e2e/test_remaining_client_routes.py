@@ -87,6 +87,7 @@ def closed_app(tmp_path, monkeypatch):
                 monkeypatch.setattr(cls, '_sdk_owned_query_context', classmethod(lambda cls, *args: {'code_repository_branch_uid': str(uuid4())}))
                 monkeypatch.setattr(cls, '_with_sdk_owned_create_context', classmethod(lambda cls, operation, values: values))
             monkeypatch.setattr(models, 'make_request', request)
+            monkeypatch.setattr(models, 'data_request', request)
             monkeypatch.setattr(base, 'make_request', request)
             monkeypatch.setattr(models, '_with_current_metatable_code_repository_context', lambda payload: models._payload_json(payload))
             monkeypatch.setattr(models, '_with_current_metatable_code_repository_context_collection', lambda payload: payload)

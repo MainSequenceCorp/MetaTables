@@ -111,7 +111,26 @@ class RelationalTables(RelationTables):
     def connection(self, *, write, operation, error, unknown=None):
         require_data_source_access(self.source, access='write' if write else 'read')
         with self.backend.connection() as connection:
+            from threading import Timer
+
+            from metatables.transfer_contract import remaining_seconds
             transaction = connection.begin()
+            active_cursor = None
+            def remember(conn, cursor, statement, parameters, context, many):
+                nonlocal active_cursor
+                remaining_seconds()
+                active_cursor = cursor
+            sa.event.listen(connection, "before_cursor_execute", remember)
+            def cancel():
+                try:
+                    self.backend.access.cancel(connection.connection, active_cursor)
+                except Exception:
+                    pass
+            timer = Timer(remaining_seconds(), cancel)
+            timer.daemon = True
+            timer.start()
+            from metatables.transfer_contract import on_disconnect
+            unregister_cancel = on_disconnect(cancel)
             try:
                 self.backend.catalog.configure_operation(connection, write=write)
                 yield connection
@@ -151,6 +170,10 @@ class RelationalTables(RelationTables):
                         ) from None
                 else:
                     transaction.rollback()
+            finally:
+                unregister_cancel()
+                timer.cancel()
+                timer.join()
 
     def table(self, connection, schema, name, column_types=None):
         schema = self.backend.catalog.physical_schema(self.source, schema)
@@ -442,7 +465,7 @@ class RelationalTables(RelationTables):
     ):
         if (
             type(limit) is not int
-            or not 1 <= limit <= 14000
+            or not 1 <= limit <= 10000
             or type(offset) is not int
             or not 0 <= offset <= 1000000
         ):
@@ -499,7 +522,9 @@ class RelationalTables(RelationTables):
                 statement = statement.order_by(*ordering).limit(1 if latest else limit + 1)
                 if not latest:
                     statement = statement.offset(offset)
-            rows = [json_value(dict(row)) for row in connection.execute(statement).mappings()]
+            from .pages import sqlalchemy_page
+            rows, has_more = sqlalchemy_page(connection, statement, 10000 if latest else limit, backend=self.backend, latest=latest)
+            rows = [json_value(row) for row in rows]
         if latest:
             if len(rows) > 10000:
                 raise TimeIndexQueryError("too_many_index_coordinates")
@@ -507,7 +532,7 @@ class RelationalTables(RelationTables):
         return dict(
             results=rows[:limit],
             returned_count=min(len(rows), limit),
-            next_offset=offset + limit if len(rows) > limit else None,
+            next_offset=offset + len(rows) if has_more else None,
             limit=limit,
             offset=offset,
         )
@@ -579,8 +604,9 @@ class RelationalTables(RelationTables):
                 .limit(limit + 1)
                 .offset(offset)
             )
-            rows = [dict(row) for row in connection.execute(statement).mappings()]
-        return PhysicalSnapshotPage(tuple(rows[:limit]), limit, offset, len(rows) > limit)
+            from .pages import sqlalchemy_page
+            rows, has_more = sqlalchemy_page(connection, statement, limit, backend=self.backend)
+        return PhysicalSnapshotPage(tuple(rows), limit, offset, has_more)
 
     def extrema(self, connection, table, time_index_name, dimensions, max_coordinates=10000):
         column = table.c[time_index_name]

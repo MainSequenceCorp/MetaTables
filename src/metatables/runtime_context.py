@@ -50,7 +50,7 @@ def get_runtime_context() -> RuntimeContext:
         loaders=RuntimeResource.LOADERS,
         r_type="GET",
         url=RuntimeResource.get_object_url(),
-        payload={},
+        payload={"params": {"transfer_contract": 1}},
     )
     raise_for_response(response)
     context = RuntimeContext.model_validate(response.json())

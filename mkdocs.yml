@@ -29,6 +29,7 @@ nav:
       - Queries and mutations: client/query-and-mutate.md
       - Updaters: client/build-an-updater.md
       - Readers: client/read-existing-time-index-tables.md
+      - Bounded transfers: client/bounded-transfers.md
       - Local storage: client/local-storage.md
       - Local CLI example: examples/local_app/README.md
       - Examples: examples/README.md
@@ -75,3 +76,4 @@ nav:
           - "0008: MySQL and MSSQL table workflows": adr/api/0008-mysql-mssql-table-workflows.md
           - "0009: Shared CredentialStore and cross-platform keys": adr/api/0009-shared-credential-store.md
           - "0010: Import external tables and views": adr/api/0010-import-external-tables-and-views.md
+          - "0012: Bounded data transfer and safe retries": adr/api/0012-bounded-data-transfer-and-safe-retries.md
