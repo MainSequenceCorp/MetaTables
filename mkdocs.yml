@@ -30,6 +30,7 @@ nav:
       - Updaters: client/build-an-updater.md
       - Readers: client/read-existing-time-index-tables.md
       - Local storage: client/local-storage.md
+      - Local CLI example: examples/local_app/README.md
       - Examples: examples/README.md
       - DataSource examples: examples/data_sources/README.md
       - Tutorial files: examples/tutorial/README.md
@@ -63,6 +64,7 @@ nav:
       - Index: adr/index.md
       - Python client:
           - "0003: API endpoint resolution": adr/client/0003-api-endpoint-resolution.md
+          - "0011: Local CLI workflow with reusable Admin": adr/client/0011-cli-local-development-with-managed-admin.md
       - API:
           - "0001: Unified API storage": adr/api/0001-unified-api-storage-and-local-sqlite.md
           - "0002: Administration and table ownership": adr/api/0002-application-administration-and-table-ownership.md

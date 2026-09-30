@@ -2,6 +2,7 @@
 
 import os
 import threading
+from urllib.parse import urlsplit
 from weakref import WeakKeyDictionary
 
 import requests
@@ -48,6 +49,11 @@ class ApiLoaders:
         from mainsequence.client.utils import AuthError, loaders
 
         endpoint = resolve_api_endpoint()
+        target = urlsplit(endpoint.url)
+        if os.environ.get("METATABLES_LOCAL_TOKEN") and target.scheme == "http" and target.hostname == "127.0.0.1":
+            # Local admission is owned by the launcher's private token. The API
+            # already resolved the developer's SDK identity during startup.
+            return {}
         if endpoint.release_uid is None:
             return loaders.refresh_headers(force=force, session=session)
         with _lock:

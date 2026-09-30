@@ -270,8 +270,8 @@ This inventory records the support status of public resource methods and CLI com
 | `migrations downgrade` | unsupported | visible | Fails before transport or reservations pending API-mediated application migrations. |
 | `migrations revision` | implemented | visible | Only --no-autogenerate offline revision authoring is available. Database autogeneration is blocked, including explicit URL overrides. |
 | `migrations scaffold` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
-| `migrations upgrade` | unsupported | visible | Fails before transport or reservations pending API-mediated application migrations. |
-| `serve` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
+| `migrations upgrade` | tested | visible | API-mediated head upgrade for installed, configuration-approved provider aliases; direct migration connections remain disabled. |
+| `serve` | tested | visible | Shared local API/Vite launcher with private client connection and managed Admin reuse. |
 | `time-index-table add-label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table add_team_to_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table add_team_to_view` | unsupported | hidden | No public action endpoint; command fails before transport. |
@@ -296,3 +296,7 @@ This inventory records the support status of public resource methods and CLI com
 | `credentials rotate-key` | implemented | visible | Resumable local encryption-key rotation; stable credential UUIDs. |
 | `credentials import-sdk` | implemented | visible | Explicit local import of SDK references, preserving Secrets and UUIDs. |
 | `credentials remove-unused` | implemented | visible | Admin-only removal of an unreferenced local credential. |
+| `init` | tested | visible | Enable local development while preserving settings; no database initialization. |
+| `runtime status` | tested | visible | Read bootstrap and effective runtime state before or after initialization. |
+| `runtime initialize` | tested | visible | Explicit API system migrations under current admin admission. |
+| `admin repair` | tested | visible | Explicitly stage pinned source/dependencies; refuse replacement while in use. |

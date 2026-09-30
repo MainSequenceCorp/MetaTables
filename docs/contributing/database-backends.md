@@ -13,7 +13,7 @@ python -m scripts.test_databases
 ```
 
 Use the project's Python environment, with development dependencies and the
-[local SDK prerequisite](../client/installation-and-connection.md) installed.
+[published SDK prerequisite](../client/installation-and-connection.md) installed.
 The runner packages that installed SDK checkout into a wheel; it does not copy
 credentials or local SDK state. `--sdk-source /path/to/mainsequence-sdk` selects
 an explicit checkout. A published installation uses its exact installed version.

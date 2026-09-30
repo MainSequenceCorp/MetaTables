@@ -18,7 +18,7 @@ classifiers = [
   "Operating System :: OS Independent",
 ]
 dependencies = [
-  "mainsequence[server]>=8.1.25,<9",
+  "mainsequence[server]>=8.1.27,<9",
   "alembic>=1.18,<2",
   "cachetools",
   "cryptography>=46,<51",
@@ -31,6 +31,7 @@ dependencies = [
   "opentelemetry-sdk",
   "pandas",
   "psutil",
+  "platformdirs>=4,<5",
   "psycopg2-binary>=2.9,<3",
   "pyodbc>=5,<6",
   "pydantic>=2.11,<3",
@@ -68,10 +69,12 @@ include = ["metatables*", "api*", "examples*"]
 build_py = "scripts.build_package.BuildPy"
 
 [tool.setuptools.package-data]
+"metatables" = ["_admin_source.json"]
 "metatables.migrations.templates" = ["*.mako"]
 "api.backend.migrations" = ["script.py.mako", "versions/*.py"]
 "api.metatables" = ["configuration.yaml"]
 "examples" = ["data_sources/*.json"]
+"examples.local_app" = ["migrations/*.mako"]
 "examples.tutorial" = ["data/*.csv", "migrations/*.mako"]
 
 [tool.pytest.ini_options]

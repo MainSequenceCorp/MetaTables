@@ -42,13 +42,10 @@ substitute for the published SDK in a release. The selected SDK artifact must
 provide ordinary `Secret.get_by_uid`, independent Git source context, and
 `CallerAssertionVerifier.from_environment` through its `server` extra.
 
-The public SDK `8.1.25` artifact lacks these interfaces despite the compatible
-local checkout using that same version. The initial lockfile resolves that
-published artifact. Runtime compatibility must be verified manually in a local
-environment with the intended SDK artifact. Package/static CI does not establish
-runtime compatibility. A newer SDK must use a new PyPI version.
-
-Once that SDK is available, update its minimum in `pyproject.toml`, then run:
+The minimum and lockfile now select published SDK `8.1.27`, which supplies those
+interfaces. Runtime compatibility is verified manually with the published artifact;
+package/static CI does not establish runtime compatibility. When changing the SDK
+minimum, update it in `pyproject.toml`, then run:
 
 ```bash
 uv lock --upgrade-package mainsequence

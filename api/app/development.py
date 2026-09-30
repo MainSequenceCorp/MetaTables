@@ -52,7 +52,11 @@ class DevelopmentSupervisor:
         self.previous = None
         self.ready = False
         self.rolling_back = False
-        self.start(self.mode)
+        try:
+            self.start(self.mode)
+        except BaseException:
+            self.close()
+            raise
 
     def start(self, mode, *, error=None):
         DeploymentConfiguration.load(self.configuration).require_development()

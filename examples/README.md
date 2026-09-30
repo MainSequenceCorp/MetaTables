@@ -1,12 +1,14 @@
 # Executable examples
 
 These files are used by the client guides and checked by `tests/examples`.
-Run modules from the repository root after the documented installation.
+The [local CLI example](local_app/README.md) runs from a consuming application
+using the installed package. Other modules run after their documented setup.
 
 For one connected walkthrough, start with the [market tutorial](tutorial/README.md).
 
 | Asset | What it demonstrates | Required environment |
 | --- | --- | --- |
+| [Local application](local_app/README.md) | Setup, API/Admin launch, explicit bootstrap, approved migrations and persistent write/read | Installed package, application Git checkout, SDK login; Node/npm for Admin. |
 | [tables.py](tables.py) | Related account and time-index balance contracts | Import/contract checks are offline. |
 | [quickstart.py](quickstart.py) | Retrieve and validate a visible table | Configured API, SDK session, table grant. |
 | [external_table.py](external_table.py) | Register an existing physical relation | API, source access, pre-existing matching table. |

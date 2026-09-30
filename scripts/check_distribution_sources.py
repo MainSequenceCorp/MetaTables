@@ -74,6 +74,9 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
     workflow_source = (project / workflow_path).read_bytes()
     with ZipFile(wheels[0]) as archive:
         wheel_files = set(archive.namelist())
+        admin_manifest = "metatables/_admin_source.json"
+        if admin_manifest not in wheel_files or archive.read(admin_manifest) != (project / "src" / admin_manifest).read_bytes():
+            errors.append("wheel must bundle the exact pinned Admin source manifest")
         bundled_workflow = "metatables/_api_workflow.yaml"
         if bundled_workflow not in wheel_files or archive.read(bundled_workflow) != workflow_source:
             errors.append("wheel must bundle the exact automatic API deployment workflow")

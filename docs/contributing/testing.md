@@ -9,7 +9,7 @@ Docker builds or the database matrix. Use focused checks without containers by
 default; the commands below are available checks, not a checklist to run after
 every change.
 
-Install the [compatible local SDK](../client/installation-and-connection.md)
+Install the [compatible published SDK](../client/installation-and-connection.md)
 first, then install this project with development and documentation dependencies:
 
 ```bash
@@ -29,6 +29,22 @@ SDK-adapter tests, client-to-API wire tests, real loopback HTTP tests, provider
 scaffold/TLS tests, and executable example tests. Loopback tests need permission
 to bind local sockets. Tests inject identity and SDK responses where appropriate;
 they do not claim a hosted SDK deployment has been verified.
+
+## Local CLI workflow
+
+Focused manual checks for ADR 0011:
+
+```bash
+python -m pytest -q tests/e2e/test_admin_installation.py tests/e2e/test_local_client_selection.py
+METATABLES_TEST_ADMIN_PATH=/path/to/prepared/MetaTablesAdmin python -m pytest -q tests/e2e/test_local_cli_workflow.py
+```
+
+The second command starts temporary loopback services with a synthetic SDK identity
+and temporary SQLite. It checks API-only and Vite launches, explicit initialization,
+approved migrations, writes, reads, restarts, duplicate launch rejection and cleanup.
+Without the Admin path, the Vite case is skipped. These checks remain outside CI.
+The same test can run in the installed-wheel environment below to exclude checkout
+imports and validate the published SDK.
 
 ## All database backends
 
@@ -86,10 +102,9 @@ python -m scripts.check_distribution_sources
 
 The distribution check requires exactly one wheel and one sdist in `dist/` and
 compares packaged Python modules with current source. Also test importing the
-wheel in a fresh environment with the compatible local SDK installed, and verify
+wheel in a fresh environment with the compatible published SDK installed, and verify
 both catalog migrations and application revision templates are packaged.
-A compatible public SDK release or immutable revision is still a release
-prerequisite; the current development setup intentionally uses the local SDK.
+The package requires published SDK 8.1.27 or newer within its declared major version.
 
 Run the installed-wheel smoke tests manually from outside the checkout, using a
 fresh virtual environment with the compatible SDK and built MetaTables wheel:

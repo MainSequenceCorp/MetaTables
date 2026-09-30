@@ -32,7 +32,7 @@ through Settings; startup never runs Alembic.
 
 ## Start here
 
-- [Install and connect](docs/client/installation-and-connection.md), including the current local SDK prerequisite.
+- [Install and connect](docs/client/installation-and-connection.md), including the complete local CLI workflow.
 - [Understand the concepts](docs/concepts/architecture.md) and [identity and scope](docs/concepts/identity-and-scope.md).
 - [Understand the security model](docs/security/index.md): administration, Reader/Writer table ownership, sharing, and implementation status.
 - [Follow the market-data tutorial](docs/client/tutorial.md) with its complete examples folder.
@@ -63,7 +63,7 @@ for refresh behavior and the bundled references.
 
 ## Development
 
-Python 3.13 or newer is required. After installing the compatible local SDK:
+Python 3.13 or newer is required. The package selects the published compatible SDK:
 
 ```bash
 python -m pip install -e '.[dev,docs]'

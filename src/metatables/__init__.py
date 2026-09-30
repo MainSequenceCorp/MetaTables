@@ -5,6 +5,10 @@ from __future__ import annotations
 from importlib import import_module
 
 _LAZY_IMPORTS = {
+    "configure_local_client": (".local_connection", "configure_local_client"),
+    "get_runtime_status": (".runtime", "get_runtime_status"),
+    "initialize_runtime": (".runtime", "initialize_runtime"),
+    "upgrade_application": (".runtime", "upgrade_application"),
     "DEFAULT_PLATFORM_MANAGED_PROVISIONING": (
         ".sqlalchemy_contracts",
         "DEFAULT_PLATFORM_MANAGED_PROVISIONING",

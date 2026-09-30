@@ -21,12 +21,13 @@ SDK_MODULES = frozenset({
     'mainsequence.cli.config', 'mainsequence.code_repository_context',
     'mainsequence.instrumentation', 'mainsequence.logconf', 'mainsequence.server.caller_assertions',
 })
-SHARED_MODULES = frozenset({'metatables.sdk_compat', 'metatables.update_configuration_contract',
+SHARED_MODULES = frozenset({'metatables.local_connection', 'metatables.local_files', 'metatables.sdk_compat', 'metatables.update_configuration_contract',
                            'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs'})
 # Read-only platform provenance for the initialization descriptor. These exact
 # identifiers are allowed only at the SDK admission/display boundary; catalog
 # models, constraints and storage policy remain forbidden from owning them.
 DISPLAY_PROVENANCE = {
+    "src/metatables/cli/local.py": {"sdk_session_environment", "vite_environment", "api_environment"},
     "src/metatables/sdk_compat.py": {"is_organization_admin"},
     'api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},
     'api/app/runtime.py': {'environment_cache'},
@@ -100,7 +101,7 @@ def check(project: Path = PROJECT) -> list[str]:
                                                and module == 'metatables.migrations')
                     if module.startswith('metatables') and module not in SHARED_MODULES and not server_provider_builder:
                         errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
-                if name.startswith('src/metatables/') and module.startswith('api') and name != 'src/metatables/cli/app.py':
+                if name.startswith('src/metatables/') and module.startswith('api') and name not in {'src/metatables/cli/app.py', 'src/metatables/cli/local.py', 'src/metatables/cli/project.py'}:
                     errors.append(f'{name}:{node.lineno}: client must not import API internals')
             if name.startswith('src/metatables/') and isinstance(node, ast.ImportFrom):
                 if node.module == 'mainsequence.code_repository_context' and any(a.name == 'require_code_repository_branch_context' for a in node.names):

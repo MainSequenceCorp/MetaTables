@@ -120,3 +120,19 @@ def test_clean_wheel_run_does_not_import_checkout_sources():
     if checkout:
         for module in (api, metatables):
             assert not Path(module.__file__).resolve().is_relative_to(Path(checkout).resolve())
+
+
+def test_managed_admin_and_local_example_resources_are_installed():
+    from alembic.script import ScriptDirectory
+
+    from metatables.cli.admin_install import source_spec
+    from metatables.migrations import (
+        alembic_config_for_provider,
+        load_alembic_metatable_migration_provider,
+    )
+
+    spec = source_spec()
+    assert len(spec['revision']) == 40 and len(spec['tree_sha256']) == 64
+    provider = load_alembic_metatable_migration_provider('examples.local_app.migrations:migration')
+    assert ScriptDirectory.from_config(alembic_config_for_provider(provider, sqlalchemy_url='sqlite://')).get_heads() == ['0001']
+    assert files('examples.local_app').joinpath('migrations/script.py.mako').is_file()

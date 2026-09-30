@@ -50,14 +50,22 @@ Scaffolding and offline revision authoring remain available:
 metatables migrations revision --provider ledger.migrations:migration --no-autogenerate --message "create ledger"
 ```
 
-Review and retain the revision for future API-mediated execution. `current`,
-`upgrade`, `downgrade`, and database autogeneration fail before endpoint resolution
+Review and install the revision in the API Python environment. `current`,
+`downgrade`, and database autogeneration fail before endpoint resolution
 or reservations. An explicit `--sqlalchemy-url` does not bypass this restriction.
 `issue_migration_connection()` returns 409 for authorized Writers and provides no
 connection material. Writer remains the table authority required for future schema
 work; being an admin does not enable the disabled direct execution path.
 
-The API upgrade endpoint accepts only an alias from code-owned
+Approve the installed provider, then apply its head:
+
+```bash
+metatables init --local --provider ledger=ledger.migrations:migration
+metatables --local migrations upgrade --provider ledger
+```
+
+`--provider` for execution is an alias, whereas authoring commands use a Python
+reference. Only `head` is accepted for execution. The API upgrade endpoint accepts only an alias from code-owned
 `application_migration_providers`. Reviewed provider code must be installed in the
 API. The API selects its active runtime DataSource, reserves and authorizes every
 provider table, applies Alembic head, journals physical work, and finalizes the
