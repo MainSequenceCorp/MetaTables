@@ -14,6 +14,7 @@ from time import monotonic
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.engine.reflection import ObjectKind, ObjectScope
 from sqlalchemy.exc import SQLAlchemyError
 
 from api.backend.backends.restricted_sql import json_value
@@ -40,6 +41,12 @@ class RelationContext:
         if value <= 0:
             raise RelationError("relation_deadline_exceeded", 504)
         return value
+
+
+@dataclass
+class RelationSnapshotBatch:
+    snapshots: dict[str, dict]
+    failures: dict[str, RelationError]
 
 
 def protected(schema, name):
@@ -215,29 +222,59 @@ class RelationAdapter:
         inspector = sa.inspect(connection)
         return inspector.has_table("credential_vault", schema=inspector.default_schema_name)
 
-    def discover(self, connection, schema):
+    def discover(self, connection, schema, inspector=None):
         schema = self.physical_schema(schema)
-        inspector = sa.inspect(connection)
+        inspector = inspector if inspector is not None else sa.inspect(connection)
         relations = {name: "table" for name in inspector.get_table_names(schema=schema)}
         relations.update({name: "view" for name in inspector.get_view_names(schema=schema)})
         return {name: kind for name, kind in relations.items() if not protected(schema, name)}
 
-    def inspect(self, connection, schema, name, kind):
-        canonical_schema = schema
-        schema = self.physical_schema(schema)
-        inspector = sa.inspect(connection)
-        columns = inspector.get_columns(name, schema=schema)
-        keys = (
-            inspector.get_pk_constraint(name, schema=schema).get("constrained_columns") or []
-            if kind == "table"
-            else []
+    def unique_constraints(self, inspector, options):
+        return inspector.get_multi_unique_constraints(**options)
+
+    def inspect_many(self, inspector, schema, names, visible):
+        """Reflect a selection on one Inspector, retaining its dialect metadata cache.
+
+        PostgreSQL and MSSQL use native bulk catalog queries. Dialects that
+        reflect individual definitions (MySQL/SQLite) reuse the same connection
+        and cached definitions across columns, keys and indexes.
+        """
+        if not names:
+            return RelationSnapshotBatch({}, {})
+        physical_schema = self.physical_schema(schema)
+        unreflectable = {}
+        options = dict(
+            schema=physical_schema, filter_names=names, kind=ObjectKind.ANY,
+            scope=ObjectScope.ANY, unreflectable=unreflectable,
         )
-        indexes = inspector.get_indexes(name, schema=schema) if kind == "table" else []
-        unique = (
-            self.backend.catalog.unique_constraints(inspector, name, schema=schema)
-            if kind == "table"
-            else []
-        )
+        # Names have already been admitted by discovery. ANY avoids redundant
+        # name discovery in SQLAlchemy's per-object reflection fallback.
+        columns = inspector.get_multi_columns(**options)
+        table_names = [name for name in names if visible[name] == "table"]
+        keys, indexes, unique, foreign_keys = {}, {}, {}, {}
+        if table_names:
+            options = {**options, "filter_names": table_names}
+            keys = inspector.get_multi_pk_constraint(**options)
+            indexes = inspector.get_multi_indexes(**options)
+            unique = self.unique_constraints(inspector, options)
+            foreign_keys = inspector.get_multi_foreign_keys(**options)
+        result = RelationSnapshotBatch({}, {})
+        for name in names:
+            key = (physical_schema, name)
+            if key in unreflectable or not columns.get(key):
+                result.failures[name] = RelationError("relation_metadata_unavailable")
+                continue
+            try:
+                result.snapshots[name] = self.snapshot(
+                    inspector.bind, schema, name, visible[name], columns[key],
+                    keys.get(key, {}).get("constrained_columns") or [],
+                    indexes.get(key, []), unique.get(key, []), foreign_keys.get(key, []),
+                )
+            except RelationError as exc:
+                result.failures[name] = exc
+        return result
+
+    def snapshot(self, connection, schema, name, kind, columns, keys, indexes, unique, foreign_keys):
         by_name = {}
         for index in [*indexes, *[{**item, "unique": True} for item in unique]]:
             names = index.get("column_names") or []
@@ -249,9 +286,8 @@ class RelationAdapter:
             for item in by_name.values()
             if item["unique"] and len(item["columns"]) == 1
         }
-        foreign_keys = inspector.get_foreign_keys(name, schema=schema) if kind == "table" else []
         result = dict(
-            schema_name=canonical_schema or "",
+            schema_name=schema or "",
             table_name=name,
             relation_kind=kind,
             dialect=connection.dialect.name,
@@ -272,7 +308,7 @@ class RelationAdapter:
                 dict(
                     name=f.get("name") or "fk_" + "_".join(f["constrained_columns"]),
                     source_columns=f["constrained_columns"],
-                    target_schema=f.get("referred_schema") or canonical_schema or "",
+                    target_schema=f.get("referred_schema") or schema or "",
                     target_table=f["referred_table"],
                     target_columns=f["referred_columns"],
                     on_delete=(f.get("options", {}).get("ondelete") or "no action").lower(),
@@ -280,12 +316,24 @@ class RelationAdapter:
                 for f in foreign_keys
             ],
         )
-        # A bounded probe tests database read access, including view dependencies.
-        table = sa.table(name, *[sa.column(c["name"]) for c in columns], schema=schema)
-        rows = connection.execute(sa.select(table).limit(1)).mappings().all()
-        for row in rows:
-            wire_value(dict(row))
         return bounded_json(result, 262144, "relation_metadata_limit_exceeded")
+
+    def validate_reads(self, connection, snapshots):
+        # Each zero-row subquery binds every selected column for permission and
+        # view validation. A constant outer projection makes different physical
+        # shapes compatible in one UNION ALL, without reading application rows.
+        statements = []
+        for snapshot in snapshots:
+            table = sa.table(
+                snapshot["table_name"],
+                *[sa.column(c["name"]) for c in snapshot["columns"]],
+                schema=self.physical_schema(snapshot["schema_name"]),
+            )
+            statements.append(
+                sa.select(sa.literal_column("1")).select_from(sa.select(table).limit(0).subquery())
+            )
+        with connection.execute(sa.union_all(*statements)):
+            pass
 
     def relation_identity(self, connection, identity, table):
         return identity
@@ -499,6 +547,11 @@ class MySQLRelations(RelationAdapter):
 
 
 class MSSQLRelations(RelationAdapter):
+    def unique_constraints(self, inspector, options):
+        # SQL Server's reflected indexes already include unique constraints.
+        # Its unique-constraint Inspector method is not implemented.
+        return {}
+
     def database_identity(self, connection):
         return (
             "mssql",
@@ -550,6 +603,77 @@ class MSSQLRelations(RelationAdapter):
                 pending.append((target_schema, target))
 
 
+class RelationInspection:
+    """One read connection and one discovery result for a selection and FK closure."""
+
+    def __init__(self, adapter, connection, schema, context, external):
+        self.adapter, self.connection = adapter, connection
+        self.schema, self.context, self.external = schema, context, external
+        self.inspector = sa.inspect(connection)
+        self.visible = adapter.discover(connection, schema, self.inspector)
+
+    def inspect(self, names, *, check_read=True):
+        result = RelationSnapshotBatch({}, {})
+        selected = []
+        for name in dict.fromkeys(names):
+            if name not in self.visible:
+                result.failures[name] = RelationError("relation_not_found", 404)
+            else:
+                selected.append(name)
+        self.context.remaining()
+        reflected = self.adapter.inspect_many(
+            self.inspector, self.schema, selected, self.visible
+        )
+        result.failures.update(reflected.failures)
+        for name, snapshot in reflected.snapshots.items():
+            self.context.remaining()
+            try:
+                if not self.external and self.visible[name] == "view":
+                    self.adapter.validate_runtime_view(self.connection, self.schema, name)
+            except RelationError as exc:
+                if exc.status == 504:
+                    raise
+                result.failures[name] = exc
+            except SQLAlchemyError:
+                self.context.remaining()
+                if self.connection.invalidated:
+                    raise RelationError("relation_access_failed", 503) from None
+                self.reset_transaction()
+                result.failures[name] = RelationError("relation_access_failed", 503)
+            else:
+                result.snapshots[name] = snapshot
+        if check_read and result.snapshots:
+            failures = self.check_reads(list(result.snapshots.values()))
+            result.failures.update(failures)
+            for name in failures:
+                del result.snapshots[name]
+        self.context.remaining()
+        return result
+
+    def reset_transaction(self):
+        # A denied SELECT may abort a PostgreSQL transaction. Restore the
+        # read-only settings before checking the remaining relations.
+        self.connection.rollback()
+        self.adapter.configure(self.connection, self.context)
+
+    def check_reads(self, snapshots):
+        self.context.remaining()
+        try:
+            self.adapter.validate_reads(self.connection, snapshots)
+        except SQLAlchemyError:
+            self.context.remaining()
+            if self.connection.invalidated:
+                raise RelationError("relation_access_failed", 503) from None
+            self.reset_transaction()
+            if len(snapshots) == 1:
+                return {snapshots[0]["table_name"]: RelationError("relation_access_failed", 503)}
+            # Isolate denied/broken relations only on failure. The normal path
+            # checks the entire batch with one round trip.
+            middle = len(snapshots) // 2
+            return self.check_reads(snapshots[:middle]) | self.check_reads(snapshots[middle:])
+        return {}
+
+
 class RelationTables:
     @property
     def relations(self):
@@ -568,29 +692,24 @@ class RelationTables:
         return replace(context, runtime_database_identity=adapter.database_identity(connection))
 
     def discover_relations(self, *, schema=None, context, external=False):
-        adapter = self.relations
-        schema = adapter.schema(schema)
-        with adapter.connection(context) as connection:
-            if external:
-                adapter.require_external(connection, context)
-            return schema or "", adapter.discover(connection, schema)
+        with self.inspect_relations(schema=schema, context=context, external=external) as reader:
+            return reader.schema or "", reader.visible
 
-    def introspect_relations(self, *, schema, names, context, external=False):
+    @contextmanager
+    def inspect_relations(self, *, schema=None, context, external=False):
         adapter = self.relations
         schema = adapter.schema(schema)
         with adapter.connection(context) as connection:
             if external:
                 adapter.require_external(connection, context)
-            visible = adapter.discover(connection, schema)
-            results = {}
-            for name in names:
-                context.remaining()
-                if name not in visible:
-                    raise RelationError("relation_not_found", 404)
-                if not external and visible[name] == "view":
-                    adapter.validate_runtime_view(connection, schema, name)
-                results[name] = adapter.inspect(connection, schema, name, visible[name])
-            return results
+            yield RelationInspection(adapter, connection, schema, context, external)
+
+    def introspect_relations(self, *, schema, names, context, external=False, check_read=True):
+        with self.inspect_relations(schema=schema, context=context, external=external) as reader:
+            batch = reader.inspect(names, check_read=check_read)
+            if batch.failures:
+                raise next(iter(batch.failures.values()))
+            return batch.snapshots
 
     def read_relation(self, *, table, selection, admission, context):
         adapter = self.relations

@@ -126,7 +126,7 @@ def test_hosted_source_can_be_saved_before_switch_without_changing_local_binding
     assert not runtime.events and not (runtime.root / "request.json").exists()
     saved = json.loads((runtime.root / ".local/runtime-data-sources.json").read_text())
     assert saved["hosted"]["display_name"] == "Hosted catalog"
-    assert saved[str(runtime.workspace.uid)]["class_type"] == "sqlite"
+    assert saved["local"]["class_type"] == "sqlite"
     rejected = runtime.client.post("/runtime-bootstrap/hosted/select/", json={"source_uid": str(uuid4())})
     assert rejected.status_code == 404
     assert runtime.client.get("/runtime-context/").json()["hosted_bootstrap"]["candidate"]["display_name"] == "Hosted catalog"
@@ -186,6 +186,56 @@ def test_disabled_capability_and_unsupervised_process_cannot_switch(runtime):
     del runtime.app.state.runtime_control
     assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 403
     assert not runtime.events
+
+
+@pytest.mark.parametrize("operation", ["discovery", "import"])
+def test_missing_source_credential_reports_recovery_and_can_be_replaced(runtime, operation):
+    from api.backend.integrations.credential_store import CredentialStoreError
+
+    # A copied registration can retain a reference that is absent in this catalog.
+    response = runtime.client.post("/data-sources/", json={
+        "display_name": "Copied source", "class_type": "mssql",
+        "storage_access_mode": "read_only", "configuration": {
+            "host": "db.example.invalid", "database_name": "reports",
+            "database_user": "reader", "password_secret_uid": str(uuid4()),
+        },
+    })
+    assert response.status_code == 201, response.text
+    uid = response.json()["uid"]
+    if operation == "discovery":
+        response = runtime.client.get(f"/data-sources/{uid}/relations/")
+    else:
+        response = runtime.client.post("/meta-tables/import-from-data-source/", json={
+            "data_source_uid": uid, "relation_names": ["orders"],
+        })
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"] == {
+        "code": "credential_not_found",
+        "detail": CredentialStoreError.MESSAGES["credential_not_found"],
+    }
+    updated = runtime.client.patch(f"/data-sources/{uid}/", json={"password": "replacement-test-password"})
+    assert updated.status_code == 200, updated.text
+    assert "replacement-test-password" not in updated.text
+    source = runtime.app.state.runtime.data_sources.get(UUID(uid), purpose="relation_inspection")
+    assert source.connection.password == "replacement-test-password"
+
+
+def test_migrations_do_not_copy_registrations_from_another_catalog(runtime):
+    from api.backend.persistence.models import DataSource
+    uid = str(uuid4())
+    candidate = {
+        "uid": uid, "display_name": "From another local catalog", "class_type": "mssql",
+        "storage_access_mode": "read_only", "status": "AVAILABLE", "is_default": False,
+        "created_at": "2026-09-30T10:00:00+00:00", "configuration": {
+            "host": "db.example.invalid", "database_name": "reports",
+            "database_user": "reader", "password_secret_uid": str(uuid4()),
+        },
+    }
+    (runtime.root / ".local/runtime-source-candidates.json").write_text(json.dumps({uid: candidate}))
+    response = runtime.client.post("/runtime-bootstrap/migrate/")
+    assert response.status_code == 200, response.text
+    with runtime.app.state.runtime.bootstrap.factory() as session:
+        assert session.get(DataSource, UUID(uid)) is None
 
 
 def test_switch_failure_restores_admission_and_stale_instance_is_rejected(runtime):

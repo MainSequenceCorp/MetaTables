@@ -6,6 +6,20 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+class DiscoveredRelation(BaseModel):
+    name: str
+    relation_kind: Literal["table", "view"]
+    meta_table_uid: UUID | None
+    importable: bool
+    blocked_reason: str | None = None
+
+
+class RelationDiscovery(BaseModel):
+    data_source_uid: UUID
+    physical_schema: str
+    relations: list[DiscoveredRelation]
+
+
 class ImportRelations(BaseModel):
     model_config = ConfigDict(extra="forbid")
     data_source_uid: UUID

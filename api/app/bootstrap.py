@@ -33,7 +33,12 @@ from api.backend.persistence.database import (
     migration_config,
     upgrade_catalog,
 )
-from api.backend.persistence.models import Base, DataSource, MetaTable, PhysicalOperation
+from api.backend.persistence.models import (
+    Base,
+    DataSource,
+    MetaTable,
+    PhysicalOperation,
+)
 from metatables.runtime_contract import RuntimeBootstrapDescriptor
 
 VERSION_TABLE = "metatables_catalog_version"
@@ -77,7 +82,8 @@ class RuntimeBootstrap:
         self.uid = None
         self.selected_source_uid = None
         self.saved_path = (config.configuration_path or Path.cwd() / "configuration.yaml").resolve().parent / ".local/runtime-data-sources.json"
-        self.selection_key = str(self.workspace.uid) if self.workspace else "hosted"
+        self.selection_key = "local" if self.workspace else "hosted"
+        self.save_local_selection = False
 
     def descriptor(self, user_uid, *, is_admin=False):
         can_configure = is_admin
@@ -136,8 +142,20 @@ class RuntimeBootstrap:
                     if self.selection_key == "hosted":
                         self.selected_source_uid = saved.get("hosted_source_uid")
                     return saved[self.selection_key]
+                if self.workspace:
+                    # Adopt an unambiguous old file intact, never copy catalog rows.
+                    legacy = {value["configuration"]["path"]: value for value in saved.values()
+                              if isinstance(value, dict) and value.get("class_type") == "sqlite"
+                              and isinstance(value.get("configuration", {}).get("path"), str)}
+                    if len(legacy) == 1:
+                        self.save_local_selection = True
+                        return next(iter(legacy.values()))
+                    if legacy:
+                        self.error = "Multiple legacy local databases are saved. Choose the existing local runtime file in Settings; no database has been replaced."
+                        return None
             except (OSError, ValueError):
                 self.error = "Saved runtime selection cannot be read. Configure the DataSource again."
+                return None
         if self.workspace:
             return dict(display_name=self.workspace.data_source.display_name, class_type="sqlite",
                         configuration={"path": str(self.workspace.tables_path)})
@@ -164,7 +182,15 @@ class RuntimeBootstrap:
             path = path.resolve()
             marker = _read_marker(path.with_name(path.name + ".metatables-scope.json"))
             if marker and marker != {"workspace_uid": str(self.workspace.uid), "purpose": "runtime"}:
-                raise BootstrapError("This file belongs to another workspace or the retired two-file layout.")
+                # Preserve the selected legacy file's runtime/source IDs and log
+                # ownership. Git branches no longer define storage identity.
+                saved = json.loads(self.saved_path.read_text()) if self.saved_path.exists() else {}
+                known = saved.get("local") or saved.get(marker.get("workspace_uid"))
+                if (marker.get("purpose") != "runtime" or not isinstance(known, dict)
+                        or known.get("class_type") != "sqlite"
+                        or known.get("configuration", {}).get("path") != str(path)):
+                    raise BootstrapError("This file belongs to another workspace or the retired two-file layout.")
+                self.workspace = replace(self.workspace, uid=UUID(marker["workspace_uid"]))
             self.workspace = replace(self.workspace, database_path=path)
             values["configuration"] = {"path": str(path)}
         else:
@@ -298,21 +324,6 @@ class RuntimeBootstrap:
                         raise BootstrapError("The existing runtime registration cannot be replaced by this configuration or caller.")
                     from api.backend.backends.registry import backend_for
                     session.flush()
-                    if self.workspace:
-                        # Existing local candidate metadata is materialized into
-                        # the catalog, retaining UIDs. Credentials require the
-                        # explicit import or password replacement procedure.
-                        from api.app.source_registrations import read_registry
-                        saved = read_registry(self.saved_path.with_name("runtime-source-candidates.json"))
-                        for candidate in saved.values():
-                            if candidate.get("class_type") not in {"postgresql", "timescale_db", "mysql", "mssql"}:
-                                continue
-                            candidate_uid = UUID(candidate["uid"])
-                            if session.get(DataSource, candidate_uid) is None:
-                                session.add(DataSource(uid=candidate_uid, created_by_user_uid=user_uid,
-                                    display_name=candidate["display_name"], class_type=candidate["class_type"],
-                                    configuration=candidate["configuration"], storage_access_mode=candidate["storage_access_mode"],
-                                    status=candidate["status"], is_default=False, is_runtime=False))
                     backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(session)
                     credentials = bind_store(self.credential_store, session, user_uid)
                     if hasattr(credentials, "initialize"):
@@ -341,6 +352,9 @@ class RuntimeBootstrap:
         self.saved_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Public configuration only: password and TLS material remain Secret references.
         saved = json.loads(self.saved_path.read_text()) if self.saved_path.exists() else {}
+        if self.workspace:
+            saved = {key: value for key, value in saved.items()
+                     if not (isinstance(value, dict) and value.get("class_type") == "sqlite")}
         saved[self.selection_key] = self.candidate
         if self.selection_key == "hosted":
             if self.selected_source_uid:
@@ -413,9 +427,10 @@ class RuntimeBootstrap:
         if self.workspace:
             _bind_file(Path(self.candidate["configuration"]["path"]),
                        workspace_uid=self.workspace.uid, purpose="runtime")
-        if persist:
+        if persist or self.save_local_selection:
             try:
                 self.persist_selection()
+                self.save_local_selection = False
             except Exception:
                 raise BootstrapError("Unable to save runtime selection. The database is initialized but was not activated.") from None
         binding = RuntimeStorageBinding(catalog_url=str(self.engine.url), workspace=self.workspace,

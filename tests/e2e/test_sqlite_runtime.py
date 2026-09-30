@@ -385,10 +385,11 @@ def test_real_tutorial(api_runtime):
     if api_runtime.kind == "sqlite":
         original_source = context.data_source["uid"]
         api_runtime.restart(branch="another-unregistered-branch")
-        isolated = get_runtime_context()
-        assert isolated.git_source != context.git_source
-        assert isolated.data_source["uid"] != original_source
-        assert MetaTable.filter(identifier=Asset.__metatable_identifier__) == []
+        current = get_runtime_context()
+        assert current.git_source != context.git_source
+        assert current.data_source["uid"] == original_source
+        assert len(MetaTable.filter(identifier=Asset.__metatable_identifier__)) == 1
+        assert len(read_returns("SPY")) == 22
         api_runtime.restart(branch="test")
         assert get_runtime_context().data_source["uid"] == original_source
         assert len(read_returns("SPY")) == 22

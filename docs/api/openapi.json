@@ -482,6 +482,57 @@
         "title": "DimensionSelection",
         "type": "object"
       },
+      "DiscoveredRelation": {
+        "properties": {
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "importable": {
+            "title": "Importable",
+            "type": "boolean"
+          },
+          "meta_table_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta Table Uid"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "relation_kind": {
+            "enum": [
+              "table",
+              "view"
+            ],
+            "title": "Relation Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "relation_kind",
+          "meta_table_uid",
+          "importable"
+        ],
+        "title": "DiscoveredRelation",
+        "type": "object"
+      },
       "ExistingContractValidationRequest": {
         "properties": {
           "management_mode": {
@@ -2424,6 +2475,33 @@
           "table_contract"
         ],
         "title": "RegistrationRequest",
+        "type": "object"
+      },
+      "RelationDiscovery": {
+        "properties": {
+          "data_source_uid": {
+            "format": "uuid",
+            "title": "Data Source Uid",
+            "type": "string"
+          },
+          "physical_schema": {
+            "title": "Physical Schema",
+            "type": "string"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredRelation"
+            },
+            "title": "Relations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data_source_uid",
+          "physical_schema",
+          "relations"
+        ],
+        "title": "RelationDiscovery",
         "type": "object"
       },
       "RelationFilter": {
@@ -4377,6 +4455,66 @@
           }
         },
         "summary": "Test Source Connection",
+        "tags": [
+          "DataSources"
+        ]
+      }
+    },
+    "/data-sources/{source_uid}/relations/": {
+      "get": {
+        "operationId": "discover_source_relations_data_sources__source_uid__relations__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "physical_schema",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Physical Schema"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationDiscovery"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Source Relations",
         "tags": [
           "DataSources"
         ]

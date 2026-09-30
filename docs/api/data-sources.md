@@ -74,6 +74,7 @@ keys; local saves and validation make no platform Secret calls. See
 | `GET /data-sources/` | List public metadata; `search` matches display names, `limit` is 1–500 and `offset` starts at zero. |
 | `POST /data-sources/` | Create a registration; returns `201`. Does not connect to the database. |
 | `GET /data-sources/{uid}/` | Read one registration. |
+| `GET /data-sources/{source_uid}/relations/` | Admin-only discovery of visible table/view names in the default or requested `physical_schema`, with existing import status; performs no writes. |
 | `PATCH /data-sources/{uid}/` | Change display name, access mode, default, or replace the complete connection configuration. |
 | `POST /data-sources/{uid}/validate/` | Resolve credentials, connect using the selected engine, run `SELECT 1`, and close the connection. |
 | `DELETE /data-sources/{uid}/` | Remove an unused, nondefault registration; returns `204`. Preserves physical data and Secrets. |

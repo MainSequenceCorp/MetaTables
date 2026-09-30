@@ -68,6 +68,85 @@ def test_first_launch_explicit_migration_and_restart(bootstrap_client, monkeypat
         assert value["data_source"]["uid"] == str(row.uid)
 
 
+def test_legacy_local_runtime_keeps_data_and_credentials_across_branches(bootstrap_client, monkeypatch):
+    import json
+    from dataclasses import replace
+    from uuid import UUID
+
+    import api.app.bootstrap as boot
+    from api.backend.integrations.local_workspace import select_local_workspace
+
+    client, path, make = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    state = client.app.state.runtime
+    original_uid = state.binding.source_uid
+    original_workspace = state.workspace
+    with state.bootstrap.engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE branch_independent_data (value INTEGER)")
+        connection.exec_driver_sql("INSERT INTO branch_independent_data VALUES (42)")
+    source = client.post("/data-sources/", json={
+        "display_name": "External reader", "class_type": "mssql", "storage_access_mode": "read_only",
+        "password": "persisted-local-password", "configuration": {
+            "host": "db.example.invalid", "database_name": "reports", "database_user": "reader",
+        },
+    }).json()
+    credential_uid = UUID(source["configuration"]["password_secret_uid"])
+    saved_path = state.bootstrap.saved_path
+    # Simulate the old selection file without modifying the initialized database.
+    saved_path.write_text(json.dumps({str(original_workspace.uid): state.bootstrap.candidate}))
+    monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("A branch change must not run migrations"))
+    for branch in ("main", "feature/another", "test"):
+        git = replace(original_workspace.source, repository_branch=branch,
+                      repository_ref=f"refs/heads/{branch}", commit_sha="b" * 40)
+        proposed = select_local_workspace(source=git, values={"METATABLES_LOCAL_STORAGE_DIR": str(path.parent / "defaults")})
+        assert proposed.database_path != path  # The saved file must take precedence.
+        monkeypatch.setattr("api.app.runtime.resolve_sdk_identity", lambda: replace(state.identity, workspace=proposed))
+        monkeypatch.setattr("mainsequence.code_repository_context.validate_git_source_context", lambda: git)
+        with make() as restarted:
+            current = restarted.app.state.runtime
+            assert current.bootstrap.active
+            assert current.workspace.database_path == path
+            assert current.workspace.uid == original_workspace.uid
+            assert current.binding.source_uid == original_uid
+            assert restarted.get(f"/data-sources/{source['uid']}/").json()["configuration"]["password_secret_uid"] == str(credential_uid)
+            assert current.credential_store.resolve(credential_uid, "database_password") == "persisted-local-password"
+            with current.bootstrap.engine.connect() as connection:
+                assert connection.exec_driver_sql("SELECT value FROM branch_independent_data").scalar_one() == 42
+        saved = json.loads(saved_path.read_text())
+        assert list(saved) == ["local"]
+        assert saved["local"]["configuration"]["path"] == str(path)
+        assert not proposed.database_path.exists()
+
+
+def test_ambiguous_legacy_local_files_are_not_replaced(bootstrap_client):
+    import json
+
+    client, path, make = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    state = client.app.state.runtime
+    other = path.parent / "other-runtime.sqlite"
+    state.bootstrap.saved_path.write_text(json.dumps({
+        str(state.workspace.uid): state.bootstrap.candidate,
+        str(uuid4()): {"display_name": "Other legacy file", "class_type": "sqlite", "configuration": {"path": str(other)}},
+    }))
+    with make() as restarted:
+        bootstrap = restarted.app.state.runtime.bootstrap
+        assert not bootstrap.active and bootstrap.candidate is None
+        assert "Multiple legacy local databases" in bootstrap.error
+    assert path.exists() and not other.exists()
+
+
+def test_unreadable_local_selection_never_falls_back_to_an_empty_file(bootstrap_client):
+    client, path, make = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    client.app.state.runtime.bootstrap.saved_path.write_text("{broken")
+    with make() as restarted:
+        bootstrap = restarted.app.state.runtime.bootstrap
+        assert not bootstrap.active and bootstrap.candidate is None
+        assert "cannot be read" in bootstrap.error
+    assert path.exists()
+
+
 @pytest.mark.parametrize("engine", ["postgresql", "timescale_db", "mysql", "mssql"])
 def test_local_read_only_registration_uses_catalog_credentials_without_sdk(bootstrap_client, monkeypatch, engine):
     from uuid import UUID

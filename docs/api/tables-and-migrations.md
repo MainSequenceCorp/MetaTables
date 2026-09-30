@@ -23,6 +23,14 @@ only. Both spellings also work without the trailing slash, without redirecting.
 
 ## Import and bounded relation reads
 
+`GET /data-sources/{source_uid}/relations/` lists the visible tables and views in
+the configured default schema, or the optional `physical_schema` query parameter.
+It returns the canonical schema and each relation's name, kind, existing
+`meta_table_uid`, `importable` flag and `blocked_reason`. This administrator-only
+read discovers names without reflecting every column or changing the catalog.
+Discovery is bounded by the shared deadline and 8 MiB response limit, but not by
+the import operation's 200-relation batch limit.
+
 `POST /meta-tables/import-from-data-source/` accepts a registered `data_source_uid`,
 optional `physical_schema`, `relation_names`, `exclude_relation_names`, `namespace`,
 `include_views`, `follow_foreign_keys`, `refresh_existing`, `dry_run`, and `strict`.
@@ -30,6 +38,12 @@ Preview and strict mode default to true. Discovery/import requires an active
 administrator; refreshing existing rows also requires their Writer grant.
 The result separates planned changes, committed changes, relation failures,
 warnings, stale visibility, and runtime read-admission status.
+
+Import discovers the schema once for planning and reflects the selection in
+batches on a shared read connection, including any foreign-key expansion.
+Before saving, it rechecks the selected metadata in one fresh batch. SELECT
+permission checks return zero rows; external import does not read application
+data. The 60-second request deadline and 200-relation limit still apply.
 
 `POST /meta-tables/{table_uid}/read/` accepts `columns`, typed `filters`, `order_by`,
 `limit`, `offset`, and `statement_timeout_ms`. It returns `rows`, `columns`,

@@ -140,6 +140,20 @@ nullability, primary/unique keys, indexes, and ordered FK columns and targets.
 Index expressions and server defaults are descriptive metadata, never SQL to
 execute during import.
 
+Import holds one backend inspection context for discovery and the selected
+relations' FK closure. Each frontier is reflected as a batch, reusing one source
+connection and one Inspector cache; shared orchestration must not open a new
+connection or rediscover the schema for each relation. SQLAlchemy 2.1 or later
+provides native bulk reflection for PostgreSQL and MSSQL. MySQL and SQLite use
+the same multi-relation interface, retaining the dialect's cached definitions
+where their metadata operations are per object. Engine differences stay in the
+adapter. Before publication, recheck all successful snapshots in one fresh batch
+and close that source connection before changing catalog records.
+Source SELECT checks also use one batch statement with zero-row projections.
+Only a failed check is subdivided to report the affected relations individually;
+valid selections do not pay one network round trip per relation for permission
+checks. A failed read transaction is reset with its read-only settings restored.
+
 PostgreSQL and TimescaleDB share relation discovery. MySQL and MSSQL implement
 the same contract using their catalogs. SQLite implements it for the API-owned
 local database only; importing arbitrary SQLite filesystem paths remains outside
@@ -181,8 +195,11 @@ switches or separate local/hosted import implementations.
 
 Every created row has `management_mode = external_registered`,
 `schema_management_mode = external_registered`, and active physical provisioning:
-the relation already exists and passes inspection. Import success additionally
-requires relation admission and a bounded read probe. Runtime permission repair
+the relation already exists and passes inspection. Import checks source SELECT
+permission with a zero-row projection; it does not fetch application rows or
+evaluate their serialization. Bounded row reads validate actual returned values.
+Runtime import success additionally requires caller admission and a bounded read
+probe after catalog publication. Runtime permission repair
 may temporarily block admission despite an active physical relation, following
 ADR 0007; report that state explicitly as described below. A stored snapshot does
 not mean an offline source will remain readable indefinitely.
@@ -307,10 +324,20 @@ rules. Views never receive write privileges.
 
 ### 5. API contract and import algorithm
 
-Add `POST /meta-tables/import-from-data-source/`. Use its dry-run form for discovery
-and preview, so the same service computes both planned and committed outcomes.
-Do not add a parallel initialization endpoint or put import state in
-`/runtime-context/`.
+Use `GET /data-sources/{source_uid}/relations/` for lightweight name discovery.
+It calls the existing backend discovery contract, returning visible names, table
+or view kind, existing catalog UID, and whether the caller can import or refresh
+each object. It requires the same administrator authorization as import and never
+reflects every column, plans changes, or writes to either database. Discovery has
+the shared deadline and metadata response bound, without the 200-relation import
+batch limit. This lets the site show selectable objects immediately.
+
+Use `POST /meta-tables/import-from-data-source/` for preview and import. Its dry-run
+form computes the same plan as a committed request. Import state stays outside
+`/runtime-context/`. The site uses the Command Center SDK transfer list to select
+individual or all shown objects, submits exact names with FK expansion disabled,
+and batches larger selections in groups of up to 200. Each batch commits
+independently; a failure stops subsequent batches and preserves completed results.
 
 Proposed request:
 
@@ -348,15 +375,15 @@ labels, grants, namespaces, and deletion protections survive metadata refresh.
    contracts. A missing, excluded, hidden, or out-of-scope FK target produces a
    warning and no broken projection. Do not leak inaccessible target MetaTable
    identities in responses.
-4. Validate ownership, existing Writer grants, contracts, view admission, type
-   serialization, and read access. Separate read-only permission planning from
+4. Validate ownership, existing Writer grants, contracts, view admission,
+   supported reflected types, and read access. Separate read-only permission planning from
    permission installation: discovery and dry runs must never invoke a validator
    that installs grants or revokes existing privileges. A runtime inspection probe
    may use the API's inspection authority but is not proof of caller admission;
    the public reader always needs the restricted session described above.
    A dry run stops here with no catalog, namespace, grant, projection, search,
    or credential changes and sends no physical mutation statements. It may
-   perform a bounded read probe but returns no row data in its import report.
+   perform a zero-row SELECT permission check; it does not fetch application rows.
 5. For a real import, acquire the catalog lock and recheck source configuration,
    grants, namespace rules, and matching identities. A changed source or physical
    shape invalidates the plan. Concurrent identical imports converge on the same
@@ -550,6 +577,12 @@ availability.
   aggregate metadata, and 1 MiB report limits. Row reads allow 1,000 rows and 8 MiB.
   A committed runtime import reports a failed caller read probe explicitly;
   physical availability does not hide pending permission repair.
+- Import batching regression coverage is in `tests/contracts/test_relation_batching.py`.
+  A 200-relation external import uses two read connections: one for discovery
+  and planning, and one for the fresh bulk schema recheck. Permission checks use
+  one batch statement without fetching rows. These focused checks use
+  temporary SQLite files; they do not start containers or verify live hosted
+  database engines.
 - Physical database identity (server/database identity, or SQLite device/inode)
   is compared with the current runtime connection before external reads. This
   blocks runtime aliases even when an account cannot see protected catalog tables.

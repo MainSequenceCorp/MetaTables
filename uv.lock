@@ -618,7 +618,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence-metatable"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -690,7 +690,7 @@ requires-dist = [
     { name = "pyyaml" },
     { name = "requests", specifier = ">=2.33.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.14" },
-    { name = "sqlalchemy", specifier = ">=2,<3" },
+    { name = "sqlalchemy", specifier = ">=2.1,<3" },
     { name = "structlog" },
     { name = "tqdm", specifier = ">=4.66,<5" },
     { name = "twine", marker = "extra == 'dev'", specifier = ">=6,<7" },

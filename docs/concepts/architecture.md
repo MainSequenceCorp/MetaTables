@@ -45,7 +45,7 @@ also uses SQLAlchemy to describe the user's application tables.
 | Catalog | System tables for resources, contracts, grants, membership, updates and operations, stored in the runtime DataSource. |
 | Physical table | The relation containing application rows, identified by a DataSource, SQL schema, and table name. |
 | DataSource | The API-selected physical storage binding. Sources are registered in the API catalog; credentials reference the runtime CredentialStore (local encrypted catalog records or hosted SDK Secrets). Local workspaces register API-owned SQLite files. |
-| Local workspace | A checkout and Git branch with one SQLite runtime database. |
+| Local workspace | A checkout with one SQLite runtime database shared by its Git branches. MetaTables owns its selection and credentials. |
 | Runtime binding | The selected mode and DataSource containing the system catalog and default application tables. |
 | MetaTable | A catalog identity bound to a physical table and its relational contract. |
 | SQLAlchemy authoring model | A user-defined class describing the shape and metadata of an application table. |
