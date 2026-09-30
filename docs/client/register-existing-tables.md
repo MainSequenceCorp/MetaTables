@@ -6,10 +6,18 @@ metadata visibility for the objects to import; MetaTables creates nothing there.
 
 ## Discover and import
 
-An administrator can open **Data Sources → source → Import**, preview a schema,
-select relations, and import them. The source's configured schema is the default.
-Foreign-key targets in that schema are included unless excluded. Preview is also
-the default in Python:
+An administrator can open **Data Sources → source → Import** to automatically
+load the available tables and views. The source's configured schema is the default;
+enter another schema and choose **Load schema** to change it. Use the searchable
+**Available in source** and **Selected for import** lists to choose individual
+objects or add all shown objects, then choose **Import selected**. Already imported
+objects are marked and can be selected to refresh their definitions. Objects that
+cannot be refreshed are disabled with a reason.
+
+The site imports exactly the selection, without adding foreign-key targets. A
+foreign key whose target is outside the current batch is reported as a warning.
+Python retains preview and foreign-key expansion as defaults; set
+`follow_foreign_keys=False` for the same exact-selection behavior:
 
 ```python
 from metatables import MetaTable
@@ -21,6 +29,7 @@ result = MetaTable.import_from_data_source(
     source_uid,
     relation_names=["positions", "current_positions"],
     namespace="research",
+    follow_foreign_keys=False,
     dry_run=False,
 )
 ```
@@ -34,8 +43,11 @@ MetaTables, including when the inherited method is called on TimeIndexMetaTable.
 
 Use exact physical names, including case and spaces. A view is recorded as
 `table_contract.physical.relation_kind="view"`. Views and tables without primary
-keys are supported. The limit is 200 relations including foreign-key expansion,
-with a 60-second deadline. Large schemas require an explicit smaller selection.
+keys are supported. Each import request permits 200 relations including foreign-key
+expansion, with a 60-second deadline. Discovery lists names independently of that
+batch limit. The site submits larger selections in sequential batches of up to 200
+and shows progress. If a batch fails, completed batches remain imported and the
+remaining objects stay selected for retry. Strict atomicity applies per batch.
 Within each request, metadata inspection shares a source connection and discovery
 result. A fresh bulk metadata check precedes publication. External import checks
 SELECT permission without fetching source rows; reading and serializing data

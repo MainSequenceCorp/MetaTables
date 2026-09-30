@@ -1,5 +1,10 @@
 # Database backend contract tests
 
+This suite is strictly on demand. Run it only when explicitly requested for the
+current task. Routine changes and general requests to verify or fix code do not
+start containers or trigger this matrix. Prefer focused checks without containers
+for everyday development.
+
 Run the same API/client contract against SQLite, PostgreSQL, TimescaleDB, MySQL
 and SQL Server:
 

@@ -324,10 +324,20 @@ rules. Views never receive write privileges.
 
 ### 5. API contract and import algorithm
 
-Add `POST /meta-tables/import-from-data-source/`. Use its dry-run form for discovery
-and preview, so the same service computes both planned and committed outcomes.
-Do not add a parallel initialization endpoint or put import state in
-`/runtime-context/`.
+Use `GET /data-sources/{source_uid}/relations/` for lightweight name discovery.
+It calls the existing backend discovery contract, returning visible names, table
+or view kind, existing catalog UID, and whether the caller can import or refresh
+each object. It requires the same administrator authorization as import and never
+reflects every column, plans changes, or writes to either database. Discovery has
+the shared deadline and metadata response bound, without the 200-relation import
+batch limit. This lets the site show selectable objects immediately.
+
+Use `POST /meta-tables/import-from-data-source/` for preview and import. Its dry-run
+form computes the same plan as a committed request. Import state stays outside
+`/runtime-context/`. The site uses the Command Center SDK transfer list to select
+individual or all shown objects, submits exact names with FK expansion disabled,
+and batches larger selections in groups of up to 200. Each batch commits
+independently; a failure stops subsequent batches and preserves completed results.
 
 Proposed request:
 

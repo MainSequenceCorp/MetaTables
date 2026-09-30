@@ -67,6 +67,22 @@ API requirement. The guides and examples describe the implemented shared path.
 
 ## Decision
 
+### One local runtime across branches (amended 2026-09-30)
+
+MetaTables owns one persistent local SQLite runtime for a checkout. Git branches,
+refs and commits do not select different databases. The deployment saves one
+`local` selection and reuses its existing file, DataSource UID, catalog, encrypted
+credentials, application rows and logs. The SDK continues to provide identity and
+Git facts; this change requires no Main Sequence SDK implementation changes.
+
+Legacy selection recovery adopts the complete selected database, preserving its
+storage marker and IDs. One unambiguous legacy selection can be promoted to
+`local`; multiple legacy files require choosing the intended existing file.
+Never initialize an empty replacement silently. Bootstrap no longer copies saved
+DataSource metadata without its credential records. Already orphaned references
+require recovery of the matching credential. Old files are not deleted or merged
+by startup or migration. This supersedes the previous branch isolation policy.
+
 ### Explicit runtime bootstrap in the selected DataSource (amended 2026-09-29)
 
 This amendment supersedes the separate catalog connection, the two-file SQLite
@@ -75,7 +91,7 @@ Hosted already have a migrated catalog. It corrects this ADR's runtime lifecycle
 it does not introduce a second execution architecture.
 
 Settings selects the runtime mode and its DataSource. That database contains both
-MetaTables' system tables and user tables. Local selects one branch-scoped SQLite
+MetaTables' system tables and user tables. Local selects one persistent SQLite
 file; Hosted selects PostgreSQL/TimescaleDB. MySQL and MSSQL remain connection-only
 registrations, not supported runtime databases. No SDK change is required.
 
@@ -115,7 +131,7 @@ Acceptance: fresh local and hosted targets expose Settings before catalog creati
 inspection performs no DDL; only the explicit action migrates and registers the
 source; existing compatible targets activate without DDL; failures and incompatible
 revisions remain blocked; a restart never upgrades; normal table workflows use the
-same selected database and retain branch isolation.
+same selected database across Git branches.
 
 The remaining sections describe the decision with this amendment applied.
 
@@ -351,7 +367,7 @@ Namespace names, nonempty table identifiers, and operation idempotency keys are
 unique in the connected catalog. Physical identity remains DataSource/schema/table.
 Catalog transactions serialize mutations using a catalog lock. Authenticated
 user/team grants authorize resources directly. Local Git discovery and support
-for unregistered branches are preserved, with branch isolation provided by files.
+for unregistered branches are preserved, sharing one local runtime across branches.
 
 The initial schema implements these keys and per-table protection directly.
 It contains no Environment columns, constraints, indexes or policy tables.
@@ -365,11 +381,9 @@ cannot select the mode. Both entrypoints supply the loopback listener and privat
 token; SDK identity and catalog grants remain required.
 
 The local launcher prefills one persistent `metatables.sqlite` file in an
-application-owned directory scoped to
-the checkout/workspace, canonical repository, and Git branch. Commit SHA
-is provenance, not part of the persistent directory identity. Restarting the same
-workspace and branch reuses its data; another branch gets a separate runtime
-database even when its logical identifiers and physical table names match.
+application-owned directory scoped to the checkout/workspace and canonical
+repository. Git branch, ref and commit SHA are provenance only. Restarting or
+switching branches reuses the same selected database and its existing identities.
 
 The storage directory supplies the default path. Settings can select a different
 SQLite file for the whole runtime. The API never falls back to a platform source
@@ -383,7 +397,7 @@ select or require a platform Environment.
 
 A local API process is bound to its selected workspace and source snapshot.
 Clients must match that context. Branch/source changes require the documented
-restart/reselection workflow; they must not silently retarget an existing
+restart workflow; they must not silently retarget an existing
 producer or connection pool. Existing loopback admission, private-token checks,
 and catalog authorization remain in force.
 
@@ -509,7 +523,7 @@ platform resources without their required context.
 
 1. Implement SDK ADR 0035 on `metatables_removal` and its context tests.
 2. Remove DuckDB's complete supported surface and verify distribution contents.
-3. Add API-owned local context, branch-scoped SQLite defaults, and effective
+3. Add API-owned local context, branch-independent SQLite defaults, and effective
    source discovery; update the common client context consumers.
 4. Implement SQLite communication/dialect adapters for shared catalog and
    physical operations, compiled SQL, locking, and migration targets.
@@ -525,15 +539,15 @@ platform resources without their required context.
   identity and migration roles have no platform ownership or Environment dimension.
 - Fresh catalogs match the current models, including physical keys, label keys,
   namespace names, table identifiers and idempotency constraints.
-- Earlier development stores remain untouched and require recreation; different
-  branches remain isolated.
+- Earlier incompatible schema baselines remain untouched and require recreation;
+  compatible local databases retain their data across Git branches.
 
 - A fresh unregistered `test` branch starts the local API with no PostgreSQL
   service, physical-source fixture file, or platform branch/DataSource creation.
 - The real client/API tutorial performs reserve, Alembic migration, finalize,
   seed, producer execution, and independent reads: three assets, 69 prices, and
   66 returns. Repeating the run and restarting preserve the expected rows.
-- Different branches remain isolated; switching back restores earlier state.
+- Different branches reuse the same local database, source IDs and credentials.
   Explicit local overrides route every operation and migration consistently.
 - One parameterized behavioral suite exercises both database adapters through
   the same services and client operations. Only database provisioning and the
@@ -592,15 +606,16 @@ the transaction while rebuilding tables, validate references before commit, and
 restore enforcement afterward. This avoids cascading data loss during a table
 rebuild. SQLite and PostgreSQL tests verify schema parity, constraints, foreign-key
 actions, repeated upgrade, and downgrade/recreation while preserving the independent
-user migration history. Earlier development upgrades and local-store adoption are
-not supported.
+user migration history. Earlier incompatible development schemas require the
+documented baseline procedure. Compatible legacy local files are adopted intact
+under the single-runtime amendment above.
 
 Verification uses real HTTP, migrated catalog databases, and physical tables:
 
 - The same tutorial suite runs against SQLite, an explicit SQLite file override,
   and PostgreSQL, including restarts, migration reservation/finalization,
   producers, independent readers, uniqueness, foreign keys, and tail deletion.
-- Branch switching isolates stores and switching back restores them. Local tests
+- Branch switching preserves one database, its source IDs and credentials. Local tests
   fail if platform physical credentials, DataSource lookup, or PostgreSQL
   connections are attempted.
 - SQLite tests exercise overlapping concurrent writers, rollback after failed

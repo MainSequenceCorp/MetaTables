@@ -10,7 +10,7 @@ implement a second platform HTTP client or token exchange.
 | `application_migration_providers` in `configuration.yaml` | API | Maps public aliases to reviewed, installed Alembic providers. Empty by default. |
 | `METATABLES_LOCAL_TOKEN` | Local launcher and client | Private ASCII token of at least 40 characters. |
 | `METATABLES_LOCAL_ALLOWED_ORIGINS` | Local API | Comma-separated exact loopback HTTP(S) origins with explicit ports; empty by default. |
-| `METATABLES_LOCAL_STORAGE_DIR` | Local API | Root for branch-scoped runtime SQLite files; defaults to `~/.local/share/metatables`. |
+| `METATABLES_LOCAL_STORAGE_DIR` | Local API | Root for the checkout's local runtime SQLite file, shared across Git branches; defaults to `~/.local/share/metatables`. |
 
 Client discovery uses the name derived from the API automatic-deployment file,
 not a deployment-name environment variable. It caches only the resolved endpoint

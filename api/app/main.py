@@ -25,6 +25,7 @@ from api.app.routes.table_crud import router as table_crud_router
 from api.app.routes.table_delete import router as table_delete_router
 from api.app.routes.table_filter import router as table_filter_router
 from api.app.routes.table_import import router as table_import_router
+from api.app.routes.table_import import source_router as source_relations_router
 from api.app.routes.table_introspection import router as table_introspection_router
 from api.app.routes.table_patch import router as table_patch_router
 from api.app.routes.table_registration import router as table_registration_router
@@ -180,6 +181,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(migration_connection_router)
     service.include_router(application_migrations_router)
     service.include_router(table_import_router)
+    service.include_router(source_relations_router)
     service.include_router(table_registration_router)
     service.include_router(table_cascade_router)
     for inherited in (contract_validation_router, column_search_router, schema_graph_router,

@@ -1,4 +1,4 @@
-"""API-owned local storage binding using SDK identity and frozen Git facts."""
+"""One API-owned local runtime per checkout, independent of Git branches."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ class LocalWorkspace:
             status="AVAILABLE",
             storage_access_mode='read_write',
             connection=SQLiteConnectionSettings(path=self.tables_path),
-            display_name=f"Local MetaTables ({self.source.repository_branch})",
+            display_name="Local MetaTables",
         )
 
 
@@ -72,7 +72,7 @@ def _file_path(value: str, *, directory: Path) -> Path:
 
 
 def _bind_file(path: Path, *, workspace_uid: UUID, purpose: str) -> None:
-    """An explicit file override cannot silently join another branch's store."""
+    """Bind a runtime file without changing its persistent storage identity."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     marker = path.with_name(path.name + ".metatables-scope.json")
     payload = {"workspace_uid": str(workspace_uid), "purpose": purpose}
@@ -107,7 +107,7 @@ def _read_marker(path: Path):
 
 
 def bind_workspace_files(workspace: LocalWorkspace) -> None:
-    """Explicit initialization binds the single runtime file to its Git workspace."""
+    """Explicit initialization binds the single local runtime file."""
     _bind_file(workspace.tables_path, workspace_uid=workspace.uid, purpose="runtime")
 
 
@@ -161,7 +161,6 @@ def select_local_workspace(
         [
             str(source.repository_root.resolve()),
             source.canonical_repository_identity,
-            source.repository_branch,
         ],
         separators=(",", ":"),
     )

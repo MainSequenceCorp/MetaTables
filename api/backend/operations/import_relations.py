@@ -32,6 +32,42 @@ def external_source(session, uid):
     return not row.is_runtime
 
 
+def discover_import_relations(session, sources, actor, source_uid, physical_schema=None):
+    """List every visible name without reflecting columns or planning an import."""
+    if not actor.user_active or not actor.is_admin:
+        raise RelationError("source_import_requires_admin", 403)
+    external = external_source(session, source_uid)
+    source = sources.get(source_uid, purpose="relation_inspection")
+    backend = backend_for(source)
+    context = backend.tables.context_for_catalog(session, RelationContext.start())
+    schema, visible = backend.tables.discover_relations(
+        schema=physical_schema, context=context, external=external
+    )
+    existing = {
+        row.physical_table_name: row
+        for row in session.scalars(select(MetaTable).where(
+            MetaTable.data_source_uid == source_uid, MetaTable.physical_schema == schema
+        ))
+    }
+    grants = GrantRepository(session)
+    relations = []
+    for name, kind in sorted(visible.items(), key=lambda item: (item[0].casefold(), item[0])):
+        row = existing.get(name)
+        importable = row is None or (
+            row.management_mode == "external_registered" and row.kind == "relational"
+            and grants.may_access_table(table_uid=row.uid, actor=actor, edit=True)
+        )
+        relations.append(dict(
+            name=name, relation_kind=kind,
+            meta_table_uid=str(row.uid) if row else None,
+            importable=importable,
+            blocked_reason=None if importable else "existing_relation_not_editable_or_external",
+        ))
+    context.remaining()
+    return bounded_json(dict(data_source_uid=str(source_uid), physical_schema=schema,
+                             relations=relations), 8_388_608, "relation_discovery_limit_exceeded")
+
+
 def import_relations(session, sources, actor, command):
     if not actor.user_active or not actor.is_admin:
         raise RelationError("source_import_requires_admin", 403)

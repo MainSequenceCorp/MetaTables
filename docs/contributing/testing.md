@@ -3,6 +3,12 @@
 API, SDK compatibility, database and installed-wheel runtime tests are manual
 local checks. CI runs only package validation, lint and the documentation build.
 
+Container database tests run only on an explicit request for the current task.
+Routine implementation, fixes, verification, commits and merges do not trigger
+Docker builds or the database matrix. Use focused checks without containers by
+default; the commands below are available checks, not a checklist to run after
+every change.
+
 Install the [compatible local SDK](../client/installation-and-connection.md)
 first, then install this project with development and documentation dependencies:
 

@@ -5,7 +5,7 @@ system tables, including `data_source`, alongside user tables. There is no separ
 catalog connection to configure. Local and hosted use the same initialization flow.
 
 1. For Hosted mode, register a PostgreSQL, TimescaleDB, MySQL or MSSQL connection under **MetaTables → Data Sources**. This registration is available before the hosted catalog is initialized.
-2. Open **Settings**, choose Hosted runtime mode, and select that registered DataSource from the list. Local mode instead prefills one branch-scoped SQLite file and uses **Check DataSource**. Choosing a hosted DataSource and switching modes are separate actions.
+2. Open **Settings**, choose Hosted runtime mode, and select that registered DataSource from the list. Local mode prefills the single local SQLite runtime file, shared across Git branches, and uses **Check DataSource**. Choosing a hosted DataSource and switching modes are separate actions.
 3. For an empty or outdated database, click **Run MetaTables migrations**. This
    explicitly runs the packaged Alembic history. After success, the API saves the
    proposal as the runtime DataSource inside the newly initialized registry.
