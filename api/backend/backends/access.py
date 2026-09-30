@@ -255,8 +255,14 @@ def install_session_security(session, resolver):
 
 
 def _changed(session, *_):
-    relevant = (MetaTable, MetaTableGrant, Namespace, NamespaceGrant, DataSource)
-    if any(isinstance(row, relevant) for row in session.new | session.dirty | session.deleted):
+    relevant = (MetaTable, MetaTableGrant, Namespace, NamespaceGrant)
+    # External connection registrations do not participate in the runtime's
+    # table grants. Saving them must not initialize or repair SQL admission.
+    if any(
+        isinstance(row, relevant)
+        or isinstance(row, DataSource) and (row.is_runtime or row.is_default)
+        for row in session.new | session.dirty | session.deleted
+    ):
         session.info["sql_security_changed"] = True
 
 

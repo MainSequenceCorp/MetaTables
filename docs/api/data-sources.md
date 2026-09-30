@@ -24,6 +24,12 @@ use the same catalog table as the SQLite runtime row. The initialized
 workspace SQLite DataSource appears in the same list and remains runtime-managed
 with `can_manage: false`. Its storage and access cannot be changed through this API.
 
+External registration, editing, validation and removal require Organization admin
+access but do not depend on the runtime database's SQL permission initialization.
+These operations do not reconcile runtime table grants. If database permissions
+need repair in Security, caller queries remain blocked while external DataSource
+management remains available.
+
 Settings lists eligible PostgreSQL, TimescaleDB, MySQL and MSSQL DataSources from
 that same registry and selects one by UID through `/runtime-bootstrap/hosted/select/`
 while Local is active or `/runtime-bootstrap/select/` in Hosted mode. Selection does

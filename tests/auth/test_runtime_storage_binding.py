@@ -150,9 +150,10 @@ def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
 
 
 def test_database_permission_status_reads_state_without_repair_or_secrets(local, monkeypatch):
+    from mainsequence.client import Secret
+
     from api.backend.backends.sqlite_access import SQLiteAccess
     from api.backend.persistence.models import SQLSecurityState
-    from mainsequence.client import Secret
     monkeypatch.setattr(SQLiteAccess, "initialize", lambda *args: pytest.fail("Reading status must not repair"))
     monkeypatch.setattr(Secret, "get_by_uid", lambda *args: pytest.fail("Reading status must not resolve Secrets"))
     response = local.client.get("/security/database-permissions/")
@@ -232,3 +233,69 @@ def test_database_permission_state_is_admin_only(local):
     from api.app.auth.boundary import AdmittedCaller, admit_request
     local.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4())
     assert local.client.get("/security/database-permissions/").status_code == 403
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "timescale_db", "mysql", "mssql"])
+@pytest.mark.parametrize("permission_state", ["ready", "paused", "missing"])
+def test_external_source_management_does_not_reconcile_runtime_permissions(
+    local, monkeypatch, engine, permission_state
+):
+    from uuid import UUID
+
+    from api.backend.backends.sqlite_access import SQLiteAccess
+    from api.backend.persistence.models import Credential, SQLSecurityState
+
+    with local.factory() as session:
+        state = session.get(SQLSecurityState, 1)
+        if permission_state == "missing":
+            session.delete(state)
+        elif permission_state == "paused":
+            state.ready = False
+        session.commit()
+    reconciliations = []
+    original = SQLiteAccess.reconcile
+
+    def reconcile(self, session, **kwargs):
+        reconciliations.append(True)
+        return original(self, session, **kwargs)
+
+    monkeypatch.setattr(SQLiteAccess, "reconcile", reconcile)
+    validated = []
+    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", validated.append)
+    response = local.client.post("/data-sources/", json={
+        "display_name": "Read-only external source", "class_type": engine,
+        "storage_access_mode": "read_only", "password": "local-test-password",
+        "configuration": {
+            "host": "never-connect.invalid", "database_name": "analytics",
+            "database_user": "reader",
+        },
+    })
+    assert response.status_code == 201, response.text
+    assert "local-test-password" not in response.text
+    source = response.json()
+    uid = UUID(source["uid"])
+    credential_uid = UUID(source["configuration"]["password_secret_uid"])
+    with local.factory() as session:
+        assert session.get(DataSource, uid).storage_access_mode == "read_only"
+        assert session.get(Credential, credential_uid) is not None
+    assert local.app.state.runtime.credential_store.resolve(
+        credential_uid, "database_password"
+    ) == "local-test-password"
+    url = f"/data-sources/{uid}/"
+    assert local.client.patch(url, json={"display_name": "Renamed"}).status_code == 200
+    assert local.client.post(url + "validate/").status_code == 200
+    assert validated[0].connection.password == "local-test-password"
+    assert local.client.delete(url).status_code == 204
+    assert not reconciliations
+    with local.factory() as session:
+        state = session.get(SQLSecurityState, 1)
+        if permission_state == "missing":
+            assert state is None
+        else:
+            assert state.ready is (permission_state == "ready")
+    if permission_state != "ready":
+        result = local.client.post("/meta-tables/run-query/", json={
+            "data_source_uid": str(local.workspace.data_source.uid), "sql": "SELECT 1",
+        })
+        assert result.status_code == 503
+        assert result.json()["detail"]["code"] == "sql_security_not_initialized"
