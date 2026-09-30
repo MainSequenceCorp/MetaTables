@@ -31,6 +31,12 @@ administrator; refreshing existing rows also requires their Writer grant.
 The result separates planned changes, committed changes, relation failures,
 warnings, stale visibility, and runtime read-admission status.
 
+Import discovers the schema once for planning and reflects the selection in
+batches on a shared read connection, including any foreign-key expansion.
+Before saving, it rechecks the selected metadata in one fresh batch. SELECT
+permission checks return zero rows; external import does not read application
+data. The 60-second request deadline and 200-relation limit still apply.
+
 `POST /meta-tables/{table_uid}/read/` accepts `columns`, typed `filters`, `order_by`,
 `limit`, `offset`, and `statement_timeout_ms`. It returns `rows`, `columns`,
 `has_more`, `limit`, and `offset`. Reader/Writer grants authorize each request.

@@ -43,48 +43,45 @@ def import_relations(session, sources, actor, command):
     storage_access_mode = source_row.storage_access_mode
     backend = backend_for(source)
     context = backend.tables.context_for_catalog(session, context)
-    schema, visible = backend.tables.discover_relations(
-        schema=command.physical_schema, context=context, external=external
-    )
-    names = command.relation_names if command.relation_names is not None else list(visible)
     excluded = set(command.exclude_relation_names)
-    names = [
-        name
-        for name in names
-        if name not in excluded and (command.include_views or visible.get(name) != "view")
-    ]
-    if len(names) > 200:
-        raise RelationError("import_selection_limit_exceeded", 422)
-    pending, visited, snapshots, failures, warnings = list(names), set(), {}, {}, []
-    while pending:
-        name = pending.pop(0)
-        if name in visited or name in excluded:
-            continue
-        visited.add(name)
-        if len(visited) > 200:
-            raise RelationError("import_selection_limit_exceeded", 422)
-        context.remaining()
-        try:
-            snapshot = backend.tables.introspect_relations(
-                schema=schema, names=[name], context=context, external=external
-            )[name]
-            contract(snapshot)
-            snapshots[name] = snapshot
+    snapshots, failures, warnings = {}, {}, []
+    with backend.tables.inspect_relations(
+        schema=command.physical_schema, context=context, external=external
+    ) as reader:
+        schema, visible = reader.schema or "", reader.visible
+        names = command.relation_names if command.relation_names is not None else list(visible)
+        pending = [
+            name for name in names
+            if name not in excluded and (command.include_views or visible.get(name) != "view")
+        ]
+        visited = set()
+        while pending:
+            names = [name for name in dict.fromkeys(pending) if name not in visited]
+            visited.update(names)
+            if len(visited) > 200:
+                raise RelationError("import_selection_limit_exceeded", 422)
+            pending = []
+            batch = reader.inspect(names)
+            failures.update({name: exc.code for name, exc in batch.failures.items()})
+            for name, snapshot in batch.snapshots.items():
+                try:
+                    contract(snapshot)
+                except ContractValidationError:
+                    failures[name] = "unsupported_relation_contract"
+                    continue
+                snapshots[name] = snapshot
+                if command.follow_foreign_keys:
+                    for fk in snapshot["foreign_keys"]:
+                        target = fk["target_table"]
+                        if (
+                            fk["target_schema"] == schema
+                            and target in visible
+                            and target not in excluded
+                            and target not in visited
+                            and (command.include_views or visible[target] != "view")
+                        ):
+                            pending.append(target)
             bounded_json(snapshots, 8_388_608, "import_metadata_limit_exceeded")
-            if command.follow_foreign_keys:
-                for fk in snapshot["foreign_keys"]:
-                    if (
-                        fk["target_schema"] == schema
-                        and fk["target_table"] in visible
-                        and fk["target_table"] not in excluded
-                    ):
-                        pending.append(fk["target_table"])
-        except ContractValidationError:
-            failures[name] = "unsupported_relation_contract"
-        except RelationError as exc:
-            if exc.status == 504:
-                raise
-            failures[name] = exc.code
     existing = {
         row.physical_table_name: row
         for row in session.scalars(
@@ -168,13 +165,14 @@ def import_relations(session, sources, actor, command):
         or source_row.status != "AVAILABLE"
     ):
         raise RelationError("source_changed_during_import")
-    # Recheck physical shape immediately before publication; no external transaction
-    # is held while the local catalog is mutated.
-    for name, snapshot in snapshots.items():
+    # Recheck the whole selection on a fresh read connection before publication.
+    # Do not repeat permission probes or open one connection per relation.
+    if snapshots:
         current = backend.tables.introspect_relations(
-            schema=schema, names=[name], context=context, external=external
-        )[name]
-        if current != snapshot:
+            schema=schema, names=list(snapshots), context=context, external=external,
+            check_read=False,
+        )
+        if current != snapshots:
             raise RelationError("relation_changed_during_import")
     rows, changed = {}, {}
     for outcome in outcomes:
@@ -248,7 +246,7 @@ def import_relations(session, sources, actor, command):
     bounded_json(result, 800000, "import_report_limit_exceeded")
     session.commit()
     result["committed"] = True
-    # External probes already ran with the registered account. Runtime imports
+    # External SELECT permission checks ran with the registered account. Runtime imports
     # must also prove their newly published caller permissions actually work.
     for outcome in outcomes:
         if outcome["name"] not in rows:
