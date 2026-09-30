@@ -55,11 +55,8 @@ belong to their component documentation and project instructions.
 | Skill path | Client workflow |
 | --- | --- |
 | `.agents/skills/client/metatables-meta-tables/SKILL.md` | SQLAlchemy contracts, external registration, governed queries and client access operations. |
+| `.agents/skills/client/metatables-migrations/SKILL.md` | Alembic providers, offline revisions, approved API-side execution and migration recovery for managed application tables. |
 | `.agents/skills/client/metatables-time-index-table-updates/SKILL.md` | Producers, dependencies, incremental frames and existing-table readers. |
-
-The Main Sequence SDK scaffold owns the application migration workflow skill.
-This package owns the migration implementation, CLI, and detailed contracts but
-does not ship a second agent skill for that workflow.
 
 Keep invocation names stable and folder names aligned with their skill names.
 Preserve the distinct workflows and update sibling/documentation references when

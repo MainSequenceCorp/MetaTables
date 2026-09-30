@@ -37,7 +37,7 @@ Local SQLite storage uses the standard library driver and needs no optional stor
 
 ## Copy client skills into an application
 
-After installing MetaTables, explicitly copy its two client usage skills into a
+After installing MetaTables, explicitly copy its three client usage skills into a
 consuming project:
 
 ```bash
@@ -51,13 +51,10 @@ metatables --json copy-metatables-skills --path /path/to/application
 `metatables` does not copy skills.
 
 The destination is `<application>/.agents/skills/metatables/`. It contains the
-table and time-index updater skills, with matching guide/example snapshots in each
-skill's `references/` folder. The installed client version is recorded in
-`PINNED_FROM.txt`. The application migration workflow is owned by the Main
-Sequence SDK scaffold at
-`.agents/skills/mainsequence/data_publishing/meta_table_migrations/SKILL.md`;
-the executable migration implementation remains in this package. Skills for API
-implementation or MetaTables project development are outside this bundle.
+table, application migration and time-index updater skills, with matching
+guide/example snapshots in each skill's `references/` folder. The installed client
+version is recorded in `PINNED_FROM.txt`. Skills for API implementation or
+MetaTables project development are outside this bundle.
 
 Rerunning the command replaces matching skill folders, including local edits to
 those folders, and preserves unrelated skill folders and namespaces. Use

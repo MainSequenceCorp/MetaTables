@@ -25,11 +25,9 @@ Read `docs/client/build-an-updater.md`,
 The storage contract is a `PlatformTimeIndexMetaTable` SQLAlchemy class. The
 producer is a `TimeIndexTableUpdater`; the API record is `TimeIndexTableUpdate`.
 Use the [table skill](../metatables-meta-tables/SKILL.md) for storage design and the
-SDK-owned
-`.agents/skills/mainsequence/data_publishing/meta_table_migrations/SKILL.md`
-for table evolution. API route behavior is documented in
-`docs/api/time-index-and-updates.md` and supported capabilities in
-`docs/reference/capabilities.md`.
+[migrations skill](../metatables-migrations/SKILL.md) for table evolution. API
+route behavior is documented in `docs/api/time-index-and-updates.md` and supported
+capabilities in `docs/reference/capabilities.md`.
 
 ## Establish the contract
 

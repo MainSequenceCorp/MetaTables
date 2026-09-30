@@ -41,9 +41,8 @@ contract. Preserve the user's existing authorization and scope.
 
 - Managed application tables use `PlatformManagedMetaTable` or
   `PlatformTimeIndexMetaTable` and the migration-provider workflow. Use the
-  SDK-owned
-  `.agents/skills/mainsequence/data_publishing/meta_table_migrations/SKILL.md`
-  for creation and evolution.
+  [migrations skill](../metatables-migrations/SKILL.md) for creation and
+  evolution.
 - Existing externally owned tables use `register_external_sqlalchemy_model` with
   their actual physical binding. Registration does not create the physical table;
   see `docs/client/register-existing-tables.md` and `examples/external_table.py`.

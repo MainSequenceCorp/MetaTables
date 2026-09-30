@@ -44,13 +44,15 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert payload["updated_count"] == 2
+    assert payload["updated_count"] == 3
     assert payload["pinned_version"] == version("mainsequence-metatable")
     if source_checkout_root() is None:
         assert payload["source"] == "metatables/_client_skills"
     installed = tmp_path / ".agents/skills/metatables"
     assert (installed / "metatables-meta-tables/SKILL.md").is_file()
     assert (installed / "metatables-meta-tables/references/examples/tables.py").is_file()
+    assert (installed / "metatables-migrations/SKILL.md").is_file()
+    assert (installed / "metatables-migrations/references/docs/client/define-and-migrate-tables.md").is_file()
     assert (installed / "metatables-time-index-table-updates/SKILL.md").is_file()
 
 
