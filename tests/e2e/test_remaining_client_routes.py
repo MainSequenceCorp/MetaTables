@@ -19,7 +19,6 @@ from api.app.routes.table_introspection import data_source_provider, physical_in
 from api.app.routes.table_registration import physical_creator
 from api.app.routes.table_sql import sql_executor
 from api.backend.backends.contracts import SQLExecutionError
-
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository

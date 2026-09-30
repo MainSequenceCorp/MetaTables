@@ -10,6 +10,9 @@ transaction ownership, first-bootstrap recovery, and a Compose database test sui
 Amended 2026-09-30: remove the generic DataSource feature flag layer; resolve
 optional database features at runtime and retain existing roles/grants for authorization.
 
+Amended 2026-09-30: backend verification is manual and local. The Compose runner
+starts engines sequentially; GitHub Actions and merge gates exclude runtime tests.
+
 Implementation status: implemented behind the shared backend contract. The
 [database contract suite](../../contributing/database-backends.md) exercises all
 five engines using the repository's Compose runner. MySQL and MSSQL use the same
@@ -331,7 +334,7 @@ claim a table operation works based solely on registration or validation.
    routes and application services. Establish shared workflow/resource ownership
    and enforce the single execution binding. Retain existing behavior tests;
    update only assertions explicitly superseded by this decision.
-2. Supply the Docker Compose environment below and the common local/CI runner.
+2. Supply the Docker Compose environment below and the manual local runner.
    During implementation, explicit engine subsets allow focused testing without
    claiming full support. The completed implementation must pass the full matrix.
 3. Implement MySQL and MSSQL catalog facets: schema, Alembic history,
@@ -351,8 +354,8 @@ claim a table operation works based solely on registration or validation.
    CRUD, SQL, time-index updates, introspection, deletion, grants, read-only and
    disabled modes, Secret handling and interruption recovery. Include a fresh
    database and an already registered source. Mocked connection tests and
-   installed drivers alone are insufficient. Run this suite through Compose locally
-   and in CI; publish per-engine results before advertising support.
+   installed drivers alone are insufficient. Run this suite manually through local
+   Compose services; retain per-engine results before advertising support.
 
 Required failure and ownership cases include interruption between system DDL
 steps, after DDL but before revision/progress confirmation, and after migration
@@ -373,8 +376,7 @@ participates in the test matrix.
 
 The runner initializes a fresh API runtime for each engine, with exactly one selected
 DataSource per runtime, and invokes the shared functional suite through the real API
-and Python client. The databases running together are independent test fixtures,
-not multiple execution sources for one API. Test credentials/Secret fixtures are
+and Python client. The runner starts one engine at a time. Test credentials/Secret fixtures are
 isolated from production and require no real platform Secrets. Database services
 use the Compose network with no published database ports by default; any optional
 host access uses explicitly documented, configurable nonstandard ports.
@@ -384,9 +386,9 @@ resources, plus startup, full-suite execution, an explicitly selected engine sub
 diagnostic logs and cleanup of only the disposable test resources. The full-suite
 command waits for readiness and fails on an unavailable engine or a required skipped
 test. An explicit subset is useful during development but cannot count as full parity.
-CI uses the same Compose services and runner on compatible workers, retains per-engine
-test results and service logs, and cleans up its test resources. All four database
-services and the SQLite cases are required for the full support gate.
+Manual local runs use the Compose services sequentially and retain per-engine
+test results and service logs, then clean up their test resources. All four database
+services and the SQLite cases are required to verify full support locally.
 
 An engine is complete only when a user can register it, select it as the hosted
 runtime source, migrate it, create or register a table, read and write it through

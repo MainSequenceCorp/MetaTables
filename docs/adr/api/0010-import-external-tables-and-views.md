@@ -538,7 +538,8 @@ availability.
 - Test evidence is `tests/database_backend/test_relation_import.py` and the
   existing database suite, with real PostgreSQL 17.6, TimescaleDB 2.22.0/PG17,
   MySQL 8.4.6, SQL Server 2022 CU20/ODBC 18, and SQLite. SQL Server is run separately
-  on this development host to avoid memory pressure. CI retains the full matrix.
+  on this development host to avoid memory pressure. Database tests are manual
+  local checks; the runner now starts engines sequentially by default.
 - The external tests use a SQLite runtime catalog with remote physical engines;
   runtime imports use each engine's own catalog. Hosted cross-engine catalog/source
   combinations and older PostgreSQL releases were not separately verified here.

@@ -15,11 +15,12 @@ an explicit checkout. A published installation uses its exact installed version.
 
 Docker Compose must be available. The pinned services are in
 `compose.database-tests.yml`. SQL Server needs an x86-64 Docker worker; Apple
-Silicon development requires compatible x86 emulation. CI uses an x86-64 runner.
+Silicon development requires compatible x86 emulation.
 The test container includes Microsoft ODBC Driver 18 and all Python drivers.
-Allow at least 6 GB of free Docker memory for the complete matrix; an 8 GB or
-larger Docker allocation is recommended. Existing containers consume that same
-allocation. Compose bounds each service's memory, including SQL Server's 2 GB
+The runner starts and stops one database engine at a time to avoid competing
+database memory allocations. Allow at least 4 GB of free Docker memory for the
+SQL Server checks. Existing containers consume that same allocation.
+Compose bounds each service's memory, including SQL Server's 2 GB
 database memory budget within a 3 GB container. Image downloads and builds also
 need several gigabytes of free disk space.
 
@@ -35,9 +36,10 @@ For a targeted development check:
 python -m scripts.test_databases --engines mysql mssql
 ```
 
-The full CI gate always runs all five engines. A missing server, driver, health
-check failure, failed test or skipped contract test fails the gate. Test-only
-credentials are confined to the isolated services.
+These checks are manual and local; CI does not start databases or run this suite.
+A missing server, driver, health check failure, failed test or skipped contract
+test fails the local run. Test-only credentials are confined to the isolated
+services. The test container checks its SDK interfaces before collecting tests.
 
 The suite covers system schema creation and constraints, explicit Settings
 bootstrap, runtime binding, interrupted initialization, drift detection, approved
@@ -67,7 +69,7 @@ accounts configured read-only. An execution listener rejects physical writes,
 DDL and permission mutations sent to the external database. Runtime view tests
 exercise output-only grants and reject direct/CTE access to ungranted base tables.
 
-On a memory-constrained development host, run SQL Server separately:
+The default command runs all five engines sequentially. To select smaller groups:
 
 ```sh
 python -m scripts.test_databases --engines sqlite postgresql timescale_db mysql

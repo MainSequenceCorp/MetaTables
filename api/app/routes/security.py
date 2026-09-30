@@ -18,7 +18,14 @@ from api.backend.integrations.platform_principals import (
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
-from api.backend.persistence.models import DataSource, GrantAudit, MetaTable, Namespace, SQLSecurityState, SQLTablePolicy
+from api.backend.persistence.models import (
+    DataSource,
+    GrantAudit,
+    MetaTable,
+    Namespace,
+    SQLSecurityState,
+    SQLTablePolicy,
+)
 
 router = APIRouter(tags=["Security"])
 

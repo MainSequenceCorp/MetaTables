@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.backend.backends.adapters.postgresql_tables import PhysicalTableOutcomeUnknown
 from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
-
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import (
     ConnectionSettings,

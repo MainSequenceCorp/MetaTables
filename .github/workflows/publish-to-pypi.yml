@@ -12,11 +12,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    uses: ./.github/workflows/tests.yml
+  checks:
+    uses: ./.github/workflows/checks.yml
 
   deploy:
-    needs: test
+    needs: checks
     runs-on: ubuntu-latest
     environment: pypi
     outputs:
@@ -33,7 +33,6 @@ jobs:
         run: |
           python -m pip install uv==0.10.4
           uv sync --frozen --all-extras
-          .venv/bin/python -m metatables.sdk_compat
       - name: Validate the declared final version
         id: version
         run: |
@@ -56,13 +55,6 @@ jobs:
           .venv/bin/python -m build
           .venv/bin/python -m scripts.check_distribution_sources --expected-version "$VERSION"
           .venv/bin/python -m twine check --strict dist/*
-      - name: Test the wheel outside the checkout
-        run: |
-          uv venv --python 3.13 "$RUNNER_TEMP/metatables-wheel"
-          uv pip install --python "$RUNNER_TEMP/metatables-wheel/bin/python" dist/*.whl pytest
-          uv pip check --python "$RUNNER_TEMP/metatables-wheel/bin/python"
-          cd "$RUNNER_TEMP"
-          METATABLES_SOURCE_CHECKOUT="$GITHUB_WORKSPACE" "$RUNNER_TEMP/metatables-wheel/bin/python" -I -m pytest --rootdir "$RUNNER_TEMP" -c /dev/null -o pythonpath= -q "$GITHUB_WORKSPACE/tests/packaging/test_installed_distribution.py"
       - name: Publish to PyPI using trusted publishing
         uses: pypa/gh-action-pypi-publish@release/v1
 

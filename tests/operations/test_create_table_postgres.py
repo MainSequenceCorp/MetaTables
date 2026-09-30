@@ -13,7 +13,6 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from api.backend.domain.catalog_rules import TableRegistration
-
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.operations.create_table import create_catalog_table_physical

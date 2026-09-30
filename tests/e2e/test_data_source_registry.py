@@ -10,8 +10,8 @@ from sqlalchemy.orm import sessionmaker
 
 from api.app.auth.boundary import AdmittedCaller, admit_request
 from api.app.auth.local_actor import catalog_session
-from api.app.routes.data_sources import registration_session
 from api.app.main import create_app
+from api.app.routes.data_sources import registration_session
 from api.app.runtime import RuntimeConfig
 from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
 from api.backend.integrations.credential_store import SDKCredentialStore

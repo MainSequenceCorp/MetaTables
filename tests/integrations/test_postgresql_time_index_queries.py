@@ -25,7 +25,6 @@ from api.backend.backends.adapters.postgresql_time_index_stats import (
 from api.backend.backends.adapters.postgresql_time_index_write import (
     write_postgresql_time_index_chunk,
 )
-
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 

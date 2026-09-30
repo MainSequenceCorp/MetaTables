@@ -1,6 +1,7 @@
 """Preserve external SQL identifiers up to the supported SQL Server width."""
 
 from alembic import op
+
 from api.backend.backends.catalog_types import catalog_string
 
 revision = "0007_external_relation_names"

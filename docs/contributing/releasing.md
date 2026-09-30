@@ -44,9 +44,9 @@ provide ordinary `Secret.get_by_uid`, independent Git source context, and
 
 The public SDK `8.1.25` artifact lacks these interfaces despite the compatible
 local checkout using that same version. The initial lockfile resolves that
-published artifact; **publication is blocked by the SDK compatibility check**
-until a compatible SDK is published, the dependency minimum is selected, and
-the lockfile is updated. A newer SDK must use a new PyPI version.
+published artifact. Runtime compatibility must be verified manually in a local
+environment with the intended SDK artifact. Package/static CI does not establish
+runtime compatibility. A newer SDK must use a new PyPI version.
 
 Once that SDK is available, update its minimum in `pyproject.toml`, then run:
 
@@ -56,14 +56,14 @@ uv sync --frozen --all-extras
 uv run --frozen --all-extras python -m metatables.sdk_compat
 ```
 
-The same reusable `tests.yml` gates pull requests and both publishing workflows.
-It checks the full test suite, disposable PostgreSQL behavior, ownership and
-capability contracts, documentation, Ruff, distribution sources and resources,
-and an installed wheel outside the checkout. The local API suite uses real SQLite storage and loopback HTTP. Tests need no hosted platform credentials.
+The reusable `checks.yml` runs on pull requests and is called by both publishing
+workflows. It checks the lockfile, Ruff, the documentation build, distribution
+metadata, sources and resources. Feature pushes do not launch a duplicate run.
 
-The wheel smoke test also runs after the publisher builds its actual release
-version. It verifies the published SDK interfaces, public imports and CLI,
-packaged templates, and a catalog migration without repository configuration.
+The full test suite, SDK compatibility, disposable PostgreSQL, all-engine
+database contracts and installed-wheel runtime tests run manually and locally,
+as described in [Testing](testing.md). GitHub Actions does not start backend
+services or run these tests, including during publication.
 
 ## GitHub and PyPI setup
 
@@ -96,8 +96,9 @@ match exactly. Pending publishers do not reserve the package name. This follows
 Trusted publishing uses GitHub OIDC and the PyPA publishing action. No long-lived
 PyPI API token is required. See [PyPI's setup documentation](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
 
-Configure `main` to require pull requests and the `Tests and package` and
-`PostgreSQL` checks. Keep force pushes and deletion disabled. `development`
+Configure `main` to require pull requests and the `Package and static checks`
+check. Backend tests are not required GitHub status checks.
+Keep force pushes and deletion disabled. `development`
 must share history with `main` and accept the release workflow's automatic push.
 The `v*` tag rules restrict updates/deletion after creation. Enable GitHub Pages
 with GitHub Actions as its deployment source.

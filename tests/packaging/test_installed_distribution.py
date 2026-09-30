@@ -115,7 +115,7 @@ def test_clean_wheel_run_does_not_import_checkout_sources():
     import api
     import metatables
 
-    # The CI smoke invocation supplies this only in its new wheel environment.
+    # The manual smoke invocation supplies this only in its new wheel environment.
     checkout = os.environ.get("METATABLES_SOURCE_CHECKOUT")
     if checkout:
         for module in (api, metatables):

@@ -1,4 +1,4 @@
-"""Run ADR 0008's isolated Compose database matrix, or an explicit engine subset."""
+"""Manually run the database matrix locally, with one isolated engine at a time."""
 
 from __future__ import annotations
 
@@ -74,6 +74,9 @@ def main():
     parser.add_argument("--sdk-source", type=Path)
     args = parser.parse_args()
     if args.inside:
+        from metatables.sdk_compat import require_sdk_capabilities
+
+        require_sdk_capabilities(server=True)
         result = 0
         for engine in args.engines:
             print(f"Testing database backend: {engine}", flush=True)
@@ -99,18 +102,28 @@ def main():
     results.mkdir(parents=True, exist_ok=True)
     project = "metatables-tests-" + uuid4().hex[:12]
     compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.database-tests.yml")]
-    services = [SERVICES[kind] for kind in args.engines if kind in SERVICES]
     try:
         subprocess.run([*compose, "build", "tests"], check=True, cwd=ROOT)
-        if services:
-            subprocess.run(
-                [*compose, "up", "-d", "--wait", "--wait-timeout", "300", *services],
-                check=True,
-                cwd=ROOT,
-            )
-        return subprocess.run(
-            [*compose, "run", "--rm", "--no-deps", "tests", "--engines", *args.engines], cwd=ROOT
-        ).returncode
+        result = 0
+        for engine in args.engines:
+            service = SERVICES.get(engine)
+            print(f"Starting local database checks: {engine}", flush=True)
+            try:
+                if service:
+                    subprocess.run(
+                        [*compose, "up", "-d", "--wait", "--wait-timeout", "300", service],
+                        check=True,
+                        cwd=ROOT,
+                    )
+                code = subprocess.run(
+                    [*compose, "run", "--rm", "--no-deps", "tests", "--engines", engine],
+                    cwd=ROOT,
+                ).returncode
+                result = result or code
+            finally:
+                if service:
+                    subprocess.run([*compose, "stop", service], check=True, cwd=ROOT)
+        return result
     finally:
         with (results / (project + ".log")).open("w") as stream:
             subprocess.run(

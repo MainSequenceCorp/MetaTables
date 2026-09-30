@@ -9,7 +9,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from api.backend.domain.catalog_rules import CatalogInvariantError
-
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.operations.register_catalog import register_catalog_entry

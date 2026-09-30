@@ -163,7 +163,7 @@ def api_runtime(request, tmp_path, monkeypatch):
         from api.app.auth import boundary
         parsed = make_url(url)
         assert parsed.host == "127.0.0.1" and parsed.database == "metatables_test_physical"
-        monkeypatch.setattr("mainsequence.client.Secret.get_by_uid", lambda uid: SimpleNamespace(value=__import__('pydantic').SecretStr('test-caller-password-seed')))
+        monkeypatch.setattr("mainsequence.client.Secret.get_by_uid", lambda uid, **kwargs: SimpleNamespace(value=__import__('pydantic').SecretStr('test-caller-password-seed')))
         cleanup_engine = create_engine(parsed.set(drivername="postgresql+psycopg2"))
         with cleanup_engine.begin() as connection:
             connection.exec_driver_sql("DROP SCHEMA IF EXISTS metatables CASCADE")
@@ -193,6 +193,16 @@ def api_runtime(request, tmp_path, monkeypatch):
     app = create_app(config)
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     thread = threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True)
+
+    def stop_server():
+        server.should_exit = True
+        if thread.ident is not None:
+            thread.join(5)
+        listener.close()
+        assert not thread.is_alive(), "Fixture API did not release its listener"
+
+    # Setup can fail before yield; always release the server and its socket.
+    request.addfinalizer(stop_server)
     thread.start()
     deadline = time.monotonic() + 10
     while not server.started and thread.is_alive() and time.monotonic() < deadline:
@@ -258,9 +268,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     try:
         yield result
     finally:
-        server.should_exit = True
-        thread.join(5)
-        listener.close()
+        stop_server()
         if request.param == "postgresql":
             from alembic import command
             from sqlalchemy import create_engine

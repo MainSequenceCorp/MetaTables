@@ -70,10 +70,12 @@ def test_first_launch_explicit_migration_and_restart(bootstrap_client, monkeypat
 
 @pytest.mark.parametrize("engine", ["postgresql", "timescale_db", "mysql", "mssql"])
 def test_local_read_only_registration_uses_catalog_credentials_without_sdk(bootstrap_client, monkeypatch, engine):
+    from uuid import UUID
+
     from mainsequence.client import Secret
+
     from api.backend.integrations.catalog_data_sources import resolve_source
     from api.backend.persistence.models import Credential
-    from uuid import UUID
     client, _, make = bootstrap_client
     monkeypatch.setattr(Secret, "create", lambda *a, **kw: pytest.fail("Local registration called SDK Secrets"))
     monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("Local resolution called SDK Secrets"))

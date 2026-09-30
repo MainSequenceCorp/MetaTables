@@ -28,7 +28,7 @@ sdk.get_code_repository_context=lambda **kw: SimpleNamespace(organization_enviro
 from mainsequence.client.models_user import User
 from mainsequence.client import Secret
 from pydantic import SecretStr
-Secret.get_by_uid=classmethod(lambda cls, uid: SimpleNamespace(value=SecretStr('test-transition-caller-seed')))
+Secret.get_by_uid=classmethod(lambda cls, uid, **kwargs: SimpleNamespace(value=SecretStr('test-transition-caller-seed')))
 User.get_authenticated_user_details=classmethod(lambda cls: SimpleNamespace(
     uid=os.environ['FIXTURE_USER_UID'], is_active=True, is_organization_admin=True, active_team_uids=[]))
 runpy.run_module('api.app.development', run_name='__main__')
@@ -154,7 +154,15 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
                 assert post_when_idle("/runtime-mode/", json={"mode": "local"}).status_code == 202
                 back = ready(True, hosted["runtime_instance_id"])
                 assert back["data_source"]["uid"] == local["data_source"]["uid"]
-                assert [row["class_type"] for row in client.get("/data-sources/").json()["results"]] == ["sqlite"]
+                # Saved registrations remain selectable across runtime switches.
+                # Only the local SQLite source is the active default on return.
+                sources = client.get("/data-sources/").json()["results"]
+                assert {row["uid"] for row in sources} == {
+                    local["data_source"]["uid"], registered.json()["uid"], hosted_uid,
+                }
+                assert [row["uid"] for row in sources if row["is_default"]] == [
+                    local["data_source"]["uid"]
+                ]
                 assert post_when_idle("/runtime-mode/", json={"mode": "hosted"}).status_code == 202
                 ready(False, back["runtime_instance_id"])
                 assert client.get(f"/data-sources/{hosted_uid}/").status_code == 200

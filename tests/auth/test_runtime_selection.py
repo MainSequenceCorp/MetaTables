@@ -153,6 +153,7 @@ def test_registered_sources_can_be_managed_before_runtime_selection(runtime, mon
 
 def test_password_registration_and_rotation_store_only_secret_uid_before_switch(runtime, monkeypatch):
     from mainsequence.client import Secret
+
     from api.app.source_registrations import registry_path
     created = []
     from api.backend.integrations.local_credentials import LocalCredentialStore

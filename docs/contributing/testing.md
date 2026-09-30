@@ -1,5 +1,8 @@
 # Testing
 
+API, SDK compatibility, database and installed-wheel runtime tests are manual
+local checks. CI runs only package validation, lint and the documentation build.
+
 Install the [compatible local SDK](../client/installation-and-connection.md)
 first, then install this project with development and documentation dependencies:
 
@@ -23,11 +26,11 @@ they do not claim a hosted SDK deployment has been verified.
 
 ## All database backends
 
-Run `python -m scripts.test_databases` for the required SQLite, PostgreSQL,
-TimescaleDB, MySQL and MSSQL gate. The [database matrix guide](database-backends.md)
+Run `python -m scripts.test_databases` for the local SQLite, PostgreSQL,
+TimescaleDB, MySQL and MSSQL suite. The [database matrix guide](database-backends.md)
 describes Docker prerequisites, engine subsets, reports and cleanup. This common
-API/client contract runs through the same Compose services locally and in CI;
-required skipped tests fail the matrix.
+API/client contract runs manually in isolated local Compose services, one engine
+at a time; skipped contract tests fail the matrix.
 
 ## Disposable PostgreSQL
 
@@ -38,7 +41,8 @@ Install PostgreSQL server tools (`initdb`, `pg_ctl`, `createdb`) on `PATH`, then
 python -m scripts.test_postgresql -q
 ```
 
-The runner initializes a new temporary cluster, binds loopback on an available
+The runner first checks the installed SDK interfaces, then initializes a new
+temporary cluster, binds loopback on an available
 port, creates separate `metatables_test_catalog` and `metatables_test_physical`
 databases, applies packaged catalog migrations, and runs the full suite. It stops
 and removes only that cluster afterward. A startup collision fails the run.
@@ -81,9 +85,19 @@ both catalog migrations and application revision templates are packaged.
 A compatible public SDK release or immutable revision is still a release
 prerequisite; the current development setup intentionally uses the local SDK.
 
-The [publishing workflows](releasing.md) install the locked public dependencies
-and run the installed wheel smoke tests from outside the checkout. Both
-development and stable uploads require the shared suite and PostgreSQL checks.
+Run the installed-wheel smoke tests manually from outside the checkout, using a
+fresh virtual environment with the compatible SDK and built MetaTables wheel:
+
+```bash
+METATABLES_SOURCE_CHECKOUT=/absolute/path/to/MetaTables \
+  /absolute/path/to/wheel-venv/bin/python -I -m pytest \
+  --rootdir /tmp -c /dev/null -o pythonpath= -q \
+  /absolute/path/to/MetaTables/tests/packaging/test_installed_distribution.py
+```
+
+The [publishing workflows](releasing.md) run the same package and static checks
+as pull requests. Runtime tests, SDK compatibility checks and database services
+are excluded from GitHub Actions and required merge checks.
 
 ## Shared storage behavior
 

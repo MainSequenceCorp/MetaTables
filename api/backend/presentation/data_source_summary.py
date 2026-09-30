@@ -5,7 +5,6 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
-
 class SummaryEntity(BaseModel):
     id: str
     type: str = "data_source"

@@ -13,7 +13,6 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 from sqlalchemy.engine import URL
 
-
 from api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
     SQLiteConnectionSettings,
