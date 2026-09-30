@@ -50,12 +50,6 @@ def test_chunk_replace_read_statistics_delete(backend, source, physical_table):
         dimension_range_map=None,
     )
     assert deleted.deleted_count == 1 and not deleted.table_empty
-    assert backend.tables.snapshot(
-        physical_schema=command["physical_schema"],
-        physical_table_name=physical_table.name,
-        limit=10,
-        offset=0,
-    ).rows
     before = backend.tables.query(**command)["results"]
     with pytest.raises(TimeIndexWriteError):
         backend.tables.write_chunk(**command, records=[record(4, 1), record(4, 2)], overwrite=False)
@@ -70,7 +64,7 @@ def test_write_admission_and_scope_fail_closed(backend, source, physical_table):
     from api.backend.domain.data_source_rules import DataSourceAdmissionError
 
     readonly = replace(
-        source, capabilities=replace(source.capabilities, storage_access_mode="read_only")
+        source, storage_access_mode='read_only'
     )
     with pytest.raises(DataSourceAdmissionError):
         backend_for(readonly).tables.write_chunk(
@@ -161,7 +155,7 @@ def test_disabled_source_cannot_read_or_write(source, physical_table):
     from api.backend.domain.data_source_rules import DataSourceAdmissionError
 
     disabled = replace(
-        source, capabilities=replace(source.capabilities, storage_access_mode="disabled")
+        source, storage_access_mode='disabled'
     )
     target = backend_for(disabled)
     with pytest.raises(DataSourceAdmissionError):

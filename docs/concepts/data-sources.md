@@ -18,7 +18,7 @@ DataSources and cannot select a remote default or explicit remote UID.
 | Database | API `class_type` | Registration, configuration, validation, removal | Table reads/writes, registration and migrations | Default port / schema |
 | --- | --- | --- | --- | --- |
 | PostgreSQL | `postgresql` | Supported | Supported | `5432` / `public` |
-| TimescaleDB | `timescale_db` | Supported | Supported, including Timescale capabilities | `5432` / `public` |
+| TimescaleDB | `timescale_db` | Supported | Supported; extension operations require installed TimescaleDB | `5432` / `public` |
 | MySQL | `mysql` | Supported | Supported | `3306` / database name |
 | Microsoft SQL Server | `mssql` | Supported | Supported | `1433` / `dbo` |
 | SQLite | `sqlite` | Local runtime registration; read-only metadata in the management API | Supported within the [local SQL limits](../operations/local-runtime.md) | Bound workspace file / `public` |
@@ -46,10 +46,13 @@ disabled, deleted or replaced by changing a registry default. See
 
 ## Register a database
 
-Create credentials with the ordinary SDK Secret API, in the API's platform
-Environment, and use the resulting Secret UID in the registration. SDK Secret
-operations keep their existing Environment requirement. The API performs Secret
-lookup in its own SDK context; the MetaTables client does not fetch credentials.
+The Admin form accepts the database password directly. The backend creates a
+credential through the API CredentialStore and stores its UID on the registration.
+Local uses encrypted catalog records; hosted uses managed SDK Secrets. Users do not need to
+create the password Secret first. Hosted SDK Secret operations keep their existing
+Environment requirement, and the API performs creation and lookup in its own
+SDK context. Programmatic registrations can also reference an existing Secret,
+as in the example below; the MetaTables client does not fetch credentials.
 
 ```python
 from metatables import DataSource
@@ -74,12 +77,13 @@ source.configure(storage_access_mode="read_only")
 
 Replace the example Secret UIDs with existing accessible Secrets. Optional
 `tls_certificate_secret_uid` and `tls_key_secret_uid` configure client TLS.
-Plaintext password and TLS fields are rejected. Secret values are resolved when a
+Plaintext password and TLS fields inside configuration are rejected. The API
+accepts a separate write-only `password` field. Secret values are resolved when a
 connection is opened and are not cached in the registry or returned by its API.
 
 ## Register MySQL or MSSQL
 
-Both use ordinary password Secret UIDs. Install the MySQL Python extra or the
+Both use the same opaque password credential UUID field. Install the MySQL Python extra or the
 Microsoft ODBC Driver 18 system package on the API server, respectively, before
 validating a connection. The MetaTables package includes pyodbc; the Python
 client uses HTTP and does not open database connections directly.
@@ -123,9 +127,11 @@ the API server.
 ## Manage registrations
 
 In hosted mode, MetaTables Admin's Data Sources page supports registration, configuration,
-validation, disablement and removal of additional sources. The runtime source is managed through Settings. Registered sources expose
-supported capabilities. Capability flags are derived from the implemented adapter;
-callers cannot enable unsupported database operations.
+validation, disablement and removal of additional sources. The runtime source is
+managed through Settings. The selected source binds the shared database backend
+contract. Existing roles and grants authorize operations. Optional database features,
+such as Timescale hypertables, are resolved on that source at invocation; there
+is no static DataSource feature flag list.
 
 All admitted callers can inspect public source metadata. Application admins can
 manage registrations and view their configuration and Secret UIDs. Selecting a
@@ -136,8 +142,9 @@ even from admins on the DataSource record and summary routes.
 resolution. Connection validation updates the source's availability status. The
 admin can correct configuration and validate again. Referenced sources and the
 current default cannot be removed. Source removal preserves database contents and
-platform Secrets. Changing credentials means updating the referenced platform
-Secret or selecting another Secret UID.
+credential records. Entering a replacement password in the edit form creates a new
+credential reference; leaving it blank preserves the existing password. API clients
+can also update the referenced platform Secret or select another Secret UID.
 
 The management API is `/data-sources/`, `/data-sources/{uid}/` and
 `POST /data-sources/{uid}/validate/`. Local SQLite file paths are controlled by the
@@ -147,8 +154,9 @@ or mutation controls. Hosted APIs reject SQLite sources even if a row was restor
 or inserted directly into the catalog.
 
 To use the Admin site, open **Data Sources → Register source**, select the engine,
-fill in the connection fields and Secret UIDs, and save. Engine selection sets the
-port, schema and TLS defaults. Open the saved registration and choose **Validate
-connection**. Its detail page shows availability, access mode and table capabilities.
+fill in the connection fields and password, and save. Engine selection sets the
+port, schema and TLS defaults. Optional TLS certificate fields reference existing
+Secrets. Open the saved registration and choose **Test connection**. Its detail
+page shows connection metadata, availability and storage access mode.
 Use the configuration form to replace connection settings, select **Disable** to
 block new connections, or **Remove registration** to remove an unused entry.

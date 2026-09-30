@@ -26,7 +26,7 @@ def bootstrap_client(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "validate_local_listener", lambda config: None)
     monkeypatch.setattr(sdk, "validate_git_source_context", lambda: source)
     config_file = tmp_path / "configuration.yaml"
-    config_file.write_text("local_mode_available: true\n")
+    config_file.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     config = RuntimeConfig(local_mode=True, bind_host="127.0.0.1", bind_port=18793,
         local_token="t" * 48, listener_fd=9, configuration_path=config_file)
     def make():
@@ -42,7 +42,7 @@ def test_first_launch_explicit_migration_and_restart(bootstrap_client, monkeypat
     assert context.status_code == 200, context.text
     assert context.json()["bootstrap"]["status"] == "migration_required"
     assert not path.exists()
-    assert client.get("/data-sources/").status_code == 503
+    assert client.get("/data-sources/").status_code == 200
     assert client.post("/runtime-bootstrap/activate/").status_code == 409
     assert not path.exists()
     response = client.post("/runtime-bootstrap/migrate/")
@@ -68,6 +68,67 @@ def test_first_launch_explicit_migration_and_restart(bootstrap_client, monkeypat
         assert value["data_source"]["uid"] == str(row.uid)
 
 
+@pytest.mark.parametrize("engine", ["postgresql", "timescale_db", "mysql", "mssql"])
+def test_local_read_only_registration_uses_catalog_credentials_without_sdk(bootstrap_client, monkeypatch, engine):
+    from mainsequence.client import Secret
+    from api.backend.integrations.catalog_data_sources import resolve_source
+    from api.backend.persistence.models import Credential
+    from uuid import UUID
+    client, _, make = bootstrap_client
+    monkeypatch.setattr(Secret, "create", lambda *a, **kw: pytest.fail("Local registration called SDK Secrets"))
+    monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("Local resolution called SDK Secrets"))
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    body = dict(display_name="Read-only source", class_type=engine, storage_access_mode="read_only",
+        password="  private-database-password  ", configuration=dict(host="db.example.test", database_name="analytics", database_user="reader"))
+    response = client.post("/data-sources/", json=body)
+    assert response.status_code == 201, response.text
+    row = response.json()
+    assert row["can_manage"] and row["storage_access_mode"] == "read_only"
+    assert "private-database-password" not in response.text
+    state = client.app.state.runtime
+    reference = UUID(row["configuration"]["password_secret_uid"])
+    with state.bootstrap.factory() as session:
+        saved = session.get(DataSource, UUID(row["uid"]))
+        assert session.get(Credential, reference) is not None
+        bound = state.credential_store.bind(session)
+        assert resolve_source(saved, bound, binding=state.binding).connection.password == body["password"]
+    url = f"/data-sources/{row['uid']}/"
+    observed = []
+    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", lambda source: observed.append(source))
+    assert client.post(url + "validate/").status_code == 200
+    assert observed[0].connection.password == body["password"]
+    changed = client.patch(url, json={"password": "replacement"})
+    assert changed.status_code == 200, changed.text
+    next_reference = UUID(changed.json()["configuration"]["password_secret_uid"])
+    assert next_reference != reference
+    with make() as restarted:
+        context = restarted.get("/runtime-context/").json()
+        assert context["credential_store"] == {"provider": "local_encrypted", "status": "ready", "error": None}
+        assert restarted.get(url).status_code == 200
+        assert restarted.app.state.runtime.credential_store.resolve(next_reference, "database_password") == "replacement"
+        assert restarted.post(url + "validate/").status_code == 200
+
+
+def test_missing_local_key_leaves_settings_readable_and_blocks_save(bootstrap_client):
+    from api.backend.persistence.models import CredentialVault
+    client, _, make = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    state = client.app.state.runtime
+    with state.bootstrap.factory() as session:
+        vault = session.get(CredentialVault, 1)
+        key = state.credential_store.keys.path(vault.catalog_uid, vault.active_key_id)
+    key.unlink()
+    with make() as restarted:
+        context = restarted.get("/runtime-context/")
+        assert context.status_code == 200
+        assert context.json()["credential_store"]["status"] == "unavailable"
+        response = restarted.post("/data-sources/", json=dict(display_name="Read-only", class_type="postgresql", password="do-not-leak",
+            storage_access_mode="read_only", configuration=dict(host="db.test", database_name="db", database_user="reader")))
+        assert response.status_code == 503 and "do-not-leak" not in response.text
+        assert "missing or locked" in response.text
+        assert not key.exists()
+
+
 def test_failed_migration_never_activates(bootstrap_client, monkeypatch):
     client, path, _ = bootstrap_client
     import api.app.bootstrap as boot
@@ -78,7 +139,7 @@ def test_failed_migration_never_activates(bootstrap_client, monkeypatch):
     assert response.status_code == 409
     assert "private password" not in response.text
     assert not client.get("/runtime-context/").json()["bootstrap"]["active"]
-    assert client.get("/data-sources/").status_code == 503
+    assert client.get("/data-sources/").status_code == 200
 
 
 def test_migration_comparison_does_not_initialize_a_missing_database(bootstrap_client, monkeypatch):
@@ -87,8 +148,8 @@ def test_migration_comparison_does_not_initialize_a_missing_database(bootstrap_c
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Reading migration status must not migrate"))
     descriptor = client.get("/runtime-context/").json()["bootstrap"]
     assert descriptor["current_revisions"] == []
-    assert descriptor["required_revisions"] == ["0005_database_access"]
-    assert descriptor["pending_revisions"] == ["0001_initial", "0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access"]
+    assert descriptor["required_revisions"] == ["0006_local_credentials"]
+    assert descriptor["pending_revisions"] == ["0001_initial", "0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access", "0006_local_credentials"]
     assert descriptor["migration_status"] == "pending"
     assert not path.exists()
 
@@ -98,14 +159,14 @@ def test_migration_comparison_reads_database_changes_after_activation(bootstrap_
     client, _, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     manager = client.app.state.runtime.bootstrap
-    assert manager.current == ["0005_database_access"]
+    assert manager.current == ["0006_local_credentials"]
     with manager.engine.begin() as connection:
         connection.exec_driver_sql("UPDATE metatables_catalog_version SET version_num='0001_initial'")
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Refreshing must not migrate"))
     descriptor = client.get("/runtime-context/").json()["bootstrap"]
     assert descriptor["current_revisions"] == ["0001_initial"]
-    assert descriptor["required_revisions"] == ["0005_database_access"]
-    assert descriptor["pending_revisions"] == ["0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access"]
+    assert descriptor["required_revisions"] == ["0006_local_credentials"]
+    assert descriptor["pending_revisions"] == ["0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access", "0006_local_credentials"]
     assert descriptor["migration_status"] == "pending"
     assert descriptor["active"] is True
 
@@ -122,20 +183,20 @@ def test_migration_comparison_reads_new_files_without_restarting(bootstrap_clien
     root = tmp_path / "new_migrations"
     original = Path(boot.migration_config().get_main_option("script_location"))
     shutil.copytree(original / "versions", root / "versions")
-    (root / "versions/0006_pending.py").write_text(
-        "revision = '0006_pending'\ndown_revision = '0005_database_access'\n"
+    (root / "versions/0007_pending.py").write_text(
+        "revision = '0007_pending'\ndown_revision = '0006_local_credentials'\n"
         "branch_labels = None\ndepends_on = None\n")
     configuration = Config()
     configuration.set_main_option("script_location", str(root))
     monkeypatch.setattr(boot, "migration_config", lambda: configuration)
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Reading files must not migrate"))
     descriptor = client.get("/runtime-context/").json()["bootstrap"]
-    assert descriptor["current_revisions"] == ["0005_database_access"]
-    assert descriptor["required_revisions"] == ["0006_pending"]
-    assert descriptor["pending_revisions"] == ["0006_pending"]
+    assert descriptor["current_revisions"] == ["0006_local_credentials"]
+    assert descriptor["required_revisions"] == ["0007_pending"]
+    assert descriptor["pending_revisions"] == ["0007_pending"]
     assert descriptor["migration_status"] == "pending"
     client.app.state.runtime.bootstrap.inspect()
-    assert client.app.state.runtime.bootstrap.expected == ["0006_pending"]
+    assert client.app.state.runtime.bootstrap.expected == ["0007_pending"]
     assert client.app.state.runtime.bootstrap.status == "migration_required"
 
 
@@ -157,7 +218,7 @@ def test_migration_comparison_reports_unknown_revision_and_read_failures(bootstr
     assert response.status_code == 200
     descriptor = response.json()["bootstrap"]
     assert descriptor["migration_status"] == "unavailable"
-    assert descriptor["required_revisions"] == ["0005_database_access"]
+    assert descriptor["required_revisions"] == ["0006_local_credentials"]
     assert descriptor["migration_error"]
     assert "private password" not in response.text
 
@@ -186,7 +247,7 @@ def test_existing_database_activation_checks_schema(bootstrap_client, monkeypatc
     response = client.post("/runtime-bootstrap/configure/", json=candidate)
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "ready" and not response.json()["active"]
-    assert client.get("/data-sources/").status_code == 503
+    assert client.get("/data-sources/").status_code == 200
     import api.app.bootstrap as boot
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Selecting must not migrate"))
     assert client.post("/runtime-bootstrap/activate/").status_code == 200
@@ -347,7 +408,7 @@ def test_destroy_local_removes_data_and_selection_without_migrating(bootstrap_cl
         assert not path.with_name(path.name + suffix).exists()
     assert json.loads(saved_path.read_text()) == {"hosted": saved["hosted"]}
     assert other.read_bytes() == b"another workspace must survive"
-    assert client.get("/data-sources/").status_code == 503
+    assert client.get("/data-sources/").status_code == 200
     assert client.get("/runtime-context/").json()["runtime_instance_id"] != old_instance
     with make() as restarted:
         assert restarted.get("/runtime-context/").json()["bootstrap"]["status"] == "migration_required"
@@ -481,7 +542,7 @@ def test_failed_local_destruction_stays_inactive_and_can_be_retried(bootstrap_cl
     result = client.post("/runtime-bootstrap/destroy-local/", json=destroy_body(path))
     assert result.status_code == 409
     assert not client.get("/runtime-context/").json()["bootstrap"]["active"]
-    assert client.get("/data-sources/").status_code == 503
+    assert client.get("/data-sources/").status_code == 200
     assert path.exists() and path.with_name(path.name + ".metatables-scope.json").exists()
     monkeypatch.setattr(Path, "unlink", unlink)
     result = client.post("/runtime-bootstrap/destroy-local/", json=destroy_body(path))

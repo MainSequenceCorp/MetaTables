@@ -54,7 +54,7 @@ def test_source_provider_resolves_configured_uid_without_sdk_lookup(scope):
     provider = LocalDataSourceClient(sources={physical.uid: physical})
     assert provider.get(physical.uid) is physical
     assert physical.class_type == 'sqlite'
-    assert 'supports_postgresql_connection' not in physical.capabilities.enabled_capabilities
+    assert physical.storage_access_mode == 'read_write'
     with pytest.raises(DataSourceIntegrationError, match='not_available'):
         provider.get(uuid4())
 

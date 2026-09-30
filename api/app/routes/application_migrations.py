@@ -17,6 +17,7 @@ from api.app.configuration import DeploymentConfiguration
 from api.app.routes.managed_finalize import FinalizeManagedRequest, finalize_managed
 from api.app.routes.table_introspection import data_source_provider, physical_introspector
 from api.app.routes.table_registration import ReservationRequest, _registration
+from api.backend.domain.data_source_rules import require_data_source_access
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
@@ -66,8 +67,7 @@ def _upgrade(reference, alias, actor, session, sources, runtime_source_uid):
     source = sources.get(sources.default_uid())
     if source.uid != runtime_source_uid:
         raise HTTPException(409, "The default DataSource no longer matches the active runtime. Reactivate it in Settings.")
-    source.capabilities.require_operation(operation="application_migration", access="write",
-                                          capability="supports_schema_migrations")
+    require_data_source_access(source, access='write')
     engine = session.get_bind()
     from api.backend.backends.registry import backend_for
     backend = backend_for(source)

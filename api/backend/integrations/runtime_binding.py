@@ -38,6 +38,15 @@ class RuntimeStorageBinding:
                 raise RuntimeBindingError("hosted_runtime_rejects_local_storage")
             return
         expected = self.workspace
+        # Remote registrations share the local catalog. Execution still admits
+        # only the selected SQLite source through require_execution_source.
+        if row.class_type in {"postgresql", "timescale_db", "mysql", "mssql"} and row.uid != expected.data_source.uid and not row.is_default:
+            from api.backend.integrations.catalog_data_sources import parse_configuration
+            try:
+                parse_configuration(row.class_type, row.configuration)
+            except ValueError:
+                raise RuntimeBindingError() from None
+            return
         path = row.configuration.get("path") if isinstance(row.configuration, dict) else None
         if (
             row.uid != expected.data_source.uid
@@ -51,6 +60,6 @@ class RuntimeStorageBinding:
         ):
             raise RuntimeBindingError()
 
-    def require_source_management(self) -> None:
-        if self.workspace is not None:
+    def require_source_management(self, row=None) -> None:
+        if self.workspace is not None and row is not None and row.class_type == "sqlite":
             raise RuntimeBindingError("local_data_source_is_runtime_managed")

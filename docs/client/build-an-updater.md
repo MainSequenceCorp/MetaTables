@@ -48,6 +48,7 @@ Each invocation also saves its dependency graph, links dependency attempts to th
 existing root run, and reports node progress through the API. Open **Runs** in
 Admin or call `TableUpdateRun.get_graph()` to inspect that invocation and its
 exact logs. Scheduling remains with Main Sequence Jobs. See
-[Run history and graphs](../operations/run-history.md).
+[Runs and execution graphs](../concepts/runs-and-execution-graphs.md) for the
+concepts and [Run history and graphs](../operations/run-history.md) for API examples.
 For rollback or repair of output tails, use the scoped deletion interface described
 in [query and mutate](query-and-mutate.md).

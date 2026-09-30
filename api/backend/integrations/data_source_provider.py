@@ -31,10 +31,9 @@ class LocalDataSourceClient:
             return None
         return DataSourceMetadata(
             uid=uid, class_type=source.class_type, status=source.status,
-            storage_access_mode=source.capabilities.storage_access_mode,
+            storage_access_mode=source.storage_access_mode,
             display_name=source.display_name,
             default_schema=source.connection.default_schema,
-            enabled_capabilities=source.capabilities.enabled_capabilities,
         )
 
     def get(

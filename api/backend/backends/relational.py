@@ -21,7 +21,6 @@ from api.backend.backends.contracts import (
     PhysicalIndexStatistics,
     PhysicalIndexStatisticsError,
     PhysicalIntrospectionError,
-    PhysicalSnapshotError,
     PhysicalSnapshotPage,
     PhysicalTableDeleteError,
     PhysicalTableDeleteOutcomeUnknown,
@@ -38,6 +37,7 @@ from api.backend.backends.contracts import (
     TimeIndexWriteSnapshot,
 )
 from api.backend.backends.restricted_sql import RestrictedSQL
+from api.backend.domain.data_source_rules import require_data_source_access
 
 
 def identifier(value):
@@ -105,10 +105,8 @@ class RelationalTables:
             self.backend.catalog.column_type(column)
 
     @contextmanager
-    def connection(self, *, write, operation, capability, error, unknown=None):
-        self.source.capabilities.require_operation(
-            operation=operation, access="write" if write else "read", capability=capability
-        )
+    def connection(self, *, write, operation, error, unknown=None):
+        require_data_source_access(self.source, access='write' if write else 'read')
         with self.backend.connection() as connection:
             transaction = connection.begin()
             try:
@@ -124,7 +122,6 @@ class RelationalTables:
                 code = {
                     PhysicalIndexStatisticsError: "time_index_statistics_failed",
                     PhysicalIntrospectionError: "physical_table_introspection_failed",
-                    PhysicalSnapshotError: "physical_snapshot_failed",
                     PhysicalTableDeleteError: "physical_table_delete_failed",
                     PhysicalTableError: "physical_table_creation_failed",
                     TimeIndexDeleteError: "physical_time_index_delete_failed",
@@ -171,7 +168,6 @@ class RelationalTables:
         with self.connection(
             write=False,
             operation="meta_table_introspection",
-            capability="supports_table_introspection",
             error=PhysicalIntrospectionError,
         ) as connection:
             inspector = sa.inspect(connection)
@@ -287,7 +283,6 @@ class RelationalTables:
         with self.connection(
             write=True,
             operation="create_physical_table",
-            capability="supports_table_ddl",
             error=PhysicalTableError,
             unknown=PhysicalTableOutcomeUnknown,
         ) as connection:
@@ -332,37 +327,6 @@ class RelationalTables:
             index_count=len(contract.get("indexes", [])),
         )
 
-    def snapshot(
-        self,
-        *,
-        physical_schema,
-        physical_table_name,
-        limit,
-        offset,
-        statement_timeout_ms=15000,
-        column_types=None,
-    ):
-        if type(limit) is not int or not 1 <= limit <= 500:
-            raise PhysicalSnapshotError("invalid_snapshot_limit")
-        if type(offset) is not int or not 0 <= offset <= 1000000:
-            raise PhysicalSnapshotError("invalid_snapshot_offset")
-        with self.connection(
-            write=False,
-            operation="meta_table_data_snapshot",
-            capability="supports_compiled_select",
-            error=PhysicalSnapshotError,
-        ) as connection:
-            table = self.table(connection, physical_schema, physical_table_name, column_types)
-            self.validate_relations(connection, {(table.schema, table.name)}, set())
-            statement = sa.select(table).order_by(
-                *(list(table.primary_key) or [sa.literal_column("(SELECT NULL)")])
-            )
-            rows = [
-                dict(row)
-                for row in connection.execute(statement.limit(limit + 1).offset(offset)).mappings()
-            ]
-        return PhysicalSnapshotPage(tuple(rows[:limit]), limit, offset, len(rows) > limit)
-
     def drop(self, *, physical_schema, physical_table_name):
         return self.drop_many(tables=[(physical_schema, physical_table_name)])
 
@@ -370,7 +334,6 @@ class RelationalTables:
         with self.connection(
             write=True,
             operation="drop_tables",
-            capability="supports_table_ddl",
             error=PhysicalTableDeleteError,
             unknown=PhysicalTableDeleteOutcomeUnknown,
         ) as connection:
@@ -484,7 +447,6 @@ class RelationalTables:
         with self.connection(
             write=False,
             operation="time_index_query",
-            capability="supports_time_indexed_fetch",
             error=TimeIndexQueryError,
         ) as connection:
             table = self.table(connection, physical_schema, physical_table_name, column_types)
@@ -588,7 +550,6 @@ class RelationalTables:
         with self.connection(
             write=False,
             operation="time_index_tail",
-            capability="supports_time_indexed_fetch",
             error=TimeIndexReadError,
         ) as connection:
             table = self.table(connection, physical_schema, physical_table_name, column_types)
@@ -658,7 +619,6 @@ class RelationalTables:
         with self.connection(
             write=False,
             operation="time_index_statistics_refresh",
-            capability="supports_time_indexed_fetch",
             error=PhysicalIndexStatisticsError,
         ) as connection:
             table = self.table(connection, physical_schema, physical_table_name)
@@ -693,7 +653,6 @@ class RelationalTables:
         with self.connection(
             write=True,
             operation="time_index_chunk_write",
-            capability="supports_dynamic_tables",
             error=TimeIndexWriteError,
             unknown=TimeIndexWriteOutcomeUnknown,
         ) as connection:
@@ -767,7 +726,6 @@ class RelationalTables:
         with self.connection(
             write=True,
             operation="time_index_delete_after_date",
-            capability="supports_dynamic_tables",
             error=TimeIndexDeleteError,
             unknown=TimeIndexDeleteOutcomeUnknown,
         ) as connection:
@@ -794,6 +752,9 @@ class RelationalTables:
 
 
 class RelationalBackend:
+    def has_timescale(self, *, resolve_host=None):
+        return False
+
     def __init__(self, source, descriptor):
         self.source, self.descriptor = source, descriptor
         self.catalog = descriptor.catalog

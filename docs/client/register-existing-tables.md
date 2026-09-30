@@ -22,8 +22,8 @@ explicit namespace, useful description, and an identifier unique within the effe
 
 The result uses `management_mode="external_registered"`,
 `schema_management_mode="external_registered"`, and active provisioning. The
-DataSource's registration/introspection capabilities are checked before physical
-work. A Python contract passing validation does not establish that the physical
+DataSource's storage access mode is checked before physical work, which uses
+the selected engine's registration and introspection implementation. A Python contract passing validation does not establish that the physical
 relation matches it.
 
 Ordinary deletion removes the external catalog registration; it does not drop the

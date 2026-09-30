@@ -85,17 +85,6 @@ class TableBackend(Protocol):
         column_types: Mapping[str, str] | None = None,
     ) -> TimeIndexWriteSnapshot: ...
 
-    def snapshot(
-        self,
-        *,
-        physical_schema: str | None,
-        physical_table_name: str,
-        limit: int,
-        offset: int,
-        statement_timeout_ms: int = 15000,
-        column_types: Mapping[str, str] | None = None,
-    ) -> PhysicalSnapshotPage: ...
-
     def query(
         self,
         *,
@@ -198,6 +187,7 @@ class DatabaseBackend(Protocol):
     access: AccessBackend
 
     def validate(self) -> None: ...
+    def has_timescale(self, *, resolve_host=None) -> bool: ...
 
 
 class PhysicalConnectionUnavailable(RuntimeError):
@@ -268,14 +258,6 @@ class SQLExecutionError(ValueError):
         self.code = code
         self.detail = detail or code
         super().__init__(self.detail)
-
-
-class PhysicalSnapshotError(RuntimeError):
-    """A safe code that excludes SQL, connection parameters, and row data."""
-
-    def __init__(self, code: str) -> None:
-        self.code = code
-        super().__init__(code)
 
 
 @dataclass(frozen=True)

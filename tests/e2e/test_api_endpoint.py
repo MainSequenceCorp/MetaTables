@@ -214,7 +214,7 @@ def test_runtime_descriptor_remains_fresh_at_cached_endpoint(platform, monkeypat
         result.status_code = 200
         result._content = json.dumps({
             'git_source': None, 'dialect': 'postgresql', 'paramstyle': 'pyformat',
-            'data_source': {'uid': next(sources)}, 'default_schema': 'public', 'capabilities': [],
+            'data_source': {'uid': next(sources)}, 'default_schema': 'public',
         }).encode()
         return result
     monkeypatch.setattr(utils, 'make_request', request)

@@ -134,6 +134,17 @@ def test_history_preserves_topology_and_each_invocations_states(graph_app):
     assert failed["count"] == 1 and failed["results"][0]["uid"] == root["uid"]
     all_runs = f.http.get("/table-update-runs/", params={"root_only": True}).json()
     assert all_runs["count"] == 2 and all_runs["results"][0]["uid"] == newer["uid"]
+    # Table history includes dependency attempts, rather than only root runs.
+    table_history = f.http.get("/table-update-runs/", params={
+        "output_table_uid": str(f.tables["first"]), "limit": 1}).json()
+    assert table_history["count"] == 1
+    assert table_history["results"][0]["uid"] == first["uid"]
+    assert table_history["results"][0]["root_run_uid"] == root["uid"]
+    root_history = f.http.get("/table-update-runs/", params={
+        "output_table_uid": str(f.tables["root"]), "limit": 1, "offset": 1}).json()
+    assert root_history["count"] == 2 and root_history["results"][0]["uid"] == root["uid"]
+    assert f.http.get("/table-update-runs/", params={"output_table_uid": str(uuid4())}).json()["count"] == 0
+    assert f.http.get("/table-update-runs/", params={"output_table_uid": "invalid"}).status_code == 422
     for query in ({"outcome": "invented"}, {"start_time": "2026-09-29"},
                   {"start_time": "2026-09-29T00:00:00Z", "end_time": "2026-09-28T00:00:00Z"}):
         assert f.http.get("/table-update-runs/", params=query).status_code == 422

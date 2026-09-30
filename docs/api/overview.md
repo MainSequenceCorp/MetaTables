@@ -7,7 +7,7 @@ nodes, current update details, and run history.
 | Resource | Base path | Purpose |
 | --- | --- | --- |
 | Runtime context | `/runtime-context/` | Initialize the application with runtime mode, API endpoint, verified hosted Environment, and the nullable DataSource setting. |
-| DataSource | `/data-sources/` | Register and manage PostgreSQL, MySQL and MSSQL connections; validate current Secret-backed credentials. |
+| DataSource | `/data-sources/` | Register and manage PostgreSQL, MySQL and MSSQL connections; validate current CredentialStore references. |
 | MetaTable | `/meta-tables` | Contracts, metadata, registration, physical operations, SQL, and table-owned access grants. |
 | Namespace | `/namespaces` | Permission-filtered list, detail, and assigned table reads. |
 | TimeIndexMetaTable | `/time-index-meta-tables` | Time-index metadata, scoped reads/deletes, statistics, and inherited table operations. |
@@ -22,8 +22,8 @@ including slash conventions and time-index aliases. The API also exposes
 proof that a corresponding endpoint exists.
 
 A storage operation authenticates the caller, resolves current catalog membership,
-checks grants and lifecycle, resolves the registered connection and its platform Secret references through the SDK, checks
-source capabilities/access mode, then invokes the physical adapter. Catalog and
+checks grants and lifecycle, resolves the registered connection and its credential references through the injected CredentialStore, checks
+source storage access mode, then invokes the selected database backend. Catalog and
 physical effects use the connection adapter's transaction rules; SQLite shares the request transaction through savepoints.
 
 Public table responses contain metadata, physical binding, relationships, and

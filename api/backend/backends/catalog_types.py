@@ -18,3 +18,10 @@ def catalog_text():
         .with_variant(mysql.TEXT(charset="utf8mb4", collation="utf8mb4_bin"), "mysql")
         .with_variant(mssql.NVARCHAR(None, collation="Latin1_General_100_BIN2"), "mssql")
     )
+
+
+def credential_text():
+    """Encrypted PEM values can exceed MySQL TEXT's 64 KiB capacity."""
+    return (sa.Text()
+        .with_variant(mysql.LONGTEXT(charset="utf8mb4", collation="utf8mb4_bin"), "mysql")
+        .with_variant(mssql.NVARCHAR(None, collation="Latin1_General_100_BIN2"), "mssql"))

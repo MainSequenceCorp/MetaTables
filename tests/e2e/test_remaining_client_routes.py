@@ -19,7 +19,7 @@ from api.app.routes.table_introspection import data_source_provider, physical_in
 from api.app.routes.table_registration import physical_creator
 from api.app.routes.table_sql import sql_executor
 from api.backend.backends.contracts import SQLExecutionError
-from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
+
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
@@ -45,8 +45,7 @@ def closed_app(tmp_path, monkeypatch):
         pass
         session.commit()
     source = RuntimeDataSource(uid=source_uid, class_type='postgresql', status='AVAILABLE',
-        capabilities=DataSourceCapabilities(uid=source_uid,
-            storage_access_mode='read_write', default_schema='public', enabled_capabilities=CAPABILITIES),
+        storage_access_mode='read_write',
         connection=ConnectionSettings(host='localhost', port=5432, database_name='fixture', database_user='fixture',
             password=None, ssl_mode='disable', default_schema='public', default_charset=None,
             connection_timezone=None, tls_ca_certificate=None, tls_client_certificate=None, tls_client_key=None))
@@ -312,3 +311,13 @@ def test_time_index_inherited_routes_exclude_relational_rows(closed_app):
     assert f.http.patch(f'/time-index-meta-tables/{ordinary.uid}/', json={'description': 'incorrect kind'}).status_code == 404
     assert f.http.delete(f'/time-index-meta-tables/{ordinary.uid}/').status_code == 404
     assert f.http.get(f'/meta-tables/{ordinary.uid}/').status_code == 200
+
+def test_snapshot_endpoints_are_absent_and_datasource_query_remains(closed_app):
+    f = closed_app
+    paths = f.http.get('/openapi.json').json()['paths']
+    assert '/meta-tables/run-query/' in paths
+    assert not any('/snapshot' in path for path in paths)
+    for resource in ('meta-tables', 'time-index-meta-tables'):
+        for suffix in ('snapshot', 'snapshot/'):
+            response = f.http.get(f'/{resource}/{uuid4()}/{suffix}')
+            assert response.status_code == 404

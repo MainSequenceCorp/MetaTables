@@ -19,7 +19,6 @@ from api.app.routes.migration_connection import router as migration_connection_r
 from api.app.routes.namespaces import router as namespaces_router
 from api.app.routes.run_logs import router as run_logs_router
 from api.app.routes.runtime_context import router as runtime_context_router
-from api.app.routes.runtime_source_candidates import router as runtime_source_candidates_router
 from api.app.routes.schema_graph import router as schema_graph_router
 from api.app.routes.table_cascade import router as table_cascade_router
 from api.app.routes.table_crud import router as table_crud_router
@@ -149,7 +148,6 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     from api.app.runtime_control import router as runtime_control_router
     service.include_router(runtime_control_router)
     service.include_router(data_sources_router)
-    service.include_router(runtime_source_candidates_router)
     service.include_router(runtime_context_router)
     service.include_router(namespaces_router)
     service.include_router(contract_validation_router)

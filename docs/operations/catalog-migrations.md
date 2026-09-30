@@ -4,7 +4,7 @@ Settings selects the runtime mode and a DataSource. That database stores MetaTab
 system tables, including `data_source`, alongside user tables. There is no separate
 catalog connection to configure. Local and hosted use the same initialization flow.
 
-1. For Hosted mode, register a PostgreSQL, TimescaleDB, MySQL or MSSQL connection under **Admin → Data Sources**. This registration is available before the hosted catalog is initialized.
+1. For Hosted mode, register a PostgreSQL, TimescaleDB, MySQL or MSSQL connection under **MetaTables → Data Sources**. This registration is available before the hosted catalog is initialized.
 2. Open **Settings**, choose Hosted runtime mode, and select that registered DataSource from the list. Local mode instead prefills one branch-scoped SQLite file and uses **Check DataSource**. Choosing a hosted DataSource and switching modes are separate actions.
 3. For an empty or outdated database, click **Run MetaTables migrations**. This
    explicitly runs the packaged Alembic history. After success, the API saves the
@@ -25,7 +25,7 @@ The API owns these endpoints in both modes:
 | Endpoint | Action |
 | --- | --- |
 | `GET /runtime-context/` | Read runtime and bootstrap status, including before any catalog exists. |
-| `GET/POST /runtime-source-candidates/` | List or register connections available before hosted bootstrap. |
+| `GET/POST /data-sources/` | List or register DataSources, including before hosted bootstrap. |
 | `POST /runtime-bootstrap/hosted/select/` | Select a registered hosted DataSource while Local remains active. |
 | `POST /runtime-bootstrap/select/` | Select a registered DataSource in Hosted mode. |
 | `POST /runtime-bootstrap/configure/` | Hold and inspect a proposed `{display_name, class_type, configuration}`. |

@@ -59,7 +59,7 @@ against stale or mismatched run identities. Batch operations apply their own
 atomicity and validation rules; do not infer them from individual PATCH behavior.
 
 Chunk ingestion checks output edit rights, payload bounds, DataFrame/index types,
-and storage capability before writing. Statistics are refreshed from accepted data
+and storage access mode before writing. Statistics are refreshed from accepted data
 or physical state rather than trusting arbitrary caller-supplied progress.
 
 Tail deletion uses an inclusive time cutoff with optional dimension or exact

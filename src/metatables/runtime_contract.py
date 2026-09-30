@@ -29,8 +29,16 @@ class RuntimeBootstrapDescriptor(BaseModel):
     selected_source_uid: str | None = None
 
 
+class CredentialStoreDescriptor(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    provider: Literal["unconfigured", "sdk_secrets", "local_encrypted"]
+    status: Literal["uninitialized", "unavailable", "ready", "managed"]
+    error: str | None = None
+
+
 class RuntimeContext(BaseModel):
     application_migrations_available: bool = False
+    credential_store: CredentialStoreDescriptor | None = None
     is_admin: bool = False
     user_uid: str | None = None
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -51,4 +59,3 @@ class RuntimeContext(BaseModel):
     paramstyle: Literal["named", "pyformat", "qmark"] | None
     data_source: dict | None
     default_schema: str | None
-    capabilities: list[str]

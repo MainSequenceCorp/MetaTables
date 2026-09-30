@@ -14,6 +14,7 @@ nav:
       - Identity and scope: concepts/identity-and-scope.md
       - Contracts and lifecycle: concepts/table-contracts-and-lifecycle.md
       - Time-index tables and updates: concepts/time-index-tables-and-updates.md
+      - Runs and execution graphs: concepts/runs-and-execution-graphs.md
   - Security model:
       - Overview and status: security/index.md
       - Administration and table permissions: security/permissions.md
@@ -70,3 +71,4 @@ nav:
           - "0006: Historical run graphs and Runs menu": adr/api/0006-historical-run-graphs.md
           - "0007: Database-enforced table access": adr/api/0007-database-enforced-table-access.md
           - "0008: MySQL and MSSQL table workflows": adr/api/0008-mysql-mssql-table-workflows.md
+          - "0009: Shared CredentialStore and cross-platform keys": adr/api/0009-shared-credential-store.md

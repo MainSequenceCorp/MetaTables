@@ -1129,7 +1129,6 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
     configuration: dict | None = Field(default=None, repr=False)
     is_default: bool = False
     can_manage: bool = False
-    capabilities: list[str] = Field(default_factory=list)
     created_at: datetime.datetime | None = None
     extra_arguments: dict | None = Field(default=None, repr=False, exclude=True)
 

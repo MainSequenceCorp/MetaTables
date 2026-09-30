@@ -5,17 +5,14 @@ from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
 
 from api.backend.backends.adapters.sqlite_connection import normalize_schema
+from api.backend.domain.data_source_rules import require_data_source_access
 
 
 def introspect_sqlite_table(*, source, physical_schema, physical_table_name):
     from api.backend.backends.adapters.postgresql_introspection import PhysicalIntrospectionError
 
     normalize_schema(physical_schema)
-    source.capabilities.require_operation(
-        operation="meta_table_introspection",
-        access="read",
-        capability="supports_table_introspection",
-    )
+    require_data_source_access(source, access='read')
     # mode=ro prevents an introspection request from creating a missing store.
     url = URL.create("sqlite", database=str(source.connection.path))
     import sqlite3

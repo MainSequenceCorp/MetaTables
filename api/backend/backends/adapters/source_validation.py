@@ -8,6 +8,7 @@ from api.backend.backends.adapters.postgresql_connection import (
     _tls_file,
     open_postgresql_connection,
 )
+from api.backend.domain.data_source_rules import require_data_source_access
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
 
@@ -17,7 +18,7 @@ def _odbc_value(value):
 
 
 def validate_connection(source):
-    source.capabilities.require_access(access="read", operation="validate")
+    require_data_source_access(source, access='read')
     settings = source.connection
     with ExitStack() as stack:
         if source.class_type in {"postgresql", "timescale_db", "sqlite"}:

@@ -44,7 +44,7 @@ also uses SQLAlchemy to describe the user's application tables.
 | --- | --- |
 | Catalog | System tables for resources, contracts, grants, membership, updates and operations, stored in the runtime DataSource. |
 | Physical table | The relation containing application rows, identified by a DataSource, SQL schema, and table name. |
-| DataSource | The API-selected physical storage binding. Sources are registered in the API catalog; credentials reference platform Secrets. Local workspaces register API-owned SQLite files. |
+| DataSource | The API-selected physical storage binding. Sources are registered in the API catalog; credentials reference the runtime CredentialStore (local encrypted catalog records or hosted SDK Secrets). Local workspaces register API-owned SQLite files. |
 | Local workspace | A checkout and Git branch with one SQLite runtime database. |
 | Runtime binding | The selected mode and DataSource containing the system catalog and default application tables. |
 | MetaTable | A catalog identity bound to a physical table and its relational contract. |
@@ -53,7 +53,9 @@ also uses SQLAlchemy to describe the user's application tables.
 | TimeIndexMetaTable | A MetaTable whose rows have an ordered time-first observation coordinate. |
 | TimeIndexTableUpdater | Python logic that produces incremental rows for an existing time-index table. |
 | Update node | A catalog record for one configured producer and its output table. The client resource is `TimeIndexTableUpdate`. |
-| Update details / run | Current mutable execution state / a particular recorded execution. |
+| Update details | The updater's current mutable execution state and statistics. |
+| Run | One recorded updater execution with its own UID, timing, outcome, and logs. |
+| Root run and execution graph | One invocation's identity and saved dependency/table topology, linked to its dependency attempts. See [Runs and execution graphs](runs-and-execution-graphs.md). |
 | TimeIndexTableRef | A read-only reference to existing output; it does not construct or execute its producer. |
 | Migration provider | A selected Alembic stream, table models, metadata, and catalog registry binding. |
 | Physical-operation journal | Durable records used to coordinate catalog and physical effects when catalog and physical effects commit separately. |

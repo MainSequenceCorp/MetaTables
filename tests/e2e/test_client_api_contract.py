@@ -60,7 +60,7 @@ def test_standalone_local_cli_serves_the_python_library_without_browser_headers(
     catalog_engine.dispose()
     catalog_engine = engine_factory(workspace.catalog_url, allow_sqlite=True)
     configuration = tmp_path / "configuration.yaml"
-    configuration.write_text("local_mode_available: true\n")
+    configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     identity = runtime.LocalIdentity(uuid4(), workspace)
     monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda uid, *, local: (frozenset(), True))
 

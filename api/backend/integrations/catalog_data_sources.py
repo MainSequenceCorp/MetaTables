@@ -1,4 +1,4 @@
-"""Resolve registered sources and ordinary platform Secrets at connection time."""
+"""Resolve registered sources through the runtime's injected CredentialStore."""
 
 from contextlib import nullcontext
 from dataclasses import replace
@@ -9,7 +9,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
-from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
+from api.backend.integrations.credential_store import (
+    UnavailableCredentialStore,
+    bind_store,
+    resolve_optional,
+)
 from api.backend.integrations.runtime_binding import RuntimeStorageBinding
 from api.backend.integrations.runtime_data_sources import (
     ConnectionSettings,
@@ -83,31 +87,8 @@ def parse_configuration(engine, values):
     return model.model_validate(values)
 
 
-def resolve_secret(uid):
-    if uid is None:
-        return None
-    from mainsequence.client import Secret
-    try:
-        secret = Secret.get_by_uid(str(uid))
-        if secret.value is None:
-            raise ValueError("Secret has no value")
-        return secret.value.get_secret_value()
-    except Exception as exc:
-        # Keep the SDK's missing-Environment error on paths that actually need it.
-        from mainsequence.code_repository_context import (
-            CodeRepositoryEnvironmentContextRequiredError,
-        )
-        if isinstance(exc, CodeRepositoryEnvironmentContextRequiredError):
-            raise
-        raise DataSourceIntegrationError("data_source_secret_unavailable") from None
-
-
-def capabilities_for(engine):
-    from api.backend.backends.registry import engine_descriptor
-    return engine_descriptor(engine).capabilities
-
-
-def resolve_source(row, secret_resolver=resolve_secret, *, binding=None):
+def resolve_source(row, credentials=None, *, binding=None):
+    credentials = credentials or UnavailableCredentialStore()
     (binding or RuntimeStorageBinding()).validate_source(row)
     if row.storage_access_mode == "disabled":
         raise DataSourceIntegrationError("data_source_runtime_access_disabled")
@@ -118,7 +99,7 @@ def resolve_source(row, secret_resolver=resolve_secret, *, binding=None):
         connection = MSSQLConnectionSettings(
             host=config.host, port=config.port, database_name=config.database_name,
             database_user=config.database_user, default_schema=config.default_schema,
-            password=secret_resolver(config.password_secret_uid), encrypt=config.encrypt,
+            password=resolve_optional(credentials, config.password_secret_uid, "database_password"), encrypt=config.encrypt,
             trust_server_certificate=config.trust_server_certificate,
         )
     else:
@@ -126,26 +107,24 @@ def resolve_source(row, secret_resolver=resolve_secret, *, binding=None):
         connection = ConnectionSettings(
             host=config.host, port=config.port, database_name=config.database_name,
             database_user=config.database_user, default_schema=config.default_schema,
-            ssl_mode=config.ssl_mode, password=secret_resolver(config.password_secret_uid),
-            tls_ca_certificate=secret_resolver(config.tls_ca_secret_uid),
-            tls_client_certificate=secret_resolver(config.tls_certificate_secret_uid),
-            tls_client_key=secret_resolver(config.tls_key_secret_uid),
+            ssl_mode=config.ssl_mode, password=resolve_optional(credentials, config.password_secret_uid, "database_password"),
+            tls_ca_certificate=resolve_optional(credentials, config.tls_ca_secret_uid, "tls_ca"),
+            tls_client_certificate=resolve_optional(credentials, config.tls_certificate_secret_uid, "tls_certificate"),
+            tls_client_key=resolve_optional(credentials, config.tls_key_secret_uid, "tls_key"),
             default_charset=getattr(config, "default_charset", None), connection_timezone=None,
         )
     return RuntimeDataSource(
         uid=row.uid, class_type=row.class_type, display_name=row.display_name, status=row.status,
-        capabilities=DataSourceCapabilities(uid=row.uid, storage_access_mode=row.storage_access_mode,
-                                            default_schema=connection.default_schema,
-                                            enabled_capabilities=capabilities_for(row.class_type)),
+        storage_access_mode=row.storage_access_mode,
         connection=connection,
     )
 
 
 class CatalogDataSourceProvider:
-    def __init__(self, session_factory, secret_resolver=resolve_secret, *, binding=None, session=None):
+    def __init__(self, session_factory, credentials=None, *, binding=None, session=None):
         self.session_factory = (lambda: nullcontext(session)) if session is not None else session_factory
         self.session = session
-        self.secret_resolver = secret_resolver
+        self.credentials = credentials or UnavailableCredentialStore()
         self.binding = binding or RuntimeStorageBinding()
 
     def default_uid(self):
@@ -165,7 +144,7 @@ class CatalogDataSourceProvider:
             return DataSourceMetadata(uid=row.uid, class_type=row.class_type,
                 display_name=row.display_name, status=row.status, storage_access_mode=row.storage_access_mode,
                 default_schema=row.configuration.get("default_schema", "public"),
-                enabled_capabilities=capabilities_for(row.class_type))
+                )
 
     def get(self, uid):
         self.binding.require_execution_source(uid)
@@ -173,7 +152,7 @@ class CatalogDataSourceProvider:
             row = session.get(DataSource, uid)
             if row is None:
                 raise DataSourceIntegrationError("data_source_not_available")
-            source = resolve_source(row, self.secret_resolver, binding=self.binding)
+            source = resolve_source(row, bind_store(self.credentials, session), binding=self.binding)
             if self.session is not None and self.binding.source_uid == uid:
                 from api.backend.backends.contracts import OperationContext
                 from api.backend.backends.registry import engine_descriptor

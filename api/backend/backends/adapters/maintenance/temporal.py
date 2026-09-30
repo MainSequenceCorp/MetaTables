@@ -1,7 +1,7 @@
 """Local backend port of Connections temporal operations.
 
 These helpers are internal. HTTP callers must authorize catalog scope and resolve
-current DataSource capabilities before calling them. See docs/operations/database_operations.md.
+the selected DataSource and its storage access mode before calling them.
 """
 
 from __future__ import annotations

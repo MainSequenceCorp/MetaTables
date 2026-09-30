@@ -1,7 +1,7 @@
 """API-independent normalization of the relational MetaTable contract.
 
 Physical database
-existence, foreign-key target visibility, and DataSource capabilities are
+existence, foreign-key target visibility, and DataSource storage access are
 checked by later service operations, not this neutral payload validator.
 """
 

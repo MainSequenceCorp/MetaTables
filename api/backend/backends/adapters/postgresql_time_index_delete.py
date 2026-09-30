@@ -76,11 +76,6 @@ def delete_postgresql_time_index_tail(
     )
     if not params:
         raise TimeIndexDeleteError("delete_scope_required")
-    source.capabilities.require_operation(
-        operation="time_index_delete_after_date",
-        access="write",
-        capability="supports_dynamic_tables",
-    )
     relation = sql.Identifier(schema, table_name)
     with open_postgresql_connection(
         source, access="write", operation="time_index_delete_after_date"

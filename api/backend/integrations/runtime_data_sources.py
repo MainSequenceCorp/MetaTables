@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from api.backend.backends.contracts import OperationContext
-from api.backend.domain.data_source_rules import DataSourceCapabilities
+from api.backend.domain.data_source_rules import StorageAccessMode
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,6 @@ class DataSourceMetadata:
     storage_access_mode: str | None = None
     display_name: str | None = None
     default_schema: str | None = None
-    enabled_capabilities: frozenset[str] = frozenset()
 
 
 class DataSourceIntegrationError(RuntimeError):
@@ -68,13 +67,15 @@ class RuntimeDataSource:
     uid: UUID
     class_type: str
     status: str
-    capabilities: DataSourceCapabilities
+    storage_access_mode: StorageAccessMode
     connection: ConnectionSettings | SQLiteConnectionSettings | MSSQLConnectionSettings
     display_name: str | None = None
     extra_arguments: dict | None = None
     operation_context: OperationContext | None = field(default=None, repr=False, compare=False)
     execution_identity: object | None = field(default=None, repr=False, compare=False)
 
-    @property
-    def storage_access_mode(self) -> str:
-        return self.capabilities.storage_access_mode
+    def __post_init__(self):
+        if self.storage_access_mode not in ("read_write", "read_only", "disabled"):
+            raise ValueError("Unknown storage_access_mode")
+        if not self.connection.default_schema or "\x00" in self.connection.default_schema:
+            raise ValueError("Invalid DataSource default schema")

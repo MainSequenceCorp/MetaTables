@@ -37,7 +37,7 @@ def data_source_provider(request: Request, session: Session = Depends(catalog_se
         provider = runtime_data_sources(request.app.state.runtime)
         from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
         if request.app.state.runtime.bootstrap is not None and isinstance(provider, CatalogDataSourceProvider):
-            return CatalogDataSourceProvider(provider.session_factory, provider.secret_resolver,
+            return CatalogDataSourceProvider(provider.session_factory, provider.credentials,
                                              binding=provider.binding, session=session)
         return provider
     except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:

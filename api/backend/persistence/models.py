@@ -23,6 +23,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from api.backend.backends.catalog_types import catalog_string as String
 from api.backend.backends.catalog_types import catalog_text as Text
+from api.backend.backends.catalog_types import credential_text
 
 
 def utc_now() -> datetime:
@@ -31,6 +32,30 @@ def utc_now() -> datetime:
 
 class Base(DeclarativeBase):
     pass
+
+
+class CredentialVault(Base):
+    """Local catalog identity and authenticated key checks; never root keys."""
+
+    __tablename__ = "credential_vault"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    catalog_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    active_key_id: Mapped[str | None] = mapped_column(String(64))
+    key_checks: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class Credential(Base):
+    """Private local credentials. Hosted credentials remain managed SDK Secrets."""
+
+    __tablename__ = "credential"
+    uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    format_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    nonce: Mapped[str] = mapped_column(String(32), nullable=False)
+    ciphertext: Mapped[str] = mapped_column(credential_text(), nullable=False)
+    created_by_user_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class SQLSecurityState(Base):
@@ -63,7 +88,7 @@ class SQLTablePolicy(Base):
 
 
 class DataSource(Base):
-    """Application connection registration; credentials are platform Secret references."""
+    """Connection registration with opaque CredentialStore UUID references."""
 
     __tablename__ = "data_source"
     __table_args__ = (

@@ -572,10 +572,10 @@ class BaseTimeIndexTableUpdateManager:
                     meta_table_uid = self.output_table.get_meta_table_uid()
                     physical_schema = _output_table_physical_schema(self.output_table)
                     physical_table_name = _output_table_physical_table_name(self.output_table)
-                    self.logger.warning(
+                    self.logger.debug(
                         f"TimeIndexTableUpdate {self.update_hash} for MetaTable {meta_table_uid} "
                         f"(physical_schema={physical_schema}, "
-                        f"physical_table_name={physical_table_name}) not found in backend"
+                        f"physical_table_name={physical_table_name}) not registered in backend yet"
                     )
                 new_future.set_result(result)
             except Exception as exc:

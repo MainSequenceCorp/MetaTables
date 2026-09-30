@@ -141,7 +141,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     listener.listen(128)
     port = listener.getsockname()[1]
     configuration_file = tmp_path / "configuration.yaml"
-    configuration_file.write_text("local_mode_available: true\n")
+    configuration_file.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     if request.param.startswith("sqlite"):
         config = RuntimeConfig(
             configuration_path=configuration_file,
@@ -300,7 +300,7 @@ def test_real_tutorial(api_runtime):
     context = get_runtime_context()
     if context.dialect == "sqlite":
         assert context.git_source is not None
-        assert not any("postgresql" in name or "timescale" in name for name in context.capabilities)
+        assert context.paramstyle == "named"
     else:
         assert context.git_source is None
     for iteration in range(2):

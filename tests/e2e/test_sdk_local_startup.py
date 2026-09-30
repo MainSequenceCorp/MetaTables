@@ -79,7 +79,7 @@ def test_local_startup_with_real_sdk_session(tmp_path, case):
 
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    (checkout / "configuration.yaml").write_text("local_mode_available: true\n")
+    (checkout / "configuration.yaml").write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     if case != "invalid_git":
         for arguments in (
             ["init", "-b", "fixture"],
@@ -104,6 +104,7 @@ def test_local_startup_with_real_sdk_session(tmp_path, case):
         finally:
             server.shutdown()
             worker.join(timeout=3)
+    assert calls, result.stderr
     assert calls[0] == ("GET", "/api/v1/users/me/", "Bearer synthetic-access")
     if case in {"valid", "refresh_accepted"}:
         assert result.returncode == 0, result.stderr

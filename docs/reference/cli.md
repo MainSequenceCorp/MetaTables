@@ -10,6 +10,10 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | --- | --- | --- |
 | `metatables code-repository time-index-table-updates list` | code_repository_id, --filter, --show-filters, --timeout |  |
 | `metatables copy-metatables-skills` | --path, --dry-run | Copy packaged client skills into a consuming project's .agents/skills/metatables/. |
+| `metatables credentials import-sdk` | --database, --configuration | Explicitly import existing SDK references into this local catalog. |
+| `metatables credentials initialize` | --database, --configuration | Initialize the local key after explicit catalog migrations. |
+| `metatables credentials remove-unused` | uid, --database, --configuration | Delete one unreferenced local credential; never deletes an SDK Secret. |
+| `metatables credentials rotate-key` | key_id, --database, --configuration, --batch-size | Resume local key rotation; keep old keys for retained backups. |
 | `metatables meta-table delete` | uid, --timeout |  |
 | `metatables meta-table detail` | uid, --timeout |  |
 | `metatables meta-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |

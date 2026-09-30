@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.backend.backends.adapters.postgresql_tables import PhysicalTableOutcomeUnknown
 from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
-from api.backend.domain.data_source_rules import DataSourceCapabilities
+
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import (
     ConnectionSettings,
@@ -64,14 +64,7 @@ def context():
         uid=source_uid,
         class_type="postgresql",
         status="AVAILABLE",
-        capabilities=DataSourceCapabilities(
-            uid=source_uid,
-            storage_access_mode="read_write",
-            default_schema="public",
-            enabled_capabilities=frozenset(
-                {"supports_postgresql_connection", "supports_table_ddl"}
-            ),
-        ),
+        storage_access_mode='read_write',
         connection=ConnectionSettings(
             host="127.0.0.1",
             port=5435,

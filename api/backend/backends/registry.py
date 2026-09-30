@@ -9,18 +9,7 @@ from api.backend.backends.contracts import CatalogBackend, DatabaseBackend
 from api.backend.backends.hosted import MSSQLCatalog, MySQLCatalog
 from api.backend.backends.native import PostgreSQLBackend, SQLiteBackend, TimescaleBackend
 from api.backend.backends.relational import MSSQLBackend, MySQLBackend
-from api.backend.domain.data_source_rules import CAPABILITIES
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
-
-EXTENSIONS = frozenset(
-    {
-        "supports_timescale_extension",
-        "supports_hypertables",
-        "supports_compression_policy",
-        "supports_retention_policy",
-    }
-)
-CORE = CAPABILITIES - EXTENSIONS - {"supports_postgresql_connection"}
 
 
 @dataclass(frozen=True)
@@ -28,18 +17,9 @@ class EngineDescriptor:
     class_type: str
     dialect: str
     paramstyle: str
-    factory: type | None
+    factory: type
     catalog: CatalogBackend
-    extensions: frozenset[str] = frozenset()
     borrow_request_transaction: bool = False
-
-    @property
-    def capabilities(self):
-        return CORE | self.extensions if self.factory is not None else frozenset()
-
-    @property
-    def table_workflows(self):
-        return self.factory is not None
 
     def validate_connection(self, source):
         from api.backend.backends.adapters.source_validation import validate_connection
@@ -62,7 +42,6 @@ ENGINES = {
         "pyformat",
         PostgreSQLBackend,
         PostgreSQLCatalog(),
-        frozenset({"supports_postgresql_connection"}),
     ),
     "timescale_db": EngineDescriptor(
         "timescale_db",
@@ -70,7 +49,6 @@ ENGINES = {
         "pyformat",
         TimescaleBackend,
         PostgreSQLCatalog(),
-        EXTENSIONS | {"supports_postgresql_connection"},
     ),
     "mysql": EngineDescriptor("mysql", "mysql", "pyformat", MySQLBackend, MySQLCatalog()),
     "mssql": EngineDescriptor("mssql", "mssql", "qmark", MSSQLBackend, MSSQLCatalog()),
@@ -91,15 +69,12 @@ def backend_for(source) -> DatabaseBackend:
     bound = getattr(source, "_database_backend", None)
     if bound is None:
         descriptor = engine_descriptor(source.class_type)
-        if descriptor.factory is None:
-            raise DataSourceIntegrationError("data_source_workflows_unavailable")
         bound = descriptor.factory(source, descriptor)
         object.__setattr__(source, "_database_backend", bound)
     return bound
 
 
-def backend_for_engine(candidate, *, workspace=None) -> DatabaseBackend:
-    from api.backend.domain.data_source_rules import DataSourceCapabilities
+def backend_for_engine(candidate, credentials=None, *, workspace=None) -> DatabaseBackend:
     from api.backend.integrations.catalog_data_sources import resolve_source
     from api.backend.integrations.runtime_data_sources import (
         RuntimeDataSource,
@@ -107,7 +82,6 @@ def backend_for_engine(candidate, *, workspace=None) -> DatabaseBackend:
     )
 
     if workspace is not None:
-        descriptor = engine_descriptor(candidate["class_type"])
         from pathlib import Path
 
         return backend_for(
@@ -116,12 +90,7 @@ def backend_for_engine(candidate, *, workspace=None) -> DatabaseBackend:
                 class_type="sqlite",
                 status="AVAILABLE",
                 display_name=candidate["display_name"],
-                capabilities=DataSourceCapabilities(
-                    uid=workspace.data_source.uid,
-                    storage_access_mode="read_write",
-                    default_schema="public",
-                    enabled_capabilities=descriptor.capabilities,
-                ),
+                storage_access_mode="read_write",
                 connection=SQLiteConnectionSettings(Path(candidate["configuration"]["path"])),
             )
         )
@@ -132,4 +101,4 @@ def backend_for_engine(candidate, *, workspace=None) -> DatabaseBackend:
         storage_access_mode="read_write",
         status="AVAILABLE",
     )
-    return backend_for(resolve_source(row))
+    return backend_for(resolve_source(row, credentials))

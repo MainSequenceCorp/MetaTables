@@ -15,9 +15,8 @@ from api.backend.backends.adapters.postgresql_connection import (
     DATABASE_ERRORS,
     open_postgresql_connection,
 )
-from api.backend.backends.adapters.postgresql_snapshot import PhysicalSnapshotPage
 from api.backend.backends.adapters.sqlite_connection import configure_cursor
-from api.backend.backends.contracts import TimeIndexReadError
+from api.backend.backends.contracts import PhysicalSnapshotPage, TimeIndexReadError
 from api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 
@@ -119,11 +118,6 @@ def fetch_postgresql_time_index_tail(
         sql.Identifier(schema, table_name),
         where_sql,
         order_sql,
-    )
-    source.capabilities.require_operation(
-        operation="time_index_tail",
-        access="read",
-        capability="supports_time_indexed_fetch",
     )
     with open_postgresql_connection(source, access="read", operation="time_index_tail") as connection:
         try:

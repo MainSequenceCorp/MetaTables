@@ -59,7 +59,7 @@ def transition_catalog():
 def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_path, monkeypatch, transition_catalog):
     catalog = transition_catalog
     configuration = tmp_path / "configuration.yaml"
-    configuration.write_text("local_mode_available: true\n")
+    configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     project = Path(__file__).resolve().parents[2]
     environment = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR") if name in os.environ}
     environment.update(METATABLES_LOCAL_STORAGE_DIR=str(tmp_path / "storage"),
@@ -129,7 +129,7 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
                 original_pid = workers[-1].pid
                 from sqlalchemy.engine import make_url
                 parsed = make_url(catalog)
-                registered = post_when_idle("/runtime-source-candidates/", json={"display_name": "Hosted runtime", "class_type": "postgresql", "configuration": {
+                registered = post_when_idle("/data-sources/", json={"display_name": "Hosted runtime", "class_type": "postgresql", "configuration": {
                     "host": parsed.host, "port": parsed.port, "database_name": parsed.database, "database_user": parsed.username, "ssl_mode": "disable", "password_secret_uid": str(uuid4())}})
                 assert registered.status_code == 201, registered.text
                 response = post_when_idle("/runtime-bootstrap/hosted/select/", json={"source_uid": registered.json()["uid"]})

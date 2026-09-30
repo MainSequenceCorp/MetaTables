@@ -41,7 +41,7 @@ producer identity, but does not isolate the physical output table or its rows.
 ## Dependencies and execution state
 
 Return dependencies deterministically from `dependencies()`. Updater dependencies
-can be scheduled/executed; `TimeIndexTableRef` dependencies contribute lineage and
+can be executed within the invocation; `TimeIndexTableRef` dependencies contribute lineage and
 read access without running a producer. Dependency selection that changes output
 belongs in hashed configuration.
 
@@ -50,6 +50,10 @@ individual executions, their status, and associated timing/error information.
 Execution operations check the active run identity and current output grants.
 Statistics are derived from accepted data and physical state; a client's claimed
 statistics do not authorize or prove an upload.
+
+[Runs and execution graphs](runs-and-execution-graphs.md) explains root invocations,
+dependency attempts, captured table connections, node outcomes, and exact run logs.
+Main Sequence Jobs owns scheduling; MetaTables records each execution separately.
 
 Use the API's scoped `delete_after_date(...)` for rollback of updater output.
 A missing cutoff is accepted only with explicit dimension or coordinate scope;

@@ -63,7 +63,7 @@ def source(engine, engine_kind):
     from pathlib import Path
 
     from api.backend.backends.registry import engine_descriptor
-    from api.backend.domain.data_source_rules import DataSourceCapabilities
+
     from api.backend.integrations.runtime_data_sources import (
         ConnectionSettings,
         MSSQLConnectionSettings,
@@ -108,12 +108,7 @@ def source(engine, engine_kind):
         class_type=engine_kind,
         status="AVAILABLE",
         connection=settings,
-        capabilities=DataSourceCapabilities(
-            uid=uid,
-            storage_access_mode="read_write",
-            default_schema=schema,
-            enabled_capabilities=engine_descriptor(engine_kind).capabilities,
-        ),
+        storage_access_mode='read_write',
     )
 
 
@@ -145,7 +140,7 @@ def physical_table(engine, source, backend):
 
 
 @pytest.fixture
-def api_client(engine, source, monkeypatch):
+def api_client(engine, source, monkeypatch, tmp_path):
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -212,8 +207,12 @@ def api_client(engine, source, monkeypatch):
             default_uid=lambda: source.uid,
         )
 
-    app = create_app(RuntimeConfig.from_environment({}))
+    configuration = tmp_path / "configuration.yaml"
+    configuration.write_text("local_mode_available: false\n")
+    app = create_app(RuntimeConfig(local_mode=False, configuration_path=configuration))
     app.dependency_overrides[catalog_session] = sessions
+    from api.app.routes.data_sources import registration_session
+    app.dependency_overrides[registration_session] = sessions
     app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
         user, True, frozenset(), True
     )
@@ -228,7 +227,7 @@ def api_client(engine, source, monkeypatch):
         display_name="Contract database",
         storage_access_mode="read_write",
         default_schema=source.connection.default_schema,
-        enabled_capabilities=source.capabilities.enabled_capabilities,
+
     )
     monkeypatch.setattr(
         "api.app.routes.table_response.response_data_source_provider",

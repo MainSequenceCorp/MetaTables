@@ -3,7 +3,6 @@ from api.backend.backends import contracts
 from api.backend.backends.adapters import (
     postgresql_cascade_delete,
     postgresql_introspection,
-    postgresql_snapshot,
     postgresql_table_delete,
     postgresql_tables,
     postgresql_time_index,
@@ -17,10 +16,6 @@ from api.backend.backends.adapters import (
 class NativeTables:
     def __init__(self, source):
         self.source = source
-
-    def snapshot(self, **command):
-        command.pop("column_types", None)
-        return postgresql_snapshot.fetch_postgresql_table_snapshot(source=self.source, **command)
 
     def introspect(self, **command):
         return postgresql_introspection.introspect_postgresql_table(source=self.source, **command)
@@ -84,9 +79,20 @@ class PostgreSQLBackend:
         from api.backend.backends.adapters.source_validation import validate_connection
         return validate_connection(self.source)
 
+    def has_timescale(self, *, resolve_host=None):
+        """Resolve the optional extension against this DataSource at invocation."""
+        from api.backend.backends.adapters.postgresql_connection import open_postgresql_connection
+        with open_postgresql_connection(self.source, access="read", operation="timescale_status", resolve_host=resolve_host) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')")
+                return bool(cursor.fetchone()[0])
+
 
 class SQLiteBackend(PostgreSQLBackend):
     tables_type = SQLiteTables
+
+    def has_timescale(self, *, resolve_host=None):
+        return False
 
     def __init__(self, source, descriptor):
         super().__init__(source, descriptor)

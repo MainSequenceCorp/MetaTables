@@ -25,9 +25,6 @@ def drop_postgresql_table(
         raise PhysicalTableDeleteError("invalid_physical_identity")
     if not isinstance(physical_table_name, str) or not physical_table_name or "\x00" in physical_table_name:
         raise PhysicalTableDeleteError("invalid_physical_identity")
-    source.capabilities.require_operation(
-        operation="delete_physical_table", access="write", capability="supports_table_ddl"
-    )
     with open_postgresql_connection(source, access="write", operation="delete_physical_table") as connection:
         try:
             with connection.cursor() as cursor:

@@ -18,9 +18,35 @@ from api.backend.integrations.platform_principals import (
 from api.backend.persistence.catalog import CatalogRepository
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.locking import lock_catalog
-from api.backend.persistence.models import GrantAudit, MetaTable, Namespace
+from api.backend.persistence.models import DataSource, GrantAudit, MetaTable, Namespace, SQLSecurityState, SQLTablePolicy
 
 router = APIRouter(tags=["Security"])
+
+
+@router.get("/security/database-permissions/")
+def database_permission_status(actor=Depends(require_admin_actor), session: Session = Depends(catalog_session)):
+    """Read durable permission/admission state without resolving Secrets or repairing grants."""
+    source = session.scalar(select(DataSource).where(DataSource.is_runtime.is_(True)))
+    if source is None:
+        source = session.scalar(select(DataSource).where(DataSource.is_default.is_(True)))
+    if source is None:
+        raise HTTPException(503, "No runtime DataSource is registered.")
+    state = session.get(SQLSecurityState, 1)
+    policies = {policy.table_uid: policy for policy in session.scalars(select(SQLTablePolicy))}
+    tables = session.scalars(select(MetaTable).where(MetaTable.data_source_uid == source.uid,
+        MetaTable.provisioning_status == "active").order_by(MetaTable.physical_table_name, MetaTable.uid)).all()
+    missing = sum(table.uid not in policies for table in tables)
+    ready = bool(state and state.ready)
+    pending = bool(state and state.pending)
+    status = "repair_required" if not ready or missing else "pending" if pending else "ready"
+    return dict(status=status, sql_enabled=ready, synchronization_pending=pending,
+        data_source_uid=str(source.uid), data_source_name=source.display_name, engine=source.class_type,
+        enforcement="sqlite_authorizer" if source.class_type == "sqlite" else "database_roles",
+        active_tables=len(tables), covered_tables=len(tables) - missing, missing_policies=missing,
+        tables=[dict(uid=str(table.uid), name=table.physical_table_name,
+            schema=policies[table.uid].schema_name if table.uid in policies else table.physical_schema,
+            policy_present=table.uid in policies,
+            writes_supported=bool(table.uid in policies and policies[table.uid].writable)) for table in tables])
 
 
 @router.post("/security/reconcile/")
@@ -31,7 +57,11 @@ def reconcile_database_permissions(actor=Depends(require_admin_actor),
     from api.backend.persistence.models import SQLSecurityState
     backend = backend_for(sources.get(sources.default_uid()))
     lock_catalog(session)
-    session.get(SQLSecurityState, 1).ready = False
+    state = session.get(SQLSecurityState, 1)
+    if state is None:
+        state = SQLSecurityState(id=1, ready=False, pending=True, manifest={})
+        session.add(state)
+    state.ready = False
     session.info["sql_security_maintenance"] = True
     session.commit()
     try:

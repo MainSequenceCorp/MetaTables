@@ -1,9 +1,14 @@
 # DataSource management API
 
-The MetaTables API owns database registrations. Its Python client and Admin site
-both use these endpoints; neither calls a platform DataSource service. Registration
-stores connection settings and platform Secret UIDs, never password or private-key
-values. The API resolves current Secret values when opening a connection.
+The API owns one injected [CredentialStore](../adr/api/0009-shared-credential-store.md).
+Hosted mode uses Main Sequence SDK Secrets with their existing managed protection.
+Local mode uses encrypted credential records in the MetaTables catalog and a native
+keyring or protected-file key provider. It requires no hosted Secret context.
+
+The Python client and Admin site use the same registration endpoints. A write-only
+`password` is persisted by the selected store; only its opaque UUID is saved in
+`configuration.password_secret_uid`. That existing field name stays compatible.
+The API resolves the credential through the same store when opening a connection.
 
 PostgreSQL, TimescaleDB, MySQL and Microsoft SQL Server (MSSQL) support this
 management lifecycle and the complete table workflow on the selected runtime source. See the [engine support matrix](../concepts/data-sources.md#supported-engines-and-operations).
@@ -12,24 +17,25 @@ name or inspect a database server to choose one. Validation connects with the
 selected driver and runs `SELECT 1`. For `timescale_db`, that probe does not
 verify that the TimescaleDB extension is installed in the target database.
 
-Initialize the runtime through [Settings bootstrap](../operations/catalog-migrations.md)
-before using this registry API. The active runtime DataSource hosts the system catalog
-and default application tables. It exposes `can_manage: false` here in both modes;
-configuration, inspection and selection belong to Settings. Other registrations cannot
-replace it by setting `is_default`.
+The **Data Sources** section and `/data-sources/` expose one registration workflow.
+Hosted database DataSources can be registered before hosted runtime initialization.
+In Local mode, run system migrations in Settings first; remote registrations then
+use the same catalog table as the SQLite runtime row. The initialized
+workspace SQLite DataSource appears in the same list and remains runtime-managed
+with `can_manage: false`. Its storage and access cannot be changed through this API.
 
-The Admin site's **Data Sources** section also manages pre-bootstrap runtime candidates
-through `/runtime-source-candidates/`. These registrations can be created before the
-hosted catalog exists. Settings lists eligible PostgreSQL, TimescaleDB, MySQL and MSSQL candidates and
-selects one by UID through `/runtime-bootstrap/hosted/select/` while Local is active or
-`/runtime-bootstrap/select/` in Hosted mode. Selection does not itself switch runtime mode.
+Settings lists eligible PostgreSQL, TimescaleDB, MySQL and MSSQL DataSources from
+that same registry and selects one by UID through `/runtime-bootstrap/hosted/select/`
+while Local is active or `/runtime-bootstrap/select/` in Hosted mode. Selection does
+not itself switch runtime mode. Registration preserves the UID when its catalog is
+initialized. The API's private pre-initialization storage is an implementation detail.
 
-Registry management mutations are hosted-only. Local mode exposes the workspace SQLite
-source as read-only metadata with `can_manage: false`; all POST, PATCH and DELETE
-operations below return `409 local_data_source_is_runtime_managed`. Hosted mode
-rejects SQLite records with `hosted_runtime_rejects_local_storage`, including
-records introduced outside this API. The same binding guards table operations
-and migration connections before credentials or file paths can be returned.
+The active runtime DataSource hosts the system catalog and default application
+tables. It exposes `can_manage: false`; configuration, inspection and selection
+belong to Settings. Other registrations cannot replace it by setting `is_default`.
+Hosted mode rejects injected SQLite catalog records with
+`hosted_runtime_rejects_local_storage`. Execution remains bound to the selected
+runtime DataSource; registering another database does not enable its table operations.
 
 ## Install drivers on the API server
 
@@ -50,10 +56,10 @@ or [macOS](https://learn.microsoft.com/en-us/sql/connect/odbc/linux-mac/install-
 The API uses the installed driver name `ODBC Driver 18 for SQL Server`.
 The Admin browser and Python HTTP client do not connect to databases directly.
 
-The API host must be able to reach the registered database. Password and TLS Secret
-UIDs must be accessible through the API process's ordinary SDK Secret context.
-The SDK's Environment requirement for Secrets remains unchanged; local SQLite
-uses no Secret and does not need a registered branch.
+The API host must reach the database. Hosted UUIDs resolve through the ordinary SDK
+Secret context. Local UUIDs resolve in the catalog and require its original encryption
+keys; local saves and validation make no platform Secret calls. See
+[local credential configuration and recovery](../operations/local-runtime.md#local-credentials).
 
 ## Routes
 
@@ -63,29 +69,39 @@ uses no Secret and does not need a registered branch.
 | `POST /data-sources/` | Create a registration; returns `201`. Does not connect to the database. |
 | `GET /data-sources/{uid}/` | Read one registration. |
 | `PATCH /data-sources/{uid}/` | Change display name, access mode, default, or replace the complete connection configuration. |
-| `POST /data-sources/{uid}/validate/` | Resolve Secrets, connect using the selected engine, run `SELECT 1`, and close the connection. |
+| `POST /data-sources/{uid}/validate/` | Resolve credentials, connect using the selected engine, run `SELECT 1`, and close the connection. |
 | `DELETE /data-sources/{uid}/` | Remove an unused, nondefault registration; returns `204`. Preserves physical data and Secrets. |
 
 Responses include `uid`, `display_name`, `class_type`, `status`,
-`storage_access_mode`, `is_default`, `can_manage`, `created_at`, `configuration`,
-and `capabilities`. Only Organization admins receive configuration and Secret UIDs;
+`storage_access_mode`, `is_default`, `can_manage`, `created_at`, and `configuration`. Only Organization admins receive configuration and Secret UIDs;
 others receive `configuration: null` and `can_manage: false`. SQLite configuration
 is always hidden and its file path is controlled by the launcher.
 
-Creation requires `display_name`, `class_type`, and `configuration`.
+Creation requires `display_name`, `class_type`, and `configuration`. The Admin
+form asks for a password; users do not need to create a Secret first. API clients
+may instead supply an existing `configuration.password_secret_uid`.
+`PATCH` accepts a new write-only `password` to replace that reference. Omitting
+the password preserves the existing reference. Password whitespace is preserved,
+and plaintext never appears in registration responses or saved registrations.
 `storage_access_mode` defaults to `read_write`; `is_default` defaults to `false`.
 Use `read_only` to block table writes and `disabled` to block connections and
-Secret resolution. A configured `AVAILABLE` status is not a continuous health
+credential resolution. A configured `AVAILABLE` status is not a continuous health
 check: explicitly validate after registration or a configuration change.
 
 ## Connection configuration
 
 All remote engines require `host`, `database_name`, and `database_user`.
-`password_secret_uid` is a UUID referencing a platform Secret. It is required
+`password_secret_uid` is an opaque CredentialStore UUID: a local encrypted record
+or a hosted SDK Secret. It is required
 for the selected hosted runtime, including databases that otherwise permit
 passwordless administrator connections: caller credentials are derived from it.
-Plaintext passwords, connection strings, arbitrary driver options, and unknown
-fields are rejected. Ports must be between 1 and 65535.
+The write-only password is a top-level request field, separate from persistent
+`configuration`. Plaintext passwords inside configuration, connection strings,
+arbitrary driver options, and unknown fields are rejected. Ports must be between
+1 and 65535. The API fails without saving a DataSource if it cannot create its
+credential. Local credentials roll back with their DataSource transaction. Hosted
+failures attempt compensation for newly created SDK Secrets only. Successful
+replacement preserves the previous credential; cleanup is explicit.
 
 | Engine | Options and defaults |
 | --- | --- |
@@ -95,7 +111,8 @@ fields are rejected. Ports must be between 1 and 65535.
 
 PostgreSQL and MySQL accept optional `tls_ca_secret_uid`,
 `tls_certificate_secret_uid`, and `tls_key_secret_uid`. Supply client certificate
-and key together. These reference PEM Secret values; temporary private files are
+and key together. The API also accepts write-only top-level `tls_ca`,
+`tls_certificate` and `tls_key` fields to create or replace those references. These reference PEM credentials resolved through the selected store; temporary private files are
 removed when the connection closes. `verify-full` verifies certificate identity;
 `require` requests encryption without certificate identity verification. MySQL
 validation also checks the negotiated TLS cipher and rejects an unencrypted session.
@@ -116,8 +133,7 @@ JSON bodies and a small client script. Those same bodies can be submitted to
 In MetaTables Admin, open **Data Sources → Register source**, choose an engine,
 fill in connection settings and Secret UIDs, and save. The form supplies the
 engine's defaults and only its supported TLS options. Open the saved source to
-validate, edit, disable, or remove it. Table-capable sources also offer default
-selection. All hosted engines use the same bootstrap and table APIs.
+validate, edit, disable, or remove it. Select the runtime DataSource in Settings. All hosted engines use the same bootstrap and table APIs.
 
 For a configuration edit, submit the complete configuration rather than a nested
 partial patch. The registration's engine cannot change; create another registration
@@ -128,10 +144,12 @@ for a different engine. The default schema of a referenced source cannot change.
 - `403`: another caller tried to manage the registration or replace its default.
 - `404`: the registration does not exist.
 - `409`: a source is disabled during validation, referenced/default during deletion,
-  has a protected schema, lacks table capabilities for default selection, or the
+  has a protected schema, or the
   operation conflicts with the runtime's fixed storage binding.
 - `422`: invalid engine, configuration, field type, or Secret UID.
-- `503`: connection validation failed, including unavailable drivers or Secrets.
+- `503`: connection or credential storage failed, including unavailable drivers,
+  keys, catalog initialization or hosted Secrets. Runtime-context reports the
+  nonsecret credential-store provider, status and actionable error.
   Driver diagnostics and credentials are not returned. Validation failure records
   `FAILED`; a later successful validation records `AVAILABLE`.
 
@@ -166,4 +184,8 @@ checks permissions during each query. See [security](../security/index.md).
 MySQL uses `pyformat` parameters and SQL Server uses ordered `qmark` parameters.
 Both share the normal compiled SQL endpoint and limits. SQL Server upserts use a
 parameterized `MERGE` with `HOLDLOCK`; MySQL uses `ON DUPLICATE KEY UPDATE`.
-Timescale extension operations remain specific to TimescaleDB.
+Timescale extension operations check the installed extension in the selected
+PostgreSQL database at invocation. Registering `timescale_db` does not establish
+that the extension exists. User roles and grants authorize operations; database
+features are resolved by the bound backend. Responses contain no static
+`supports_*` list and the Admin detail view has no capability table.

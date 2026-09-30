@@ -211,9 +211,6 @@ def create_physical_table(
     """
     if management_mode != "platform_managed":
         raise PhysicalTableError("external_table_creation_not_supported")
-    source.capabilities.require_operation(
-        operation="create_physical_table", access="write", capability="supports_table_ddl"
-    )
     resolved_schema = schema_name or source.connection.default_schema
     statements, index_count = _create_statements(
         schema_name=resolved_schema,

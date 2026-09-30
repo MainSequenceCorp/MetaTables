@@ -250,6 +250,47 @@
         "title": "CreateUpdateRun",
         "type": "object"
       },
+      "CredentialStoreDescriptor": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "provider": {
+            "enum": [
+              "unconfigured",
+              "sdk_secrets",
+              "local_encrypted"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "uninitialized",
+              "unavailable",
+              "ready",
+              "managed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "status"
+        ],
+        "title": "CredentialStoreDescriptor",
+        "type": "object"
+      },
       "DataSourceSummary": {
         "properties": {
           "badges": {
@@ -926,6 +967,21 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "password": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
           "storage_access_mode": {
             "default": "read_write",
             "enum": [
@@ -935,6 +991,51 @@
             ],
             "title": "Storage Access Mode",
             "type": "string"
+          },
+          "tls_ca": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Ca"
+          },
+          "tls_certificate": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Certificate"
+          },
+          "tls_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Key"
           }
         },
         "required": [
@@ -1206,6 +1307,21 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "password": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
           "storage_access_mode": {
             "default": "read_write",
             "enum": [
@@ -1215,6 +1331,51 @@
             ],
             "title": "Storage Access Mode",
             "type": "string"
+          },
+          "tls_ca": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Ca"
+          },
+          "tls_certificate": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Certificate"
+          },
+          "tls_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Key"
           }
         },
         "required": [
@@ -1535,6 +1696,21 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "password": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
           "storage_access_mode": {
             "default": "read_write",
             "enum": [
@@ -1544,6 +1720,51 @@
             ],
             "title": "Storage Access Mode",
             "type": "string"
+          },
+          "tls_ca": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Ca"
+          },
+          "tls_certificate": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Certificate"
+          },
+          "tls_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Key"
           }
         },
         "required": [
@@ -2291,12 +2512,15 @@
               }
             ]
           },
-          "capabilities": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Capabilities",
-            "type": "array"
+          "credential_store": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialStoreDescriptor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "data_source": {
             "anyOf": [
@@ -2479,8 +2703,7 @@
           "dialect",
           "paramstyle",
           "data_source",
-          "default_schema",
-          "capabilities"
+          "default_schema"
         ],
         "title": "RuntimeContext",
         "type": "object"
@@ -2648,6 +2871,21 @@
             ],
             "title": "Is Default"
           },
+          "password": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
           "storage_access_mode": {
             "anyOf": [
               {
@@ -2663,6 +2901,51 @@
               }
             ],
             "title": "Storage Access Mode"
+          },
+          "tls_ca": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Ca"
+          },
+          "tls_certificate": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Certificate"
+          },
+          "tls_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 1048576,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Key"
           }
         },
         "title": "SourcePatch",
@@ -2673,13 +2956,6 @@
           "can_manage": {
             "title": "Can Manage",
             "type": "boolean"
-          },
-          "capabilities": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Capabilities",
-            "type": "array"
           },
           "class_type": {
             "title": "Class Type",
@@ -2738,8 +3014,7 @@
           "is_default",
           "can_manage",
           "created_at",
-          "configuration",
-          "capabilities"
+          "configuration"
         ],
         "title": "SourceRecord",
         "type": "object"
@@ -3636,6 +3911,66 @@
           }
         },
         "summary": "Create Source",
+        "tags": [
+          "DataSources"
+        ]
+      }
+    },
+    "/data-sources/test-connection/": {
+      "post": {
+        "description": "Probe draft settings without registering a source or persisting its password.",
+        "operationId": "test_source_connection_data_sources_test_connection__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "mssql": "#/components/schemas/MSSQLSourceCreate",
+                    "mysql": "#/components/schemas/MySQLSourceCreate",
+                    "postgresql": "#/components/schemas/PostgreSQLSourceCreate",
+                    "timescale_db": "#/components/schemas/PostgreSQLSourceCreate"
+                  },
+                  "propertyName": "class_type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PostgreSQLSourceCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MySQLSourceCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MSSQLSourceCreate"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Source Connection",
         "tags": [
           "DataSources"
         ]
@@ -5643,345 +5978,6 @@
         ]
       }
     },
-    "/runtime-source-candidates/": {
-      "get": {
-        "operationId": "list_candidates_runtime_source_candidates__get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Search",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 100,
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SourcePage"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Candidates",
-        "tags": [
-          "Runtime DataSources"
-        ]
-      },
-      "post": {
-        "operationId": "create_candidate_runtime_source_candidates__post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "discriminator": {
-                  "mapping": {
-                    "mssql": "#/components/schemas/MSSQLSourceCreate",
-                    "mysql": "#/components/schemas/MySQLSourceCreate",
-                    "postgresql": "#/components/schemas/PostgreSQLSourceCreate",
-                    "timescale_db": "#/components/schemas/PostgreSQLSourceCreate"
-                  },
-                  "propertyName": "class_type"
-                },
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PostgreSQLSourceCreate"
-                  },
-                  {
-                    "$ref": "#/components/schemas/MySQLSourceCreate"
-                  },
-                  {
-                    "$ref": "#/components/schemas/MSSQLSourceCreate"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SourceRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Candidate",
-        "tags": [
-          "Runtime DataSources"
-        ]
-      }
-    },
-    "/runtime-source-candidates/{uid}/": {
-      "delete": {
-        "operationId": "delete_candidate_runtime_source_candidates__uid___delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Candidate",
-        "tags": [
-          "Runtime DataSources"
-        ]
-      },
-      "get": {
-        "operationId": "retrieve_candidate_runtime_source_candidates__uid___get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SourceRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Retrieve Candidate",
-        "tags": [
-          "Runtime DataSources"
-        ]
-      },
-      "patch": {
-        "operationId": "update_candidate_runtime_source_candidates__uid___patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SourcePatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SourceRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Candidate",
-        "tags": [
-          "Runtime DataSources"
-        ]
-      }
-    },
-    "/runtime-source-candidates/{uid}/summary/": {
-      "get": {
-        "operationId": "candidate_summary_runtime_source_candidates__uid__summary__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DataSourceSummary"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Candidate Summary",
-        "tags": [
-          "Runtime DataSources"
-        ]
-      }
-    },
-    "/runtime-source-candidates/{uid}/validate/": {
-      "post": {
-        "operationId": "validate_candidate_runtime_source_candidates__uid__validate__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SourceRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Validate Candidate",
-        "tags": [
-          "Runtime DataSources"
-        ]
-      }
-    },
     "/security/access-history/": {
       "get": {
         "operationId": "security_history_security_access_history__get",
@@ -6040,6 +6036,26 @@
           }
         },
         "summary": "Security History",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/security/database-permissions/": {
+      "get": {
+        "description": "Read durable permission/admission state without resolving Secrets or repairing grants.",
+        "operationId": "database_permission_status_security_database_permissions__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Database Permission Status",
         "tags": [
           "Security"
         ]

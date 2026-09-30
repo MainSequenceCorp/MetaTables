@@ -188,6 +188,23 @@ to another invocation of the root updater without losing the execution scope.
 Refreshing an unfinished run updates that same run, never switches to the latest
 one. URLs retain the selected run and, where applicable, selected node/attempt.
 
+Admin uses a split view: a paginated list of timestamped runs on the left and
+the selected invocation's graph on the right (stacked on narrow screens). Reuse
+this view in a table's Updates tab and an updater's Historical Updates tab.
+Table history filters by `output_table_uid` before pagination and includes
+dependency attempts, whose graph endpoint resolves their original root run.
+Selecting a node highlights its connections without removing any visible saved
+nodes or edges. In particular, upstream producers' output tables remain visible.
+Provide direct links to each updater and table, and separate the selected node's
+updater dependencies, input tables, output tables, and consumers in its inspector.
+The history list can collapse without resetting run selection or pagination.
+Anchor the compact node details inspector inside the graph's lower-left corner;
+do not repeat node details below the graph. Keep logs visible in a dedicated,
+full-width section below the graph, with filtering, refresh and cursor navigation.
+Selecting an updater reads that exact attempt. Selecting a table or clearing the
+inspector shows the root attempt, explicitly labeled with its updater and run UID.
+Collapsing history or closing the inspector must not hide the log viewer.
+
 Selecting an updater node shows its state, timing, reason and exact run logs.
 Nodes without attempts explain why no logs exist. If an attempt's logs have
 expired or are unavailable, preserve the historical graph and its catalog result.

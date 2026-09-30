@@ -4,7 +4,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from api.backend.integrations.catalog_data_sources import capabilities_for
 
 
 class SummaryEntity(BaseModel):
@@ -56,7 +55,7 @@ def data_source_summary(row, actor, binding):
     """Project only stored metadata; opening a detail view never resolves credentials."""
     binding.validate_source(row)
     show_configuration = actor.is_admin and row.class_type != "sqlite"
-    runtime_managed = row.uid == binding.source_uid or binding.workspace is not None
+    runtime_managed = row.uid == binding.source_uid or row.class_type == "sqlite"
     access = ACCESS_LABELS.get(row.storage_access_mode, row.storage_access_mode)
     created = row.created_at
     if created.tzinfo is None:
@@ -97,6 +96,5 @@ def data_source_summary(row, actor, binding):
         badges=badges, inline_fields=inline, highlight_fields=highlights,
         stats=[SummaryStat(key="current_used_storage", label="Current Used Database Size",
                            display="Not measured", info="Storage usage is not collected by this API.")],
-        extensions={"runtime_managed": runtime_managed,
-                    "table_workflows_supported": "supports_schema_migrations" in capabilities_for(row.class_type)},
+        extensions={"runtime_managed": runtime_managed},
     )

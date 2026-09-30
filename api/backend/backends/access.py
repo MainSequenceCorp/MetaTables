@@ -11,6 +11,7 @@ from hashlib import sha256
 from sqlalchemy import select
 
 from api.backend.backends.contracts import SQLExecutionError
+from api.backend.domain.data_source_rules import require_data_source_access
 from api.backend.persistence.models import (
     DataSource,
     MetaTable,
@@ -182,9 +183,7 @@ class DatabaseAccess:
     def admit(self, session, actor, *, write):
         if not actor.user_active:
             raise SQLExecutionError(code="sql_caller_inactive")
-        self.source.capabilities.require_access(
-            access="write" if write else "read", operation="caller_sql"
-        )
+        require_data_source_access(self.source, access='write' if write else 'read')
         state = session.get(SQLSecurityState, 1)
         if state is None or not state.ready:
             raise SQLExecutionError(code="sql_security_not_initialized")

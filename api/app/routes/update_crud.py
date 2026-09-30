@@ -177,6 +177,7 @@ def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor
         if key in {'limit','offset','code_repository_branch_uid','root_only','outcome','start_time','end_time'}:
             continue
         column = {'uid': UpdateRun.uid, 'table_update_uid': UpdateRun.update_uid,
+                  'output_table_uid': UpdateNode.output_table_uid,
                   'time_index_table_update_uid': UpdateRun.update_uid}.get(key)
         if column is None:
             raise HTTPException(422, 'Unknown run filter.')

@@ -43,7 +43,7 @@ def catalog_session(request: Request = None) -> Iterator[Session]:
             if request is not None and request.app.state.runtime.bootstrap is not None:
                 provider = data_source_provider(request.app.state.runtime)
                 if isinstance(provider, CatalogDataSourceProvider):
-                    bound = CatalogDataSourceProvider(provider.session_factory, provider.secret_resolver,
+                    bound = CatalogDataSourceProvider(provider.session_factory, provider.credentials,
                         binding=provider.binding, session=session)
                     install_session_security(session, lambda: backend_for(bound.get(bound.default_uid())))
             yield session

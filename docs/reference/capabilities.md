@@ -288,3 +288,7 @@ This inventory records the support status of public resource methods and CLI com
 | `time-index-table remove_team_from_view` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table run_query` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
 | `time-index-table search` | tested | visible | Column search only. Description and combined modes are rejected. |
+| `credentials initialize` | implemented | visible | Admin-only API-owned local key provisioning after catalog migration. |
+| `credentials rotate-key` | implemented | visible | Resumable local encryption-key rotation; stable credential UUIDs. |
+| `credentials import-sdk` | implemented | visible | Explicit local import of SDK references, preserving Secrets and UUIDs. |
+| `credentials remove-unused` | implemented | visible | Admin-only removal of an unreferenced local credential. |

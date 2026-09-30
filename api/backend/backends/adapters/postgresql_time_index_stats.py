@@ -51,11 +51,6 @@ def fetch_postgresql_index_statistics(
     dimensions = tuple(_identifier(name) for name in identity_dimensions)
     if len(set(dimensions)) != len(dimensions) or len(dimensions) > 8:
         raise PhysicalIndexStatisticsError("invalid_time_index_identity")
-    source.capabilities.require_operation(
-        operation="time_index_statistics_refresh",
-        access="read",
-        capability="supports_time_indexed_fetch",
-    )
     relation = sql.Identifier(schema, table_name)
     with open_postgresql_connection(
         source, access="read", operation="time_index_statistics_refresh"

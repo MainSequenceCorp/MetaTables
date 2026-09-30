@@ -20,6 +20,12 @@ from sqlalchemy.orm import sessionmaker
 from api.app.auth.boundary import AdmittedCaller, require_admin
 from api.backend.backends.contracts import CatalogConfigurationError
 from api.backend.integrations.catalog_data_sources import parse_configuration, resolve_source
+from api.backend.integrations.credential_store import (
+    CredentialStoreError,
+    SDKCredentialStore,
+    UnavailableCredentialStore,
+    bind_store,
+)
 from api.backend.integrations.local_workspace import _bind_file, _read_marker
 from api.backend.integrations.runtime_binding import RuntimeStorageBinding
 from api.backend.persistence.database import (
@@ -53,6 +59,7 @@ class DestroyLocalInput(BaseModel):
 class RuntimeBootstrap:
     def __init__(self, config, identity):
         self.config, self.identity = config, identity
+        self.credential_store = UnavailableCredentialStore() if config.local_mode else SDKCredentialStore()
         self.candidate = None
         self.owner = None
         self.reader = None
@@ -75,7 +82,7 @@ class RuntimeBootstrap:
     def descriptor(self, user_uid, *, is_admin=False):
         can_configure = is_admin
         return dict(status=self.status, error=self.error, candidate=self.candidate if can_configure else None,
-                    can_configure=can_configure, selected_source_uid=self.selected_source_uid,
+                    can_configure=can_configure, selected_source_uid=str(self.uid) if self.uid else self.selected_source_uid,
                     **self.migration_descriptor(),
                     active=self.active)
 
@@ -163,7 +170,7 @@ class RuntimeBootstrap:
         else:
             from api.backend.backends.registry import engine_descriptor
             descriptor = engine_descriptor(kind)
-            if kind == 'sqlite' or not descriptor.table_workflows:
+            if kind == 'sqlite':
                 raise BootstrapError('This engine does not support hosted runtime workflows.')
             parsed = parse_configuration(kind, values['configuration'])
             descriptor.catalog.validate_configuration(parsed)
@@ -179,7 +186,7 @@ class RuntimeBootstrap:
     def open_engine(self, *, create=False):
         from api.backend.backends.registry import backend_for_engine
         if self.backend is None:
-            self.backend = backend_for_engine(self.candidate, workspace=self.workspace)
+            self.backend = backend_for_engine(self.candidate, self.credential_store, workspace=self.workspace)
         if self.engine is not None:
             return self.engine
         self.engine = self.backend.catalog.open_engine(self.backend.source, self.resources,
@@ -239,6 +246,8 @@ class RuntimeBootstrap:
                     self.status = "ready"
         except (BootstrapError, CatalogConfigurationError) as exc:
             self.status, self.error = "incompatible", str(exc)
+        except CredentialStoreError as exc:
+            self.status, self.error = "unavailable", exc.message
         except Exception:
             self.status = "unavailable"
             self.error = "Cannot verify the selected database or its Alembic history. Check configuration, Secret access and the API's migration version."
@@ -275,7 +284,8 @@ class RuntimeBootstrap:
                     if row is None:
                         if session.scalar(select(DataSource.uid).where(DataSource.is_default.__eq__(True))):
                             raise BootstrapError("An existing default requires explicit reconciliation before runtime registration.")
-                        row = DataSource(uid=self.workspace.data_source.uid if self.workspace else uuid4(),
+                        row = DataSource(uid=self.workspace.data_source.uid if self.workspace else
+                            UUID(self.selected_source_uid) if self.selected_source_uid else uuid4(),
                             created_by_user_uid=user_uid, **self.candidate, is_runtime=True,
                             is_default=True, status="AVAILABLE", storage_access_mode="read_write")
                         session.add(row)
@@ -283,7 +293,25 @@ class RuntimeBootstrap:
                         raise BootstrapError("The existing runtime registration cannot be replaced by this configuration or caller.")
                     from api.backend.backends.registry import backend_for
                     session.flush()
+                    if self.workspace:
+                        # Existing local candidate metadata is materialized into
+                        # the catalog, retaining UIDs. Credentials require the
+                        # explicit import or password replacement procedure.
+                        from api.app.source_registrations import read_registry
+                        saved = read_registry(self.saved_path.with_name("runtime-source-candidates.json"))
+                        for candidate in saved.values():
+                            if candidate.get("class_type") not in {"postgresql", "timescale_db", "mysql", "mssql"}:
+                                continue
+                            candidate_uid = UUID(candidate["uid"])
+                            if session.get(DataSource, candidate_uid) is None:
+                                session.add(DataSource(uid=candidate_uid, created_by_user_uid=user_uid,
+                                    display_name=candidate["display_name"], class_type=candidate["class_type"],
+                                    configuration=candidate["configuration"], storage_access_mode=candidate["storage_access_mode"],
+                                    status=candidate["status"], is_default=False, is_runtime=False))
                     backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(session)
+                    credentials = bind_store(self.credential_store, session, user_uid)
+                    if hasattr(credentials, "initialize"):
+                        credentials.initialize()
                     session.commit()
             self.inspect()
             if self.status != "ready":
@@ -293,6 +321,9 @@ class RuntimeBootstrap:
             raise
         except Exception as exc:
             self.inspect()
+            if isinstance(exc, CredentialStoreError):
+                self.error = exc.message
+                raise BootstrapError(exc.message) from None
             from api.backend.backends.contracts import SQLExecutionError
             if isinstance(exc, SQLExecutionError):
                 self.error = f"Database access setup failed ({exc.code}). Check the DataSource password Secret and database permissions, then retry setup."
@@ -371,6 +402,9 @@ class RuntimeBootstrap:
         with self.factory() as session:
             row = session.get(DataSource, self.uid)
             self.owner = row.created_by_user_uid
+            if not self.workspace:
+                from api.app.source_registrations import reconcile_runtime
+                reconcile_runtime(self, row, persist=persist)
         if self.workspace:
             _bind_file(Path(self.candidate["configuration"]["path"]),
                        workspace_uid=self.workspace.uid, purpose="runtime")
@@ -390,7 +424,8 @@ class RuntimeBootstrap:
         state = request.app.state.runtime
         identity = replace(state.identity, workspace=self.workspace) if self.workspace else state.identity
         request.app.state.runtime = replace(state, identity=identity, binding=binding,
-            data_sources=CatalogDataSourceProvider(sessionmaker(self.reader, expire_on_commit=False), binding=binding))
+            data_sources=CatalogDataSourceProvider(sessionmaker(self.reader, expire_on_commit=False), self.credential_store, binding=binding),
+            credential_store=self.credential_store)
         self.active = True
         request.app.state.runtime_control.instance_id = str(uuid4())
 
@@ -434,12 +469,34 @@ class RuntimeSourceSelection(BaseModel):
 
 
 def registered_hosted_source(request, uid):
-    from api.app.routes.runtime_source_candidates import get_row, registry_path
-    row = get_row(registry_path(request), uid)
+    from api.app.source_registrations import get_row, registry_path, remember
+    state = request.app.state.runtime
+    row = None
+    if state.bootstrap.active:
+        with state.bootstrap.factory() as session:
+            registered = session.get(DataSource, uid)
+            if registered is not None:
+                if registered.class_type == "sqlite":
+                    raise HTTPException(409, "Select an enabled hosted database DataSource.")
+                remember(registered, request)
+                row = dict(display_name=registered.display_name, class_type=registered.class_type,
+                    configuration=registered.configuration, storage_access_mode=registered.storage_access_mode)
+    if row is None:
+        row = get_row(registry_path(request), uid)
     from api.backend.backends.registry import engine_descriptor
-    if row["class_type"] == "sqlite" or not engine_descriptor(row["class_type"]).table_workflows or row["storage_access_mode"] != "read_write":
+    engine_descriptor(row["class_type"])
+    if row["class_type"] == "sqlite" or row["storage_access_mode"] != "read_write":
         raise HTTPException(409, "Select an enabled hosted database DataSource.")
     return {key: row[key] for key in ("display_name", "class_type", "configuration")}
+
+
+def persist_registered_selection(candidate):
+    if candidate.uid:
+        from api.app.source_registrations import reconcile_runtime
+        with candidate.factory() as session:
+            reconcile_runtime(candidate, session.get(DataSource, candidate.uid))
+    else:
+        candidate.persist_selection()
 
 
 @router.post("/hosted/select/", response_model=RuntimeBootstrapDescriptor)
@@ -459,11 +516,11 @@ def select_hosted_before_switch(body: RuntimeSourceSelection, request: Request,
         candidate = RuntimeBootstrap(replace(state.config, local_mode=False),
                                      replace(state.identity, workspace=None))
         try:
+            candidate.selected_source_uid = str(body.source_uid)
             candidate.configure(source, caller.user_uid)
             if candidate.status == "unavailable":
                 raise BootstrapError(candidate.error or "Cannot verify the hosted DataSource connection.")
-            candidate.selected_source_uid = str(body.source_uid)
-            candidate.persist_selection()
+            persist_registered_selection(candidate)
             request.app.state.runtime = replace(request.app.state.runtime, hosted_bootstrap=candidate)
             current.close()
             return candidate.descriptor(caller.user_uid, is_admin=caller.is_admin)
@@ -487,11 +544,11 @@ def select_hosted_runtime_source(body: RuntimeSourceSelection, request: Request,
         state = request.app.state.runtime
         candidate = RuntimeBootstrap(state.config, state.identity)
         try:
+            candidate.selected_source_uid = str(body.source_uid)
             candidate.configure(source, caller.user_uid)
             if candidate.status == "unavailable":
                 raise BootstrapError(candidate.error or "Cannot verify the DataSource connection.")
-            candidate.selected_source_uid = str(body.source_uid)
-            candidate.persist_selection()
+            persist_registered_selection(candidate)
             request.app.state.runtime = replace(state, bootstrap=candidate,
                                                 data_sources=None, binding=RuntimeStorageBinding())
             request.app.state.runtime_control.instance_id = str(uuid4())

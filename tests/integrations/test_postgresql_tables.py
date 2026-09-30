@@ -17,7 +17,7 @@ from api.backend.backends.adapters.postgresql_tables import (
     create_physical_table,
 )
 from api.backend.contracts.table_contracts import normalize_table_contract
-from api.backend.domain.data_source_rules import DataSourceAdmissionError, DataSourceCapabilities
+from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
@@ -34,14 +34,7 @@ def _source(
         uid=uid,
         class_type="postgresql",
         status="AVAILABLE",
-        capabilities=DataSourceCapabilities(
-            uid=uid,
-            storage_access_mode=mode,
-            default_schema="public",
-            enabled_capabilities=frozenset(
-                {"supports_postgresql_connection", "supports_table_ddl"}
-            ),
-        ),
+        storage_access_mode=mode,
         connection=ConnectionSettings(
             host=host,
             port=port,
@@ -79,8 +72,8 @@ def _contract(*, with_index=True):
 
 def test_rejects_read_only_before_connect(monkeypatch):
     monkeypatch.setattr(
-        "api.backend.backends.adapters.postgresql_tables.open_postgresql_connection",
-        lambda *args, **kwargs: pytest.fail("connect should not run"),
+        "psycopg2.connect",
+        lambda *args, **kwargs: pytest.fail("driver connect should not run"),
     )
     with pytest.raises(DataSourceAdmissionError, match="read-only"):
         create_physical_table(

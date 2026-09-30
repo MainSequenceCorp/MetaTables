@@ -25,7 +25,7 @@ from api.backend.backends.adapters.postgresql_time_index_stats import (
 from api.backend.backends.adapters.postgresql_time_index_write import (
     write_postgresql_time_index_chunk,
 )
-from api.backend.domain.data_source_rules import CAPABILITIES, DataSourceCapabilities
+
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
@@ -44,12 +44,7 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
         uid=source_uid,
         class_type="postgresql",
         status="AVAILABLE",
-        capabilities=DataSourceCapabilities(
-            uid=source_uid,
-            storage_access_mode="read_write",
-            default_schema="public",
-            enabled_capabilities=CAPABILITIES,
-        ),
+        storage_access_mode='read_write',
         connection=ConnectionSettings(
             host=parsed.hostname,
             port=parsed.port or 5432,

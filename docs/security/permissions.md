@@ -20,7 +20,7 @@ Organization admin status comes from the platform through the SDK.
 | Change application-wide Settings and security policies | No | Yes |
 | Manage grants across the application and recover orphaned tables | No | Yes |
 
-Creation checks the selected DataSource's supported capabilities and the table's
+Creation checks the selected DataSource's storage access mode and the table's
 lifecycle requirements. The table and its creator's Writer grant are recorded
 together. Re-registering an existing table cannot give another caller ownership.
 

@@ -1,4 +1,4 @@
-"""Database operations use current DataSource capability admission."""
+"""Database operations use storage access and runtime database extension checks."""
 
 from __future__ import annotations
 
@@ -23,27 +23,29 @@ from api.backend.backends.adapters.maintenance import (
 )
 from api.backend.backends.adapters.maintenance.runtime import DatabaseOperationError
 from api.backend.backends.adapters.maintenance.validation import DatabaseValidationError
-from api.backend.domain.data_source_rules import (
-    CAPABILITIES,
-    DataSourceAdmissionError,
-    DataSourceCapabilities,
-)
+from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
-def make_source(*, kind="postgresql", access="read_write", capabilities=CAPABILITIES):
+def make_source(*, kind="postgresql", access="read_write"):
     uid = uuid4()
     return RuntimeDataSource(
-        uid=uid, class_type=kind, status="AVAILABLE",
-        capabilities=DataSourceCapabilities(
-            uid=uid, storage_access_mode=access,
-            default_schema="public", enabled_capabilities=frozenset(capabilities),
-        ),
+        uid=uid,
+        class_type=kind,
+        status="AVAILABLE",
+        storage_access_mode=access,
         connection=ConnectionSettings(
-            host="db.test", port=5432, database_name="analytics", database_user="runtime",
-            password="never-print-this", ssl_mode="verify-full", default_schema="public",
-            default_charset=None, connection_timezone=None,
-            tls_ca_certificate="private-ca", tls_client_certificate="private-cert",
+            host="db.test",
+            port=5432,
+            database_name="analytics",
+            database_user="runtime",
+            password="never-print-this",
+            ssl_mode="verify-full",
+            default_schema="public",
+            default_charset=None,
+            connection_timezone=None,
+            tls_ca_certificate="private-ca",
+            tls_client_certificate="private-cert",
             tls_client_key="private-key",
         ),
     )
@@ -52,7 +54,11 @@ def make_source(*, kind="postgresql", access="read_write", capabilities=CAPABILI
 def test_database_operation_inventory_is_present():
     root = Path(__file__).resolve().parents[2]
     inventory = json.loads((root / "tests/contracts/database_operations.json").read_text())
-    for name, module in (("postgresql", postgresql), ("timescaledb", timescaledb), ("temporal", temporal)):
+    for name, module in (
+        ("postgresql", postgresql),
+        ("timescaledb", timescaledb),
+        ("temporal", temporal),
+    ):
         expected = inventory[name]
         for function in expected["functions"] + expected["aliases"]:
             assert callable(getattr(module, function))
@@ -91,7 +97,8 @@ def test_runtime_owns_tls_material_and_expires_even_on_failure():
             assert query["options"] == ["-c default_transaction_read_only=on"]
             assert "options=-c%20default_transaction_read_only%3Don" in bound.connection_uri
             for key in ("sslrootcert", "sslcert", "sslkey"):
-                path = Path(query[key][0]); paths.append(path)
+                path = Path(query[key][0])
+                paths.append(path)
                 assert path.exists() and path.stat().st_mode & 0o077 == 0
             assert "never-print-this" not in repr(bound)
             raise RuntimeError("synthetic")
@@ -103,6 +110,7 @@ def test_runtime_owns_tls_material_and_expires_even_on_failure():
 def test_runtime_blocks_writes_and_connection_overrides_before_connect(monkeypatch):
     def fail_connect(*args, **kwargs):
         pytest.fail("Rejected operation attempted a connection")
+
     monkeypatch.setattr(psycopg2, "connect", fail_connect)
     with database_operations(make_source(access="read_only"), access="read") as bound:
         with pytest.raises(DatabaseOperationError, match="readonly_context"):
@@ -114,19 +122,13 @@ def test_runtime_blocks_writes_and_connection_overrides_before_connect(monkeypat
             pytest.fail("Read-only source admitted a write context")
 
 
-def test_missing_operation_capability_is_rejected_before_connect(monkeypatch):
-    source = make_source(capabilities={"supports_postgresql_connection"})
-    monkeypatch.setattr(psycopg2, "connect", lambda *args, **kwargs: pytest.fail("Unexpected connection"))
-    with database_operations(source, access="read") as bound:
-        with pytest.raises(DataSourceAdmissionError):
-            bound.call("fetch_postgresql_time_indexed_data", table_name="events")
-
-
 def test_runtime_dispatch_binds_the_current_source_and_schema(monkeypatch):
     observed = {}
+
     def fetch(connection_uri, table_name, schema_name=None):
         observed.update(uri=connection_uri, schema=schema_name, table=table_name)
-        return pd.DataFrame([{"value": 9 }])
+        return pd.DataFrame([{"value": 9}])
+
     monkeypatch.setattr(postgresql, "execute_query_as_df", fetch)
     with database_operations(make_source(), access="read") as bound:
         result = bound.call("execute_query_as_df", table_name="events")
@@ -135,25 +137,71 @@ def test_runtime_dispatch_binds_the_current_source_and_schema(monkeypatch):
     assert urlsplit(observed["uri"]).hostname == "db.test"
 
 
-def test_timescale_policies_are_bound_and_capability_checked(monkeypatch):
+@pytest.mark.parametrize("kind", ["postgresql", "timescale_db"])
+def test_timescale_policies_use_current_database_extension(kind, monkeypatch):
+    from api.backend.backends.native import PostgreSQLBackend
+
+    source = make_source(kind=kind)
     seen = {}
+    available = True
+    resolver = lambda host: "resolved.db.test"
+
+    def has_timescale(backend, *, resolve_host=None):
+        assert backend.source is source
+        assert resolve_host is resolver
+        return available
+
     def policy(connection_uri, table_name, compress_after, schema_name=None):
         seen.update(table=table_name, interval=compress_after, schema=schema_name)
         return {"applied": True}
+
+    monkeypatch.setattr(PostgreSQLBackend, "has_timescale", has_timescale)
     monkeypatch.setattr(timescaledb, "add_compression_policy", policy)
-    with database_operations(make_source(kind="timescale_db"), access="write") as bound:
-        assert bound.call("add_compression_policy", table_name="events", compress_after="7 days") == {"applied": True}
-    assert seen == {"table": "events", "interval": "7 days", "schema": "public"}
-    with database_operations(make_source(), access="write") as bound:
-        with pytest.raises(DatabaseOperationError, match="timescaledb_data_source_required"):
+    with database_operations(source, access="write", resolve_host=resolver) as bound:
+        assert bound.call(
+            "add_compression_policy", table_name="events", compress_after="7 days"
+        ) == {"applied": True}
+        # Changing the database extension is reflected without changing its registered engine.
+        available = False
+        with pytest.raises(DatabaseOperationError, match="timescaledb_extension_unavailable"):
             bound.call("add_compression_policy", table_name="events", compress_after="7 days")
+    assert seen == {"table": "events", "interval": "7 days", "schema": "public"}
+
+
+@pytest.mark.parametrize("kind", ["postgresql", "timescale_db"])
+@pytest.mark.parametrize("installed", [True, False])
+def test_timescale_detection_queries_selected_database(kind, installed, monkeypatch):
+    from contextlib import contextmanager
+
+    from api.backend.backends.adapters import postgresql_connection
+    from api.backend.backends.registry import backend_for
+
+    source = make_source(kind=kind)
+    connection = MagicMock()
+    cursor = connection.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = (installed,)
+
+    @contextmanager
+    def open_connection(selected, **kwargs):
+        assert selected is source
+        assert kwargs["access"] == "read"
+        yield connection
+
+    monkeypatch.setattr(postgresql_connection, "open_postgresql_connection", open_connection)
+    assert backend_for(source).has_timescale() is installed
+    cursor.execute.assert_called_once_with(
+        "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')"
+    )
 
 
 def test_legacy_create_refuses_existing_table_without_drop(monkeypatch):
     from types import SimpleNamespace
+
     ops = postgresql.PostgreSQLOperations()
     monkeypatch.setattr(ops, "get_all_table_names", lambda **_kwargs: ["events"])
-    monkeypatch.setattr(ops, "delete_table", lambda *_args: pytest.fail("Existing table was dropped"))
+    monkeypatch.setattr(
+        ops, "delete_table", lambda *_args: pytest.fail("Existing table was dropped")
+    )
     with pytest.raises(DatabaseValidationError) as raised:
         ops._create_multi_index_base_table(SimpleNamespace(table_name="events"))
     assert "physical_table_name" in raised.value.message_dict
@@ -172,12 +220,15 @@ def test_standalone_query_closes_connection(monkeypatch):
 
 def test_metadata_creation_quotes_names_and_uses_selected_schema(monkeypatch):
     from types import SimpleNamespace
+
     ops = postgresql.PostgreSQLOperations()
     seen = {}
     monkeypatch.setattr(ops, "get_all_table_names", lambda **kwargs: seen.update(kwargs) or [])
     monkeypatch.setattr(ops, "execute_query", lambda query: seen.update(query=query))
     metadata = SimpleNamespace(
-        table_name='events"quoted', physical_schema="data_schema", foreign_keys=[],
+        table_name='events"quoted',
+        physical_schema="data_schema",
+        foreign_keys=[],
         get_time_indexed_column_types_by_name=lambda: {"observed_at": "datetime", 'val"ue': "int"},
         get_time_indexed_index_names=lambda: ["observed_at"],
     )

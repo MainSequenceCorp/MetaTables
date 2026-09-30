@@ -32,7 +32,7 @@ def test_port_queries_copy_latest_truncate_and_timescale_status_in_disposable_sc
         database_user=unquote(parsed.username or "postgres"), password=unquote(parsed.password) if parsed.password else None,
         ssl_mode="disable", default_schema=schema, default_charset=None, connection_timezone=None,
         tls_ca_certificate=None, tls_client_certificate=None, tls_client_key=None,
-    ), capabilities=replace(source.capabilities, default_schema=schema))
+    ))
     admin = psycopg2.connect(url)
     try:
         with admin, admin.cursor() as cursor:

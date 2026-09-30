@@ -7,7 +7,7 @@ operations. Client applications import `metatables`.
 | Directory | Owns |
 | --- | --- |
 | `api/app` | FastAPI routes, dependency wiring, HTTP errors, local launcher admission. |
-| `api/backend/domain` and `contracts` | Storage capabilities, lifecycle, permission decisions, payload normalization. |
+| `api/backend/domain` and `contracts` | Storage access constraints, lifecycle, permission decisions, payload normalization. |
 | `api/backend/persistence` | Catalog ORM, queries, grants, membership, journals, update state. |
 | `api/backend/integrations` | SDK adapters and physical operations with PostgreSQL and SQLite communication adapters. |
 | `api/backend/backends` | DatabaseBackend contract, engine registry, catalog, table and SQL implementations. |
@@ -23,7 +23,10 @@ refresh, DataSource directory/runtime access, and caller-proof verification.
 Do not implement platform HTTP routes, token exchange, or signing-key retrieval
 inside this project. A DataSource display lookup uses directory metadata; it must
 not fetch runtime credentials. A physical operation obtains current material
-only after catalog authorization and checks the MetaTables capability contract.
+only after catalog authorization and checks the selected source's storage access mode.
+The engine registry binds the shared `DatabaseBackend` contract. Optional database
+features, such as the installed TimescaleDB extension, are checked on that source
+at invocation; there is no static DataSource feature or permission flag registry.
 
 The API owns local scope and SQLite storage policy. The SDK provides independent
 Git facts and authenticated identity. Neither the SDK nor ordinary client

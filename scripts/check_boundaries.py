@@ -117,7 +117,9 @@ def check(project: Path = PROJECT) -> list[str]:
             errors.append('pyproject.toml: removed storage dependencies must not return')
         if any('git+' in value for value in dependencies):
             errors.append('pyproject.toml: mutable VCS dependencies are not supported')
-        if any(value.lower().startswith(('pyjwt', 'cryptography', RETIRED_TERMS[0])) for value in dependencies):
+        # cryptography is API-owned local credential protection (ADR 0009),
+        # while platform JWT authentication remains supplied only by the SDK.
+        if any(value.lower().startswith(('pyjwt', RETIRED_TERMS[0])) for value in dependencies):
             errors.append('pyproject.toml: platform authentication dependencies belong to the SDK extra')
     return errors
 

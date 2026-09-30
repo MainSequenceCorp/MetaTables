@@ -18,7 +18,7 @@ def source(engine, **configuration):
             'password_secret_uid': str(uuid4()),
             **configuration,
         },
-    ), secret_resolver=lambda uid: 'private;}PWD=injected' if uid else None)
+    ), credentials=SimpleNamespace(resolve=lambda uid, purpose: 'private;}PWD=injected'))
 
 
 class Connection:

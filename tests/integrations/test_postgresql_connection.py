@@ -10,11 +10,7 @@ from api.backend.backends.adapters.postgresql_connection import (
     PhysicalConnectionUnavailable,
     open_postgresql_connection,
 )
-from api.backend.domain.data_source_rules import (
-    CAPABILITIES,
-    DataSourceAdmissionError,
-    DataSourceCapabilities,
-)
+from api.backend.domain.data_source_rules import DataSourceAdmissionError
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 
 
@@ -22,7 +18,7 @@ def _source(*, access_mode="read_write"):
     uid = uuid4()
     return RuntimeDataSource(
         uid=uid, class_type="postgresql", status="AVAILABLE",
-        capabilities=DataSourceCapabilities(uid, access_mode, "public", CAPABILITIES),
+        storage_access_mode=access_mode,
         connection=ConnectionSettings(
             host="db.example.test", port=5432, database_name="analytics",
             database_user="runtime_user", password="secret-password", ssl_mode="verify-full",

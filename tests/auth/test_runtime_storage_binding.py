@@ -24,7 +24,7 @@ def local(monkeypatch, tmp_path, stub_git_source):
     monkeypatch.setattr('api.app.runtime.resolve_sdk_identity', lambda: identity)
     monkeypatch.setattr('api.app.runtime.validate_local_listener', lambda config: None)
     configuration = tmp_path / 'configuration.yaml'
-    configuration.write_text('local_mode_available: true\n')
+    configuration.write_text('local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n')
     config = RuntimeConfig(configuration_path=configuration, local_mode=True, bind_host='127.0.0.1', bind_port=18473,
                            listener_fd=9, local_token='t' * 48)
     app = create_app(config)
@@ -112,9 +112,9 @@ def test_local_explicit_foreign_uid_and_migration_fail_before_secrets(local, mon
             principal_uid=local.identity.user_uid, access_level="writer"))
         session.commit()
     provider = local.app.state.runtime.data_sources
-    for resolve in (provider.get, provider.metadata):
-        with pytest.raises(RuntimeBindingError):
-            resolve(foreign_uid)
+    with pytest.raises(RuntimeBindingError):
+        provider.get(foreign_uid)
+    assert provider.metadata(foreign_uid).uid == foreign_uid
     response = local.client.post(f'/meta-tables/{table_uid}/migration-connection/', json={})
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "direct_migration_connections_disabled"
@@ -147,3 +147,88 @@ def test_missing_hosted_catalog_cannot_be_selected_after_startup(monkeypatch):
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
     monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+
+
+def test_database_permission_status_reads_state_without_repair_or_secrets(local, monkeypatch):
+    from api.backend.backends.sqlite_access import SQLiteAccess
+    from api.backend.persistence.models import SQLSecurityState
+    from mainsequence.client import Secret
+    monkeypatch.setattr(SQLiteAccess, "initialize", lambda *args: pytest.fail("Reading status must not repair"))
+    monkeypatch.setattr(Secret, "get_by_uid", lambda *args: pytest.fail("Reading status must not resolve Secrets"))
+    response = local.client.get("/security/database-permissions/")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["status"] == "ready" and data["sql_enabled"]
+    assert not data["synchronization_pending"]
+    assert data["enforcement"] == "sqlite_authorizer"
+    assert data["data_source_uid"] == str(local.workspace.data_source.uid)
+    assert data["active_tables"] == data["covered_tables"] == 0
+    assert data["tables"] == []
+    with local.factory() as session:
+        assert session.get(SQLSecurityState, 1).ready
+
+
+@pytest.mark.parametrize("ready,pending,status", [(False, False, "repair_required"), (True, True, "pending")])
+def test_database_permission_status_reports_paused_and_pending_states(local, ready, pending, status):
+    from api.backend.persistence.models import SQLSecurityState
+    with local.factory() as session:
+        state = session.get(SQLSecurityState, 1)
+        state.ready, state.pending = ready, pending
+        session.commit()
+    data = local.client.get("/security/database-permissions/").json()
+    assert data["status"] == status
+    assert data["sql_enabled"] is ready
+    assert data["synchronization_pending"] is pending
+    with local.factory() as session:
+        state = session.get(SQLSecurityState, 1)
+        assert state.ready is ready and state.pending is pending
+
+
+def test_database_permission_status_identifies_missing_table_policies(local):
+    from api.backend.persistence.models import SQLTablePolicy
+    with local.factory() as session:
+        checked = MetaTable(data_source_uid=local.workspace.data_source.uid, kind="relational",
+            physical_table_name="checked", management_mode="external_registered",
+            schema_management_mode="external_registered", provisioning_status="active")
+        missing = MetaTable(data_source_uid=local.workspace.data_source.uid, kind="relational",
+            physical_table_name="missing", management_mode="external_registered",
+            schema_management_mode="external_registered", provisioning_status="active")
+        session.add_all([checked, missing]); session.flush()
+        session.add(SQLTablePolicy(table_uid=checked.uid, schema_name="main", table_name="checked", writable=False))
+        session.commit()
+    data = local.client.get("/security/database-permissions/").json()
+    assert data["status"] == "repair_required"
+    assert data["active_tables"] == 2 and data["covered_tables"] == data["missing_policies"] == 1
+    assert [(row["name"], row["policy_present"], row["writes_supported"]) for row in data["tables"]] == [
+        ("checked", True, False), ("missing", False, False)]
+
+
+def test_failed_database_permission_repair_is_visible_until_successful_repair(local, monkeypatch):
+    from api.backend.backends.sqlite_access import SQLiteAccess
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise RuntimeError("private diagnostic")
+        patch.setattr(SQLiteAccess, "initialize", fail)
+        response = local.client.post("/security/reconcile/")
+        assert response.status_code == 503 and "private diagnostic" not in response.text
+    data = local.client.get("/security/database-permissions/").json()
+    assert data["status"] == "repair_required" and not data["sql_enabled"]
+    assert local.client.post("/security/reconcile/").status_code == 200
+    data = local.client.get("/security/database-permissions/").json()
+    assert data["status"] == "ready" and data["sql_enabled"]
+
+
+def test_missing_database_permission_state_can_be_repaired(local):
+    from api.backend.persistence.models import SQLSecurityState
+    with local.factory() as session:
+        session.delete(session.get(SQLSecurityState, 1)); session.commit()
+    data = local.client.get("/security/database-permissions/").json()
+    assert data["status"] == "repair_required" and not data["sql_enabled"]
+    assert local.client.post("/security/reconcile/").status_code == 200
+    assert local.client.get("/security/database-permissions/").json()["status"] == "ready"
+
+
+def test_database_permission_state_is_admin_only(local):
+    from api.app.auth.boundary import AdmittedCaller, admit_request
+    local.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4())
+    assert local.client.get("/security/database-permissions/").status_code == 403

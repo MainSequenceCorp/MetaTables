@@ -95,9 +95,6 @@ def write_postgresql_time_index_chunk(
                 raise TimeIndexWriteError("invalid_time_index_identity")
     from api.backend.contracts.values import utc_timestamp
     records = [{**record, time_name: utc_timestamp(record[time_name])} for record in records]
-    source.capabilities.require_operation(
-        operation="dynamic_table_insert", access="write", capability="supports_dynamic_tables"
-    )
     relation = sql.Identifier(schema, table_name)
     values = [tuple(_adapt(record[name]) for name in columns) for record in records]
     with open_postgresql_connection(source, access="write", operation="dynamic_table_insert") as conn:

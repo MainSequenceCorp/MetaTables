@@ -33,7 +33,7 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
     )
     user = uuid4()
     configuration = tmp_path / "configuration.yaml"
-    configuration.write_text("local_mode_available: true\n")
+    configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     local = engine_kind == "sqlite"
     identity = (
         LocalIdentity(user, LocalWorkspace(uuid4(), git, Path(engine.url.database)))
@@ -46,7 +46,7 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
     monkeypatch.setattr(
         Secret,
         "get_by_uid",
-        lambda uid: SimpleNamespace(value=SecretStr(source.connection.password)),
+        lambda uid, **kwargs: SimpleNamespace(value=SecretStr(source.connection.password)),
     )
     config = RuntimeConfig(
         local_mode=local,
@@ -117,11 +117,11 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
 
         state = app.state.runtime
 
-        def forbidden_secret(uid):
+        def forbidden_secret(uid, purpose):
             raise AssertionError("A non-selected source must never resolve credentials")
 
         provider = CatalogDataSourceProvider(
-            state.bootstrap.factory, forbidden_secret, binding=state.binding
+            state.bootstrap.factory, SimpleNamespace(resolve=forbidden_secret), binding=state.binding
         )
         import pytest
 

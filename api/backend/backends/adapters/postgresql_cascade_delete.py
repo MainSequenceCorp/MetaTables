@@ -1,3 +1,4 @@
+
 from api.backend.backends.adapters.sqlite_connection import configure_cursor, drop_relations
 
 """Drop an explicitly authorized set of relations in one PostgreSQL transaction."""
@@ -14,7 +15,6 @@ from api.backend.backends.adapters.postgresql_table_delete import (
 
 
 def drop_postgresql_tables(*, source, tables):
-    source.capabilities.require_operation(operation='cascade_delete_tables', access='write', capability='supports_table_ddl')
     if not tables:
         return
     identities = []

@@ -12,6 +12,7 @@ from uuid import UUID
 
 from api.backend.backends.contracts import PhysicalConnectionUnavailable, SQLExecutionError
 from api.backend.contracts.values import utc_timestamp
+from api.backend.domain.data_source_rules import require_data_source_access
 
 
 def json_value(value):
@@ -104,9 +105,7 @@ class RestrictedSQL:
         if not sql_text.strip():
             raise SQLExecutionError(code="empty_sql")
         write = operation != "select"
-        self.source.capabilities.require_access(
-            access="write" if write else "read", operation="caller_sql"
-        )
+        require_data_source_access(self.source, access='write' if write else 'read')
         if self.source.status != "AVAILABLE":
             raise PhysicalConnectionUnavailable()
         try:
@@ -158,10 +157,11 @@ class RestrictedSQL:
                     cursor.close()
         except SQLExecutionError:
             raise
-        except Exception:
+        except Exception as exc:
             raise SQLExecutionError(
+                "" if timed_out else str(getattr(exc, "orig", exc)),
                 code="sql_deadline_exceeded" if timed_out else "compiled_sql_database_error"
-            ) from None
+            ) from exc
         full = len(rows) == max_rows
         return dict(
             ok=True,

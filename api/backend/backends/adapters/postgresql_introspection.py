@@ -96,11 +96,6 @@ def introspect_postgresql_table(
         or "\x00" in physical_table_name
     ):
         raise PhysicalIntrospectionError("invalid_physical_identity")
-    source.capabilities.require_operation(
-        operation="meta_table_introspection",
-        access="read",
-        capability="supports_table_introspection",
-    )
     with open_postgresql_connection(
         source, access="read", operation="meta_table_introspection"
     ) as connection:

@@ -1,5 +1,8 @@
 # Run history and execution graphs
 
+Start with [Runs and execution graphs](../concepts/runs-and-execution-graphs.md)
+for the distinction between updater definitions, root runs, and dependency attempts.
+
 Each invocation of a Python updater records a root update run and a saved graph
 of its executable dependencies and table inputs. Main Sequence Jobs owns
 scheduling. MetaTables records what happened when the updater ran, whether called
@@ -7,16 +10,30 @@ from a job or a local Python process.
 
 ## Find an execution
 
-In Admin, open **Runs**. Each row is a separate invocation, including multiple
-runs of the same updater on the same day. Filter by root updater, outcome or
-start-time interval, then open a row to see that execution's graph. The URL keeps
-the selected run and node. Refresh reads that same invocation.
+In Admin, open **Runs**. The left-hand list shows each invocation's timestamp,
+outcome and duration, including multiple runs on the same day. Select one to see
+its saved graph on the right. Filter by root updater, outcome or start-time
+interval. The URL keeps the selected run and node; refresh reads that same
+invocation. On narrow screens, the list appears above the graph.
+Use **Hide history** to give the graph the full width; **Show history** restores
+the same list, page, and selection.
+
+A table's **Updates** tab and an updater's **Historical Updates** tab use the same
+view, scoped to that resource. Table history includes dependency attempts; opening
+one shows its original root invocation and selects the corresponding updater.
 
 The run header shows its overall result and total duration, including dependency
 execution. Select an updater node to inspect its calculation timestamps, recorded
-state, reason and exact attempt logs. **Other runs of this updater** opens the
-history filtered to the same producer. Historical-update rows on a producer also
-open their graph and select the corresponding node.
+state, reason and exact attempt logs. Selecting a node keeps the full graph and
+all captured table connections visible. Node links open the updater or table.
+The compact inspector in the graph's lower-left corner separates updater
+dependencies, input tables, output tables and consumers. Details stay inside the
+canvas, and fitting the graph leaves room for the inspector. **Run logs** stays
+visible in a full-width section below the graph, with level/event filters,
+refresh and pagination. Selecting an updater reads its exact attempt; selecting
+a table or closing the inspector shows the root attempt, labeled with its updater
+and run UID. Hiding history does not hide logs. **All runs of this updater**
+filters history to the same producer.
 
 | Node state | Meaning |
 | --- | --- |
@@ -81,6 +98,8 @@ for run in TableUpdateRun.filter(root_only=True, limit=25):
 `succeeded` or `failed`. `start_time` is inclusive and `end_time` exclusive; both
 must include a timezone. Filters apply before pagination, ordered by descending
 start time and UID. `limit` accepts 1–500 and `offset` is nonnegative.
+Without `root_only`, `output_table_uid` selects attempts by updaters that write
+the selected table, including attempts made as dependencies of another root.
 
 `GET /table-update-runs/{run_uid}/graph/` accepts either a root or dependency run
 and resolves the saved root graph. It returns the root identity, selected node,

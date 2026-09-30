@@ -212,10 +212,12 @@ Writer to operate or share their own table. API responses supply effective
 permissions to the UI; the frontend must not reconstruct the policy itself.
 
 The Admin navigation area is mounted only for `is_admin: true` from the API.
-All administrative pages live under a shared `/admin/*` route guard:
-`/admin/settings`, `/admin/security`, and `/admin/data-sources` with creation and
-editing subroutes. Catalog DataSource views remain read-only at `/data-sources`.
-Old Settings, Security, and source-creation URLs redirect to the guarded routes.
+Settings and Security live under a shared `/admin/*` route guard at
+`/admin/settings` and `/admin/security`. Data Sources appears once in the catalog
+menu at `/data-sources`, with public list/detail routes and authorized source
+management actions in the same pages. Remove legacy `/admin/data-sources/*`
+routes without redirects. Runtime DataSource selection remains admin-only in Settings.
+Old Settings and Security URLs redirect to the guarded routes.
 Settings can mount before catalog initialization only after admin admission.
 Non-admins retain table Access panels and their permitted table operations.
 

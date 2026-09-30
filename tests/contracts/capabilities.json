@@ -3141,6 +3141,30 @@
       "tests": [
         "tests/e2e/test_client_package.py::test_cli_search_defaults_to_supported_column_search"
       ]
+    },
+    {
+      "command": "credentials initialize",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Admin-only API-owned local key provisioning after catalog migration."
+    },
+    {
+      "command": "credentials rotate-key",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Resumable local encryption-key rotation; stable credential UUIDs."
+    },
+    {
+      "command": "credentials import-sdk",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Explicit local import of SDK references, preserving Secrets and UUIDs."
+    },
+    {
+      "command": "credentials remove-unused",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Admin-only removal of an unreferenced local credential."
     }
   ]
 }

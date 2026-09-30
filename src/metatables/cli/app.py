@@ -46,7 +46,47 @@ app.add_typer(time_index_table, name="time-index-table")
 app.add_typer(code_repository, name="code-repository")
 code_repository.add_typer(updates, name="time-index-table-updates")
 app.add_typer(migrations, name="migrations")
+credentials = typer.Typer(help="Admin-only local credential initialization, import and key rotation")
+app.add_typer(credentials, name="credentials")
 _json_output = False
+
+
+def _credential_command(operation, database, configuration, **options):
+    from api.app import credential_admin
+    from api.backend.integrations.credential_store import CredentialStoreError
+    try:
+        result = getattr(credential_admin, operation)(database, configuration, **options)
+        typer.echo("Credential operation completed." if result is None else f"Credentials processed: {result}")
+    except CredentialStoreError as exc:
+        typer.echo(exc.message, err=True)
+        raise typer.Exit(1) from None
+    except Exception:
+        typer.echo("Credential operation failed. Check admin admission, catalog migrations, key access and database connectivity.", err=True)
+        raise typer.Exit(1) from None
+
+
+@credentials.command("initialize")
+def initialize_credentials(database: Path = typer.Option(..., "--database"), configuration: Path = typer.Option(Path("configuration.yaml"), "--configuration")):
+    """Initialize the local key after explicit catalog migrations."""
+    _credential_command("initialize", database, configuration)
+
+
+@credentials.command("rotate-key")
+def rotate_credential_key(key_id: str = typer.Argument(...), database: Path = typer.Option(..., "--database"), configuration: Path = typer.Option(Path("configuration.yaml"), "--configuration"), batch_size: int = typer.Option(100, "--batch-size", min=1, max=1000)):
+    """Resume local key rotation; keep old keys for retained backups."""
+    _credential_command("rotate", database, configuration, key_id=key_id, batch_size=batch_size)
+
+
+@credentials.command("import-sdk")
+def import_sdk_credentials(database: Path = typer.Option(..., "--database"), configuration: Path = typer.Option(Path("configuration.yaml"), "--configuration")):
+    """Explicitly import existing SDK references into this local catalog."""
+    _credential_command("import_sdk", database, configuration)
+
+
+@credentials.command("remove-unused")
+def remove_unused_credential(uid: UUID = typer.Argument(...), database: Path = typer.Option(..., "--database"), configuration: Path = typer.Option(Path("configuration.yaml"), "--configuration")):
+    """Delete one unreferenced local credential; never deletes an SDK Secret."""
+    _credential_command("remove_unused", database, configuration, uid=uid)
 
 
 @app.callback()

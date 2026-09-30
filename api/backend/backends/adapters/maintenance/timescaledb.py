@@ -1,7 +1,7 @@
 """Local backend port of Connections timescaledb operations.
 
 These helpers are internal. HTTP callers must authorize catalog scope and resolve
-current DataSource capabilities before calling them. See docs/operations/database_operations.md.
+the selected DataSource and its storage access mode before calling them.
 """
 
 import datetime
@@ -585,7 +585,9 @@ class TimeScaleDBOperations(PostgreSQLOperations):
             if partition_strategy == "hypertable":
                 add_partitions = True
             else:
-                add_partitions = bool(getattr(self, "supports_hypertables", False))
+                add_partitions = bool(self.execute_query(
+                    "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')"
+                )[0][0])
 
         self._create_multi_index_base_table(metadata)
 

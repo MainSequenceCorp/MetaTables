@@ -10,6 +10,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/application-migrations/upgrade/` | Upgrade Application | 200 |
 | GET | `/data-sources/` | List Sources | 200 |
 | POST | `/data-sources/` | Create Source | 201 |
+| POST | `/data-sources/test-connection/` | Test Source Connection | 200 |
 | DELETE | `/data-sources/{uid}/` | Delete Source | 204 |
 | GET | `/data-sources/{uid}/` | Retrieve Source | 200 |
 | PATCH | `/data-sources/{uid}/` | Update Source | 200 |
@@ -54,14 +55,8 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | GET | `/runtime-context/` | Runtime Context | 200 |
 | POST | `/runtime-migrations/{lease_uid}/release/` | Release Migration | 200 |
 | POST | `/runtime-mode/` | Select Runtime | 202 |
-| GET | `/runtime-source-candidates/` | List Candidates | 200 |
-| POST | `/runtime-source-candidates/` | Create Candidate | 201 |
-| DELETE | `/runtime-source-candidates/{uid}/` | Delete Candidate | 204 |
-| GET | `/runtime-source-candidates/{uid}/` | Retrieve Candidate | 200 |
-| PATCH | `/runtime-source-candidates/{uid}/` | Update Candidate | 200 |
-| GET | `/runtime-source-candidates/{uid}/summary/` | Candidate Summary | 200 |
-| POST | `/runtime-source-candidates/{uid}/validate/` | Validate Candidate | 200 |
 | GET | `/security/access-history/` | Security History | 200 |
+| GET | `/security/database-permissions/` | Database Permission Status | 200 |
 | POST | `/security/namespaces/` | Create Namespace | 201 |
 | POST | `/security/reconcile/` | Reconcile Database Permissions | 200 |
 | GET | `/security/resources/` | Security Resources | 200 |

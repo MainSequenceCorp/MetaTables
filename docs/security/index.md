@@ -69,14 +69,16 @@ Table actions live on the table page. Its **Access** panel lets Writers
 manage grants and see why each User or Team has access. Global **Settings** and
 **Security** belong to Organization admins.
 
+Data Sources appears once in the MetaTables catalog menu. Its list and detail
+pages at `/data-sources` and `/data-sources/{uid}` are available to authenticated
+users, including before runtime initialization. Admins manage registrations in
+these same pages. Selecting the runtime DataSource stays in admin-only Settings.
+
 The Admin menu is rendered only when the API reports `is_admin: true`. Its pages
-are `/admin/settings`, `/admin/security`, and `/admin/data-sources` (including
-`/new` and `/{uid}` for creation and editing). Ordinary `/data-sources` pages
-remain read-only catalog views. Settings is available to admins before database
-initialization; other users are directed to an admin when configuration is needed.
-Old `/settings`, `/security`, and `/data-sources/new` links redirect to their
-guarded admin destinations, preserving query parameters and fragments. Direct
-navigation to any `/admin/*` page is guarded before its component mounts.
+are `/admin/settings` and `/admin/security`. Old `/settings` and `/security` links
+redirect to their guarded destinations and preserve query parameters and
+fragments. The old `/admin/data-sources/*` routes are removed without redirects. Settings is available to admins before database initialization;
+other users are directed to an admin when configuration is needed.
 
 These are browser routes. Resource API URLs remain unchanged and enforce their
 own permissions: DataSource mutations and validation, runtime configuration and
@@ -133,6 +135,12 @@ facts used at admission; it does not become a second membership authority.
 PostgreSQL and SQL Server mirror permission changes transactionally with catalog
 grants. MySQL records durable pending work because its permission statements commit
 independently; it admits queries only after reconciliation succeeds.
+
+The Admin Security page reads `GET /security/database-permissions/` to show caller
+SQL admission, pending synchronization, and policy coverage for active tables.
+This admin-only read does not repair permissions or resolve credential Secrets.
+It reports durable catalog state; it does not audit native grants changed outside
+MetaTables. SQLite uses a connection authorizer rather than database roles.
 
 **Repair database permissions** on the Admin Security page re-establishes native
 permissions from catalog grants and rechecks physical safeguards. The corresponding

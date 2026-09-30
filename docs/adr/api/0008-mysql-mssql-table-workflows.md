@@ -7,6 +7,9 @@ Status: Accepted.
 Amended 2026-09-29: one selected execution DataSource, explicit workflow and
 transaction ownership, first-bootstrap recovery, and a Compose database test suite.
 
+Amended 2026-09-30: remove the generic DataSource feature flag layer; resolve
+optional database features at runtime and retain existing roles/grants for authorization.
+
 Implementation status: implemented behind the shared backend contract. The
 [database contract suite](../../contributing/database-backends.md) exercises all
 five engines using the repository's Compose runner. MySQL and MSSQL use the same
@@ -27,8 +30,8 @@ block implementing this decision under the current authorization model.
 ## Context
 
 `POST /data-sources/` accepts `mysql` and `mssql`, and validation opens their
-connections and runs `SELECT 1`. `capabilities_for()` returns no table
-capabilities for either. The physical operations in `api/backend/integrations/`
+connections and runs `SELECT 1`. At the time of the original decision, the
+static feature registry declared no table support for either. The physical operations in `api/backend/integrations/`
 use PostgreSQL or SQLite connections, SQL and introspection; they cannot act on
 the registered MySQL or MSSQL source.
 
@@ -55,7 +58,7 @@ and recovery flow.
 Both engines must support the ordinary table workflow: hosted Settings bootstrap
 and catalog migrations; approved application migrations; managed table creation
 and existing-table registration; physical introspection; governed SQL and
-compiled select, insert, update, upsert and delete; snapshots and statistics;
+compiled select, insert, update, upsert and delete; queries and statistics;
 time-index reads, chunk writes and update runs; and protected table deletion.
 Namespace, grant, label, update and run-history API behavior stays the same for
 all engines. Timescale-specific hypertables and policies remain specific to
@@ -103,7 +106,7 @@ method list:
 | Facet | Required operations | Owned by shared code |
 | --- | --- | --- |
 | `catalog` | Open the selected engine, implement catalog/bootstrap locks, inspect system objects and revision state, provide system-schema DDL and migration connections, and persist/read bootstrap progress. | Bootstrap state machine, Alembic orchestration, migration admission, runtime registration, journal transitions, reconciliation decisions and catalog models. |
-| `tables` | Execute bounded physical operations: create and introspect objects; snapshot, query, mutate and delete rows; time-index reads, writes and statistics; permitted physical table deletion. | Managed creation and external registration workflows, table identity and ownership, grants, limits, updater coordination and API responses. |
+| `tables` | Execute bounded physical operations: create and introspect objects; query, mutate and delete rows; time-index reads, writes and statistics; permitted physical table deletion. | Managed creation and external registration workflows, table identity and ownership, grants, limits, updater coordination and API responses. |
 | `sql` | Report wire dialect and parameter style; bind/decode values and execute through restricted sessions as specified by ADR 0007. | Client SQLAlchemy compilation and the published compiled-operation contract. |
 | `access` | Establish native permissions, mirror catalog grants, verify safeguards during setup/schema changes, and admit restricted caller sessions (ADR 0007). | Catalog grant authority, trusted caller facts and lifecycle admission. |
 
@@ -121,7 +124,7 @@ Conceptually, callers use the contract like this:
 
 ```python
 backend = backend_for(source)  # bind the selected runtime source once
-result = backend.tables.snapshot(table_binding, limit=100, offset=0)
+result = backend.sql.execute(identity=caller_identity, sql_text=sql, max_rows=100, offset=0)
 
 # Before the runtime DataSource row exists; candidate is already validated:
 backend = backend_for_engine(candidate)
@@ -140,10 +143,14 @@ an unchecked relation name or a caller-supplied database URI.
 Provide `SQLiteBackend`, `PostgreSQLBackend`, `MySQLBackend` and `MSSQLBackend`.
 `TimescaleBackend` composes PostgreSQL's core implementation and adds its
 optional extension operations. Shared code must not call a PostgreSQL helper
-for MySQL or MSSQL by making a capability flag true. All backends satisfy the
-same core contract. Continue exposing core capability names for compatibility,
-but derive them from conformance to the backend contract; optional capabilities
-describe features such as Timescale policies. The backend registry is
+for MySQL or MSSQL by making a feature flag true. All backends satisfy the
+same core contract. Remove the generic DataSource `supports_*` declarations,
+response fields, admission checks and Admin capability table. Existing actor
+roles and table/namespace grants authorize operations; `storage_access_mode`
+remains an independent read-only/disabled connection constraint. Optional
+database features, such as Timescale hypertables and policies, are resolved
+at invocation against the selected DataSource through its backend. A registered
+engine name cannot prove that an extension is installed. The backend registry is
 authoritative for engine metadata exposed in `/runtime-context/`,
 `/data-sources/`, OpenAPI and the client. Do not maintain separate hand-written
 engine matrices in routes, Admin and documentation.
@@ -289,9 +296,9 @@ Application services do not change when an engine is added.
 Use MySQL and MSSQL syntax and driver behavior where they differ: schema/database
 identity, generated keys, pagination, upsert, JSON, UUID, booleans, temporal
 precision, row counts, batching, indexes, constraint discovery and locks. Do not
-make `supports_postgresql_connection` true for either engine. Advertise each
-table capability only after its implementation and end-to-end tests are in
-place; a connection probe alone does not grant capabilities.
+route either engine through the PostgreSQL connection adapter. Verify each
+operation through its implementation and end-to-end tests; a connection probe
+alone does not establish table workflow support.
 
 ### Compiled and governed SQL
 
@@ -315,7 +322,7 @@ workflow is verified, remove its connection-only notice and expose the same
 table and Settings actions as other hosted engines. Update the client dialect
 types, statement compiler, runtime context, capability inventory, OpenAPI and
 examples together. Until then, show the current limitation accurately; do not
-claim a table capability based solely on registration or validation.
+claim a table operation works based solely on registration or validation.
 
 ## Implementation sequence and acceptance
 
@@ -334,7 +341,7 @@ claim a table capability based solely on registration or validation.
 4. Implement each engine's table and SQL facets and approved application
    migrations. Run managed-table, existing-table, compiled SQL, governed SQL
    and time-index flows through the unchanged HTTP routes. Update the Python
-   client and Admin to use the backend's dialect and capabilities.
+   client and Admin to use the backend's dialect and runtime database feature results.
 5. Run one parameterized backend contract suite against real MySQL and MSSQL
    instances, alongside PostgreSQL, TimescaleDB and SQLite regression runs.
    The same test cases and assertions must exercise the public API, with
@@ -384,8 +391,8 @@ services and the SQLite cases are required for the full support gate.
 An engine is complete only when a user can register it, select it as the hosted
 runtime source, migrate it, create or register a table, read and write it through
 the client and Admin, run a time-index update, and remove a permitted table using
-the documented API. Publish capability flags and remove the current limitation
-only when this acceptance path passes for that engine. Engine development can
+the documented API. Remove the current limitation only when this acceptance
+path passes for that engine. Engine development can
 progress independently; completing this ADR requires the full engine matrix above.
 
 ## Consequences

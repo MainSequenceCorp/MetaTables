@@ -13,7 +13,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.domain.data_source_rules import DataSourceCapabilities
+
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
 from api.backend.operations.create_table import create_catalog_table_physical
@@ -51,14 +51,7 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
         uid=source_uid,
         class_type="postgresql",
         status="AVAILABLE",
-        capabilities=DataSourceCapabilities(
-            uid=source_uid,
-            storage_access_mode="read_write",
-            default_schema="public",
-            enabled_capabilities=frozenset(
-                {"supports_postgresql_connection", "supports_table_ddl"}
-            ),
-        ),
+        storage_access_mode='read_write',
         connection=ConnectionSettings(
             host=physical_parts.hostname,
             port=physical_parts.port or 5432,

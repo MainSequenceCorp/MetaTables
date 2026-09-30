@@ -44,7 +44,7 @@ def test_empty_hosted_scaffold_returns_null_setting_and_verified_environment(hos
     assert data['api_endpoint'] == 'https://metatables.example.test'
     assert data['data_source'] is None
     assert data['dialect'] is None and data['default_schema'] is None
-    assert data['capabilities'] == []
+    assert 'capabilities' not in data
     assert data['data_source_error'] == 'runtime_not_initialized'
     assert data['data_source_selection'] == 'runtime_binding'
     assert data['hosted_environment']['uid'] == str(hosted.environment)
@@ -59,7 +59,7 @@ def test_empty_hosted_scaffold_returns_null_setting_and_verified_environment(hos
 
 def test_settings_are_available_but_catalog_routes_wait_for_bootstrap(hosted):
     assert hosted.client.get('/runtime-context/').status_code == 200
-    assert hosted.client.get('/data-sources/').status_code == 503
+    assert hosted.client.get('/data-sources/').status_code == 200
     assert hosted.client.post('/runtime-bootstrap/activate/').status_code == 409
 
 
@@ -67,15 +67,15 @@ def test_admin_can_register_runtime_datasource_before_hosted_catalog_exists(host
     body = {'display_name': 'Primary hosted database', 'class_type': 'postgresql', 'configuration': {
         'host': 'db.example.invalid', 'port': 5432, 'database_name': 'metatables',
         'database_user': 'metatables', 'ssl_mode': 'disable'}}
-    created = hosted.client.post('/runtime-source-candidates/', json=body)
+    created = hosted.client.post('/data-sources/', json=body)
     assert created.status_code == 201, created.text
     source = created.json()
     assert source['display_name'] == 'Primary hosted database'
     assert source['status'] == 'REGISTERED'
-    listed = hosted.client.get('/runtime-source-candidates/')
+    listed = hosted.client.get('/data-sources/')
     assert listed.status_code == 200
     assert [row['uid'] for row in listed.json()['results']] == [source['uid']]
-    assert hosted.client.get(f"/runtime-source-candidates/{source['uid']}/summary/").status_code == 200
+    assert hosted.client.get(f"/data-sources/{source['uid']}/summary/").status_code == 200
     assert hosted.client.get('/runtime-context/').json()['bootstrap']['status'] == 'unconfigured'
 
 
@@ -83,16 +83,16 @@ def test_registered_runtime_datasource_can_be_edited_and_removed_before_selectio
     body = {'display_name': 'First connection', 'class_type': 'postgresql', 'configuration': {
         'host': 'db.example.invalid', 'port': 5432, 'database_name': 'metatables',
         'database_user': 'metatables', 'ssl_mode': 'disable'}}
-    created = hosted.client.post('/runtime-source-candidates/', json=body)
+    created = hosted.client.post('/data-sources/', json=body)
     assert created.status_code == 201, created.text
     uid = created.json()['uid']
-    updated = hosted.client.patch(f'/runtime-source-candidates/{uid}/', json={'display_name': 'Renamed connection'})
+    updated = hosted.client.patch(f'/data-sources/{uid}/', json={'display_name': 'Renamed connection'})
     assert updated.status_code == 200, updated.text
     assert updated.json()['display_name'] == 'Renamed connection'
-    assert hosted.client.get(f'/runtime-source-candidates/{uid}/').json()['display_name'] == 'Renamed connection'
-    removed = hosted.client.delete(f'/runtime-source-candidates/{uid}/')
+    assert hosted.client.get(f'/data-sources/{uid}/').json()['display_name'] == 'Renamed connection'
+    removed = hosted.client.delete(f'/data-sources/{uid}/')
     assert removed.status_code == 204, removed.text
-    assert hosted.client.get('/runtime-source-candidates/').json()['count'] == 0
+    assert hosted.client.get('/data-sources/').json()['count'] == 0
 
 
 @pytest.mark.parametrize('outcome', ['not_found', 'unavailable', 'wrong_uid'])

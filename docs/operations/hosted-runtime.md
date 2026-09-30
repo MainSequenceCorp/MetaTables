@@ -22,7 +22,10 @@ uvicorn api.app.main:app --host 0.0.0.0 --port 18473
 ```
 
 No database is required just to open Settings. Register a PostgreSQL, TimescaleDB, MySQL or MSSQL
-connection with platform Secret UIDs under **Admin → Data Sources**. Then select it
+DataSource with its connection settings and password under **MetaTables → Data Sources**.
+The injected SDKCredentialStore saves the password as a managed platform Secret
+and stores its UID. Hosted never provisions a local key or applies MetaTables AES
+encryption to that Secret. Then select it
 from the registered DataSources list in **Settings → Runtime → DataSource**. In the
 developer launcher, this selection can be saved while Local mode remains active;
 **Switch to Hosted** is a separate action.
@@ -35,9 +38,11 @@ saved there only after migrations succeed. See [bootstrap and upgrades](catalog-
 revisions and activation state without querying catalog memberships. Pending bootstrap
 returns HTTP 200 with a null active DataSource; application routes remain unavailable.
 This lets the Vite site show Settings even on the first launch. Once active, the descriptor
-supplies the source UID, dialect, schema and capabilities to both clients.
+supplies the source UID, dialect, parameter style and schema to both clients.
 
-Registrations live in private `.local/runtime-source-candidates.json`. Selection saves
+DataSources are registered through `/data-sources/` in either runtime mode. Private
+pre-initialization persistence retains the legacy `.local/runtime-source-candidates.json`
+filename for compatibility; it is not a second resource. Selection saves
 public connection settings and Secret references to `.local/runtime-data-sources.json`.
 Persist that directory across restarts. Startup verifies
 the existing schema and reopens the selected source; it never upgrades. An incompatible
@@ -66,7 +71,7 @@ describes live inheritance and revocation.
 
 ## Source and physical operation readiness
 
-Register the runtime DataSource under **Admin → Data Sources**, then select and initialize
+Register the runtime DataSource under **MetaTables → Data Sources**, then select and initialize
 it through Settings. Additional [DataSources](../concepts/data-sources.md) in an active
 hosted catalog use the regular registry API. The runtime
 descriptor supplies authoring defaults from the selected binding. Platform Secret access
@@ -77,7 +82,7 @@ for each physical operation after resource authorization; it is not cached acros
 operations by MetaTables. TLS settings and keys are passed to the physical adapter,
 with temporary files restricted to the operation's lifetime.
 
-Test connectivity and capabilities with a disposable source before admitting
+Test connectivity and table operations with a disposable source before admitting
 production writes. Migration-role provisioning needs additional database privileges.
 Read-only or disabled source modes must remain enforced even when a catalog actor
 has edit rights. A catalog row staying visible after source revocation does not

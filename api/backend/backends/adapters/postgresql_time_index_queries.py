@@ -246,9 +246,6 @@ def fetch_postgresql_time_index_query(
             ordering=ordering,
         )
         params.extend((limit + 1, offset))
-    source.capabilities.require_operation(
-        operation="time_index_query", access="read", capability="supports_time_indexed_fetch"
-    )
     with open_postgresql_connection(source, access="read", operation="time_index_query") as conn:
         try:
             with table_cursor(conn, writable=False,

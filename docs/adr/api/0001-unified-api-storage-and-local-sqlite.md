@@ -38,6 +38,12 @@ supersede the connection-only behavior recorded below.
 
 ## Context
 
+**Credential storage follow-up:** [ADR 0009](0009-shared-credential-store.md) is
+implemented. Local DataSource credentials now use encrypted catalog records
+with cross-platform external keys. Hosted credentials remain managed SDK Secrets
+behind the same CredentialStore contract. Runtime binding and explicit system
+migrations remain.
+
 MetaTables has an installed Python client and an API. The client authors table
 contracts, runs producers, and consumes published tables. The API owns catalog
 state, permissions, lifecycle admission, and physical data access.
@@ -385,7 +391,7 @@ and catalog authorization remain in force.
 
 Provide one authenticated API runtime-context descriptor for both modes. It
 contains Git provenance when applicable, effective
-DataSource metadata, dialect, and supported capabilities. It excludes database
+DataSource metadata, dialect, parameter style, and default schema. It excludes database
 secrets. Hosted configuration obtains platform-owned values through the SDK;
 local configuration supplies its own storage binding using SDK identity/source
 facts.
@@ -494,7 +500,8 @@ promised. Preserve the current SDK prerequisite until the companion interfaces
 are available in a published dependency.
 
 The common path reduces semantic divergence, but SQLite is not a PostgreSQL
-emulator. Backend-specific features require explicit capabilities. Authenticated
+emulator. Optional database features are resolved at runtime against the selected
+DataSource by its backend; existing roles and grants authorize operations. Authenticated
 local development does not imply fully offline authentication or access to
 platform resources without their required context.
 

@@ -10,7 +10,6 @@ from api.backend.backends.contracts import (
     PhysicalIndexStatistics,
     PhysicalIndexStatisticsError,
     PhysicalIntrospectionError,
-    PhysicalSnapshotError,
     PhysicalSnapshotPage,
     PhysicalTableDeleteError,
     PhysicalTableDeleteOutcomeUnknown,
@@ -165,26 +164,6 @@ def execute_sql(
         offset=offset,
         statement_timeout_ms=statement_timeout_ms,
         raw_query=raw_query,
-    )
-
-
-def fetch_table_snapshot(
-    *,
-    source: RuntimeDataSource,
-    physical_schema: str | None,
-    physical_table_name: str,
-    limit: int,
-    offset: int,
-    statement_timeout_ms: int = 15000,
-    column_types: Mapping[str, str] | None = None,
-):
-    return backend_for(source).tables.snapshot(
-        physical_schema=physical_schema,
-        physical_table_name=physical_table_name,
-        limit=limit,
-        offset=offset,
-        statement_timeout_ms=statement_timeout_ms,
-        column_types=column_types,
     )
 
 

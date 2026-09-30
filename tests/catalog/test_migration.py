@@ -26,7 +26,7 @@ from api.backend.persistence.models import (
 )
 
 INITIAL_REVISION = "0001_initial"
-HEAD_REVISION = "0005_database_access"
+HEAD_REVISION = "0006_local_credentials"
 VERSION_TABLE = "metatables_catalog_version"
 
 
@@ -67,11 +67,12 @@ def catalog(empty_catalog):
 def test_catalog_history_has_one_initial_revision():
     script = ScriptDirectory.from_config(migration_config())
     revisions = list(script.walk_revisions())
-    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
-    assert revisions[0].down_revision == "0004_historical_run_graphs"
-    assert revisions[1].down_revision == "0003_run_log_capture"
-    assert revisions[2].down_revision == "0002_security_model"
-    assert revisions[3].down_revision == INITIAL_REVISION
+    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
+    assert revisions[0].down_revision == "0005_database_access"
+    assert revisions[1].down_revision == "0004_historical_run_graphs"
+    assert revisions[2].down_revision == "0003_run_log_capture"
+    assert revisions[3].down_revision == "0002_security_model"
+    assert revisions[4].down_revision == INITIAL_REVISION
     assert revisions[-1].down_revision is None
     assert script.get_bases() == [INITIAL_REVISION]
     assert script.get_heads() == [HEAD_REVISION]

@@ -16,6 +16,7 @@ this shared path and the two complete runtime configurations.
 - [Identity and scope](concepts/identity-and-scope.md): UIDs, identifiers, physical names, and namespaces.
 - [Contracts and lifecycle](concepts/table-contracts-and-lifecycle.md): table representations, ownership, and provisioning.
 - [Time-index tables and updates](concepts/time-index-tables-and-updates.md): observation coordinates, producers, dependencies, and statistics.
+- [Runs and execution graphs](concepts/runs-and-execution-graphs.md): invocations, root and dependency attempts, historical graphs, outcomes, and logs.
 
 ## Security model
 

@@ -17,7 +17,10 @@ from uuid import UUID
 from psycopg2 import sql
 from psycopg2.extras import Json
 
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
+from api.backend.domain.data_source_rules import (
+    DataSourceAdmissionError,
+    require_data_source_access,
+)
 
 
 def normalize_schema(schema):
@@ -179,7 +182,7 @@ def register_converters():
 
 @contextmanager
 def open_sqlite_connection(source, *, access, operation):
-    source.capabilities.require_access(access=access, operation=operation)
+    require_data_source_access(source, access=access)
     if source.execution_identity is not None:
         from api.backend.backends.registry import backend_for
         class RestrictedConnection(SQLiteConnection):

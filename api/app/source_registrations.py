@@ -1,4 +1,8 @@
-"""Admin-owned database registrations available before runtime bootstrap."""
+"""Internal DataSource persistence before a catalog is available.
+
+This storage backs /data-sources/; it is not a separate application resource.
+The existing filename preserves previously saved registrations.
+"""
 
 import json
 from datetime import datetime, timezone
@@ -7,25 +11,25 @@ from threading import Lock
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import HTTPException, Request, Response
 from pydantic import ValidationError
 
-from api.app.auth.boundary import AdmittedCaller, require_admin
 from api.app.routes.data_sources import (
     SourceCreate,
-    SourcePage,
     SourcePatch,
-    SourceRecord,
-    SourceRoute,
+    credential_fields,
     payload,
+    request_credentials,
 )
 from api.app.runtime_control import write_state
+from api.app.source_passwords import password_configuration
+from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.catalog_data_sources import parse_configuration, resolve_source
+from api.backend.integrations.credential_store import CredentialStoreError
 from api.backend.integrations.runtime_binding import RuntimeStorageBinding
 from api.backend.integrations.source_validation import validate_connection
-from api.backend.presentation.data_source_summary import DataSourceSummary, data_source_summary
+from api.backend.presentation.data_source_summary import data_source_summary
 
-router = APIRouter(prefix="/runtime-source-candidates", tags=["Runtime DataSources"], route_class=SourceRoute)
 registry_lock = Lock()
 
 
@@ -48,6 +52,51 @@ def read_registry(path: Path) -> dict[str, dict]:
     raise HTTPException(503, "Saved DataSource registrations cannot be read.")
 
 
+def remember(row, request):
+    """Keep registrations selectable when switching away from their catalog."""
+    path = registry_path(request)
+    with registry_lock:
+        rows = read_registry(path)
+        rows[str(row.uid)] = dict(uid=str(row.uid), display_name=row.display_name,
+            class_type=row.class_type, configuration=row.configuration,
+            storage_access_mode=row.storage_access_mode, status=row.status,
+            is_default=False, created_at=row.created_at.isoformat())
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_state(path, rows)
+
+
+def forget(uid, request):
+    path = registry_path(request)
+    with registry_lock:
+        rows = read_registry(path)
+        if rows.pop(str(uid), None) is not None:
+            write_state(path, rows)
+
+
+def reconcile_runtime(bootstrap, row, *, persist=True):
+    """Repair IDs from the previous candidate-to-catalog registration flow."""
+    if bootstrap.workspace is not None:
+        return
+    path = bootstrap.saved_path.with_name("runtime-source-candidates.json")
+    previous_uid = bootstrap.selected_source_uid
+    with registry_lock:
+        rows = read_registry(path)
+        previous = rows.get(previous_uid)
+        if previous and previous_uid != str(row.uid):
+            if previous["class_type"] != row.class_type or previous["configuration"] != row.configuration:
+                raise HTTPException(409, "Saved runtime DataSource does not match its catalog registration.")
+            del rows[previous_uid]
+        rows[str(row.uid)] = dict(uid=str(row.uid), display_name=row.display_name,
+            class_type=row.class_type, configuration=row.configuration,
+            storage_access_mode=row.storage_access_mode, status=row.status,
+            is_default=False, created_at=row.created_at.isoformat())
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_state(path, rows)
+    bootstrap.selected_source_uid = str(row.uid)
+    if persist or previous_uid != str(row.uid):
+        bootstrap.persist_selection()
+
+
 def get_row(path: Path, uid: UUID) -> dict:
     row = read_registry(path).get(str(uid))
     if row is None:
@@ -59,7 +108,7 @@ def as_model(row: dict):
     return SimpleNamespace(**(row | {"uid": UUID(row["uid"]), "created_at": datetime.fromisoformat(row["created_at"])}))
 
 
-def view(row: dict, caller: AdmittedCaller, request: Request):
+def view(row: dict, caller: TrustedActorFacts, request: Request):
     result = payload(as_model(row), caller, RuntimeStorageBinding())
     if selected_uid(request) == row["uid"]:
         result["can_manage"] = False
@@ -76,48 +125,35 @@ def selected_uid(request: Request) -> str | None:
         return None
 
 
-@router.get("/", response_model=SourcePage)
-def list_candidates(request: Request, caller: AdmittedCaller = Depends(require_admin), search: str = "",
-                    limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
-    rows = sorted(read_registry(registry_path(request)).values(), key=lambda row: (row["display_name"].lower(), row["uid"]))
-    if search.strip():
-        rows = [row for row in rows if search.strip().lower() in row["display_name"].lower()]
-    count = len(rows)
-    return dict(count=count, results=[view(row, caller, request) for row in rows[offset:offset + limit]],
-                next=str(request.url.include_query_params(offset=offset + limit, limit=limit)) if offset + limit < count else None,
-                previous=str(request.url.include_query_params(offset=max(0, offset - limit), limit=limit)) if offset else None)
-
-
-@router.post("/", response_model=SourceRecord, status_code=201)
-def create_candidate(body: SourceCreate, request: Request, caller: AdmittedCaller = Depends(require_admin)):
+def create_candidate(body: SourceCreate, request: Request, caller: TrustedActorFacts):
     if body.is_default:
-        raise HTTPException(422, "Choose the runtime DataSource in Settings.")
+        raise HTTPException(409, "Choose the runtime DataSource in Settings.")
     row = body.model_dump(mode="json", exclude={"is_default"})
     row.update(uid=str(uuid4()), created_at=datetime.now(timezone.utc).isoformat(), status="REGISTERED", is_default=False)
     path = registry_path(request)
     with registry_lock:
         rows = read_registry(path)
-        rows[row["uid"]] = row
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        write_state(path, rows)
+        with password_configuration(row["configuration"], body.password, request_credentials(request), tls=credential_fields(body)) as prepared:
+            row["configuration"] = prepared.values
+            rows[row["uid"]] = row
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            write_state(path, rows)
+            prepared.mark_saved()
     return view(row, caller, request)
 
 
-@router.get("/{uid}/", response_model=SourceRecord)
-def retrieve_candidate(uid: UUID, request: Request, caller: AdmittedCaller = Depends(require_admin)):
+def retrieve_candidate(uid: UUID, request: Request, caller: TrustedActorFacts):
     return view(get_row(registry_path(request), uid), caller, request)
 
 
-@router.get("/{uid}/summary/", response_model=DataSourceSummary)
-def candidate_summary(uid: UUID, request: Request, caller: AdmittedCaller = Depends(require_admin)):
+def candidate_summary(uid: UUID, request: Request, caller: TrustedActorFacts):
     return data_source_summary(as_model(get_row(registry_path(request), uid)), caller, RuntimeStorageBinding())
 
 
-@router.patch("/{uid}/", response_model=SourceRecord)
 def update_candidate(uid: UUID, body: SourcePatch, request: Request,
-                     caller: AdmittedCaller = Depends(require_admin)):
+                     caller: TrustedActorFacts):
     if body.is_default:
-        raise HTTPException(422, "Choose the runtime DataSource in Settings.")
+        raise HTTPException(409, "Choose the runtime DataSource in Settings.")
     path = registry_path(request)
     with registry_lock:
         rows = read_registry(path)
@@ -134,13 +170,18 @@ def update_candidate(uid: UUID, body: SourcePatch, request: Request,
                 values["configuration"] = parse_configuration(row["class_type"], values["configuration"]).model_dump(mode="json")
             except ValidationError as exc:
                 raise HTTPException(422, exc.errors(include_input=False, include_context=False)) from None
-        row.update(values, status="REGISTERED")
-        write_state(path, rows)
+        if row["class_type"] == "mssql" and any(credential_fields(body).values()):
+            raise HTTPException(422, "SQL Server uses its configured driver certificate validation.")
+        with password_configuration(values.get("configuration", row["configuration"]), body.password, request_credentials(request), tls=credential_fields(body)) as prepared:
+            if body.password is not None or any(credential_fields(body).values()):
+                values["configuration"] = prepared.values
+            row.update(values, status="REGISTERED")
+            write_state(path, rows)
+            prepared.mark_saved()
         return view(row, caller, request)
 
 
-@router.delete("/{uid}/", status_code=204)
-def delete_candidate(uid: UUID, request: Request, caller: AdmittedCaller = Depends(require_admin)):
+def delete_candidate(uid: UUID, request: Request, caller: TrustedActorFacts):
     path = registry_path(request)
     with registry_lock:
         rows = read_registry(path)
@@ -153,8 +194,7 @@ def delete_candidate(uid: UUID, request: Request, caller: AdmittedCaller = Depen
     return Response(status_code=204)
 
 
-@router.post("/{uid}/validate/", response_model=SourceRecord)
-def validate_candidate(uid: UUID, request: Request, caller: AdmittedCaller = Depends(require_admin)):
+def validate_candidate(uid: UUID, request: Request, caller: TrustedActorFacts):
     path = registry_path(request)
     with registry_lock:
         rows = read_registry(path)
@@ -164,7 +204,9 @@ def validate_candidate(uid: UUID, request: Request, caller: AdmittedCaller = Dep
         if row["storage_access_mode"] == "disabled":
             raise HTTPException(409, "Enable the DataSource before validating it.")
         try:
-            validate_connection(resolve_source(as_model(row), binding=RuntimeStorageBinding()))
+            validate_connection(resolve_source(as_model(row), request_credentials(request), binding=RuntimeStorageBinding()))
+        except CredentialStoreError as exc:
+            raise HTTPException(503, exc.message) from None
         except Exception:
             row["status"] = "FAILED"
             write_state(path, rows)

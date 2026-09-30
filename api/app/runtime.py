@@ -20,6 +20,11 @@ from mainsequence.server.caller_assertions import ASSERTION_HEADER
 
 from api.app.platform_cache import PLATFORM_FACTS_TTL_SECONDS, PlatformCache
 from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
+from api.backend.integrations.credential_store import (
+    CredentialStore,
+    SDKCredentialStore,
+    UnavailableCredentialStore,
+)
 from api.backend.integrations.data_source_provider import (
     DataSourceProvider,
 )
@@ -197,6 +202,7 @@ class RuntimeState:
     log_snapshots: LogSnapshots = field(default_factory=LogSnapshots, repr=False, compare=False)
     identity: LocalIdentity | None = None
     data_sources: DataSourceProvider | None = None
+    credential_store: CredentialStore = field(default_factory=UnavailableCredentialStore, repr=False, compare=False)
     binding: RuntimeStorageBinding = field(default_factory=RuntimeStorageBinding)
     bootstrap: object | None = None
     hosted_bootstrap: object | None = None
@@ -220,6 +226,14 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
         validate_local_listener(config)
         identity = resolve_sdk_identity() if config.local_mode else resolve_sdk_user_identity()
     bootstrap = RuntimeBootstrap(config, identity)
+    if config.local_mode:
+        from api.backend.integrations.credential_keys import key_provider
+        from api.backend.integrations.local_credentials import LocalCredentialStore
+        keys = key_provider(deployment.local_credentials, bootstrap.saved_path.parent.parent)
+        credentials = LocalCredentialStore(keys, lambda: bootstrap.factory)
+    else:
+        credentials = SDKCredentialStore()
+    bootstrap.credential_store = credentials
     candidate = bootstrap.initial_candidate()
     if candidate:
         try:
@@ -237,7 +251,8 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
             except Exception:
                 hosted_bootstrap.status = "unavailable"
                 hosted_bootstrap.error = "Saved hosted DataSource is invalid. Configure it again in Settings."
-    state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, hosted_bootstrap=hosted_bootstrap)
+    state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, hosted_bootstrap=hosted_bootstrap,
+                         credential_store=credentials)
     if identity is not None and identity.actor_facts is not None:
         state.actor_facts_cache.seed((True, identity.user_uid), identity.actor_facts,
                                     expires_at=identity.facts_expires_at)
@@ -250,7 +265,7 @@ def data_source_provider(state: RuntimeState) -> DataSourceProvider:
     # Explicit fixture bindings can provide a catalog without the runtime launcher.
     if state.bootstrap is None and state.binding.catalog_url:
         from api.app.auth.local_actor import _session_factory
-        return CatalogDataSourceProvider(_session_factory(state.binding.catalog_url), binding=state.binding)
+        return CatalogDataSourceProvider(_session_factory(state.binding.catalog_url), state.credential_store, binding=state.binding)
     raise RuntimeBindingError("runtime_not_initialized")
 
 

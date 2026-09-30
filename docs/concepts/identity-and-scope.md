@@ -12,11 +12,11 @@ migrating, or deleting a resource.
 | Contract fingerprint | Optional deterministic utility output; it is not a table UID or an automatic table name. |
 
 The authenticated `/runtime-context/` descriptor supplies effective DataSource
-metadata, dialect, and capabilities. Local responses also carry Git provenance
+metadata, dialect, parameter style, and default schema. Local responses also carry Git provenance
 so a client cannot accidentally use an API started from another branch. Each
 local workspace has one SQLite database for system and user tables, selected by
 canonical repository, checkout, and Git branch. Hosted APIs use their selected
-PostgreSQL/TimescaleDB runtime DataSource for both roles. Settings initializes or
+PostgreSQL, TimescaleDB, MySQL or MSSQL runtime DataSource for both roles. Settings initializes or
 selects that database through the same bootstrap flow in both modes.
 
 The SDK supplies trusted User identity, active Team UIDs, Organization admin status,

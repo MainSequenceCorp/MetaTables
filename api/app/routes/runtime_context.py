@@ -70,6 +70,7 @@ def runtime_context(
     if state.config.local_mode and state.config.developer_mode and deployment.local_mode_available and control is not None and control.shutdown is not None:
         environment_target = developer_hosted_environment(state.environment_cache)
     result = {
+        "credential_store": state.credential_store.descriptor(),
         "application_migrations_available": bool(getattr(deployment, "application_migration_providers", {})),
         "is_admin": caller.is_admin,
         "user_uid": str(caller.user_uid),
@@ -87,7 +88,7 @@ def runtime_context(
         "hosted_bootstrap": state.hosted_bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.hosted_bootstrap else None,
         "data_source_error": None,
         "data_source": None, "dialect": None, "paramstyle": None,
-        "default_schema": None, "capabilities": [],
+        "default_schema": None,
     }
     response.headers["Cache-Control"] = "no-store"
     if state.bootstrap is not None and not state.bootstrap.active:
@@ -115,10 +116,7 @@ def runtime_context(
     descriptor = engine_descriptor(metadata.class_type)
     if metadata.status != 'AVAILABLE' or metadata.storage_access_mode == 'disabled':
         result['data_source_error'] = 'data_source_unavailable'
-    elif not descriptor.table_workflows:
-        result['data_source_error'] = 'data_source_workflows_unavailable'
     else:
         result.update(dialect=descriptor.dialect, paramstyle=descriptor.paramstyle,
-                      default_schema=metadata.default_schema,
-                      capabilities=sorted(metadata.enabled_capabilities))
+                      default_schema=metadata.default_schema)
     return result

@@ -111,10 +111,41 @@ def test_read_mode_cannot_write_even_for_writer(secured):
     assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
 
 
+def test_query_api_preserves_database_diagnostics(api_client, source):
+    result = api_client.http.post(
+        "/meta-tables/run-query/",
+        json={"data_source_uid": str(source.uid), "sql": "SELECT unknown_column"},
+    )
+    assert result.status_code == 400, result.text
+    error = result.json()["detail"]
+    assert error["code"] == "compiled_sql_database_error"
+    assert "unknown_column" in error["detail"]
+    assert error["detail"] != error["code"]
+
+
+def test_sqlite_query_api_preserves_schema_permission_denial(api_client, source):
+    if source.class_type != "sqlite":
+        return
+    result = api_client.http.post(
+        "/meta-tables/run-query/",
+        json={
+            "data_source_uid": str(source.uid),
+            "sql": "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;",
+        },
+    )
+    assert result.status_code == 400, result.text
+    assert result.json()["detail"] == {
+        "code": "compiled_sql_database_error",
+        "detail": "access to sqlite_master.name is prohibited",
+    }
+
+
 def test_catalog_and_schema_are_inaccessible(secured, source):
     schema = "metatables." if source.class_type in {"postgresql", "timescale_db"} else ""
     for query in (
         f"SELECT * FROM {schema}meta_table",
+        f"SELECT ciphertext FROM {schema}credential",
+        f"DELETE FROM {schema}credential_vault",
         f"DELETE FROM {schema}sql_security_state",
         "DROP TABLE allowed",
         "CREATE TABLE unauthorized (id int)",

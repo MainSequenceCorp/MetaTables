@@ -2,7 +2,8 @@
 
 Storage operations use the MetaTables API. The caller needs the appropriate
 table grant, the source must be available for the requested read/write mode, and
-its capabilities must permit the operation.
+its storage access mode must permit the operation. Existing roles and grants
+authorize the caller; the selected engine backend executes the database operation.
 
 ## Parameterized SQL
 

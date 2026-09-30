@@ -12,6 +12,7 @@ from typing import Callable, Iterator
 import psycopg2
 
 from api.backend.backends.contracts import PhysicalConnectionUnavailable
+from api.backend.domain.data_source_rules import require_data_source_access
 
 DATABASE_ERRORS = (psycopg2.Error, sqlite3.Error)
 
@@ -42,7 +43,7 @@ def open_postgresql_connection(
     resolve_host: Callable[[str], str] | None = None,
     connect_timeout: int | None = None,
 ) -> Iterator[object]:
-    """Connect after local capability admission, then close and remove TLS files.
+    """Connect after checking storage access, then close and remove TLS files.
 
     The caller owns transaction commit/rollback and must keep the connection
     inside this context. No password, URI, or PEM appears in raised errors.
@@ -55,11 +56,7 @@ def open_postgresql_connection(
         with open_sqlite_connection(source, access=access, operation=operation) as connection:
             yield connection
         return
-    source.capabilities.require_operation(
-        operation=operation,
-        access=access,
-        capability="supports_postgresql_connection",
-    )
+    require_data_source_access(source, access=access)
     if source.status != "AVAILABLE":
         raise PhysicalConnectionUnavailable()
     if source.class_type not in {"postgresql", "timescale_db"}:

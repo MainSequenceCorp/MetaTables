@@ -79,7 +79,6 @@ def register_catalog_entry(
         raise CatalogInvariantError("data_source_uid is required") from exc
     if requested_source_uid != source.uid:
         raise CatalogInvariantError("DataSource UID does not match resolved source")
-    source.capabilities.require_capability("supports_table_registration")
     management_mode = payload.get("management_mode")
     if time_indexed:
         if management_mode not in (None, "platform_managed"):
