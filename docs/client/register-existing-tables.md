@@ -36,6 +36,10 @@ Use exact physical names, including case and spaces. A view is recorded as
 `table_contract.physical.relation_kind="view"`. Views and tables without primary
 keys are supported. The limit is 200 relations including foreign-key expansion,
 with a 60-second deadline. Large schemas require an explicit smaller selection.
+Within each request, metadata inspection shares a source connection and discovery
+result. A fresh bulk metadata check precedes publication. External import checks
+SELECT permission without fetching source rows; reading and serializing data
+happens through the Rows view or `read_rows()`.
 System/catalog objects, materialized views, synonyms and foreign tables are
 excluded from this workflow.
 
