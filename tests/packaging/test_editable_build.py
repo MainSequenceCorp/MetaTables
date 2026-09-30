@@ -1,0 +1,55 @@
+"""Clean editable builds must work without pre-existing build directories."""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+
+PROJECT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize("kind", ["editable", "wheel"])
+def test_clean_build_delivers_resources_only_for_installed_wheel(tmp_path, kind):
+    for name in ("scripts/build_package.py", "src/metatables/_skill_bundle.py"):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(PROJECT / name, target)
+    sources = {
+        "scripts/__init__.py": "",
+        "src/metatables/__init__.py": "",
+        ".mainsequence/workflows/metatables-api.yaml": "resources: []\n",
+        ".agents/skills/client/example/SKILL.md": "Read `docs/example.md`.\n",
+        "docs/example.md": "Example documentation.\n",
+        "pyproject.toml": '''[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "metatables-build-test"
+version = "0.0.0"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.setuptools.cmdclass]
+build_py = "scripts.build_package.BuildPy"
+''',
+    }
+    for name, content in sources.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    result = subprocess.run(
+        [sys.executable, "-c",
+         f"from setuptools.build_meta import build_{kind}; build_{kind}('dist')"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    with ZipFile(next((tmp_path / "dist").glob("*.whl"))) as wheel:
+        if kind == "wheel":
+            assert wheel.read("metatables/_api_workflow.yaml") == b"resources: []\n"
+            assert wheel.read("metatables/_client_skills/example/references/docs/example.md") == b"Example documentation.\n"
+        else:
+            assert any(name.endswith(".pth") for name in wheel.namelist())
+    assert not (tmp_path / "src/metatables/_api_workflow.yaml").exists()
+    assert not (tmp_path / "src/metatables/_client_skills").exists()

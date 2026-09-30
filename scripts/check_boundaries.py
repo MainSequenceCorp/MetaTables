@@ -1,0 +1,132 @@
+"""Enforce SDK integration ownership and the client/API dependency direction."""
+from __future__ import annotations
+
+import ast
+import re
+import tomllib
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[1]
+# Keep historical framework/product terms confined to this boundary rule.
+RETIRED_TERMS = (
+    'djan' + 'go', 'TS ' + 'Manager', 'metatables_' + 'stage1',
+    'docs/python_' + 'package/', 'docs/testing/' + 'client_operation_ledger',
+    'docs/operations/' + 'phase1', 'mainsequence ' + 'migrations ',
+)
+SDK_MODULES = frozenset({
+    'mainsequence.scaffold_skills',
+    'mainsequence.client', 'mainsequence.client.base', 'mainsequence.client.exceptions',
+    'mainsequence.client.models_helpers',
+    'mainsequence.client.models_user', 'mainsequence.client.utils', 'mainsequence.client.value_sets',
+    'mainsequence.cli.config', 'mainsequence.code_repository_context',
+    'mainsequence.instrumentation', 'mainsequence.logconf', 'mainsequence.server.caller_assertions',
+})
+SHARED_MODULES = frozenset({'metatables.sdk_compat', 'metatables.update_configuration_contract',
+                           'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs'})
+# Read-only platform provenance for the initialization descriptor. These exact
+# identifiers are allowed only at the SDK admission/display boundary; catalog
+# models, constraints and storage policy remain forbidden from owning them.
+DISPLAY_PROVENANCE = {
+    "src/metatables/sdk_compat.py": {"is_organization_admin"},
+    'api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},
+    'api/app/runtime.py': {'environment_cache'},
+    'api/app/routes/runtime_context.py': {'environment', 'environment_uid', 'hosted_environment',
+                                         'verified_environment', 'OrganizationEnvironment', 'environment_target',
+                                         'developer_hosted_environment', 'hosted_environment_target', 'organization_environment_uid',
+                                         'cached_environment', 'environment_cache'},
+    'src/metatables/runtime_contract.py': {'hosted_environment', 'hosted_environment_target'},
+}
+PLATFORM_PATH = re.compile(r'/(?:orm/api|auth/jwt-token|api/v1/data[-_]sources)(?:/|$)')
+
+
+def check(project: Path = PROJECT) -> list[str]:
+    errors = []
+    roots = [project / root for root in ('api', 'src/metatables', 'docs', 'examples', 'tests', '.agents/skills')]
+    files = [project / 'README.md', project / 'pyproject.toml']
+    files += [p for root in roots for p in root.rglob('*') if p.suffix in {'.py', '.md', '.json', '.toml'}]
+    for path in files:
+        if not path.is_file(): continue
+        name = path.relative_to(project).as_posix()
+        source = path.read_text()
+        for term in RETIRED_TERMS:
+            if name == "docs/adr/api/0010-import-external-tables-and-views.md" and term == RETIRED_TERMS[0]:
+                continue  # Historical source evidence, not a runtime dependency.
+            if term.lower() in source.lower(): errors.append(f'{name}: retired project reference')
+        if path.suffix != '.py' or not name.startswith(('src/metatables/', 'api/')): continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError as exc:
+            errors.append(f'{name}: {exc}')
+            continue
+        for node in ast.walk(tree):
+            identifier = (
+                node.attr if isinstance(node, ast.Attribute) else
+                node.id if isinstance(node, ast.Name) else
+                node.arg if isinstance(node, (ast.arg, ast.keyword)) else
+                node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ''
+            )
+            display_identifier = identifier in DISPLAY_PROVENANCE.get(name, set())
+            if identifier and 'organization' in identifier.lower() and not display_identifier:
+                errors.append(f'{name}:{node.lineno}: platform ownership must not enter application models or policy')
+            # OS configuration and Alembic execution environments are not
+            # platform tenancy. Block domain fields and their former aliases.
+            if identifier and not display_identifier and (
+                re.search(r'(^|_)environment(_|$)', identifier)
+                and identifier not in {'from_environment', '_setup_execution_environment'}
+                or identifier in {'EnvironmentPolicy', 'scope_uid', 'scope_kind'}
+            ):
+                errors.append(f'{name}:{node.lineno}: platform Environment must not enter application models or policy')
+            modules = []
+            if isinstance(node, ast.Import): modules = [a.name for a in node.names]
+            if isinstance(node, ast.ImportFrom) and not node.level and node.module: modules = [node.module]
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {'import_module', '__import__'} and node.args and isinstance(node.args[0], ast.Constant):
+                modules = [node.args[0].value] if isinstance(node.args[0].value, str) else []
+            for module in modules:
+                shared_database_workflow = name.startswith(('api/app/routes/', 'api/backend/operations/'))
+                if shared_database_workflow and (module.startswith('api.backend.backends.adapters') or module.split('.')[0] in {'psycopg2', 'pymysql', 'pyodbc', 'sqlite3'}):
+                    errors.append(f'{name}:{node.lineno}: physical database mechanics belong behind DatabaseBackend')
+                if module.startswith('mainsequence') and module not in SDK_MODULES:
+                    errors.append(f'{name}:{node.lineno}: SDK import needs ownership review: {module}')
+                if module.split('.')[0] == 'duckdb':
+                    errors.append(f'{name}:{node.lineno}: removed database adapter is not supported')
+                if name.startswith('src/metatables/') and module.split('.')[0] in {'sqlite3', 'psycopg2'}:
+                    errors.append(f'{name}:{node.lineno}: ordinary client code must not open databases')
+                if name.startswith('api/'):
+                    if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
+                        errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
+                    # Approved server providers reuse authoring/config builders;
+                    # this route never calls migration client execution/transport.
+                    server_provider_builder = (name == 'api/app/routes/application_migrations.py'
+                                               and module == 'metatables.migrations')
+                    if module.startswith('metatables') and module not in SHARED_MODULES and not server_provider_builder:
+                        errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
+                if name.startswith('src/metatables/') and module.startswith('api') and name != 'src/metatables/cli/app.py':
+                    errors.append(f'{name}:{node.lineno}: client must not import API internals')
+            if name.startswith('src/metatables/') and isinstance(node, ast.ImportFrom):
+                if node.module == 'mainsequence.code_repository_context' and any(a.name == 'require_code_repository_branch_context' for a in node.names):
+                    errors.append(f'{name}:{node.lineno}: MetaTables must use effective API context, not require a registered branch')
+            if name.startswith('src/metatables/') and '/migrations/' not in name and name != 'src/metatables/cli/migrations.py':
+                if isinstance(node, ast.Call) and ((isinstance(node.func, ast.Name) and node.func.id == 'create_engine') or (isinstance(node.func, ast.Attribute) and node.func.attr == 'create_engine')):
+                    errors.append(f'{name}:{node.lineno}: only the authorized migration adapter may open a client database')
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLATFORM_PATH.search(node.value):
+                errors.append(f'{name}:{node.lineno}: platform route must be owned by SDK')
+    config = project / 'pyproject.toml'
+    if config.is_file():
+        project_config = tomllib.loads(config.read_text()).get('project', {})
+        dependencies = project_config.get('dependencies', [])
+        optional = [item for values in project_config.get('optional-dependencies', {}).values() for item in values]
+        if any(item.lower().startswith(('duckdb', 'pyarrow')) for item in dependencies + optional):
+            errors.append('pyproject.toml: removed storage dependencies must not return')
+        if any('git+' in value for value in dependencies):
+            errors.append('pyproject.toml: mutable VCS dependencies are not supported')
+        # cryptography is API-owned local credential protection (ADR 0009),
+        # while platform JWT authentication remains supplied only by the SDK.
+        if any(value.lower().startswith(('pyjwt', RETIRED_TERMS[0])) for value in dependencies):
+            errors.append('pyproject.toml: platform authentication dependencies belong to the SDK extra')
+    return errors
+
+
+if __name__ == '__main__':
+    problems = check()
+    print('\n'.join(problems) if problems else 'Dependency and project-reference boundaries passed.')
+    raise SystemExit(bool(problems))

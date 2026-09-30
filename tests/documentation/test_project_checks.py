@@ -1,0 +1,83 @@
+"""Maintained docs, supported capabilities, and import ownership are release gates."""
+from scripts.build_reference import check as check_reference
+from scripts.check_boundaries import check as check_boundaries
+from scripts.check_client_api_coverage import check as check_capabilities
+from scripts.check_docs import check as check_docs
+
+
+def test_documentation_links_and_python_snippets():
+    assert check_docs() == []
+
+
+def test_generated_reference_matches_current_application():
+    assert check_reference() == []
+
+
+def test_dependency_ownership():
+    assert check_boundaries() == []
+
+
+def test_database_backend_boundary_rejects_driver_and_adapter_imports(tmp_path):
+    for directory in ('api/app/routes', 'api/backend/operations'):
+        source = tmp_path / directory
+        source.mkdir(parents=True, exist_ok=True)
+        for code in ('import pymysql', 'import psycopg2', 'import pyodbc', 'import sqlite3',
+                     'from api.backend.backends.adapters.postgresql_sql import execute_postgresql_sql'):
+            (source / 'coupled.py').write_text(code + '\n')
+            assert any('behind DatabaseBackend' in item for item in check_boundaries(tmp_path))
+        (source / 'coupled.py').write_text('from api.backend.backends.registry import backend_for\n')
+    assert check_boundaries(tmp_path) == []
+
+
+def test_supported_capabilities_match_routes_methods_and_behavior_evidence():
+    assert check_capabilities() == []
+
+
+def test_boundary_guard_rejects_platform_transport_and_client_execution(tmp_path):
+    source = tmp_path / 'api/app'
+    source.mkdir(parents=True)
+    (source / 'coupled.py').write_text(
+        'import httpx\nfrom metatables.updaters import TimeIndexTableUpdater\n'
+        'from mainsequence.private_storage import connect\n'
+    )
+    errors = check_boundaries(tmp_path)
+    assert any('platform HTTP/authentication' in error for error in errors)
+    assert any('client execution' in error for error in errors)
+    assert any('ownership review' in error for error in errors)
+
+
+def test_documentation_guard_rejects_broken_links_and_invalid_examples(tmp_path):
+    (tmp_path / 'README.md').write_text('[Missing](missing.md)\n```python\ndef (\n```\n')
+    errors = check_docs(tmp_path)
+    assert any('missing link' in error for error in errors)
+    assert any('Python block' in error for error in errors)
+
+
+def test_boundary_guard_rejects_client_database_and_registered_branch_dependency(tmp_path):
+    source = tmp_path / 'src/metatables'
+    source.mkdir(parents=True)
+    (source / 'bypass.py').write_text(
+        'import sqlite3\nfrom sqlalchemy import create_engine\n'
+        'from mainsequence.code_repository_context import require_code_repository_branch_context\n'
+        'engine = create_engine("sqlite:///bypass.sqlite")\n'
+    )
+    errors = check_boundaries(tmp_path)
+    assert any('must not open databases' in error for error in errors)
+    assert any('registered branch' in error for error in errors)
+    assert any('authorized migration adapter' in error for error in errors)
+def test_boundary_guard_rejects_replicated_ownership_policy(tmp_path):
+    source = tmp_path / 'api/backend'
+    source.mkdir(parents=True)
+    (source / 'bad_scope.py').write_text(
+        'def check(source, organization_uid):\n'
+        '    return source.organization_uid == organization_uid\n'
+    )
+    assert any('platform ownership' in error for error in check_boundaries(tmp_path))
+
+
+def test_boundary_guard_rejects_platform_environment_fields_and_scope_aliases(tmp_path):
+    source = tmp_path / 'api/backend'
+    source.mkdir(parents=True)
+    for field in ('environment_uid', 'environment_name', 'scope_uid', 'scope_kind'):
+        (source / 'bad_scope.py').write_text(f'def check(source, {field}):\n    return source.{field}\n')
+        assert any('platform Environment' in error for error in check_boundaries(tmp_path))

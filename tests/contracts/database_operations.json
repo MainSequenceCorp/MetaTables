@@ -1,0 +1,141 @@
+{
+  "postgresql": {
+    "functions": [
+      "str_to_datetime",
+      "_quote_pg_identifier",
+      "_default_postgresql_schema",
+      "_postgres_type_for_column",
+      "_is_null_copy_value",
+      "_json_copy_value",
+      "_is_json_like_copy_value",
+      "_serialize_json_columns_for_copy",
+      "_typed_delete_value_ref",
+      "direct_table_update",
+      "execute_query",
+      "execute_query_as_df",
+      "_to_utc_timestamp",
+      "_to_utc_datetime",
+      "get_database_usage_stats",
+      "get_database_total_size_gib",
+      "_normalize_database_status_value",
+      "get_postgresql_database_status",
+      "ensure_database_usage_snapshot_table",
+      "insert_database_usage_snapshot",
+      "snapshot_postgresql_database_usage",
+      "fetch_time_scale_data",
+      "_typed_placeholder",
+      "_typed_array_placeholder",
+      "fetch_time_scale_tail_data",
+      "fetch_time_scale_raw_query",
+      "fetch_time_scale_data_multi",
+      "_build_query_with_range_map",
+      "_seek_predicate_for_table",
+      "_build_query_with_global_filters",
+      "_select_for_table_with_idranges",
+      "_select_for_table_with_filter_cfg",
+      "_build_order_clause",
+      "_qualified_identifier",
+      "_to_timestamptz",
+      "_validated_dimension_range_operator",
+      "_aliased_column",
+      "_complete_coordinate_values",
+      "_coordinate_predicate",
+      "_time_bound_predicate",
+      "_build_dimension_query_predicates",
+      "_normalize_range_map",
+      "_qual_table",
+      "_dedup_keep_order",
+      "get_last_row_type1",
+      "get_last_rows_type2",
+      "get_last_rows_by_index_dimensions"
+    ],
+    "classes": {
+      "UnsupportedColumnTypeError": [
+        "__init__"
+      ],
+      "PostgreSQLOperations": [
+        "_serialize_index_stat_datetime",
+        "_build_multi_index_stats_payload",
+        "_get_status_connection_uri",
+        "get_database_status",
+        "get_last_observation_by_index_dimensions",
+        "execute_query",
+        "get_all_table_names",
+        "delete_table",
+        "truncate_tables_data",
+        "_normalize_db_identifier",
+        "_map_on_delete_action",
+        "_quote_identifier",
+        "_projection_value",
+        "_get_dynamic_table_foreign_key_projections",
+        "_render_dynamic_table_foreign_key_constraints",
+        "_render_time_indexed_foreign_key_constraints",
+        "_create_multi_index_base_table",
+        "_create_multi_index_extra_indices",
+        "create_multi_index_table_for_metadata",
+        "get_index_queries",
+        "insert_into_multi_index_table",
+        "get_metadata_table_latest_value",
+        "delete_after_date",
+        "get_and_set_table_latest_value_by_indices"
+      ]
+    },
+    "aliases": [
+      "fetch_postgresql_time_indexed_data",
+      "fetch_postgresql_raw_query",
+      "fetch_postgresql_time_indexed_data_multi",
+      "bulk_update_time_indexed_table",
+      "snapshot_database_usage"
+    ]
+  },
+  "timescaledb": {
+    "functions": [
+      "add_compression_policy",
+      "add_retention_policy",
+      "get_compression_details",
+      "get_compression_delta",
+      "decompress_table_in_range",
+      "get_next_scheduled_compression_job",
+      "get_timescaledb_extension_status",
+      "get_timescaledb_database_status",
+      "convert_usage_snapshot_table_to_hypertable",
+      "snapshot_database_usage"
+    ],
+    "classes": {
+      "TimeScaleDBOperations": [
+        "get_database_status",
+        "hyper_exist",
+        "get_retention_details",
+        "verify_policies",
+        "create_multi_index_table_for_metadata",
+        "insert_into_multi_index_table"
+      ]
+    },
+    "aliases": [
+      "_normalize_timescaledb_status_value"
+    ]
+  },
+  "temporal": {
+    "functions": [
+      "_value_preview",
+      "_normalized_dtype",
+      "is_date_dtype",
+      "is_datetime_tz_dtype",
+      "temporal_kind_for_dtype",
+      "_is_missing_value",
+      "_parse_iso_datetime",
+      "normalize_date_value",
+      "normalize_datetime_value",
+      "temporal_value_for_kind",
+      "normalize_temporal_record_values",
+      "normalize_temporal_dataframe_columns",
+      "serialize_temporal_dataframe_columns_for_copy"
+    ],
+    "classes": {
+      "TemporalValueError": [
+        "__init__"
+      ]
+    },
+    "aliases": []
+  }
+}

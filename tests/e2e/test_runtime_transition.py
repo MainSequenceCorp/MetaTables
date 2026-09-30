@@ -1,0 +1,177 @@
+"""Real worker restarts across SQLite/PostgreSQL; only SDK identity is stubbed."""
+
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from api.app.development import DevelopmentSupervisor
+
+IDENTITY = """
+import os, runpy
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID
+from mainsequence import code_repository_context as sdk
+from api.app import runtime
+source=sdk.GitCodeRepositorySourceContext(Path.cwd(), 'example.test/development', 'test', 'refs/heads/test', 'a'*40)
+sdk.get_git_source_context=lambda **kw: source
+sdk.validate_git_source_context=lambda: source
+sdk.get_code_repository_context=lambda **kw: SimpleNamespace(organization_environment_uid=None)
+from mainsequence.client.models_user import User
+from mainsequence.client import Secret
+from pydantic import SecretStr
+Secret.get_by_uid=classmethod(lambda cls, uid, **kwargs: SimpleNamespace(value=SecretStr('test-transition-caller-seed')))
+User.get_authenticated_user_details=classmethod(lambda cls: SimpleNamespace(
+    uid=os.environ['FIXTURE_USER_UID'], is_active=True, is_organization_admin=True, active_team_uids=[]))
+runpy.run_module('api.app.development', run_name='__main__')
+"""
+
+
+@pytest.fixture
+def transition_catalog():
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+    value = os.environ.get("METATABLES_TEST_CATALOG_URL")
+    if not value:
+        pytest.skip("Run with scripts/test_postgresql.py for a disposable PostgreSQL catalog")
+    url = make_url(value)
+    assert url.host in {'localhost','127.0.0.1'} and url.database == 'metatables_test_catalog'
+    root = create_engine(url.set(drivername='postgresql+psycopg2'), isolation_level='AUTOCOMMIT')
+    name = 'metatables_transition_' + uuid4().hex
+    with root.connect() as connection:
+        connection.exec_driver_sql(f'CREATE DATABASE {name}')
+    try:
+        yield url.set(database=name).render_as_string(hide_password=False)
+    finally:
+        with root.connect() as connection:
+            connection.exec_driver_sql(f'DROP DATABASE {name} WITH (FORCE)')
+        root.dispose()
+
+
+def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_path, monkeypatch, transition_catalog):
+    catalog = transition_catalog
+    configuration = tmp_path / "configuration.yaml"
+    configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
+    project = Path(__file__).resolve().parents[2]
+    environment = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR") if name in os.environ}
+    environment.update(METATABLES_LOCAL_STORAGE_DIR=str(tmp_path / "storage"),
+        PYTHONPATH=f"{project}:{project / 'src'}", FIXTURE_USER_UID=str(uuid4()),
+        METATABLES_LOCAL_RUNTIME="true")  # Cannot override explicit hosted selection.
+    real_popen = subprocess.Popen
+    workers = []
+    log = (tmp_path / "workers.log").open("wb")
+    def spawn(command, **kwargs):
+        assert not workers or workers[-1].poll() is not None, "Old worker is still running"
+        worker = real_popen([command[0], "-c", IDENTITY, *command[3:]],
+                            **kwargs, stdout=log, stderr=log)
+        workers.append(worker)
+        return worker
+    monkeypatch.setattr("api.app.development.subprocess.Popen", spawn)
+    token = "t" * 48
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0)); listener.listen(128)
+        supervisor = DevelopmentSupervisor(project_dir=tmp_path, configuration=configuration,
+            process_env=environment, listener=listener, token=token, admin_port=19473)
+        stop, errors = threading.Event(), []
+        def supervise():
+            try:
+                while not stop.wait(.02):
+                    code = supervisor.poll()
+                    if code is not None:
+                        errors.append(f"Supervisor exited: {code}"); return
+            except Exception as exc:
+                errors.append(str(exc))
+        thread = threading.Thread(target=supervise, daemon=True)
+        thread.start()
+        with httpx.Client(base_url=f"http://127.0.0.1:{listener.getsockname()[1]}", timeout=1,
+                          headers={"X-MetaTables-Local-Token": token}) as client:
+            def post_when_idle(path, **kwargs):
+                deadline = time.monotonic() + 5
+                while True:
+                    response = client.post(path, **kwargs)
+                    if response.status_code != 409 or response.json().get('detail') != 'Other API requests are active; retry when they finish.':
+                        return response
+                    if time.monotonic() >= deadline:
+                        return response
+                    # The preceding response can reach the client just before
+                    # the worker finishes releasing its request lease.
+                    time.sleep(.05)
+
+            def ready(local, previous=None):
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    assert not errors, errors
+                    try:
+                        response = client.get("/runtime-context/")
+                        if response.status_code == 200:
+                            body = response.json()
+                            if body["local_mode"] == local and body["runtime_instance_id"] != previous:
+                                return body
+                    except httpx.TransportError:
+                        pass
+                    time.sleep(.05)
+                pytest.fail("Worker failed to become ready: " + (tmp_path / "workers.log").read_text()[-4000:])
+            try:
+                local = ready(True)
+                assert local["bootstrap"]["status"] == "migration_required"
+                response = post_when_idle("/runtime-bootstrap/migrate/", timeout=30)
+                assert response.status_code == 200, response.text
+                local = client.get("/runtime-context/").json()
+                assert local["dialect"] == "sqlite"
+                original_pid = workers[-1].pid
+                from sqlalchemy.engine import make_url
+                parsed = make_url(catalog)
+                registered = post_when_idle("/data-sources/", json={"display_name": "Hosted runtime", "class_type": "postgresql", "configuration": {
+                    "host": parsed.host, "port": parsed.port, "database_name": parsed.database, "database_user": parsed.username, "ssl_mode": "disable", "password_secret_uid": str(uuid4())}})
+                assert registered.status_code == 201, registered.text
+                response = post_when_idle("/runtime-bootstrap/hosted/select/", json={"source_uid": registered.json()["uid"]})
+                assert response.status_code == 200, response.text
+                assert response.json()["status"] == "migration_required"
+                assert client.get("/runtime-context/").json()["data_source"] == local["data_source"]
+                assert workers[-1].pid == original_pid
+                switched = post_when_idle("/runtime-mode/", json={"mode": "hosted"})
+                assert switched.status_code == 202, switched.text
+                hosted = ready(False, local["runtime_instance_id"])
+                assert hosted["bootstrap"]["candidate"]["display_name"] == "Hosted runtime"
+                assert workers[-1].pid != original_pid
+                assert client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": local["runtime_instance_id"]}).status_code == 409
+                response = post_when_idle("/runtime-bootstrap/migrate/", timeout=30)
+                assert response.status_code == 200, response.text
+                hosted = client.get("/runtime-context/").json()
+                created = post_when_idle("/data-sources/", json={"class_type": "postgresql",
+                    "display_name": "Transition fixture", "configuration": {
+                        "host": "never-connect.invalid", "database_name": "fixture", "database_user": "fixture"}})
+                assert created.status_code == 201, created.text
+                hosted_uid = created.json()["uid"]
+                assert post_when_idle("/runtime-mode/", json={"mode": "local"}).status_code == 202
+                back = ready(True, hosted["runtime_instance_id"])
+                assert back["data_source"]["uid"] == local["data_source"]["uid"]
+                # Saved registrations remain selectable across runtime switches.
+                # Only the local SQLite source is the active default on return.
+                sources = client.get("/data-sources/").json()["results"]
+                assert {row["uid"] for row in sources} == {
+                    local["data_source"]["uid"], registered.json()["uid"], hosted_uid,
+                }
+                assert [row["uid"] for row in sources if row["is_default"]] == [
+                    local["data_source"]["uid"]
+                ]
+                assert post_when_idle("/runtime-mode/", json={"mode": "hosted"}).status_code == 202
+                ready(False, back["runtime_instance_id"])
+                assert client.get(f"/data-sources/{hosted_uid}/").status_code == 200
+                deadline = time.monotonic() + 2
+                while json.loads(supervisor.selection.read_text())["mode"] != "hosted" and time.monotonic() < deadline:
+                    time.sleep(.02)
+                assert json.loads(supervisor.selection.read_text())["mode"] == "hosted"
+                assert len(workers) == 4
+            finally:
+                stop.set(); thread.join(timeout=2)
+                supervisor.close()
+                log.close()

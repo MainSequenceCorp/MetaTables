@@ -1,0 +1,181 @@
+"""Execute caller SQL verbatim on an admitted database identity.
+
+No parser, table scope, SQL rewriting or object inspection belongs here.
+"""
+
+import json
+import math
+from datetime import date, datetime
+from decimal import Decimal
+from threading import Timer
+from uuid import UUID
+
+from api.backend.backends.contracts import PhysicalConnectionUnavailable, SQLExecutionError
+from api.backend.contracts.values import utc_timestamp
+from api.backend.domain.data_source_rules import require_data_source_access
+
+
+def json_value(value):
+    if isinstance(value, dict):
+        return {key: json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_value(item) for item in value]
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, Decimal):
+        return float(value) if value.is_finite() else None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def parameters_for(values, types, dialect):
+    values = dict(values or {}) if isinstance(values, dict) or values is None else list(values)
+    for key, token in (types or {}).items():
+        position = key if isinstance(values, dict) else int(key)
+        value = values[position]
+        if value is None:
+            continue
+        if token in {"datetime", "timestamp with time zone", "timestamptz"}:
+            value = utc_timestamp(value)
+            if dialect in {"mysql", "mssql"}:
+                value = value.replace(tzinfo=None)
+        elif token == "date" and isinstance(value, str):
+            value = date.fromisoformat(value)
+        elif token in {"json", "jsonb"}:
+            if dialect == "postgresql":
+                from psycopg.types.json import Jsonb
+
+                value = Jsonb(json.loads(value) if isinstance(value, str) else value)
+            elif not isinstance(value, str):
+                value = json.dumps(value)
+        values[position] = value
+    if dialect == "postgresql":
+        from psycopg.types.json import Jsonb
+
+        convert = lambda value: Jsonb(value) if isinstance(value, dict) else value
+        values = (
+            {key: convert(value) for key, value in values.items()}
+            if isinstance(values, dict)
+            else [convert(value) for value in values]
+        )
+    if dialect == "sqlite":
+        from api.backend.backends.adapters.sqlite_connection import bind_value
+
+        def sqlite_value(value):
+            return bind_value(value)
+
+        values = (
+            {k: sqlite_value(v) for k, v in values.items()}
+            if isinstance(values, dict)
+            else [sqlite_value(v) for v in values]
+        )
+    return values
+
+
+class RestrictedSQL:
+    def __init__(self, backend):
+        self.backend, self.source, self.descriptor = backend, backend.source, backend.descriptor
+
+    def check_wire_contract(self, dialect, paramstyle):
+        if (dialect, paramstyle) != (self.descriptor.dialect, self.descriptor.paramstyle):
+            raise SQLExecutionError(code="compiled_sql_dialect_mismatch")
+
+    def execute(
+        self,
+        *,
+        identity,
+        sql_text,
+        operation="select",
+        parameters=None,
+        parameter_types=None,
+        max_rows=1000,
+        offset=0,
+        statement_timeout_ms=15000,
+        raw_query=False,
+    ):
+        if (
+            not 1 <= max_rows <= 14000
+            or not 0 <= offset <= 1000000
+            or not 1 <= statement_timeout_ms <= 60000
+        ):
+            raise SQLExecutionError(code="invalid_query_limits")
+        if not sql_text.strip():
+            raise SQLExecutionError(code="empty_sql")
+        write = operation != "select"
+        require_data_source_access(self.source, access='write' if write else 'read')
+        if self.source.status != "AVAILABLE":
+            raise PhysicalConnectionUnavailable()
+        try:
+            values = parameters_for(parameters, parameter_types, self.descriptor.dialect)
+        except (ValueError, TypeError, KeyError, IndexError):
+            raise SQLExecutionError(code="invalid_sql_parameters") from None
+        timed_out = False
+        try:
+            with self.backend.access.connection(
+                identity, write=write, timeout=statement_timeout_ms
+            ) as connection:
+                cursor = connection.cursor()
+
+                def cancel():
+                    nonlocal timed_out
+                    timed_out = True
+                    try:
+                        self.backend.access.cancel(connection, cursor)
+                    except Exception:
+                        # Do not leak connection details from a timer thread.
+                        connection.close()
+
+                timer = Timer(statement_timeout_ms / 1000, cancel)
+                timer.daemon = True
+                timer.start()
+                try:
+                    self.backend.access.submit(cursor, sql_text, values)
+                    # Discarding cursor rows bounds the response without interpreting SQL.
+                    remaining = offset
+                    if cursor.description:
+                        while remaining:
+                            skipped = cursor.fetchmany(min(remaining, 1000))
+                            if not skipped:
+                                break
+                            remaining -= len(skipped)
+                        names = [column[0] for column in cursor.description]
+                        rows = [
+                            json_value(dict(zip(names, row))) for row in cursor.fetchmany(max_rows)
+                        ]
+                    else:
+                        rows = []
+                    count = cursor.rowcount
+                    self.backend.access.complete(cursor)
+                    if timed_out:
+                        raise SQLExecutionError(code="sql_deadline_exceeded")
+                finally:
+                    timer.cancel()
+                    timer.join()
+                    cursor.close()
+        except SQLExecutionError:
+            raise
+        except Exception as exc:
+            raise SQLExecutionError(
+                "" if timed_out else str(getattr(exc, "orig", exc)),
+                code="sql_deadline_exceeded" if timed_out else "compiled_sql_database_error"
+            ) from exc
+        full = len(rows) == max_rows
+        return dict(
+            ok=True,
+            operation=operation,
+            dialect=self.descriptor.dialect,
+            row_count=len(rows) if operation == "select" else max(count, 0),
+            rows=rows,
+            truncated=full,
+            max_rows=max_rows,
+            pagination=dict(
+                limit=max_rows,
+                offset=offset,
+                returned_count=len(rows),
+                has_more=full,
+                next_offset=offset + max_rows if full else None,
+            ),
+        )

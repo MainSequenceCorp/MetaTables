@@ -1,21 +1,82 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "metatables"
+name = "mainsequence-metatable"
 version = "0.1.0"
+description = "Main Sequence MetaTables Python client and standalone API"
 readme = "README.md"
 requires-python = ">=3.13"
+authors = [{ name = "Main Sequence GmbH", email = "dev@main-sequence.io" }]
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: OS Independent",
+]
 dependencies = [
+  "mainsequence[server]>=8.1.25,<9",
+  "alembic>=1.18,<2",
+  "cachetools",
+  "cryptography>=46,<51",
   "fastapi>=0.110,<1",
-  "mainsequence==8.1.10",
+  "httpx>=0.28,<1",
+  "keyring>=25,<26",
+  "numpy",
+  "opentelemetry-api",
+  "opentelemetry-exporter-otlp",
+  "opentelemetry-sdk",
+  "pandas",
+  "psutil",
+  "psycopg2-binary>=2.9,<3",
+  "pyodbc>=5,<6",
+  "pydantic>=2.11,<3",
+  "pyyaml",
+  "requests>=2.33.0",
+  "sqlalchemy>=2,<3",
+  "psycopg[binary]>=3.2,<4",
+  "structlog",
+  "tqdm>=4.66,<5",
+  "typer>=0.12,<1",
+  "urllib3>=2.7.0",
   "uvicorn==0.52.4",
 ]
 
+[project.scripts]
+metatables = "metatables.cli.app:app"
+
+[project.urls]
+Homepage = "https://github.com/mainsequence-projects/MetaTables"
+Issues = "https://github.com/mainsequence-projects/MetaTables/issues"
+Documentation = "https://potential-doodle-wn39mnm.pages.github.io/"
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.14", "build>=1,<2", "packaging>=24.2", "twine>=6,<7"]
+docs = ["mkdocs>=1.6,<2"]
+mysql = ["PyMySQL[rsa]>=1.1.1,<1.2"]
+# Keep the published extra name for existing installers; pyodbc is required.
+mssql = []
+
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["src*", "api*",]
+where = ["src", "."]
+include = ["metatables*", "api*", "examples*"]
+
+[tool.setuptools.cmdclass]
+build_py = "scripts.build_package.BuildPy"
+
+[tool.setuptools.package-data]
+"metatables.migrations.templates" = ["*.mako"]
+"api.backend.migrations" = ["script.py.mako", "versions/*.py"]
+"api.metatables" = ["configuration.yaml"]
+"examples" = ["data_sources/*.json"]
+"examples.tutorial" = ["data/*.csv", "migrations/*.mako"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100                 # Max line length for Ruff/Black.
@@ -66,6 +127,4 @@ ignore = ["E203", "E501"]
 
 [tool.ruff.lint.isort]
 # Treat these as your own packages so they sort as "first-party".
-known-first-party = ["api", "mainsequence", "src"]
-# (If you use a src/ layout, also set: src-paths = ["src"])
-src-paths = ["src", "api"]
+known-first-party = ["api", "metatables"]

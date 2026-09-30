@@ -1,0 +1,3 @@
+local_mode_available: false
+application_migration_providers:
+  market-tutorial: examples.tutorial.migrations:migration

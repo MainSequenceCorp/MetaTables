@@ -1,0 +1,119 @@
+"""Namespace reads scoped by the same actor and object grants as table reads."""
+
+from datetime import datetime
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from api.app.auth.boundary import trusted_actor_facts
+from api.app.auth.local_actor import catalog_session
+from api.app.routes.table_response import project_table_response
+from api.app.routes.update_crud import page_records
+from api.backend.domain.catalog_rules import CatalogInvariantError
+from api.backend.domain.permission_rules import TrustedActorFacts
+from api.backend.persistence.grants import GrantRepository
+from api.backend.persistence.models import MetaTable, Namespace
+from api.backend.persistence.table_body_filter import filter_visible_tables
+
+router = APIRouter(prefix="/namespaces", tags=["Namespaces"])
+
+
+class NamespaceRecord(BaseModel):
+    uid: UUID
+    name: str
+    description: str | None
+    created_at: datetime
+    relational_table_count: int
+    time_index_table_count: int
+
+
+class NamespacePage(BaseModel):
+    count: int
+    next: str | None
+    previous: str | None
+    results: list[NamespaceRecord]
+
+
+def namespace_payloads(session, actor, rows):
+    counts = {
+        (uid, kind): count for uid, kind, count in session.execute(
+            select(MetaTable.namespace_uid, MetaTable.kind, func.count())
+            .where(MetaTable.namespace_uid.in_([row.uid for row in rows]),
+                   GrantRepository.table_access_predicate(actor))
+            .group_by(MetaTable.namespace_uid, MetaTable.kind)
+        )
+    } if rows else {}
+    return [{
+        "uid": str(row.uid), "name": row.name, "description": row.description,
+        "created_at": row.created_at,
+        "relational_table_count": counts.get((row.uid, "relational"), 0),
+        "time_index_table_count": counts.get((row.uid, "time_index"), 0),
+    } for row in rows]
+
+
+def visible_namespace(session, actor, uid):
+    row = session.scalar(select(Namespace).where(
+        Namespace.uid == uid, GrantRepository.namespace_view_predicate(actor)))
+    if row is None:
+        raise HTTPException(404, "Namespace not found.")
+    return row
+
+
+@router.get("", response_model=NamespacePage, include_in_schema=False)
+@router.get("/", response_model=NamespacePage)
+def list_namespaces(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                    session: Session = Depends(catalog_session),
+                    limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+                    search: str = "", ordering: str = "name"):
+    statement = select(Namespace).where(GrantRepository.namespace_view_predicate(actor))
+    term = search.strip()
+    if term:
+        condition = func.lower(Namespace.name).contains(term.lower(), autoescape=True)
+        try:
+            condition = or_(condition, Namespace.uid == UUID(term))
+        except ValueError:
+            pass
+        statement = statement.where(condition)
+    order = ordering
+    column = {"name": Namespace.name, "uid": Namespace.uid, "created_at": Namespace.created_at}.get(order.lstrip("-"))
+    if column is None:
+        raise HTTPException(422, "Unsupported namespace ordering.")
+    statement = statement.order_by(column.desc() if order.startswith("-") else column.asc(), Namespace.uid)
+    return page_records(request, session, statement, lambda rows: namespace_payloads(session, actor, rows))
+
+
+@router.get("/{namespace_uid}/", response_model=NamespaceRecord)
+def retrieve_namespace(namespace_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                       session: Session = Depends(catalog_session)):
+    return namespace_payloads(session, actor, (visible_namespace(session, actor, namespace_uid),))[0]
+
+
+@router.get("/{namespace_uid}/tables/")
+def namespace_tables(namespace_uid: UUID, request: Request,
+                     actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                     session: Session = Depends(catalog_session)):
+    visible_namespace(session, actor, namespace_uid)
+    try:
+        filters = {"namespace_uid": str(namespace_uid),
+                   "limit": int(request.query_params.get("limit", 25)),
+                   "offset": int(request.query_params.get("offset", 0))}
+        kind = request.query_params.get("kind", "")
+        if kind:
+            if kind not in {"relational", "time_index"}:
+                raise HTTPException(422, "Invalid table kind.")
+            filters["time_indexed"] = kind == "time_index"
+        if request.query_params.get("search"):
+            filters["q"] = request.query_params["search"]
+        page = filter_visible_tables(session, actor=actor, filters=filters)
+    except (ValueError, CatalogInvariantError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    limit, offset = filters["limit"], filters["offset"]
+    return {"count": page.count,
+            "next": str(request.url.include_query_params(offset=offset + limit, limit=limit))
+            if offset + len(page.results) < page.count else None,
+            "previous": str(request.url.include_query_params(offset=max(0, offset - limit), limit=limit))
+            if offset else None,
+            "results": project_table_response(request, session, rows=page.results, actor=actor)}

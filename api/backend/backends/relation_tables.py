@@ -1,0 +1,676 @@
+"""Shared relation discovery and generated reads, with physical dialect adapters.
+
+The only user selection language is the typed ReadRelation contract. Reflection
+and SELECT use dedicated read connections; catalog writes belong to the service.
+"""
+
+import json
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from threading import Timer
+from time import monotonic
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.exc import SQLAlchemyError
+
+from api.backend.backends.restricted_sql import json_value
+from api.backend.domain.data_source_rules import require_data_source_access
+
+
+class RelationError(ValueError):
+    def __init__(self, code, status=409):
+        self.code, self.status = code, status
+        super().__init__(code)
+
+
+@dataclass(frozen=True)
+class RelationContext:
+    deadline: float
+    runtime_database_identity: tuple | None = None
+
+    @classmethod
+    def start(cls, milliseconds=60000):
+        return cls(monotonic() + milliseconds / 1000)
+
+    def remaining(self):
+        value = int((self.deadline - monotonic()) * 1000)
+        if value <= 0:
+            raise RelationError("relation_deadline_exceeded", 504)
+        return value
+
+
+def protected(schema, name):
+    from api.backend.persistence.models import Base
+
+    return (
+        name.lower()
+        in set(Base.metadata.tables)
+        | {"metatables_catalog_version", "metatables_bootstrap_progress"}
+        or name.lower().startswith("sqlite_")
+        or (schema or "").lower().startswith(("pg_", "_timescaledb_"))
+        or (schema or "").lower() in {"metatables", "information_schema", "sys"}
+    )
+
+
+def logical_type(value):
+    from api.backend.backends.relational import logical_type as scalar_type
+
+    if isinstance(value, sa.ARRAY):
+        return "json"
+    if isinstance(value, sa.LargeBinary):
+        return "binary"
+    if isinstance(value, sa.Time):
+        return "time"
+    try:
+        return scalar_type(value)
+    except Exception:
+        raise RelationError("unsupported_physical_type") from None
+
+
+def wire_value(value):
+    from base64 import b64encode
+    from datetime import time
+
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return b64encode(bytes(value)).decode("ascii")
+    if isinstance(value, time):
+        return value.isoformat()
+    value = json_value(value)
+    if isinstance(value, dict):
+        return {str(k): wire_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [wire_value(v) for v in value]
+    if value is not None and not isinstance(value, (str, int, float, bool)):
+        raise RelationError("unsupported_physical_value")
+    return value
+
+
+def bounded_json(value, maximum, code):
+    if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > maximum:
+        raise RelationError(code, 422)
+    return value
+
+
+def filter_value(value, kind):
+    """Validate scalar predicate values before handing them to a database driver."""
+    if value is None:
+        return None
+    try:
+        if kind in {"json", "binary"}:
+            raise ValueError("Use null predicates for non-scalar columns")
+        if kind in {"bool", "boolean"}:
+            if type(value) is not bool:
+                raise ValueError()
+            return value
+        if kind in {"int64", "int32", "int16", "int8", "int"}:
+            if type(value) is not int:
+                raise ValueError()
+            return value
+        if kind in {"decimal", "float64", "float32", "float", "numeric"}:
+            if isinstance(value, (bool, dict, list)):
+                raise ValueError()
+            number = Decimal(str(value))
+            if not number.is_finite():
+                raise ValueError()
+            return number if kind in {"decimal", "numeric"} else float(number)
+        if not isinstance(value, str) or len(value) > 8192:
+            raise ValueError()
+        if kind == "datetime":
+            return datetime.fromisoformat(value)
+        if kind == "date":
+            return date.fromisoformat(value)
+        if kind == "time":
+            from datetime import time
+
+            return time.fromisoformat(value)
+        if kind == "uuid":
+            return str(UUID(value))
+        return value
+    except (ValueError, TypeError, ArithmeticError):
+        raise RelationError("invalid_relation_filter", 422) from None
+
+
+class RelationAdapter:
+    def __init__(self, backend):
+        self.backend, self.source = backend, backend.source
+
+    def configure(self, connection, context):
+        pass
+
+    def cancel(self, connection, cursor):
+        if cursor is not None:
+            cursor.cancel()
+
+    def open_reader(self, resources):
+        return self.backend.catalog.open_reader(self.source, resources)
+
+    def database_identity(self, connection):
+        raise RelationError("database_identity_unavailable")
+
+    def require_external(self, connection, context):
+        identity = self.database_identity(connection)
+        if not identity or any(part is None for part in identity):
+            raise RelationError("database_identity_unavailable")
+        if identity == context.runtime_database_identity or self.catalog_present(connection):
+            raise RelationError("external_source_is_runtime_catalog")
+
+    @contextmanager
+    def connection(self, context):
+        require_data_source_access(self.source, access="read")
+        if self.source.status != "AVAILABLE":
+            raise RelationError("data_source_unavailable", 503)
+        with ExitStack() as resources:
+            engine = self.open_reader(resources)
+            resources.callback(engine.dispose)
+            try:
+                connection = engine.connect()
+            except SQLAlchemyError:
+                raise RelationError("relation_access_failed", 503) from None
+            with connection:
+                cursor = None
+                timed_out = False
+
+                def remember(conn, current, statement, parameters, execution_context, many):
+                    nonlocal cursor
+                    context.remaining()
+                    cursor = current
+
+                sa.event.listen(connection, "before_cursor_execute", remember)
+
+                def cancel():
+                    nonlocal timed_out
+                    timed_out = True
+                    try:
+                        self.cancel(connection, cursor)
+                    except Exception:
+                        pass
+
+                timer = Timer(context.remaining() / 1000, cancel)
+                timer.daemon = True
+                timer.start()
+                try:
+                    self.configure(connection, context)
+                    yield connection
+                    context.remaining()
+                except SQLAlchemyError:
+                    raise RelationError(
+                        "relation_deadline_exceeded" if timed_out else "relation_access_failed",
+                        504 if timed_out else 503,
+                    ) from None
+                finally:
+                    timer.cancel()
+                    timer.join()
+                    connection.rollback()
+
+    def schema(self, schema):
+        return self.backend.catalog.registration_schema(self.source, schema) or None
+
+    def physical_schema(self, schema):
+        return schema
+
+    def catalog_present(self, connection):
+        inspector = sa.inspect(connection)
+        return inspector.has_table("credential_vault", schema=inspector.default_schema_name)
+
+    def discover(self, connection, schema):
+        schema = self.physical_schema(schema)
+        inspector = sa.inspect(connection)
+        relations = {name: "table" for name in inspector.get_table_names(schema=schema)}
+        relations.update({name: "view" for name in inspector.get_view_names(schema=schema)})
+        return {name: kind for name, kind in relations.items() if not protected(schema, name)}
+
+    def inspect(self, connection, schema, name, kind):
+        canonical_schema = schema
+        schema = self.physical_schema(schema)
+        inspector = sa.inspect(connection)
+        columns = inspector.get_columns(name, schema=schema)
+        keys = (
+            inspector.get_pk_constraint(name, schema=schema).get("constrained_columns") or []
+            if kind == "table"
+            else []
+        )
+        indexes = inspector.get_indexes(name, schema=schema) if kind == "table" else []
+        unique = (
+            self.backend.catalog.unique_constraints(inspector, name, schema=schema)
+            if kind == "table"
+            else []
+        )
+        by_name = {}
+        for index in [*indexes, *[{**item, "unique": True} for item in unique]]:
+            names = index.get("column_names") or []
+            if names and all(names):
+                key = index.get("name") or "unique_" + "_".join(names)
+                by_name[key] = dict(name=key, columns=names, unique=bool(index.get("unique")))
+        singles = {
+            item["columns"][0]
+            for item in by_name.values()
+            if item["unique"] and len(item["columns"]) == 1
+        }
+        foreign_keys = inspector.get_foreign_keys(name, schema=schema) if kind == "table" else []
+        result = dict(
+            schema_name=canonical_schema or "",
+            table_name=name,
+            relation_kind=kind,
+            dialect=connection.dialect.name,
+            columns=[
+                dict(
+                    name=c["name"],
+                    data_type=logical_type(c["type"]),
+                    backend_type=str(c["type"]),
+                    nullable=c.get("nullable", True),
+                    primary_key=c["name"] in keys,
+                    unique=c["name"] in singles,
+                    ordinal_position=i,
+                )
+                for i, c in enumerate(columns)
+            ],
+            indexes=list(by_name.values()),
+            foreign_keys=[
+                dict(
+                    name=f.get("name") or "fk_" + "_".join(f["constrained_columns"]),
+                    source_columns=f["constrained_columns"],
+                    target_schema=f.get("referred_schema") or canonical_schema or "",
+                    target_table=f["referred_table"],
+                    target_columns=f["referred_columns"],
+                    on_delete=(f.get("options", {}).get("ondelete") or "no action").lower(),
+                )
+                for f in foreign_keys
+            ],
+        )
+        # A bounded probe tests database read access, including view dependencies.
+        table = sa.table(name, *[sa.column(c["name"]) for c in columns], schema=schema)
+        rows = connection.execute(sa.select(table).limit(1)).mappings().all()
+        for row in rows:
+            wire_value(dict(row))
+        return bounded_json(result, 262144, "relation_metadata_limit_exceeded")
+
+    def relation_identity(self, connection, identity, table):
+        return identity
+
+    def validate_runtime_view(self, connection, schema, name):
+        raise RelationError("runtime_view_security_unverified")
+
+
+class PostgreSQLRelations(RelationAdapter):
+    def database_identity(self, connection):
+        return (
+            "postgresql",
+            *connection.exec_driver_sql(
+                "SELECT current_database(), COALESCE(inet_server_addr()::text, 'local-socket'), COALESCE(inet_server_port(), current_setting('port')::int)"
+            ).one(),
+        )
+
+    def configure(self, connection, context):
+        connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+        connection.exec_driver_sql(f"SET LOCAL statement_timeout = {context.remaining()}")
+
+    def cancel(self, connection, cursor):
+        connection.connection.driver_connection.cancel()
+
+    def catalog_present(self, connection):
+        return sa.inspect(connection).has_table("credential_vault", schema="metatables")
+
+    def validate_runtime_view(self, connection, schema, name):
+        pending, seen = [(schema, name)], set()
+        while pending:
+            schema, name = pending.pop()
+            if (schema, name) in seen:
+                continue
+            seen.add((schema, name))
+            if protected(schema, name):
+                raise RelationError("protected_view_dependency")
+            row = connection.execute(
+                sa.text(
+                    "SELECT c.oid, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=:schema AND c.relname=:name"
+                ),
+                dict(schema=schema, name=name),
+            ).first()
+            if row is None or row.relkind not in {"r", "p", "v"}:
+                raise RelationError("unsupported_view_dependency")
+            if row.relkind != "v":
+                continue
+            unsafe = connection.execute(
+                sa.text(
+                    "SELECT 1 FROM pg_rewrite r JOIN pg_depend d ON d.objid=r.oid AND d.classid='pg_rewrite'::regclass JOIN pg_proc p ON d.refclassid='pg_proc'::regclass AND p.oid=d.refobjid JOIN pg_namespace n ON n.oid=p.pronamespace WHERE r.ev_class=:oid AND (p.prosecdef OR n.nspname <> 'pg_catalog') LIMIT 1"
+                ),
+                dict(oid=row.oid),
+            ).first()
+            if unsafe:
+                raise RelationError("unsafe_view_routine")
+            dependencies = connection.execute(
+                sa.text(
+                    "SELECT DISTINCT n.nspname, c.relname FROM pg_rewrite r JOIN pg_depend d ON d.objid=r.oid AND d.classid='pg_rewrite'::regclass JOIN pg_class c ON d.refclassid='pg_class'::regclass AND c.oid=d.refobjid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE r.ev_class=:oid AND c.oid<>:oid"
+                ),
+                dict(oid=row.oid),
+            ).all()
+            pending.extend(tuple(row) for row in dependencies)
+
+
+class SQLiteRelations(RelationAdapter):
+    def database_identity(self, connection):
+        from pathlib import Path
+
+        database = next(
+            row[2] for row in connection.exec_driver_sql("PRAGMA database_list") if row[1] == "main"
+        )
+        stat = Path(database).stat()
+        return ("sqlite", stat.st_dev, stat.st_ino)
+
+    def open_reader(self, resources):
+        from urllib.parse import quote
+
+        # query_only protects statements after connection; mode=ro also prevents
+        # SQLite from silently creating a missing database while connecting.
+        path = quote(str(self.source.connection.path.resolve()), safe="/")
+        return sa.create_engine(
+            sa.URL.create("sqlite", database=f"file:{path}", query={"mode": "ro", "uri": "true"}),
+            connect_args={"check_same_thread": False, "timeout": 15},
+        )
+
+    def physical_schema(self, schema):
+        if schema not in (None, "", "public"):
+            raise RelationError("unsupported_sqlite_schema", 422)
+        return None
+
+    def relation_identity(self, connection, identity, table):
+        # This admission is private to a server-generated SELECT. SQLite's origin
+        # strings can also name a caller CTE, so never install these dependency
+        # privileges in the arbitrary-SQL caller identity.
+        if table.table_contract.get("physical", {}).get("relation_kind") != "view":
+            return identity
+        import sqlite3
+        from dataclasses import replace
+
+        dependencies = set()
+        raw = connection.connection.driver_connection
+
+        def authorize(action, first, second, database, origin):
+            if action == sqlite3.SQLITE_READ:
+                if database != "main" or protected("", first):
+                    return sqlite3.SQLITE_DENY
+                dependencies.add(("main", first))
+            return sqlite3.SQLITE_OK
+
+        raw.set_authorizer(authorize)
+        try:
+            raw.execute(
+                'SELECT * FROM "' + table.physical_table_name.replace('"', '""') + '" LIMIT 0'
+            ).fetchall()
+        finally:
+            raw.set_authorizer(None)
+        return replace(identity, readable=identity.readable | frozenset(dependencies))
+
+    def configure(self, connection, context):
+        raw = connection.connection.driver_connection
+        raw.execute("PRAGMA query_only=ON")
+        raw.execute("PRAGMA trusted_schema=OFF")
+        raw.set_progress_handler(lambda: int(monotonic() >= context.deadline), 1000)
+
+    def cancel(self, connection, cursor):
+        connection.connection.driver_connection.interrupt()
+
+    def validate_runtime_view(self, connection, schema, name):
+        import sqlite3
+
+        raw = connection.connection.driver_connection
+
+        def authorize(action, first, second, database, origin):
+            if action == sqlite3.SQLITE_READ and (database != "main" or protected("", first)):
+                return sqlite3.SQLITE_DENY
+            if action not in {
+                sqlite3.SQLITE_SELECT,
+                sqlite3.SQLITE_READ,
+                sqlite3.SQLITE_FUNCTION,
+                sqlite3.SQLITE_RECURSIVE,
+            }:
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        raw.set_authorizer(authorize)
+        try:
+            raw.execute('SELECT * FROM "' + name.replace('"', '""') + '" LIMIT 0').fetchall()
+        except sqlite3.DatabaseError:
+            raise RelationError("unsafe_view_dependency") from None
+        finally:
+            raw.set_authorizer(None)
+
+
+class MySQLRelations(RelationAdapter):
+    def database_identity(self, connection):
+        return ("mysql", *connection.exec_driver_sql("SELECT @@server_uuid, DATABASE()").one())
+
+    def configure(self, connection, context):
+        connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+        connection.exec_driver_sql(f"SET SESSION MAX_EXECUTION_TIME = {context.remaining()}")
+
+    def cancel(self, connection, cursor):
+        with connection.engine.connect() as cancellation:
+            cancellation.exec_driver_sql(
+                f"KILL QUERY {int(connection.connection.driver_connection.thread_id())}"
+            )
+
+    def validate_runtime_view(self, connection, schema, name):
+        pending, seen = [(schema, name)], set()
+        while pending:
+            schema, name = pending.pop()
+            if (schema, name) in seen:
+                continue
+            seen.add((schema, name))
+            if schema != self.source.connection.database_name or protected(schema, name):
+                raise RelationError("protected_view_dependency")
+            row = connection.execute(
+                sa.text(
+                    "SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA=:schema AND TABLE_NAME=:name"
+                ),
+                dict(schema=schema, name=name),
+            ).scalar()
+            if row == "BASE TABLE":
+                continue
+            if row != "VIEW":
+                raise RelationError("unsupported_view_dependency")
+            # A view owner must be visible; absent definitions cannot establish safety.
+            definition = connection.execute(
+                sa.text(
+                    "SELECT VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA=:schema AND TABLE_NAME=:name"
+                ),
+                dict(schema=schema, name=name),
+            ).scalar()
+            if not definition:
+                raise RelationError("view_definition_unavailable")
+            if connection.execute(
+                sa.text(
+                    "SELECT 1 FROM information_schema.VIEW_ROUTINE_USAGE WHERE TABLE_SCHEMA=:schema AND TABLE_NAME=:name LIMIT 1"
+                ),
+                dict(schema=schema, name=name),
+            ).first():
+                raise RelationError("unsafe_view_routine")
+            pending.extend(
+                tuple(row)
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.VIEW_TABLE_USAGE WHERE VIEW_SCHEMA=:schema AND VIEW_NAME=:name"
+                    ),
+                    dict(schema=schema, name=name),
+                )
+            )
+
+
+class MSSQLRelations(RelationAdapter):
+    def database_identity(self, connection):
+        return (
+            "mssql",
+            *connection.exec_driver_sql(
+                "SELECT CONVERT(nvarchar(128), SERVERPROPERTY('ServerName')), DB_ID(), DB_NAME()"
+            ).one(),
+        )
+
+    def configure(self, connection, context):
+        connection.connection.driver_connection.timeout = max(1, context.remaining() // 1000)
+        connection.exec_driver_sql(f"SET LOCK_TIMEOUT {context.remaining()}")
+
+    def validate_runtime_view(self, connection, schema, name):
+        pending, seen = [(schema, name)], set()
+        while pending:
+            schema, name = pending.pop()
+            if (schema, name) in seen:
+                continue
+            seen.add((schema, name))
+            if protected(schema, name):
+                raise RelationError("protected_view_dependency")
+            row = connection.execute(
+                sa.text(
+                    "SELECT o.object_id, o.type FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id WHERE s.name=:schema AND o.name=:name"
+                ),
+                dict(schema=schema, name=name),
+            ).first()
+            if not row or row.type.strip() not in {"U", "V"}:
+                raise RelationError("unsupported_view_dependency")
+            if row.type.strip() == "U":
+                continue
+            if (
+                connection.execute(
+                    sa.text("SELECT definition FROM sys.sql_modules WHERE object_id=:uid"),
+                    dict(uid=row.object_id),
+                ).scalar()
+                is None
+            ):
+                raise RelationError("view_definition_unavailable")
+            dependencies = connection.execute(
+                sa.text(
+                    "SELECT d.referenced_server_name, d.referenced_database_name, d.referenced_id, s.name, o.name, o.type FROM sys.sql_expression_dependencies d LEFT JOIN sys.objects o ON o.object_id=d.referenced_id LEFT JOIN sys.schemas s ON s.schema_id=o.schema_id WHERE d.referencing_id=:uid"
+                ),
+                dict(uid=row.object_id),
+            ).all()
+            for server, database, uid, target_schema, target, kind in dependencies:
+                if server or database or uid is None or kind.strip() not in {"U", "V"}:
+                    raise RelationError("unsupported_view_dependency")
+                pending.append((target_schema, target))
+
+
+class RelationTables:
+    @property
+    def relations(self):
+        from api.backend.backends.registry import backend_for
+
+        backend = backend_for(self.source)
+        return backend.descriptor.relation_adapter(backend)
+
+    def context_for_catalog(self, session, context):
+        from dataclasses import replace
+
+        adapter = self.relations
+        connection = session.connection()
+        if connection.dialect.name != adapter.backend.descriptor.dialect:
+            return context
+        return replace(context, runtime_database_identity=adapter.database_identity(connection))
+
+    def discover_relations(self, *, schema=None, context, external=False):
+        adapter = self.relations
+        schema = adapter.schema(schema)
+        with adapter.connection(context) as connection:
+            if external:
+                adapter.require_external(connection, context)
+            return schema or "", adapter.discover(connection, schema)
+
+    def introspect_relations(self, *, schema, names, context, external=False):
+        adapter = self.relations
+        schema = adapter.schema(schema)
+        with adapter.connection(context) as connection:
+            if external:
+                adapter.require_external(connection, context)
+            visible = adapter.discover(connection, schema)
+            results = {}
+            for name in names:
+                context.remaining()
+                if name not in visible:
+                    raise RelationError("relation_not_found", 404)
+                if not external and visible[name] == "view":
+                    adapter.validate_runtime_view(connection, schema, name)
+                results[name] = adapter.inspect(connection, schema, name, visible[name])
+            return results
+
+    def read_relation(self, *, table, selection, admission, context):
+        adapter = self.relations
+        schema = adapter.physical_schema(adapter.schema(table.physical_schema))
+        columns = table.table_contract["columns"]
+        allowed = {column["name"]: column for column in columns}
+        selected = selection.columns or list(allowed)
+        referenced = [
+            *selected,
+            *(p.column for p in selection.filters),
+            *(o.column for o in selection.order_by),
+        ]
+        if any(name not in allowed for name in referenced):
+            raise RelationError("unknown_relation_column", 422)
+        relation = sa.table(
+            table.physical_table_name, *[sa.column(c) for c in allowed], schema=schema
+        )
+        statement = sa.select(*[relation.c[name] for name in selected])
+        operations = {
+            "eq": lambda c, v: c == v,
+            "ne": lambda c, v: c != v,
+            "lt": lambda c, v: c < v,
+            "le": lambda c, v: c <= v,
+            "gt": lambda c, v: c > v,
+            "ge": lambda c, v: c >= v,
+            "in": lambda c, v: c.in_(v),
+            "is_null": lambda c, v: c.is_(None) if v else c.is_not(None),
+        }
+        for item in selection.filters:
+            value = item.value
+            if item.operator == "in":
+                if not isinstance(value, list) or not 1 <= len(value) <= 1000:
+                    raise RelationError("invalid_relation_filter", 422)
+                value = [filter_value(v, allowed[item.column]["data_type"]) for v in value]
+            elif item.operator == "is_null":
+                if type(value) is not bool:
+                    raise RelationError("invalid_relation_filter", 422)
+            else:
+                value = filter_value(value, allowed[item.column]["data_type"])
+            statement = statement.where(operations[item.operator](relation.c[item.column], value))
+        for item in selection.order_by:
+            statement = statement.order_by(
+                relation.c[item.column].desc()
+                if item.direction == "desc"
+                else relation.c[item.column].asc()
+            )
+        # SQL Server requires ordering for OFFSET. A constant produces an explicitly
+        # unstable preview for keyless/unordered relations on every engine.
+        if not selection.order_by:
+            statement = statement.order_by(sa.literal_column("(SELECT 0)"))
+        statement = statement.limit(selection.limit + 1).offset(selection.offset)
+        with adapter.connection(context) as connection:
+            if admission is None:
+                adapter.require_external(connection, context)
+                result = connection.execute(statement).mappings().all()
+                rows = [wire_value(dict(row)) for row in result]
+            else:
+                admission = adapter.relation_identity(connection, admission, table)
+                compiled = statement.compile(
+                    dialect=connection.dialect, compile_kwargs={"render_postcompile": True}
+                )
+                params = compiled.params
+                if compiled.positiontup:
+                    params = [params[key] for key in compiled.positiontup]
+                rows = adapter.backend.sql.execute(
+                    identity=admission,
+                    sql_text=str(compiled),
+                    parameters=params,
+                    max_rows=selection.limit + 1,
+                    statement_timeout_ms=context.remaining(),
+                )["rows"]
+        rows = [wire_value(row) for row in rows]
+        return bounded_json(
+            dict(
+                rows=rows[: selection.limit],
+                columns=selected,
+                has_more=len(rows) > selection.limit,
+                limit=selection.limit,
+                offset=selection.offset,
+            ),
+            8_388_608,
+            "relation_result_limit_exceeded",
+        )

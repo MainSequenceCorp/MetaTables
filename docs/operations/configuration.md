@@ -1,0 +1,58 @@
+# Configuration
+
+Configure platform identity through the Main Sequence SDK. MetaTables does not
+implement a second platform HTTP client or token exchange.
+
+| Setting | Consumer | Purpose |
+| --- | --- | --- |
+| `METATABLES_API_URL` | Python client / CLI | Explicit base URL; unset/empty selects automatic discovery from the packaged API workflow. |
+| `local_mode_available` in `configuration.yaml` | API / launcher | Enables developer Local/Hosted selection; strict boolean, default false. |
+| `application_migration_providers` in `configuration.yaml` | API | Maps public aliases to reviewed, installed Alembic providers. Empty by default. |
+| `METATABLES_LOCAL_TOKEN` | Local launcher and client | Private ASCII token of at least 40 characters. |
+| `METATABLES_LOCAL_ALLOWED_ORIGINS` | Local API | Comma-separated exact loopback HTTP(S) origins with explicit ports; empty by default. |
+| `METATABLES_LOCAL_STORAGE_DIR` | Local API | Root for branch-scoped runtime SQLite files; defaults to `~/.local/share/metatables`. |
+
+Client discovery uses the name derived from the API automatic-deployment file,
+not a deployment-name environment variable. It caches only the resolved endpoint
+and target identity; `/runtime-context/` continues to supply fresh DataSource
+state. See [client connection](../client/installation-and-connection.md).
+
+The supervisor passes runtime mode and listener/token parameters directly to each
+worker through a private inherited descriptor. `METATABLES_LOCAL_RUNTIME` is
+ignored. Deployment configuration is read from `configuration.yaml` in the working
+directory, or the explicit `--configuration` path on the launcher/CLI; there is no
+environment-variable override for that capability or configuration path.
+
+A developer's selected mode is persisted separately in ignored
+`.local/runtime-selection.json`, only after successful startup. Shared deployments
+use `local_mode_available: false`; the developer checkout uses `true`.
+See [mode switching](local-runtime.md#switch-modes-in-one-admin-site).
+
+Configure the API’s SDK session for ordinary platform Secret access and supply
+trusted caller-verifier settings. Use the SDK's own configuration contract;
+MetaTables passes no user-supplied issuer, key URL, or target scope to verification.
+The [SDK capability check](../client/installation-and-connection.md) establishes
+interface availability, not deployment credentials or network readiness.
+
+Settings configures the complete runtime DataSource. Its database contains the system
+catalog and application tables. Local prefills SQLite; hosted accepts PostgreSQL or
+TimescaleDB. Both require explicit initialization through [Settings](catalog-migrations.md).
+Public source configuration and Secret references are persisted after activation in
+`.local/runtime-data-sources.json`; proposed configuration stays in API memory until then.
+Keep this directory private, writable by the API, and persistent across deployments.
+Resolved passwords and TLS material remain in memory, never in selection files.
+
+Separate catalog URLs, physical-file overrides and default-source UID overrides are
+retired. Neither startup nor runtime-mode selection automatically runs Alembic.
+
+Enable the repository tutorial provider on an API deployment with:
+
+```yaml
+application_migration_providers:
+  market-tutorial: examples.tutorial.migrations:migration
+```
+
+The provider and revisions must be installed/importable in that API process.
+This is deployment code approval: users cannot edit the mapping through Settings
+or upload module paths, database URLs, or revisions to the migration endpoint.
+The same mapping applies to Local and Hosted storage in the developer launcher.

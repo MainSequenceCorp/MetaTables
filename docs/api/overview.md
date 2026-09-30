@@ -1,0 +1,64 @@
+# MetaTables API
+
+The API owns its catalog and executes authorized operations on selected
+physical DataSources. Its resources describe tables, time-index profiles, update
+nodes, current update details, and run history.
+
+| Resource | Base path | Purpose |
+| --- | --- | --- |
+| Runtime context | `/runtime-context/` | Initialize the application with runtime mode, API endpoint, verified hosted Environment, and the nullable DataSource setting. |
+| DataSource | `/data-sources/` | Register and manage PostgreSQL, MySQL and MSSQL connections; validate current CredentialStore references. |
+| MetaTable | `/meta-tables` | Contracts, metadata, registration, physical operations, SQL, and table-owned access grants. |
+| Namespace | `/namespaces` | Permission-filtered list, detail, and assigned table reads. |
+| TimeIndexMetaTable | `/time-index-meta-tables` | Time-index metadata, scoped reads/deletes, statistics, and inherited table operations. |
+| TimeIndexTableUpdate | `/time-index-table-updates` | Configured producers, dependencies, execution state, and chunk ingestion. |
+| Update details | `/time-index-table-update-details` | Current update state and batch changes. |
+| Table update run | `/table-update-runs` | Recorded executions. |
+
+The [generated reference](reference.md) lists exact mounted methods and paths,
+including slash conventions and time-index aliases. The API also exposes
+`/openapi.json` and `/docs`. Client method availability is tracked separately in
+[capabilities](../reference/capabilities.md): an inherited Python method is not
+proof that a corresponding endpoint exists.
+
+A storage operation authenticates the caller, resolves current catalog membership,
+checks grants and lifecycle, resolves the registered connection and its credential references through the injected CredentialStore, checks
+source storage access mode, then invokes the selected database backend. Catalog and
+physical effects use the connection adapter's transaction rules; SQLite shares the request transaction through savepoints.
+
+Public table responses contain metadata, physical binding, relationships, and
+scope UIDs. DataSource display metadata comes from the MetaTables catalog; listing a catalog table never fetches database credentials just to show
+its name. Missing metadata leaves stable UID references visible. Extra connection
+arguments and credential material are not projected into table responses.
+
+The API's root route is a process response, not a catalog or physical database
+readiness check. Configure and verify both dependencies before serving storage
+traffic.
+
+`GET /runtime-context/` initializes the application before any catalog tables exist.
+It reports mode, SDK display context, bootstrap state and the active source. Settings
+uses `/runtime-bootstrap/configure/`, `/migrate/` and `/activate/` to inspect, explicitly
+initialize, or select the runtime database. Both modes use the same flow; startup never
+runs Alembic. See [runtime bootstrap](../operations/catalog-migrations.md).
+Local mode also exposes `POST /runtime-bootstrap/destroy-local/` for an explicit,
+confirmed workspace reset. It removes the selected local database and returns to
+initialization without running migrations. Hosted runtimes reject this endpoint.
+
+The descriptor also reports `local_mode_available`, `runtime_switch_available`,
+`runtime_instance_id`, and `runtime_switch_error`. In a supervised developer API,
+`POST /runtime-mode/` with `{"mode": "local"}` or `{"mode": "hosted"}` requests a
+complete worker restart and returns 202. Disabled/unsupervised switching returns
+403; active work returns 409. After acceptance, application
+requests receive 503 while the worker drains. Clients reload `/runtime-context/`
+and clear their views after a new instance appears. Admin sends
+`X-MetaTables-Runtime-Instance`; an old value is rejected with 409.
+
+`GET /runtime-context/` reports `is_admin`, the admitted `user_uid`, and
+`application_migrations_available: false`. Direct migration requests return 409
+`direct_migration_connections_disabled` after table authorization, with no
+connection material. Admin system migrations remain available.
+
+The [Security section](../security/ownership-and-sharing.md#http-interface)
+documents table/namespace sharing, effective-access explanations, audit history,
+and admin resource recovery. Table responses include effective access and action
+permissions; UI visibility does not replace API enforcement.

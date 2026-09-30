@@ -1,0 +1,3230 @@
+{
+  "schema_version": 1,
+  "exports": [
+    "AlembicManagementRequest",
+    "AlembicMetaTableMigration",
+    "AlembicVersionMetaTable",
+    "BaseColumnMetaData",
+    "BaseConfiguration",
+    "BaseUpdateStatistics",
+    "COMPILED_SQL_V1",
+    "ColumnMetaData",
+    "DEFAULT_ALEMBIC_PROVIDER_REFERENCE",
+    "DEFAULT_ALEMBIC_VERSION_COLUMN_NAME",
+    "DEFAULT_ALEMBIC_VERSION_IDENTIFIER",
+    "DEFAULT_ALEMBIC_VERSION_NAMESPACE",
+    "DEFAULT_ALEMBIC_VERSION_SCHEMA",
+    "DEFAULT_ALEMBIC_VERSION_TABLE_NAME",
+    "DEFAULT_PLATFORM_MANAGED_PROVISIONING",
+    "DataSource",
+    "LastUpdateIndexTimePayload",
+    "LastUpdateMultiIndexStatsPayload",
+    "ManagedMetaTableCollectionCreateRow",
+    "ManagedMetaTableFinalizeRequest",
+    "ManagedMetaTableFinalizeResponse",
+    "ManagedMetaTableFinalizeTableResult",
+    "ManagedTimeIndexMetaTableCollectionCreateRow",
+    "MetaTable",
+    "MetaTableCascadeDeleteRequest",
+    "MetaTableCascadeDeleteResponse",
+    "MetaTableCascadeDeletedMetaTable",
+    "MetaTableCascadeDeletedTimeIndexMetaTable",
+    "MetaTableColumnContract",
+    "MetaTableColumnPayload",
+    "MetaTableCompiledSQLDialect",
+    "MetaTableCompiledSQLOperation",
+    "MetaTableCompiledSQLParamstyle",
+    "MetaTableCompiledSQLVersion",
+    "MetaTableContract",
+    "MetaTableForeignKeyPayload",
+    "MetaTableIndexPayload",
+    "MetaTableManagementMode",
+    "MetaTableMigrationConnection",
+    "MetaTableMigrationConnectionRequest",
+    "MetaTableOperation",
+    "MetaTableOperationLimits",
+    "MetaTablePhysicalContract",
+    "MetaTableRegistrationRequest",
+    "MetaTableRequestFields",
+    "MetaTableSchemaManagementMode",
+    "MetaTableStatementPayload",
+    "MetaTableValidateContractRequest",
+    "POSTGRES_IDENTIFIER_MAX_LENGTH",
+    "PlatformManagedMetaTable",
+    "PlatformTimeIndexMetaTable",
+    "PodDataSource",
+    "PreparedAlembicMetaTableMigration",
+    "SchemaManagementRequest",
+    "SchemaTableNameParts",
+    "SessionDataSource",
+    "TableDependency",
+    "TableMetaData",
+    "TableUpdateNode",
+    "TableUpdateRun",
+    "TimeIndexMetaTable",
+    "TimeIndexMetaTableRegistrationRequest",
+    "TimeIndexTableRef",
+    "TimeIndexTableUpdate",
+    "TimeIndexTableUpdateConfig",
+    "TimeIndexTableUpdateDetails",
+    "TimeIndexTableUpdater",
+    "TimeIndexedProfile",
+    "TimeIndexedProfileBase",
+    "TimeIndexedProfileDoesNotExist",
+    "TracerInstrumentator",
+    "UpdateBatchResponse",
+    "UpdateStatistics",
+    "alembic_config_for_provider",
+    "apply_mainsequence_migration_role",
+    "bounded_identifier",
+    "build_last_update_index_time_payload",
+    "build_meta_table_configured_storage_hash",
+    "build_meta_table_storage_hash",
+    "combine_index_min_max_stats",
+    "compute_metatable_contract_hash",
+    "external_registered_registration_request_from_sqlalchemy_model",
+    "get_index_progress_chunk_stats",
+    "get_session_data_source",
+    "load_alembic_metatable_migration_provider",
+    "normalize_identifier_part",
+    "parse_schema_table_name",
+    "platform_managed_migration_registration_context",
+    "platform_managed_registration_request_from_sqlalchemy_model",
+    "register_external_sqlalchemy_model",
+    "request_to_datetime",
+    "resolve_alembic_revision_metadata",
+    "resolve_metatable_identifier",
+    "schema_check_constraint_name",
+    "schema_foreign_key_name",
+    "schema_index_name",
+    "schema_primary_key_name",
+    "schema_table_name",
+    "schema_unique_constraint_name",
+    "slugify_identifier",
+    "sqlalchemy_naming_convention",
+    "table_contract_from_sqlalchemy_model",
+    "time_indexed_registration_request_from_sqlalchemy_model"
+  ],
+  "python_methods": [
+    {
+      "model": "DataSource",
+      "method": "build_session",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "check_connection",
+      "defined_by": "DataSource",
+      "status": "implemented",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/data-sources/{uid}/validate/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "class_name",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "configure",
+      "defined_by": "DataSource",
+      "status": "implemented",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "create",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "date_to_string",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "delete",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "destroy_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get_app_label",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get_data_by_time_index",
+      "defined_by": "DataSource",
+      "status": "tested",
+      "note": "Uses the common MetaTables API path for the effective DataSource in both modes.",
+      "routes": [],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_real_tutorial"
+      ]
+    },
+    {
+      "model": "DataSource",
+      "method": "get_object_url",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "get_or_none",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "insert_data_into_table",
+      "defined_by": "DataSource",
+      "status": "tested",
+      "note": "Uses the common MetaTables API path for the effective DataSource in both modes.",
+      "routes": [],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_real_tutorial"
+      ]
+    },
+    {
+      "model": "DataSource",
+      "method": "iter_filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "patch",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/data-sources/{uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "patch_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Uses the application-owned DataSource registry API.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "register",
+      "defined_by": "DataSource",
+      "status": "implemented",
+      "note": "Hosted source management. Local workspace DataSources are read-only and reject mutations.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/data-sources/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "request_to_datetime",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "DataSource",
+      "method": "serialize_for_json",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Shared serialization and transport plumbing.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "add_label",
+      "defined_by": "LabelableObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "add_team_to_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "add_team_to_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "add_to_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "add_to_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "build_session",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "bulk_create",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "can_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "can_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "class_name",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "column_search",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/column-search/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_filter_client_api.py::test_public_body_filter_hydrates_visible_tables_and_counts_before_page"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "create",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "date_to_string",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "delete",
+      "defined_by": "MetaTable",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "delete_with_cascade",
+      "defined_by": "MetaTable",
+      "status": "implemented",
+      "note": "Client helper; requires its documented input and registered-table context.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "delete_with_cascade_by_uid",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/delete-with-cascade/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_cascade_and_inherited_crud"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "destroy_by_uid",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_delete_client_api.py::test_public_delete_requires_edit_and_journals_physical_drop"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "execute_operation",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/execute-operation/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "filter_by_body",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/filter/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_filter_client_api.py::test_public_body_filter_hydrates_visible_tables_and_counts_before_page"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "finalize_managed",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/finalize-managed/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_managed_finalize_client_api.py::test_public_finalize_managed_reconciles_and_activates_reserved_table"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "get",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_action_url",
+      "defined_by": "DetailActionObjectMixin",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_app_label",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_detail_url",
+      "defined_by": "DetailActionObjectMixin",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_effective_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/effective-access/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_object_url",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_or_none",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_schema_graph",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{table_uid}/schema-graph"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "import_from_data_source",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/import-from-data-source/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
+    },
+    {
+      "model": "MetaTable",
+      "method": "introspect",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/introspect/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_introspection_client_api.py::test_client_introspection_checks_grant_and_persists_snapshot"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "issue_migration_connection",
+      "defined_by": "MetaTable",
+      "status": "unsupported",
+      "note": "Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/migration-connection/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "iter_filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "list_users_can_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "list_users_can_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "patch",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_cascade_and_inherited_crud"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "patch_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "read_rows",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
+    },
+    {
+      "model": "MetaTable",
+      "method": "refresh_table_search_index",
+      "defined_by": "MetaTable",
+      "status": "unsupported",
+      "note": "No public search-refresh route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "register",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/register/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "remove_from_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "remove_from_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "remove_label",
+      "defined_by": "LabelableObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "remove_team_from_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "remove_team_from_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "request_to_datetime",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "revoke_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "run_query",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/run-query/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "serialize_for_json",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "set_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "users_can_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "users_can_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "validate_contract",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/validate-contract"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_client_api_contract.py::test_public_client_uses_real_http_transport_to_fastapi"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "validate_existing_contract",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/validate-contract"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
+      ]
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "build_session",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "class_name",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "create",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/table-update-runs/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "date_to_string",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "delete",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "destroy_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/{run_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get_app_label",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/{run_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get_graph",
+      "status": "tested",
+      "note": "Reads the captured invocation graph and exact node attempts under current table grants.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/{run_uid}/graph/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime"
+      ],
+      "defined_by": "TableUpdateRun"
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get_logs",
+      "status": "tested",
+      "note": "Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/{run_uid}/logs/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_run_logs.py::test_runner_capture_history_filter_pagination_restart_and_revocation"
+      ]
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get_object_url",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "get_or_none",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/{run_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "iter_filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/table-update-runs/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "patch",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "patch_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "request_to_datetime",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "serialize_for_json",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "set_node_state",
+      "status": "tested",
+      "note": "Reports calculation start or an explicit skipped outcome for an admitted run node.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/table-update-runs/{run_uid}/node-state/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime"
+      ],
+      "defined_by": "TableUpdateRun"
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "add_label",
+      "defined_by": "LabelableObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "add_team_to_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "add_team_to_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "add_to_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "add_to_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "build_session",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "bulk_create",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "can_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "can_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "class_name",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "column_search",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/column-search/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_filter_client_api.py::test_public_body_filter_hydrates_visible_tables_and_counts_before_page"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "create",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "date_to_string",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "delete",
+      "defined_by": "MetaTable",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/time-index-meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "delete_after_date",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/delete-after-date/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_time_index_delete_client_api.py::test_public_delete_after_date_replaces_stats_and_checks_edit_grant"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "delete_table",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "implemented",
+      "note": "Deletes through the MetaTables API and shared lifecycle for every supported source.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "delete_with_cascade",
+      "defined_by": "MetaTable",
+      "status": "implemented",
+      "note": "Client helper; requires its documented input and registered-table context.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "delete_with_cascade_by_uid",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/delete-with-cascade/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_cascade_and_inherited_crud"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "description_search",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "unsupported",
+      "note": "No description or vector-search route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "destroy_by_uid",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/time-index-meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_delete_client_api.py::test_public_delete_requires_edit_and_journals_physical_drop"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "execute_operation",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/execute-operation/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "filter_by_body",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/filter/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_filter_client_api.py::test_public_body_filter_hydrates_visible_tables_and_counts_before_page"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "finalize_managed",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/finalize-managed/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_managed_finalize_client_api.py::test_public_finalize_managed_reconciles_and_activates_reserved_table"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_action_url",
+      "defined_by": "DetailActionObjectMixin",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_app_label",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_data_between_dates_from_api",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/get-data-between-dates-from-remote/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_time_index_reads_client_api.py::test_public_time_index_reads_use_visible_table_and_update"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_data_between_dates_from_table_update",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/get-data-between-dates-from-table-update/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_time_index_reads_client_api.py::test_public_time_index_reads_use_visible_table_and_update"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_data_updates",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/{table_uid}/get-stats/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_detail_url",
+      "defined_by": "DetailActionObjectMixin",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_effective_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/effective-access/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_last_observation",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/get-last-observation/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_time_index_reads_client_api.py::test_public_time_index_reads_use_visible_table_and_update"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_object_url",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_or_create",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/get-or-create/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_or_none",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_schema_graph",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/{table_uid}/schema-graph"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "import_from_data_source",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/import-from-data-source/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "introspect",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/introspect/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_introspection_client_api.py::test_client_introspection_checks_grant_and_persists_snapshot"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "issue_migration_connection",
+      "defined_by": "MetaTable",
+      "status": "unsupported",
+      "note": "Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/migration-connection/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "iter_filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "list_users_can_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "list_users_can_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "map_columns_to_df",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "implemented",
+      "note": "Client helper; requires its documented input and registered-table context.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "model_post_init",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "patch",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_cascade_and_inherited_crud"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "patch_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-meta-tables/{table_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "read_rows",
+      "status": "tested",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [
+        "tests/database_backend/test_relation_import.py::test_python_client_import_read_and_writer_refresh"
+      ],
+      "note": "Import creates relational external registrations (preview by default); bounded reads enforce existing MetaTable grants and never accept SQL. Inherited methods use the shared MetaTable endpoint."
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "refresh_table_search_index",
+      "defined_by": "MetaTable",
+      "status": "unsupported",
+      "note": "No public search-refresh route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "register",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/register/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "remove_from_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "remove_from_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "remove_label",
+      "defined_by": "LabelableObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "remove_team_from_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "remove_team_from_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "request_to_datetime",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "revoke_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "run_query",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/run-query/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "serialize_for_json",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "set_access",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/permissions"
+        },
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{uid}/permissions"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "users_can_edit",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "users_can_view",
+      "defined_by": "PermissionManagedObjectMixin",
+      "status": "unsupported",
+      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "validate_contract",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/validate-contract"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_client_api_contract.py::test_public_client_uses_real_http_transport_to_fastapi"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "validate_existing_contract",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/validate-contract"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "batch_set_end_of_execution",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-updates/batch-set-end-of-execution/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "build_session",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "class_name",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "clear_dependencies",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/time-index-table-updates/{update_uid}/dependencies/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "connect_table_dependency",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/{update_uid}/table-dependencies/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "connect_update_dependency",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/{update_uid}/update-dependencies/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "create",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "create_table_update_run",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/table-update-runs/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "date_to_string",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "delete",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/time-index-table-updates/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "destroy_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/time-index-table-updates/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_all_dependencies_update_priority",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/get-all-dependencies-update-priority/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_app_label",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_data_between_dates_from_api",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "implemented",
+      "note": "Client helper; requires its documented input and registered-table context.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_logs",
+      "status": "tested",
+      "note": "Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/logs/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_run_logs.py::test_runner_capture_history_filter_pagination_restart_and_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_object_url",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_or_create",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/get-or-create/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_registration_client_api.py::test_update_get_or_create_is_idempotent_and_revocation_is_immediate"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_or_none",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "get_table_updates_and_set_updates",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/get-table-updates-and-set-updates/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_batch_client_api.py::test_public_update_batch_is_atomic_and_rechecks_grants"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "iter_filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "patch",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-updates/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "patch_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-updates/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "post_data_frame_in_chunks",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/{update_uid}/insert-data-into-table/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_chunk_insert_client_api.py::test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "request_to_datetime",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "serialize_for_json",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "set_end_of_execution",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-updates/{update_uid}/set-end-of-execution/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "set_last_update_index_time",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{table_uid}/set-last-update-index-time/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_index_statistics_client_api.py::test_public_client_refreshes_index_time_and_denies_revoked_actor"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "set_last_update_index_time_from_update_stats",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/{update_uid}/set-last-update-index-time-from-update-stats/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "set_start_of_execution",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-updates/{update_uid}/set-start-of-execution/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "upsert_data_into_table",
+      "defined_by": "TimeIndexTableUpdate",
+      "status": "implemented",
+      "note": "Client helper; requires its documented input and registered-table context.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "build_session",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "class_name",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "create",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "date_to_string",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "delete",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "destroy_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "get",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-update-details/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "get_app_label",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "get_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-update-details/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "get_object_url",
+      "defined_by": "_MetaTablesBaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "get_or_none",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-update-details/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "iter_filter",
+      "defined_by": "BaseObjectOrm",
+      "status": "unsupported",
+      "note": "Generic inherited method has no matching collection/detail API route.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "patch",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-update-details/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "patch_by_uid",
+      "defined_by": "BaseObjectOrm",
+      "status": "implemented",
+      "note": "Generic resource operation with a mounted API route. Check route constraints; method-specific evidence is not claimed.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-update-details/{update_uid}/"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "patch_for_table_update_uid",
+      "defined_by": "TimeIndexTableUpdateDetails",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/time-index-table-update-details/{update_uid}/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "request_to_datetime",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    },
+    {
+      "model": "TimeIndexTableUpdateDetails",
+      "method": "serialize_for_json",
+      "defined_by": "BaseObjectOrm",
+      "status": "internal",
+      "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
+      "routes": [],
+      "tests": []
+    }
+  ],
+  "cli": [
+    {
+      "command": "copy-metatables-skills",
+      "status": "tested",
+      "hidden": false,
+      "note": "Offline client skill copying delegated to the SDK scaffold helper; bundles matching guide/example resources, supports dry-run and global JSON output, and records the installed version.",
+      "tests": [
+        "tests/packaging/test_client_skills.py::test_copy_and_refresh_preserve_other_namespaces_and_deliver_portable_references",
+        "tests/packaging/test_client_skills.py::test_dry_run_reports_version_and_destinations_without_creating_project",
+        "tests/packaging/test_installed_distribution.py::test_client_skills_copy_from_installed_bundle_outside_checkout"
+      ]
+    },
+    {
+      "command": "code-repository time-index-table-updates list",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Lists updates in the active API scope; repository UID overrides are rejected.",
+      "tests": []
+    },
+    {
+      "command": "meta-table add-label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table add_label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table add_team_to_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table add_team_to_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table add_to_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table add_to_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table can_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table can_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": [
+        "tests/e2e/test_client_package.py::test_unsupported_cli_actions_fail_before_any_transport"
+      ]
+    },
+    {
+      "command": "meta-table delete",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta-table detail",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta-table list",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta-table remove-label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table remove_from_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table remove_from_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table remove_label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table remove_team_from_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table remove_team_from_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta-table run_query",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta_table add-label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table add_label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table add_team_to_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table add_team_to_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table add_to_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table add_to_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table can_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table can_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table delete",
+      "hidden": true,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta_table detail",
+      "hidden": true,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta_table list",
+      "hidden": true,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta_table remove-label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table remove_from_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table remove_from_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table remove_label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table remove_team_from_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table remove_team_from_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "meta_table run_query",
+      "hidden": true,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "migrations current",
+      "hidden": false,
+      "status": "unsupported",
+      "note": "Fails before transport or reservations pending API-mediated application migrations.",
+      "tests": []
+    },
+    {
+      "command": "migrations downgrade",
+      "hidden": false,
+      "status": "unsupported",
+      "note": "Fails before transport or reservations pending API-mediated application migrations.",
+      "tests": []
+    },
+    {
+      "command": "migrations revision",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Only --no-autogenerate offline revision authoring is available. Database autogeneration is blocked, including explicit URL overrides.",
+      "tests": []
+    },
+    {
+      "command": "migrations scaffold",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "migrations upgrade",
+      "hidden": false,
+      "status": "unsupported",
+      "note": "Fails before transport or reservations pending API-mediated application migrations.",
+      "tests": []
+    },
+    {
+      "command": "serve",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table add-label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table add_team_to_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table add_team_to_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table add_to_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table add_to_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table can_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table can_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table column-search",
+      "hidden": true,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table delete",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table description-search",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table detail",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table list",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table refresh-search-index",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": [
+        "tests/e2e/test_client_package.py::test_unsupported_cli_actions_fail_before_any_transport"
+      ]
+    },
+    {
+      "command": "time-index-table remove-label",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table remove_from_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table remove_from_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table remove_team_from_edit",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table remove_team_from_view",
+      "hidden": true,
+      "status": "unsupported",
+      "note": "No public action endpoint; command fails before transport.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table run_query",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "time-index-table search",
+      "hidden": false,
+      "status": "tested",
+      "note": "Column search only. Description and combined modes are rejected.",
+      "tests": [
+        "tests/e2e/test_client_package.py::test_cli_search_defaults_to_supported_column_search"
+      ]
+    },
+    {
+      "command": "credentials initialize",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Admin-only API-owned local key provisioning after catalog migration."
+    },
+    {
+      "command": "credentials rotate-key",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Resumable local encryption-key rotation; stable credential UUIDs."
+    },
+    {
+      "command": "credentials import-sdk",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Explicit local import of SDK references, preserving Secrets and UUIDs."
+    },
+    {
+      "command": "credentials remove-unused",
+      "status": "implemented",
+      "hidden": false,
+      "note": "Admin-only removal of an unreferenced local credential."
+    }
+  ]
+}

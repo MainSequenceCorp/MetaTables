@@ -1,0 +1,26 @@
+# Executable examples
+
+These files are used by the client guides and checked by `tests/examples`.
+Run modules from the repository root after the documented installation.
+
+For one connected walkthrough, start with the [market tutorial](tutorial/README.md).
+
+| Asset | What it demonstrates | Required environment |
+| --- | --- | --- |
+| [tables.py](tables.py) | Related account and time-index balance contracts | Import/contract checks are offline. |
+| [quickstart.py](quickstart.py) | Retrieve and validate a visible table | Configured API, SDK session, table grant. |
+| [external_table.py](external_table.py) | Register an existing physical relation | API, source access, pre-existing matching table. |
+| [query.py](query.py) | Compile parameters for the runtime DataSource | Supply DataSource and dialect for offline compilation; execution needs API access and table grants. |
+| [updater.py](updater.py) | Incremental deterministic sample observations | Frame checks are offline; full run needs migrated/bound models and an existing account. |
+| [reader.py](reader.py) | Read output without a producer | API and visible time-index table. |
+| [DataSource registrations](data_sources/README.md) | PostgreSQL, MySQL and MSSQL connection management | Configured API; validation also requires API-side drivers, Secret access and a reachable database. |
+
+```bash
+python -m pytest -q tests/examples
+python -m examples.quickstart TABLE_UID
+```
+
+The [managed-table guide](../docs/client/define-and-migrate-tables.md) explains how
+to place models in your application's provider and generate revisions. Example
+tests distinguish pure/local checks from isolated API transport checks and live
+physical database checks; they do not claim hosted deployment verification.
