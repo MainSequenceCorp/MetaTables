@@ -1,5 +1,12 @@
 # ADR 0007: Enforce table grants in the database
 
+> Amendment (2026-10-01): [ADR 0013](0013-application-owned-migrations.md) establishes application-owned
+> client Alembic execution using the configured environment connection. Its DDL
+> privileges belong to the environment database role. It supersedes this ADR's
+> conflicting application-migration execution and credential restrictions;
+> governed API operations and MetaTables system migrations remain separate.
+
+
 Date: 2026-09-29
 
 Status: Accepted.
@@ -111,6 +118,13 @@ requests run in a `READ ONLY` transaction. The API cancels queries that exceed
 their time limit, because callers can change their own timeout settings.
 
 ### The API stops inspecting SQL
+
+Client upgrade clarification, 2026-10-01: removing `MetaTableOperationScopeTable`,
+`MetaTableOperationScope` and `scope_tables` is intentional. Consuming applications
+select a DataSource and remove scope-only helpers and checks; they must not rebuild
+this layer through client SQL parsing or per-query catalog lookups. Table lifecycle
+registration remains separate. The [legacy application upgrade guide](../../client/upgrade-legacy-app.md)
+and packaged `metatables-upgrade-legacy-app` skill document the conversion.
 
 The API removes every check of what the SQL means:
 

@@ -85,11 +85,26 @@ revisions; do not recompute identity from columns or rewrite applied history.
 ## Queries and mutations
 
 Read `docs/client/query-and-mutate.md` and `examples/query.py`. Use
-`compile_sqlalchemy_statement` with bound parameters and explicit catalog table
-scope/access. Resolve registered physical names instead of guessing them from
-identifiers. Use the documented expression subset and scopes for actual read/write targets.
-Arbitrary DDL, system relations, multiple statements and indirect view/trigger
-writes are unsupported by the governed SQL API.
+`compile_sqlalchemy_statement` with bound parameters. The request sends SQL and
+selects one DataSource; the API executes as the authenticated user, and the
+selected database backend enforces Reader/Writer permissions on the tables
+actually touched. The API does not parse SQL for authorization. The compiler can
+resolve DataSource and dialect from the selected runtime; supply both explicitly
+for offline compilation. Preserve execution mode, row limits and timeouts.
+
+There is no declared table list: `MetaTableOperationScopeTable`,
+`MetaTableOperationScope` and `scope_tables` were intentionally removed. Do not
+recreate them, add per-query registration checks, or parse SQL to enforce a client
+scope. Use existing physical bindings in SQLAlchemy models. Registration and
+schema evolution belong to their lifecycle workflows. For older applications,
+use the [legacy upgrade skill](../metatables-upgrade-legacy-app/SKILL.md) and
+`docs/client/upgrade-legacy-app.md`.
+
+`operation="select"` selects read execution; the other labels select write
+execution. The label does not classify the SQL. Database permissions enforce
+access; row/time limits and transaction handling remain in the API. Refer to the
+query guide for engine-specific statement/batch behavior. Application DDL belongs
+to the separate migration-provider workflow.
 
 Column search is supported. Description search, search-index refresh, and
 legacy convenience sharing/label actions are not supported API workflows.

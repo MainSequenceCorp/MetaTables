@@ -9,6 +9,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=["preview", "connect", "seed", "update", "read"])
     parser.add_argument("--symbol", choices=["SPY", "QQQ", "IWM"], default="SPY")
+    parser.add_argument(
+        "--root", choices=["returns", "volatility"], default="returns",
+        help="Producer to invoke for update/preparation, and published output to read",
+    )
     parser.add_argument("--development-client", type=Path, help="Private connection file from the running API/Admin launcher")
     parser.add_argument("--prepare-data", action="store_true", help="Seed instruments and run sample producers after migrations (example debugger launches)")
     args = parser.parse_args()
@@ -41,13 +45,14 @@ def main():
 
         with api_endpoint_scope():
             setup_metatables()
-            if args.prepare_data:
+            if args.prepare_data and args.step in {"update", "read"}:
                 from .operations import seed_assets
                 from .updaters import run_pipeline
 
                 seed_assets()
-                run_pipeline()
-                print("Tutorial sample data ready.", flush=True)
+                if args.step == "read":
+                    run_pipeline(args.root)
+                    print("Tutorial sample data ready.", flush=True)
             run_step(args)
     else:
         run_step(args)
@@ -65,11 +70,12 @@ def run_step(args):
     elif args.step == "update":
         from .updaters import run_pipeline
 
-        print(json.dumps(run_pipeline(), indent=2))
+        print(json.dumps(run_pipeline(args.root), indent=2))
     else:
-        from .operations import read_returns
+        from .operations import read_returns, read_volatility
 
-        print(read_returns(args.symbol).tail(6))
+        reader = read_returns if args.root == "returns" else read_volatility
+        print(reader(args.symbol).tail(6))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,240 @@
+"""Application code runs in the client, with real HTTP and disposable SQLite."""
+
+import importlib
+import sys
+import threading
+from uuid import UUID
+
+import pytest
+from sqlalchemy import Column, String, create_engine, inspect, text
+from typer.testing import CliRunner
+
+from metatables.cli.app import app
+from metatables.migrations.runner import run_migration
+from metatables.migrations.scaffold import scaffold_migration_package
+from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
+
+
+@pytest.fixture
+def providers(tmp_path, monkeypatch):
+    providers = []
+    names = ("client_ledger", "client_inventory")
+    monkeypatch.syspath_prepend(str(tmp_path / "src"))
+    for name in names:
+        scaffold = scaffold_migration_package(
+            code_repository_root=tmp_path,
+            package=name,
+            module=f"{name}.migrations",
+            namespace=name,
+            metadata_ref=f"{name}.models:Base.metadata",
+            alembic_version_schema=None,
+            alembic_version_table_name=f"{name}_version",
+            alembic_version_identifier=f"{name}.version",
+        )
+        (scaffold.root.parent / "__init__.py").touch()
+        (scaffold.root.parent / "models.py").write_text(f"""
+from sqlalchemy import MetaData, Integer, Column
+from sqlalchemy.orm import declarative_base
+from metatables import PlatformManagedMetaTable
+Base = declarative_base(metadata=MetaData())
+class Item(PlatformManagedMetaTable, Base):
+    __tablename__ = '{name}_item'
+    __metatable_identifier__ = '{name}.item'
+    __metatable_namespace__ = '{name}'
+    id = Column(Integer, primary_key=True)
+""")
+        (scaffold.root / "registry.py").write_text(
+            f"from {name}.models import Item\ndef metatable_provider_models():\n    return [Item]\n"
+        )
+        providers.append(importlib.import_module(f"{name}.migrations").migration)
+    yield providers
+    for module in list(sys.modules):
+        if any(module == name or module.startswith(name + ".") for name in names):
+            sys.modules.pop(module)
+
+
+def author(provider, *, message="initial", autogenerate=True):
+    result = CliRunner().invoke(
+        app,
+        [
+            "migrations",
+            "revision",
+            "--provider",
+            f"{provider.package}.migrations:migration",
+            "--message",
+            message,
+            "--autogenerate" if autogenerate else "--no-autogenerate",
+        ],
+    )
+    assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_two_client_only_providers_evolve_downgrade_and_preserve_system_history(
+    api_runtime, providers, monkeypatch
+):
+    from metatables import MetaTable
+    from metatables.migrations import load_alembic_metatable_migration_provider
+    from metatables.runtime_context import get_runtime_context
+
+    client_thread = threading.get_ident()
+
+    def load(*args, **kwargs):
+        assert threading.get_ident() == client_thread, "The API must never load application code"
+        return load_alembic_metatable_migration_provider(*args, **kwargs)
+
+    monkeypatch.setattr("metatables.migrations.load_alembic_metatable_migration_provider", load)
+    context = get_runtime_context()
+    source = api_runtime.app.state.runtime.data_sources.get(UUID(context.data_source["uid"]))
+    engine = create_engine(f"sqlite:///{source.connection.path}")
+    try:
+        with engine.connect() as connection:
+            system_before = connection.execute(
+                text("SELECT version_num FROM metatables_catalog_version")
+            ).all()
+        for migration in providers:
+            author(migration)
+            first = run_migration(f"{migration.package}.migrations:migration")
+            assert first["revision"] == "0001" and first["migrated"]
+            assert run_migration(migration)["migrated"] is False
+        ledger, inventory = providers
+        ledger.target_metadata.tables["client_ledger_item"].append_column(
+            Column("note", String(32))
+        )
+        author(ledger, message="add note")
+        assert run_migration(ledger)["revision"] == "0002"
+        assert {c["name"] for c in inspect(engine).get_columns("client_ledger_item")} == {
+            "id",
+            "note",
+        }
+        assert run_migration(ledger, operation="current")["revisions"] == ["0002"]
+        assert run_migration(ledger, operation="downgrade", revision="0001")["revision"] == "0001"
+        assert {c["name"] for c in inspect(engine).get_columns("client_ledger_item")} == {"id"}
+        base = run_migration(ledger, operation="downgrade", revision="base")
+        assert base["revision"] is None and base["deleted_count"] == 1
+        assert not inspect(engine).has_table("client_ledger_item")
+        assert inspect(engine).has_table("client_inventory_item")
+        assert run_migration(inventory, operation="current")["revisions"] == ["0001"]
+        root = MetaTable.get(identifier="client_ledger.version")
+        assert root.alembic_revision is None
+        assert run_migration(ledger)["revision"] == "0002"
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT version_num FROM metatables_catalog_version")).all()
+                == system_before
+            )
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_failed_finalization_can_be_retried_without_reapplying_ddl(
+    api_runtime, providers, monkeypatch
+):
+    migration = providers[0]
+    author(migration)
+    with monkeypatch.context() as failure:
+        failure.setattr(
+            "metatables.migrations.AlembicMetaTableMigration.finalize_metatable_catalog",
+            lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("finalization unavailable")),
+        )
+        with pytest.raises(RuntimeError, match="finalization unavailable"):
+            run_migration(migration)
+    assert not api_runtime.app.state.runtime_control.migrations
+    result = run_migration(migration)
+    assert not result["migrated"] and result["ok"]
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_ddl_failure_does_not_finalize_catalog(api_runtime, providers, monkeypatch):
+    from pathlib import Path
+
+    from sqlalchemy.exc import OperationalError
+
+    migration = providers[0]
+    author(migration)
+    directory = Path(importlib.import_module("client_ledger.migrations").__file__).parent
+    revision = next(directory.rglob("0001_*.py"))
+    original = revision.read_text()
+    revision.write_text(original.replace("def downgrade()", '    op.execute("INSERT INTO missing_table VALUES (1)")\n\n\ndef downgrade()'))
+    with monkeypatch.context() as failure:
+        failure.setattr(
+            "metatables.migrations.AlembicMetaTableMigration.finalize_metatable_catalog",
+            lambda *a, **kw: pytest.fail("Failed DDL must not be finalized"),
+        )
+        with pytest.raises(OperationalError, match="missing_table"):
+            run_migration(migration)
+    assert not api_runtime.app.state.runtime_control.migrations
+    assert run_migration(migration, operation="current")["revisions"] == []
+    revision.write_text(original)
+    assert run_migration(migration)["migrated"]
+
+
+def test_offline_and_explicit_url_authoring_do_not_require_api(providers, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "metatables.runtime_context.get_runtime_context",
+        lambda: pytest.fail("Authoring must not require an API"),
+    )
+    migration = providers[0]
+    author(migration, autogenerate=False)
+    other = providers[1]
+    result = CliRunner().invoke(
+        app,
+        [
+            "migrations",
+            "revision",
+            "--provider",
+            f"{other.package}.migrations:migration",
+            "--sqlalchemy-url",
+            f"sqlite:///{tmp_path / 'authoring.sqlite'}",
+        ],
+    )
+    assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_connection_checks_provider_identity_and_all_catalog_writers(api_runtime, providers):
+    import requests
+
+    from api.backend.persistence.models import MetaTableGrant
+    from metatables import MetaTable
+
+    migration = providers[0]
+    author(migration)
+    run_migration(migration)
+    root = MetaTable.get(identifier="client_ledger.version")
+    table = MetaTable.get(identifier="client_ledger.item")
+    url = f"{api_runtime.url}/meta-tables/{root.uid}/migration-connection/"
+    headers = {"X-MetaTables-Local-Token": api_runtime.token}
+    mismatch = requests.post(
+        url, headers=headers, json={"migration_provider_key": "wrong:provider"}, timeout=5
+    )
+    assert mismatch.status_code == 409 and "uri" not in mismatch.json()
+    with api_runtime.app.state.runtime.bootstrap.factory() as session:
+        for grant in session.query(MetaTableGrant).filter_by(meta_table_uid=UUID(table.uid)):
+            grant.access_level = "reader"
+        session.commit()
+    denied = requests.post(url, headers=headers, json={}, timeout=5)
+    assert denied.status_code == 403 and "uri" not in denied.json()
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_removed_models_are_reconciled_from_provider_catalog(api_runtime, providers):
+    from pathlib import Path
+
+    from metatables import MetaTable
+
+    migration = providers[0]
+    author(migration)
+    run_migration(migration)
+    author(migration, message="remove item", autogenerate=False)
+    directory = Path(importlib.import_module("client_ledger.migrations").__file__).parent
+    revision = next(directory.rglob("0002_*.py"))
+    revision.write_text(
+        revision.read_text().replace("    pass", '    op.drop_table("client_ledger_item")', 1)
+    )
+    migration.metatable_models = []
+    migration.target_metadata.clear()
+    result = run_migration(migration)
+    assert result["revision"] == "0002" and result["deleted_count"] == 1
+    assert MetaTable.filter(identifier="client_ledger.item") == []

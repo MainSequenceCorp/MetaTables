@@ -9,7 +9,7 @@ The API enforces this model in both local and hosted runtimes. The Admin UI and
 Python client use the same sharing endpoints. [ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md)
 records the decision and the migration boundary.
 
-**Application-table migrations execute only for deployment-approved providers inside the API.**
+**Applications run Alembic through the client using their environment database login.**
 Direct database connections and general client-side Alembic execution remain blocked.
 Admins can still initialize and upgrade MetaTables system tables in Settings.
 
@@ -56,7 +56,7 @@ confidentiality against someone allowed to change all grants.
 Alice is an ordinary application user. She creates a `prices` table in an available
 DataSource and receives Writer access as part of its creation. She gives Bob Reader
 access and Team Research Writer access. Bob can query prices; current members of
-Research can update data, run producers and share the table. Writers can run deployment-approved schema providers through the API.
+Research can update data, run producers and share the table. Writers can request the environment connection for client-owned migrations; its database privileges govern DDL.
 Alice can eventually delete the managed table without asking an Organization admin.
 
 The [ownership and sharing guide](ownership-and-sharing.md) explains how these
@@ -145,8 +145,8 @@ MetaTables. SQLite uses a connection authorizer rather than database roles.
 **Repair database permissions** on the Admin Security page re-establishes native
 permissions from catalog grants and rechecks physical safeguards. The corresponding
 admin-only endpoint is `POST /security/reconcile/`. Queries pause during repair.
-If repair or application migration fails, caller SQL stays disabled until repair
-succeeds. Grant editing never requires a platform authentication change.
+If permission repair fails, caller SQL stays disabled until repair succeeds.
+Client migration finalization refreshes the affected catalog contracts and SQL policies. Grant editing never requires a platform authentication change.
 
 The API cancels work at its deadline and bounds fetched rows. PostgreSQL, MySQL
 and SQLite reject multiple statements; SQL Server accepts a restricted batch.
@@ -154,14 +154,15 @@ Explicit commits in a SQL Server write batch can persist permitted writes before
 another statement fails. See [ADR 0007](../adr/api/0007-database-enforced-table-access.md)
 for the complete contract.
 
-Application-table Alembic connections return 409 with
-`direct_migration_connections_disabled`; no password, role, TLS bundle, or SQLite
-file connection is issued. Local mode uses the same restriction. The API's
-`application-migrations/upgrade/` endpoint executes only installed providers approved
-by deployment configuration, requires Writer access to every existing provider table,
-and selects the active runtime DataSource. Revision code is trusted deployment code,
-never uploaded by callers. Existing readers,
-writers, sharing, and updaters continue to work on active tables.
+Application-table Alembic code runs in the application's Python process. The API
+checks Writer access to provider catalog entries before returning the selected
+runtime connection. No provider allowlist or API installation is required.
+
+Direct database DDL uses the configured login's privileges, outside governed SQL.
+Environment operators own those permissions and credential distribution. Catalog
+grants do not sandbox migrations or revoke credentials already received. Finalization
+reconciles catalog metadata and governed-SQL policies after schema changes. See
+[ADR 0013](../adr/api/0013-application-owned-migrations.md).
 
 ## Development database setup
 
@@ -169,4 +170,5 @@ Use Settings to create a fresh development runtime database and explicitly run
 MetaTables migrations. Existing development data is not migrated into the new
 PostgreSQL catalog schema. Setup must also establish database permissions before
 caller SQL is enabled. Keep the hosted DataSource password in a platform Secret;
-it also seeds the derived caller-login passwords. Credentials never reach clients.
+it also seeds the derived caller-login passwords. Credentials are exposed only through the authenticated migration connection workflow;
+ordinary data/query clients do not receive them.

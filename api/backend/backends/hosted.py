@@ -21,11 +21,6 @@ class HostedCatalog(PostgreSQLCatalog):
     def initialize_namespace(self, connection):
         pass
 
-    @contextmanager
-    def application_migration_connection(self, engine):
-        with self.migration_connection(engine) as connection:
-            yield connection
-
     def registration_schema(self, source, name):
         return self.physical_schema(source, name)
 
@@ -125,14 +120,6 @@ class MySQLCatalog(HostedCatalog):
             normalize(expressions[expected.name])
         ]:
             raise CatalogConfigurationError("catalog_index_definition_drift")
-
-    @contextmanager
-    def migration_guard(self, connection):
-        from sqlalchemy.orm import Session
-
-        # Hold catalog admission while implicit DDL commits use a separate connection.
-        with Session(connection.engine) as session:
-            yield session
 
     @contextmanager
     def migration_connection(self, engine):

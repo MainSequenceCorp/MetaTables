@@ -14,7 +14,9 @@ from api.app.auth.local_actor import catalog_session
 from api.app.routes.update_crud import admitted_update
 from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.run_logs import _query, read_logs
-from api.backend.persistence.models import UpdateRun
+from api.backend.persistence.grants import GrantRepository
+from api.backend.persistence.models import MetaTable, UpdateNode, UpdateRun
+from api.backend.persistence.run_graphs import MAX_NODES
 from metatables.log_contract import LogPage
 
 router = APIRouter(tags=["TimeIndexTableUpdates"])
@@ -47,6 +49,37 @@ def run_logs(
     admitted_update(session, actor, run.update_uid)
     state = request.app.state.runtime
     return read_logs(state, state.log_snapshots, [run], request.query_params, scope=str(run_uid))
+
+
+@router.get("/table-update-runs/{run_uid}/invocation-logs/", response_model=LogPage)
+def invocation_logs(
+    run_uid: UUID,
+    request: Request,
+    query: Annotated[LogQuery, Query()],
+    actor: TrustedActorFacts = Depends(trusted_actor_facts),
+    session: Session = Depends(catalog_session),
+):
+    """One time-ordered page across the readable attempts of the selected run's invocation.
+
+    `run_uid` narrows the page to one attempt of that invocation. A run without a
+    saved graph is its own invocation.
+    """
+    run = session.get(UpdateRun, run_uid)
+    if run is None:
+        raise HTTPException(404, "Run not found.")
+    admitted_update(session, actor, run.update_uid)
+    member = UpdateRun.root_run_uid == run.root_run_uid if run.root_run_uid else UpdateRun.uid == run.uid
+    statement = select(UpdateRun).join(UpdateNode, UpdateNode.uid == UpdateRun.update_uid).join(
+        MetaTable, MetaTable.uid == UpdateNode.output_table_uid
+    ).where(member, GrantRepository.table_access_predicate(actor))
+    if query.run_uid is not None:
+        statement = statement.where(UpdateRun.uid == query.run_uid)
+    runs = list(session.scalars(statement.order_by(UpdateRun.started_at, UpdateRun.uid)))
+    if not runs:
+        raise HTTPException(422, "Run filter is not a readable attempt of this invocation.")
+    state = request.app.state.runtime
+    return read_logs(state, state.log_snapshots, runs, request.query_params,
+                     scope=f"invocation:{run.root_run_uid or run.uid}", max_runs=MAX_NODES)
 
 
 @router.get("/time-index-table-updates/{update_uid}/logs/", response_model=LogPage)

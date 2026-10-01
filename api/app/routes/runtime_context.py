@@ -74,7 +74,6 @@ def runtime_context(
 
     result = {
         "credential_store": state.credential_store.descriptor(),
-        "application_migrations_available": bool(getattr(deployment, "application_migration_providers", {})),
         "is_admin": caller.is_admin,
         "user_uid": str(caller.user_uid),
         "local_mode": state.config.local_mode,

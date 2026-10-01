@@ -1,5 +1,11 @@
 # ADR 0011: Local development from the CLI with a reusable Admin installation
 
+> Amendment (2026-10-01): [API ADR 0013](../api/0013-application-owned-migrations.md)
+> supersedes provider approval and API-side application execution in this ADR.
+> Applications now load providers and execute Alembic through the client using
+> their environment connection. Launcher/Admin installation decisions remain valid.
+
+
 Date: 2026-09-30
 
 Status: Accepted.
@@ -11,7 +17,7 @@ session itself; tokens reach it only on a machine without a saved session.
 
 Implementation status: Implemented. The installed CLI provides project setup,
 API/Vite orchestration, managed Admin reuse, local connection selection, runtime
-status/initialization and approved-provider upgrades. Focused checks cover
+status/initialization and application-owned migrations. Focused checks cover
 installation state transitions and the local write/read/restart workflow.
 
 Owner: MetaTables Python client and CLI. MetaTables Admin supplies its existing
@@ -38,7 +44,7 @@ development mode. This is the local runtime to expose through the installed CLI.
 The remaining setup assumes two manually prepared source checkouts. The launcher
 requires `api/app/main.py` inside its backend directory and a pre-existing Admin
 `node_modules` directory. The installed CLI starts only the API. System bootstrap
-and approved application migrations also need supported client commands.
+and application-owned migrations also need supported client commands.
 
 ## Decision
 
@@ -78,7 +84,7 @@ The behavior is:
 1. `init --local` creates or explicitly updates the project's local configuration,
    including `local_mode_available: true`, without overwriting unrelated settings.
    Rerunning it preserves existing configuration and data. It explains how to
-   declare an installed application's approved migration provider.
+   run the application's own migration provider through the client.
 2. `serve --local --admin` validates the Python/SDK, Git, Node/npm, configuration
    and port prerequisites. A missing prerequisite produces an actionable error.
 3. The launcher reuses a compatible Admin installation or prepares the missing
@@ -107,7 +113,7 @@ The public command surface is:
 | --- | --- | --- |
 | Inspect the local runtime | `metatables --local runtime status` | Read bootstrap state, active source, revisions and credential readiness, including before initialization. |
 | Initialize or upgrade system tables | `metatables --local runtime initialize` | Call `/runtime-bootstrap/migrate/`, using the same authorization and lifecycle as Admin Settings. |
-| Apply an approved application provider | `metatables --local migrations upgrade --provider ledger` | Call `/application-migrations/upgrade/` with the configured alias `ledger`. |
+| Apply an application provider | `metatables --local migrations upgrade --provider ledger.migrations:migration` | Run Alembic in the application process and finalize catalog bindings through the API. |
 | Inspect application tables | `metatables --local meta-table list` | Use the running project's local connection. |
 
 The global `--local` selects client transport; the existing `serve --local`
@@ -134,14 +140,11 @@ The explicit local selection applies to the operation scope in the CLI and the
 configured Python process. Other invocations retain ADR 0003's existing endpoint
 precedence, including `METATABLES_API_URL` and hosted discovery.
 
-For execution, `--provider ledger` is an API-approved alias. The application
-package must be installed in the API's Python environment and explicitly listed
-under `application_migration_providers` in project configuration. Authoring and
-scaffolding commands retain their Python provider references. Execution applies
-the approved head; it does not upload revisions, issue database credentials, or
-enable arbitrary revision targets, autogeneration or downgrade.
+For execution and authoring, `--provider ledger.migrations:migration` resolves in
+the application's Python environment. The selected API supplies its environment
+connection and catalog operations. No provider approval or API installation is required.
 
-Provide a consuming-application example that defines an approved provider,
+Provide a consuming-application example that defines its own provider,
 creates a small table through that provider, writes rows through the API, and
 reads them back. A repeat run must preserve the expected rows. No MetaTables
 source checkout or pre-existing table UID should be required.
@@ -234,9 +237,9 @@ continues to own hosted frontend deployment. There is no new production frontend
 build, standalone frontend mode, static server or replacement proxy in this work.
 
 The API retains current SDK identity, administration checks, table grants,
-credential management and provider approval. Downloading Admin does not grant
+credential management and migration connection admission. Downloading Admin does not grant
 permissions. Local storage and explicit bootstrap remain governed by ADR 0001;
-application migration execution remains governed by ADR 0004.
+application migration execution is governed by ADR 0013.
 
 The client/API dependency minimum and lockfile select published SDK 8.1.27 with
 the verified interfaces. Installation guides and the capability inventory expose
@@ -262,7 +265,7 @@ port. Node.js 22.12+ or 20.19+ is required for the pinned Vite version.
 2. Extract installed-package launch orchestration and expose the combined CLI
    launch, retaining the current Vite application and proxy.
 3. Expose public local connection selection, runtime status/initialization, and
-   approved-provider execution through existing API endpoints.
+   client-owned migration execution with API catalog integration.
 4. Add the consuming-application write/read example and update verified guides.
 
 Focused local checks must demonstrate:
@@ -279,7 +282,7 @@ Focused local checks must demonstrate:
 - Admin opens before database initialization; CLI status also remains usable.
   Initialization is explicit and repeated startup preserves database contents.
 - Approved-provider migration, write, read and restart work through the public
-  client workflow on temporary SQLite. Unapproved providers remain rejected.
+  client workflow on temporary SQLite. Providers require no API allowlist.
 - Local connection failures never target a hosted deployment; the proxy and
   native client connect to the same selected local API.
 - Launch failures and shutdown leave no owned child processes or stale private
@@ -294,5 +297,5 @@ on demand under the repository verification policy.
 
 - [Current local runtime guide](../../operations/local-runtime.md)
 - [Current installation and connection guide](../../client/installation-and-connection.md)
-- [Current approved-provider authoring guide](../../client/define-and-migrate-tables.md)
+- [Current application migration guide](../../client/define-and-migrate-tables.md)
 - [Architecture decision index](../index.md)

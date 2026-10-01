@@ -72,8 +72,8 @@ changes. The earlier development migration chain has been removed.
 
 Databases created with that earlier chain require recreation. Select a fresh SQLite
 file or empty hosted database in Settings, then run **MetaTables migrations**.
-Application-provider execution is temporarily unavailable; preserve existing data
-or restore a reviewed backup rather than expecting the client to recreate it.
+Application migrations run through the client against their own revision history.
+Preserve existing data or restore a reviewed backup before recreating a runtime.
 An existing revision cannot be stamped to this baseline to bypass recreation.
 Old databases remain untouched; there is no automatic reset or adoption command.
 

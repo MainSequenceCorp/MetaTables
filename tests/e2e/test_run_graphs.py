@@ -115,6 +115,12 @@ def test_history_preserves_topology_and_each_invocations_states(graph_app):
     assert {name: node["state"] for name, node in states.items()} == {
         "root": "blocked", "first": "failed", "second": "not_run", "shared": "succeeded"}
     assert states["root"]["started_at"] is None and states["second"]["run_uid"] is None
+    # Each attempted node carries its run record's window around the calculation window.
+    for name, run in (("root", root), ("shared", shared), ("first", first)):
+        record = f.http.get(f"/table-update-runs/{run['uid']}/").json()
+        assert states[name]["attempt_started_at"] == record["update_time_start"]
+        assert states[name]["attempt_ended_at"] == record["update_time_end"] is not None
+    assert states["second"]["attempt_started_at"] is None and states["second"]["attempt_ended_at"] is None
     assert original["outcome"] == "failed" and original["job_run_uid"] == admission["job_run_uid"]
     assert graph(f, first)["root_run_uid"] == root["uid"]
     with Session(f.engine) as session:
@@ -212,6 +218,9 @@ def test_legacy_history_has_no_invented_graph(graph_app):
     assert history["results"][0]["uid"] == run["uid"]
     assert history["results"][0]["root_run_uid"] is None
     assert history["results"][0]["graph_availability"] == "unavailable"
+    # Graphless history names the updater class like graphs do, not its hash.
+    assert history["results"][0]["updater_label"] == "root"
+    assert f.http.get(f"/table-update-runs/{run['uid']}/").json()["updater_label"] == "root"
     assert f.http.get("/table-update-runs/", params={"root_only": True}).json()["count"] == 0
     root, _ = start(f)
     dependency, _ = start(f, "shared", root)

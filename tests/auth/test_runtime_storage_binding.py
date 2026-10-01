@@ -116,8 +116,8 @@ def test_local_explicit_foreign_uid_and_migration_fail_before_secrets(local, mon
         provider.get(foreign_uid)
     assert provider.metadata(foreign_uid).uid == foreign_uid
     response = local.client.post(f'/meta-tables/{table_uid}/migration-connection/', json={})
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "direct_migration_connections_disabled"
+    assert response.status_code == 503
+    assert response.json()["detail"] == "DataSource is unavailable."
     assert 'uri' not in response.json()
 
 

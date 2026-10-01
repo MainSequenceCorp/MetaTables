@@ -203,7 +203,7 @@ def finalize_managed(
                 table.introspection_snapshot = snapshot
                 table.provisioning_status = "active"
                 table.protect_from_deletion = True
-                if payload.alembic_revision:
+                if "alembic_revision" in payload.model_fields_set:
                     table.alembic_revision = payload.alembic_revision
                 if version_root is not None and uid != version_root:
                     table.alembic_version_meta_table_uid = version_root

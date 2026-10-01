@@ -477,10 +477,15 @@ def _prepare_alembic_config(
     alembic_output: _AlembicOutput,
     prepare_provider_metatables: bool = True,
 ) -> tuple[Any, Any]:
-    raise typer.BadParameter(
-        "Direct migration connections and this Alembic operation are disabled. "
-        "Use migrations upgrade --provider ALIAS for API-approved head execution."
-    )
+    from metatables.migrations.runner import prepared_migration
+
+    stack = _migration_connections.get()
+    if stack is None:
+        raise RuntimeError("Migration preparation requires connection cleanup scope.")
+    return stack.enter_context(prepared_migration(
+        migration, timeout=timeout, ttl_seconds=ttl_seconds, stdout=alembic_output,
+        reserve_tables=prepare_provider_metatables,
+    ))
 
 
 def _build_revision_alembic_config(
@@ -492,20 +497,15 @@ def _build_revision_alembic_config(
     ttl_seconds: int,
     alembic_output: _AlembicOutput,
 ) -> Any:
-    _emit_status("Building local Alembic config for revision...")
-    if requires_database:
-        raise typer.BadParameter(
-            "Application-table autogeneration is unavailable until API-mediated "
-            "execution is implemented. Use --no-autogenerate to author an offline revision."
-        )
-    config = alembic_config_for_provider(
-        migration,
-        sqlalchemy_url="postgresql://",
-        stdout=alembic_output,
-        output_buffer=alembic_output,
+    if requires_database and not sqlalchemy_url:
+        prepared, config = _prepare_alembic_config(
+            migration, timeout=timeout, ttl_seconds=ttl_seconds, alembic_output=alembic_output)
+        _assert_autogenerate_baseline_visible(prepared, config)
+        return config
+    return alembic_config_for_provider(
+        migration, sqlalchemy_url=sqlalchemy_url or "postgresql://",
+        stdout=alembic_output, output_buffer=alembic_output,
     )
-    _emit_status("Local Alembic config built.")
-    return config
 
 
 def _prepared_physical_table_refs(prepared: Any) -> list[tuple[str | None, str]]:
@@ -542,37 +542,17 @@ def _assert_autogenerate_baseline_visible(prepared: Any, config: Any) -> None:
         )
         return
 
-    try:
-        from sqlalchemy import create_engine, inspect
-        from sqlalchemy.pool import NullPool
-    except ImportError as exc:
-        raise RuntimeError("SQLAlchemy is required for Alembic autogenerate preflight.") from exc
+    from sqlalchemy import inspect
 
-    sqlalchemy_url = getattr(config, "attributes", {}).get("mainsequence_migration_sqlalchemy_url")
-    if sqlalchemy_url in (None, ""):
-        raise RuntimeError(
-            "Alembic autogenerate preflight cannot inspect the scoped database because "
-            "the migration SQLAlchemy URL was not attached to the Alembic config."
-        )
+    from metatables.migrations.connection import migration_engine
 
-    _emit_status(
-        "Checking Alembic autogenerate baseline visibility "
-        f"script_heads={','.join(script_heads)} table_count={len(table_refs)}..."
-    )
-    visible: list[tuple[str | None, str]] = []
-    missing: list[tuple[str | None, str]] = []
-    engine = create_engine(str(sqlalchemy_url), poolclass=NullPool)
-    try:
-        with engine.connect() as connection:
-            apply_mainsequence_migration_role(connection, config)
-            inspector = inspect(connection)
-            for schema, table_name in table_refs:
-                if inspector.has_table(table_name, schema=None if connection.dialect.name == "sqlite" and schema in (None, "public") else schema):
-                    visible.append((schema, table_name))
-                else:
-                    missing.append((schema, table_name))
-    finally:
-        engine.dispose()
+    visible, missing = [], []
+    with migration_engine(config) as engine, engine.connect() as connection:
+        inspector = inspect(connection)
+        for schema, table_name in table_refs:
+            if schema in (None, "public"):
+                schema = None if connection.dialect.name in {"sqlite", "mysql"} else config.attributes.get("metatables_default_schema") or schema
+            (visible if inspector.has_table(table_name, schema=schema) else missing).append((schema, table_name))
 
     if visible:
         _emit_status(
@@ -768,12 +748,10 @@ def current(
     timeout: float | None = typer.Option(None, "--timeout"),
     ttl_seconds: int = typer.Option(900, "--ttl-seconds", min=60, max=3600),
 ) -> None:
-    """Unavailable pending API-mediated application migrations."""
-
-    raise typer.BadParameter(
-        "Direct migration connections and this Alembic operation are disabled. "
-        "Use migrations upgrade --provider ALIAS for API-approved head execution."
-    )
+    """Show the application's current Alembic revisions on the selected database."""
+    from metatables.migrations.runner import run_migration
+    run_migration(provider, operation="current", timeout=timeout, ttl_seconds=ttl_seconds,
+                  stdout=_AlembicOutput(), verbose=verbose)
 
 
 @migrations.command("revision")
@@ -788,7 +766,7 @@ def revision(
     autogenerate: bool = typer.Option(
         True,
         "--autogenerate/--no-autogenerate",
-        help="Use Alembic autogenerate against the local database URL and provider metadata.",
+        help="Compare provider metadata against the selected database with Alembic autogenerate.",
     ),
     provider: str | None = typer.Option(
         None,
@@ -807,22 +785,17 @@ def revision(
         "--ttl-seconds",
         min=60,
         max=3600,
-        help="TTL for the revision migration connection when --sqlalchemy-url is omitted.",
+        help="Compatibility value; database login expiry is managed by the environment.",
     ),
     sqlalchemy_url: str | None = typer.Option(
         None,
         "--sqlalchemy-url",
-        help="Local database URL for Alembic autogenerate. Required when --autogenerate is used.",
+        help="Optional authoring database URL; defaults to the selected environment connection.",
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
 ) -> None:
     """Create a normal Alembic revision for the selected provider."""
 
-    if autogenerate:
-        raise typer.BadParameter(
-            "Application-table autogeneration is unavailable until API-mediated execution "
-            "is implemented. Use --no-autogenerate to author an offline revision."
-        )
     command = _load_alembic_command("revision")
     migration = _load_migration(provider)
     resolved_message = (message or "").strip() or "migration"
@@ -850,7 +823,8 @@ def revision(
     version_path = migration.resolved_version_path()
     if version_path is not None:
         revision_kwargs["version_path"] = _coerce_alembic_version_path(version_path)
-    with _forward_alembic_logging():
+    from metatables.migrations.runner import execution_lock
+    with execution_lock, _forward_alembic_logging():
         script = command.revision(config, **revision_kwargs)
     _emit_status("Alembic revision finished.")
     _emit(
@@ -866,42 +840,31 @@ def revision(
 
 @migrations.command("upgrade")
 def upgrade(
-    target_revision: str = typer.Argument("head", help="Approved head only."),
-    provider: str = typer.Option(..., "--provider", help="API-approved alias from configuration.yaml, for example ledger."),
+    target_revision: str = typer.Argument("head", help="Target Alembic revision."),
+    provider: str | None = typer.Option(None, "--provider", help="Application provider, e.g. ledger.migrations:migration."),
     timeout: float = typer.Option(300, "--timeout", min=1),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
-) -> None:
-    """Apply an approved application's migrations through the API."""
-    if target_revision != "head" or not provider or ":" in provider:
-        raise typer.BadParameter("Use head and an API-approved provider alias; Python references and arbitrary revisions are not execution targets.")
-    from metatables.runtime import upgrade_application
-
-    from .app import _client_transport
-    try:
-        with _client_transport():
-            result = upgrade_application(provider, timeout=timeout)
-        _emit(result, json_output=json_output)
-    except Exception as exc:
-        typer.echo(f"MetaTables: {exc}", err=True)
-        raise typer.Exit(1) from exc
-
-
-@migrations.command("downgrade")
-@_close_migration_connections
-def downgrade(
-    target_revision: str = typer.Argument(..., help="Target Alembic downgrade revision."),
-    provider: str | None = typer.Option(
-        None,
-        "--provider",
-        help="Migration provider reference, for example msm.migrations:migration.",
-    ),
-    timeout: float | None = typer.Option(None, "--timeout"),
     ttl_seconds: int = typer.Option(900, "--ttl-seconds", min=60, max=3600),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
 ) -> None:
-    """Unavailable pending API-mediated application migrations."""
+    """Run the application's Alembic upgrade and finalize its catalog tables."""
+    _execute_migration("upgrade", provider, target_revision, timeout, ttl_seconds, json_output)
 
-    raise typer.BadParameter(
-        "Direct migration connections and this Alembic operation are disabled. "
-        "Use migrations upgrade --provider ALIAS for API-approved head execution."
-    )
+
+@migrations.command("downgrade")
+def downgrade(
+    target_revision: str = typer.Argument(..., help="Target Alembic downgrade revision."),
+    provider: str | None = typer.Option(None, "--provider", help="Application provider, e.g. ledger.migrations:migration."),
+    timeout: float = typer.Option(300, "--timeout", min=1),
+    ttl_seconds: int = typer.Option(900, "--ttl-seconds", min=60, max=3600),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Run the application's Alembic downgrade and reconcile its catalog tables."""
+    _execute_migration("downgrade", provider, target_revision, timeout, ttl_seconds, json_output)
+
+
+def _execute_migration(operation, provider, revision, timeout, ttl_seconds, json_output):
+    from metatables.migrations.runner import run_migration
+    with _forward_alembic_logging():
+        result = run_migration(provider, operation=operation, revision=revision, timeout=timeout,
+                               ttl_seconds=ttl_seconds, stdout=_AlembicOutput())
+    _emit(result, json_output=json_output)

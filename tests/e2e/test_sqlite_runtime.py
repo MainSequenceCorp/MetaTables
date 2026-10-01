@@ -74,10 +74,12 @@ def test_vite_registries_through_real_local_api(api_runtime, tmp_path):
 
 @pytest.fixture(params=["sqlite", "sqlite_override", "postgresql"])
 def api_runtime(request, tmp_path, monkeypatch):
+    from examples.tutorial import updaters as tutorial_updaters
     from examples.tutorial.migrations import migration
-    from examples.tutorial.tables import Asset, DailyClose, DailyReturn
 
-    for model in (Asset, DailyClose, DailyReturn, migration.alembic_registry):
+    # Existing runtime tests control the tutorial's draw; failure tests override it.
+    monkeypatch.setattr(tutorial_updaters, 'random', lambda: 0.75)
+    for model in (*migration.metatable_models, migration.alembic_registry):
         for attribute in (
             "__metatable__",
             "__metatable_uid__",
@@ -323,7 +325,7 @@ def test_real_tutorial(api_runtime):
         config = alembic_config_for_provider(migration, sqlalchemy_url=uri)
         config.set_main_option("sqlalchemy.echo", "false")
         command.upgrade(config, "head")
-        migration.finalize_metatable_catalog(prepared=prepared, alembic_revision="0001")
+        migration.finalize_metatable_catalog(prepared=prepared, alembic_revision="0002")
         assert len(seed_assets()) == 3
         assert run_pipeline()["completed"]
         if context.dialect == "sqlite":
@@ -398,21 +400,18 @@ def test_real_tutorial(api_runtime):
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite", "sqlite_override", "postgresql"], indirect=True)
-def test_example_setup_migrates_via_api_and_reuses_the_selected_runtime(api_runtime, monkeypatch):
+def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_runtime, monkeypatch):
     from api.backend.persistence.models import MetaTableGrant
     from examples.scripts.setup_metatables import setup_metatables
     from examples.tutorial.operations import read_returns, seed_assets
     from examples.tutorial.updaters import run_pipeline
     from metatables import MetaTable
 
-    configuration = api_runtime.app.state.runtime.config.configuration_path
-    configuration.write_text(configuration.read_text() +
-        'application_migration_providers:\n  market-tutorial: examples.tutorial.migrations:migration\n')
     assert MetaTable.filter() == []
     first = setup_metatables()
     assert first['migrated'] is True
-    assert first['revision'] == '0001'
-    assert len(first['tables']) == 4
+    assert first['revision'] == '0002'
+    assert len(first['tables']) == 5
     assert all(table['provisioning_status'] == 'active' for table in first['tables'])
     # The migration script creates no sample rows or producers.
     asset = MetaTable.get(identifier='metatables_market_tutorial.asset')
@@ -461,15 +460,82 @@ def test_example_setup_migrates_via_api_and_reuses_the_selected_runtime(api_runt
     assert response.status_code == 404
     response = requests.post(api_runtime.url + '/application-migrations/upgrade/', headers=headers,
                              json={'provider': 'market-tutorial', 'data_source_uid': str(uuid4())}, timeout=5)
-    assert response.status_code == 422
+    assert response.status_code == 404
     with api_runtime.app.state.runtime.bootstrap.factory() as session:
         for grant in session.query(MetaTableGrant).all():
             grant.access_level = 'reader'
         session.commit()
-    response = requests.post(api_runtime.url + '/application-migrations/upgrade/', headers=headers,
-                             json={'provider': 'market-tutorial'}, timeout=5)
-    assert response.status_code == 409
+    with pytest.raises(Exception):
+        setup_metatables()
     assert len(read_returns('SPY')) == 22
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_states(
+    api_runtime, monkeypatch
+):
+    from examples.scripts.setup_metatables import setup_metatables
+    from examples.tutorial import updaters
+    from examples.tutorial.operations import read_returns, read_volatility, seed_assets
+    from examples.tutorial.tables import DailyClose, DailyReturn, RollingVolatility
+    from metatables import MetaTable, TableUpdateRun
+    from metatables.runtime_context import get_runtime_context
+
+    context = get_runtime_context()
+    assert context.local_mode and context.dialect == "sqlite"
+    source_uid = context.data_source["uid"]
+    first = setup_metatables()
+    assert first['revision'] == '0002' and first['data_source_uid'] == source_uid
+    for model in (DailyClose, DailyReturn, RollingVolatility):
+        assert str(MetaTable.get(identifier=model.__metatable_identifier__).data_source_uid) == source_uid
+    seed_assets()
+    snapshots = {}
+    return_update_uids = set()
+    original_volatility_update = updaters.RollingVolatility.update
+
+    for root, root_label in (("returns", "DailyReturns"), ("volatility", "RollingVolatility")):
+        for fails in (False, True):
+            before = {run.uid for run in TableUpdateRun.filter(root_only=True)}
+            calculated_volatility = []
+
+            def calculate_volatility(self):
+                calculated_volatility.append(True)
+                return original_volatility_update(self)
+
+            with monkeypatch.context() as attempt:
+                attempt.setattr(updaters, 'random', lambda: 0.25 if fails else 0.75)
+                attempt.setattr(updaters.RollingVolatility, 'update', calculate_volatility)
+                if fails:
+                    with pytest.raises(RuntimeError, match='Simulated DailyReturns failure'):
+                        updaters.run_pipeline(root)
+                else:
+                    result = updaters.run_pipeline(root)
+                    assert result['completed'] and result['root'] == root_label
+
+            roots = [run for run in TableUpdateRun.filter(root_only=True) if run.uid not in before]
+            assert len(roots) == 1
+            graph = roots[0].get_graph()
+            assert graph['outcome'] == ('failed' if fails else 'succeeded')
+            nodes = {node['label']: node for node in graph['nodes'] if node['kind'] == 'update'}
+            expected = {'RecordedPrices': 'succeeded', 'DailyReturns': 'failed' if fails else 'succeeded'}
+            if root == 'volatility':
+                expected['RollingVolatility'] = 'blocked' if fails else 'succeeded'
+            assert {label: node['state'] for label, node in nodes.items()} == expected
+            assert nodes[root_label]['run_uid'] == str(roots[0].uid)
+            return_update_uids.add(nodes['DailyReturns']['uid'])
+            assert len(calculated_volatility) == (1 if root == 'volatility' and not fails else 0)
+            snapshots[str(roots[0].uid)] = graph
+
+    assert len(return_update_uids) == 1  # Same producer: root in one invocation, dependency in another.
+    assert len(read_returns('SPY')) == 22
+    assert len(read_volatility('SPY')) == 18
+    for uid, snapshot in snapshots.items():
+        assert TableUpdateRun.get(uid=uid).get_graph() == snapshot
+    second = setup_metatables()
+    assert not second['migrated']
+    assert {table['meta_table_uid'] for table in first['tables']} == {table['meta_table_uid'] for table in second['tables']}
+    assert len(TableUpdateRun.filter(root_only=True)) == 4
+    assert len(read_returns('SPY')) == 22 and len(read_volatility('SPY')) == 18
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)

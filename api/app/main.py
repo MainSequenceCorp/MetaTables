@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from api.app.auth.boundary import trusted_actor_facts
 from api.app.auth.local_actor import catalog_session
-from api.app.routes.application_migrations import router as application_migrations_router
 from api.app.routes.column_search import router as column_search_router
 from api.app.routes.contract_validation import router as contract_validation_router
 from api.app.routes.data_sources import router as data_sources_router
@@ -189,7 +188,6 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(managed_finalize_router)
     service.include_router(table_sql_router)
     service.include_router(migration_connection_router)
-    service.include_router(application_migrations_router)
     service.include_router(table_import_router)
     service.include_router(source_relations_router)
     service.include_router(table_registration_router)

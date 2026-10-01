@@ -32,6 +32,13 @@ def fingerprint(update_uid, actor, payload):
     return sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def updater_label(update):
+    """The updater's class name, as graphs and run history label it; its hash otherwise."""
+    path = update.build_configuration.get("table_updater_class_import_path", {})
+    label = path.get("qualname") if isinstance(path, dict) else None
+    return label if isinstance(label, str) else update.update_hash
+
+
 def _require(condition, message):
     if not condition:
         raise CatalogInvariantError(message)
@@ -107,10 +114,7 @@ def build_snapshot(session, actor, root_uid, plan):
     for uid, update in sorted(updates.items()):
         _require(grants.may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True),
                  "Run updater is unavailable")
-        path = update.build_configuration.get("table_updater_class_import_path", {})
-        label = path.get("qualname") if isinstance(path, dict) else None
-        nodes.append({"id": f"update:{uid}", "uid": uid, "kind": "update",
-                      "label": label if isinstance(label, str) else update.update_hash,
+        nodes.append({"id": f"update:{uid}", "uid": uid, "kind": "update", "label": updater_label(update),
                       "update_hash": update.update_hash, "output_table_uid": str(update.output_table_uid),
                       "namespace": tables[str(update.output_table_uid)][1]})
         edges.append({"source": f"update:{uid}", "target": f"table:{update.output_table_uid}", "kind": "writes"})
@@ -265,6 +269,10 @@ def read_graph(session, actor, selected):
     grants = GrantRepository(session)
     if root_node is None or not grants.may_access_table(table_uid=root_node.output_table_uid, actor=actor):
         return None
+    # Attempt records bound each node's timeline: admission to completion around the
+    # calculation window that node_states records.
+    attempts = {str(row.uid): row for row in session.scalars(select(UpdateRun).where(UpdateRun.uid.in_(
+        [UUID(state["run_uid"]) for state in graph.node_states.values() if state["run_uid"]])))}
     nodes = []
     for saved in graph.snapshot["nodes"]:
         table_uid = UUID(saved.get("output_table_uid") or saved["uid"])
@@ -276,6 +284,9 @@ def read_graph(session, actor, selected):
         if node["kind"] == "update":
             node.update(graph.node_states[node["id"]])
             node["status"] = node["state"]
+            attempt = attempts.get(node["run_uid"])
+            node["attempt_started_at"] = attempt.started_at if attempt else None
+            node["attempt_ended_at"] = attempt.ended_at if attempt else None
         nodes.append(node)
     ids = {node["id"] for node in nodes}
     return {"availability": "available", "run_uid": str(selected.uid), "root_run_uid": str(root.uid),

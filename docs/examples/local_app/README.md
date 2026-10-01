@@ -9,7 +9,7 @@ needs a commit and an `origin` remote. Use Python 3.13+ on macOS or Linux.
 ```bash
 python -m pip install mainsequence-metatable
 mainsequence login
-metatables init --local --provider local-example=examples.local_app.migrations:migration
+metatables init --local
 metatables serve --local --admin
 ```
 
@@ -24,7 +24,7 @@ In another terminal in the same project and Python environment:
 ```bash
 metatables --local runtime status
 metatables --local runtime initialize
-metatables --local migrations upgrade --provider local-example
+metatables --local migrations upgrade --provider examples.local_app.migrations:migration
 python -m examples.local_app
 metatables --local meta-table list
 ```
@@ -35,10 +35,9 @@ Expected example output:
 [{"key": "hello", "message": "My local MetaTables application"}]
 ```
 
-The provider creates the table and finalizes its catalog binding through the API.
+The client runs the provider to create the table, then finalizes its catalog binding through the API.
 The example resolves that table by identifier, compiles bound SQL for the API's
-selected dialect, upserts one note, and reads it back. It never opens SQLite from
-the client. Repeating it keeps one row. Stop and restart the launcher, then inspect
+selected dialect, upserts one note, and reads it back. Ordinary reads and writes use the API; only migrations open the environment database. Repeating it keeps one row. Stop and restart the launcher, then inspect
 the existing row before any write:
 
 ```bash
@@ -51,5 +50,4 @@ Native keyring credentials are the default; for a headless machine, configure th
 file credential provider as described in the [local runtime guide](../../operations/local-runtime.md#local-credentials).
 
 For your own application, define tables like [Note](tables.py), install the package
-containing your [migration provider](migrations/__init__.py), and explicitly approve
-its alias in `configuration.yaml`. See [migration authoring](../../client/define-and-migrate-tables.md).
+containing your [migration provider](migrations/__init__.py) in the application process. See [migration authoring](../../client/define-and-migrate-tables.md).

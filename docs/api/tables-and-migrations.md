@@ -143,14 +143,23 @@ differences, including SQL Server batch transaction semantics and active cancell
 
 ## Migration connection
 
-`POST /meta-tables/{uid}/migration-connection/` checks Writer access and then
-returns 409 `direct_migration_connections_disabled`. It issues no database role,
-URI, password, or SQLite connection. Local and hosted use the same restriction.
-Deployment-approved Alembic providers run through `POST /application-migrations/upgrade/`
-with `{"provider": "market-tutorial"}`. The alias is resolved from API deployment
-configuration, not imported from request input. The API reserves compatible rows,
-requires Writer access, upgrades to the provider head on its active runtime database,
-and finalizes contracts. Responses include DataSource UID, revision, migration status,
-and per-table results. Unversioned physical tables and uncertain journal outcomes
-require reconciliation. General client-side Alembic execution remains unavailable. Admin-run packaged system migrations
-remain available through Settings. See [ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md).
+`POST /meta-tables/{uid}/migration-connection/` validates the provider identity,
+Writer access to its catalog tables and the selected DataSource's write availability.
+It returns the configured runtime connection (`uri`, dialect, TLS material, default
+schema, DataSource UID and provider table UIDs). A supervised runtime also returns a
+lease that the client releases after migration and finalization. Responses use
+`Cache-Control: no-store`; callers must keep connection material private.
+
+The client loads its application provider and executes Alembic in its own process.
+The database login's existing privileges govern DDL. The API creates no migration
+roles, imports no application Python code and accepts no uploaded revisions.
+Catalog grants protect connection admission and catalog operations; they do not
+sandbox a direct database connection. `ttl_seconds` remains accepted for compatibility
+but does not expire the configured database login.
+
+After execution, the client closes its database connection and calls
+`finalize-managed` with actual revision IDs (or explicit null at base). Finalization
+reconciles physical contracts, dropped provider tables and SQL permission projections.
+The former `/application-migrations/upgrade/` endpoint and provider allowlist are
+removed. MetaTables system migrations continue through Settings. See
+[ADR 0013](../adr/api/0013-application-owned-migrations.md).

@@ -2,7 +2,7 @@
 
 # CLI reference
 
-Use `metatables --help` and `metatables COMMAND --help` for exact argument types and defaults. Put global `--json` and `--local` before the resource command. Options under `migrations` belong to the individual command, for example `metatables --local migrations upgrade --provider ledger`.
+Use `metatables --help` and `metatables COMMAND --help` for exact argument types and defaults. Put global `--json` and `--local` before the resource command. Options under `migrations` belong to the individual command, for example `metatables --local migrations upgrade --provider ledger.migrations:migration`.
 
 The list below contains visible leaf commands. Hidden aliases and unavailable compatibility commands are listed in [capabilities](capabilities.md). Unsupported commands fail before transport.
 
@@ -15,16 +15,16 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables credentials initialize` | --database, --configuration | Initialize the local key after explicit catalog migrations. |
 | `metatables credentials remove-unused` | uid, --database, --configuration | Delete one unreferenced local credential; never deletes an SDK Secret. |
 | `metatables credentials rotate-key` | key_id, --database, --configuration, --batch-size | Resume local key rotation; keep old keys for retained backups. |
-| `metatables init` | --local, --configuration, --provider | Enable local development in this application's Git checkout. |
+| `metatables init` | --local, --configuration | Enable local development in this application's Git checkout. |
 | `metatables meta-table delete` | uid, --timeout |  |
 | `metatables meta-table detail` | uid, --timeout |  |
 | `metatables meta-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |
 | `metatables meta-table run_query` | uid, sql, --timeout |  |
-| `metatables migrations current` | --provider, --verbose/-v, --timeout, --ttl-seconds | Unavailable pending API-mediated application migrations. |
-| `metatables migrations downgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Unavailable pending API-mediated application migrations. |
+| `metatables migrations current` | --provider, --verbose/-v, --timeout, --ttl-seconds | Show the application's current Alembic revisions on the selected database. |
+| `metatables migrations downgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic downgrade and reconcile its catalog tables. |
 | `metatables migrations revision` | --message/-m, --autogenerate, --provider, --rev-id, --head, --timeout, --ttl-seconds, --sqlalchemy-url, --json | Create a normal Alembic revision for the selected provider. |
 | `metatables migrations scaffold` | --package, --namespace, --metadata, --module, --code-repository-root, --source-root, --base, --models, --alembic-version-name, --alembic-version-identifier, --alembic-version-schema, --alembic-version-table-name, --force, --json | Create a MetaTables migration package skeleton. |
-| `metatables migrations upgrade` | target_revision, --provider, --timeout, --json | Apply an approved application's migrations through the API. |
+| `metatables migrations upgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic upgrade and finalize its catalog tables. |
 | `metatables runtime initialize` |  | Explicitly apply the selected API's system migrations. |
 | `metatables runtime status` |  | Read bootstrap state and effective runtime, including before initialization. |
 | `metatables serve` | --local, --port, --configuration, --admin, --admin-path, --admin-port, --open-browser, --sdk-session-source | Launch the installed API and optionally the reusable local Admin. |

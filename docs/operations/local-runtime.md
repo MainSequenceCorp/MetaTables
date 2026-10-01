@@ -61,8 +61,8 @@ initialization status from `/runtime-context/`; pending migrations do not mean t
 connection is unconfigured. Credential-backed source registration requires these system migrations; ordinary
 table and update routes also return 503 until initialization.
 The same explicit action is available as `metatables --local runtime initialize`.
-Apply approved application providers separately with
-`metatables --local migrations upgrade --provider ALIAS`. See the
+Apply application providers through the client with
+`metatables --local migrations upgrade --provider ledger.migrations:migration`. See the
 [write/read example](../examples/local_app/README.md).
 
 ## Switch modes in one Admin site
@@ -78,7 +78,8 @@ in `.local/runtime-data-sources.json` using public settings and Secret reference
 The API refuses switching or source reconfiguration while other requests, open
 migration connections, reserved migrations, unfinished updates or unresolved physical
 operations exist. Stale runtime-instance headers are rejected after a transition.
-No new direct migration connections are issued.
+Migration connections use the selected runtime credentials and hold supervised
+runtime switching until the client releases them.
 
 `metatables serve --local` starts with Local selected and uses the shared supervisor.
 Shared hosted deployments disable local mode. Switching affects the whole API instance.

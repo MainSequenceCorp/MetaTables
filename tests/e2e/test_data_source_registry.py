@@ -277,8 +277,8 @@ def test_hosted_registry_rejects_injected_sqlite_before_connection_or_secrets(re
     try:
         f.app.dependency_overrides[data_source_provider] = lambda: CatalogDataSourceProvider(sessionmaker(reader))
         response = f.http.post(f'/meta-tables/{table_uid}/migration-connection/', json={})
-        assert response.status_code == 409
-        assert response.json()["detail"]["code"] == "direct_migration_connections_disabled"
+        assert response.status_code == 503
+        assert response.json()["detail"] == "DataSource is unavailable."
         assert 'uri' not in response.json()
     finally:
         reader.dispose()

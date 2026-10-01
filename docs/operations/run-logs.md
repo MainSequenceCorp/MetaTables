@@ -86,7 +86,10 @@ if page.next_cursor:
 `TimeIndexTableUpdate.get_logs()` selects up to the latest 20 overlapping runs.
 The HTTP update route also accepts `run_uid` to select one attempt. The run route
 is `/table-update-runs/{run_uid}/logs/`; the update route is
-`/time-index-table-updates/{update_uid}/logs/`.
+`/time-index-table-updates/{update_uid}/logs/`. The invocation route,
+`/table-update-runs/{run_uid}/invocation-logs/`, reads every readable attempt of
+that run's invocation in one time-ordered page, and its `run_uid` option narrows
+the page to one of those attempts. Admin **Runs** uses it for the run timeline.
 
 Supported query options are `level`, exact `event`, `limit`, `cursor`, and paired
 `start_time`/`end_time` timestamps. The default window is the last seven days;

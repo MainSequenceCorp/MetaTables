@@ -1,4 +1,4 @@
-"""Three authored tables: instruments, observed prices, and measured returns."""
+"""Instruments and three time-index stages: prices, returns, and volatility."""
 
 from datetime import datetime
 from uuid import UUID
@@ -17,6 +17,7 @@ NAMESPACE = "metatables_market_tutorial"
 ASSET_IDENTIFIER = f"{NAMESPACE}.asset"
 PRICE_IDENTIFIER = f"{NAMESPACE}.daily_close"
 RETURN_IDENTIFIER = f"{NAMESPACE}.daily_return"
+VOLATILITY_IDENTIFIER = f"{NAMESPACE}.rolling_volatility"
 
 
 class Base(DeclarativeBase):
@@ -110,5 +111,40 @@ class DailyReturn(PlatformTimeIndexMetaTable, Base):
         info={
             "label": "Daily return",
             "description": "Adjusted close divided by the previous session's close, minus one; 0.01 means 1%.",
+        },
+    )
+
+
+class RollingVolatility(PlatformTimeIndexMetaTable, Base):
+    __tablename__ = schema_table_name(NAMESPACE, "rolling_volatility")
+    __metatable_namespace__ = NAMESPACE
+    __metatable_identifier__ = VOLATILITY_IDENTIFIER
+    __metatable_description__ = (
+        "Annualized rolling return volatility per UTC trading day and symbol."
+    )
+    __time_index_name__ = "time_index"
+    __index_names__ = ["time_index", "symbol"]
+    __cadence__ = "1d"
+
+    time_index: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        info={"label": "Trading day", "description": "Last trading day in the return window."},
+    )
+    symbol: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey(f"{Asset.__table__.fullname}.symbol", ondelete="RESTRICT"),
+        nullable=False,
+        info={"label": "Symbol", "description": "Instrument whose return volatility was measured."},
+    )
+    annualized_volatility: Mapped[float] = mapped_column(
+        Float,
+        nullable=False,
+        info={
+            "label": "Annualized volatility",
+            "description": (
+                "Sample standard deviation of the configured return window times sqrt(252); "
+                "0.20 means 20% annualized volatility."
+            ),
         },
     )

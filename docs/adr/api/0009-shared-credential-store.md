@@ -1,5 +1,12 @@
 # ADR 0009: Shared CredentialStore with cross-platform local key management
 
+> Amendment (2026-10-01): [ADR 0013](0013-application-owned-migrations.md) establishes application-owned
+> client Alembic execution using the configured environment connection. Its DDL
+> privileges belong to the environment database role. It supersedes this ADR's
+> conflicting application-migration execution and credential restrictions;
+> governed API operations and MetaTables system migrations remain separate.
+
+
 Date: 2026-09-30
 
 Status: Accepted. Implemented by the API CredentialStore providers and catalog

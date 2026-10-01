@@ -14,6 +14,7 @@ def _distributions(project, *, metadata_name="mainsequence-metatable", metadata_
     sources = {
         "api/__init__.py": "",
         "src/metatables/__init__.py": "",
+        "src/metatables/_admin_source.json": '{"repository":"fixture/admin","revision":"pinned","tree_sha256":"fixture"}\n',
         "api/backend/migrations/script.py.mako": "template",
         "src/metatables/migrations/templates/env.py.mako": "template",
         "src/metatables/migrations/templates/script.py.mako": "template",

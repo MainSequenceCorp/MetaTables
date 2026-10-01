@@ -1,6 +1,6 @@
 ---
 name: metatables-local-development
-description: "Develop and test applications using the installed MetaTables client against local SQLite before returning to the intended environment database. Covers project/API/Admin setup, runtime verification, isolated fixtures, approved migrations and switching back after verification. Excludes MetaTables client/API implementation and hosted frontend deployment."
+description: "Develop and test applications using the installed MetaTables client against local SQLite before returning to the intended environment database. Covers project/API/Admin setup, runtime verification, isolated fixtures, application-owned migrations and switching back after verification. Excludes MetaTables client/API implementation and hosted frontend deployment."
 ---
 
 # Local-first MetaTables application development
@@ -62,17 +62,16 @@ Do not retry against automatic hosted discovery when a local connection fails.
    `metatables --local runtime initialize`, then inspect status again.
    Starting the API does not initialize or migrate a database.
 4. Author and review application migrations using the
-   [migrations skill](../metatables-migrations/SKILL.md). Approve the installed
-   provider in configuration and apply its head to the verified local runtime:
+   [migrations skill](../metatables-migrations/SKILL.md). Run the application-local
+   provider against the verified local runtime:
 
    ```bash
-   metatables init --local --provider ledger=ledger.migrations:migration
-   metatables --local migrations upgrade --provider ledger
+   metatables --local migrations upgrade --provider ledger.migrations:migration
    ```
 
-   Substitute the application's own alias and module. Execution takes an approved
-   alias; authoring takes a Python reference. System initialization and application
-   migration history remain separate.
+   Substitute the application's own module. Provider code and revisions are
+   installed in the application process; the API requires no provider approval
+   or installation. System initialization and application histories remain separate.
 5. Build application contracts/queries with the
    [table skill](../metatables-meta-tables/SKILL.md), or producers/readers with the
    [updater skill](../metatables-time-index-table-updates/SKILL.md). Use small,

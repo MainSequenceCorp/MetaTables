@@ -12,29 +12,42 @@ from a job or a local Python process.
 
 In Admin, open **Runs**. The left-hand list shows all recorded attempts by default,
 including dependency attempts and older records without a captured graph. Each
-entry shows its timestamp, outcome and duration. Select one to inspect its saved
-graph and logs. Choose **Root invocations** in the **Attempts** filter to restrict
-the list explicitly, or filter by updater, outcome or start-time interval. The URL
-keeps these filters and the selected run and node. On narrow screens, the list
-appears above the graph.
-Use **Hide history** to give the graph the full width; **Show history** restores
+entry shows its timestamp, outcome and duration; dependency attempts are indented
+under their invocation's root when both are on the page. Select one to inspect its
+invocation and logs. Choose **Root invocations** in the **Attempts** filter to
+restrict the list explicitly, or filter by updater, outcome or start-time interval.
+The URL keeps these filters and the selected run. On narrow screens, the list
+appears above the run.
+Use **Hide history** to give the run the full width; **Show history** restores
 the same list, page, and selection.
 
 A table's **Updates** tab and an updater's **Historical Updates** tab use the same
 view, scoped to that resource. Table history includes dependency attempts; opening
 one shows its original root invocation and selects the corresponding updater.
 
-The run header shows its overall result and total duration, including dependency
-execution. Select an updater node to inspect its calculation timestamps, recorded
-state, reason and exact attempt logs. Selecting a node keeps the full graph and
-all captured table connections visible. Node links open the updater or table.
-The compact inspector in the graph's lower-left corner separates updater
-dependencies, input tables, output tables and consumers. Details stay inside the
-canvas, and fitting the graph leaves room for the inspector. **Run logs** stays
-visible in a full-width section below the graph, with level/event filters,
-refresh and pagination. Selecting an updater reads its exact attempt; selecting
-a table or closing the inspector shows the root attempt, labeled with its updater
-and run UID. Hiding history does not hide logs. **All runs of this updater**
+The run header names the selected record's updater, outcome, duration, start time
+and UID, and says whether it is the root attempt or a dependency attempt of its
+invocation. Only a root record's duration includes the entire dependency
+execution. Updater and output actions refer to the selected attempt; **Parent
+execution** opens its root separately. Records without a graph still show their
+own details and logs when available.
+
+**Invocation** draws the saved graph as a timeline: one row per updater attempt on
+the invocation's clock, dependencies first. The pale bar is the attempt record,
+from admission to completion; the solid bar is the calculation the node reported;
+a dashed line shows the wait between its dependencies finishing and its next
+recorded start. Bars take the node state's theme color. Blocked, not-run and
+preparation-failed nodes show a marker when the invocation resolved them. Each row
+names the table it writes; its name opens that attempt. Log events appear as ticks
+on their attempt's row, colored by level. The selected record's row is
+highlighted. **Lineage graph** opens the saved table and updater topology on
+demand.
+
+**Logs** reads the whole invocation by default, in time order, with times counted
+from the invocation start and each line's attempt named. **This attempt** narrows
+it to the selected record. Filter by level, refresh, or load more; select a line
+for its exception and structured context. Hovering a line highlights its tick on
+the timeline. Hiding history does not hide logs. **All runs of this updater**
 filters history to the same producer.
 
 | Node state | Meaning |

@@ -22,7 +22,8 @@ this shared path and the two complete runtime configurations.
 
 Application administration and table ownership are separate. Organization admins
 manage global Settings and Security; table Writers control and share their tables.
-ADR 0002 records the implemented model and the temporary restriction on direct application migrations.
+ADR 0002 records the permission model; ADR 0013 establishes application-owned
+migrations using the environment connection.
 
 - [Overview and implementation status](security/index.md): platform facts and application-owned permissions.
 - [Administration and table permissions](security/permissions.md): separate matrices for global operations and Reader/Writer table access.
@@ -32,6 +33,7 @@ ADR 0002 records the implemented model and the temporary restriction on direct a
 ## Python client
 
 - [Installation and connection](client/installation-and-connection.md)
+- [Upgrade a legacy application](client/upgrade-legacy-app.md)
 - [First API request](client/quickstart.md)
 - [Tutorial: recorded prices to a readable table](client/tutorial.md)
 - [Define and migrate managed tables](client/define-and-migrate-tables.md)

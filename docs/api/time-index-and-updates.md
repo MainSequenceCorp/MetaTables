@@ -80,15 +80,22 @@ The Admin **Runs** menu reads all recorded attempts through
 `root_only=true`. Select a root or dependency run with
 `GET /table-update-runs/{run_uid}/graph/` to inspect its saved topology and node
 states. This graph uses that invocation's attempt records, not mutable updater
-details. Current access filters every graph and log read. See
+details. Each attempted updater node carries `attempt_started_at` and
+`attempt_ended_at` from its run record around the `started_at`/`ended_at`
+calculation window; unattempted nodes have none. Current access filters every
+graph and log read. See
 [Run history and graphs](../operations/run-history.md) for admission, progress,
 filters, limits and unfinished/older-history behavior.
 
 `GET /table-update-runs/{run_uid}/logs/` reads one run;
+`GET /table-update-runs/{run_uid}/invocation-logs/` merges every attempt of that
+run's invocation into one time-ordered page, skipping attempts whose output table
+the caller cannot read; a run without a saved graph is its own invocation.
 `GET /time-index-table-updates/{update_uid}/logs/` reads a bounded set of recent
-runs for that updater. Both require Reader access to the output table and return
-the same structured rows, cursor and availability contract. Optional `run_uid`
-selects one run on the update route. Neither route accepts filesystem paths or
+runs for that updater. All three require Reader access to the selected output
+table and return the same structured rows, cursor and availability contract.
+Optional `run_uid` selects one run on the update route and one attempt of the
+invocation on the invocation route. No route accepts filesystem paths or
 platform workload overrides. See [Run logs](../operations/run-logs.md) for the
 complete query and retention contract.
 
