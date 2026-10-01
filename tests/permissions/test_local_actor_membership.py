@@ -5,8 +5,8 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from api.app.auth.boundary import AdmittedCaller, platform_facts, trusted_actor_facts
-from api.backend.persistence.models import Base
+from metatables.api.app.auth.boundary import AdmittedCaller, platform_facts, trusted_actor_facts
+from metatables.api.backend.persistence.models import Base
 
 
 def test_platform_facts_are_required_and_strict():
@@ -28,7 +28,7 @@ def test_membership_comes_from_admitted_platform_facts():
 def test_uncached_sdk_loader_validates_current_facts_and_fails_closed(monkeypatch):
     from mainsequence.client.models_user import User
 
-    from api.app.auth.boundary import sdk_actor_facts
+    from metatables.api.app.auth.boundary import sdk_actor_facts
     user, team = uuid4(), uuid4()
     calls = []
     current = SimpleNamespace(uid=str(user), is_active=True, is_organization_admin=True, active_team_uids=[team])

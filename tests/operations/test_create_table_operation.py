@@ -6,18 +6,18 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
-from api.backend.backends.adapters.postgresql_tables import PhysicalTableOutcomeUnknown
-from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.runtime_data_sources import (
+from metatables.api.backend.backends.adapters.postgresql_tables import PhysicalTableOutcomeUnknown
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.integrations.runtime_data_sources import (
     ConnectionSettings,
     DataSourceIntegrationError,
     RuntimeDataSource,
 )
-from api.backend.operations.create_table import create_catalog_table_physical
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, MetaTable, PhysicalOperation
+from metatables.api.backend.operations.create_table import create_catalog_table_physical
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, MetaTable, PhysicalOperation
 
 
 @pytest.fixture

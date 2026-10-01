@@ -11,11 +11,14 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from api.backend.integrations.credential_keys import FileKeyProvider, NativeKeyProvider
-from api.backend.integrations.credential_store import CredentialStoreError, SDKCredentialStore
-from api.backend.integrations.local_credentials import LocalCredentialStore
-from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
-from api.backend.persistence.models import Credential, CredentialVault, DataSource
+from metatables.api.backend.integrations.credential_keys import FileKeyProvider, NativeKeyProvider
+from metatables.api.backend.integrations.credential_store import (
+    CredentialStoreError,
+    SDKCredentialStore,
+)
+from metatables.api.backend.integrations.local_credentials import LocalCredentialStore
+from metatables.api.backend.persistence.database import create_catalog_engine, upgrade_catalog
+from metatables.api.backend.persistence.models import Credential, CredentialVault, DataSource
 
 
 @pytest.fixture
@@ -49,9 +52,9 @@ def test_roundtrip_restarts_in_a_fresh_python_process_without_sdk(vault):
     code = '''
 import sys
 from sqlalchemy.orm import sessionmaker
-from api.backend.persistence.database import create_catalog_engine
-from api.backend.integrations.local_credentials import LocalCredentialStore
-from api.backend.integrations.credential_keys import FileKeyProvider
+from metatables.api.backend.persistence.database import create_catalog_engine
+from metatables.api.backend.integrations.local_credentials import LocalCredentialStore
+from metatables.api.backend.integrations.credential_keys import FileKeyProvider
 from uuid import UUID
 engine=create_catalog_engine("sqlite:///"+sys.argv[1],allow_sqlite=True)
 factory=sessionmaker(engine)
@@ -188,7 +191,7 @@ def test_hosted_does_not_invoke_local_crypto_or_keys(monkeypatch):
 
 
 def test_explicit_sdk_import_preserves_uuid_and_is_restartable(vault, monkeypatch):
-    from api.app.credential_admin import import_references
+    from metatables.api.app.credential_admin import import_references
     uid, calls = uuid4(), []
     with vault.factory() as session:
         session.add(DataSource(created_by_user_uid=vault.user, display_name="old reference", class_type="postgresql",
@@ -196,7 +199,7 @@ def test_explicit_sdk_import_preserves_uuid_and_is_restartable(vault, monkeypatc
         session.commit()
     sdk = SimpleNamespace(resolve=lambda reference, purpose: (calls.append((reference, purpose)) or "imported password"))
     verified = []
-    monkeypatch.setattr("api.app.credential_admin.validate_connection", lambda source: verified.append(source.connection.password))
+    monkeypatch.setattr("metatables.api.app.credential_admin.validate_connection", lambda source: verified.append(source.connection.password))
     with vault.factory() as session:
         assert import_references(vault.store, session, vault.user, sdk) == 1
         session.commit()
@@ -209,7 +212,7 @@ def test_explicit_sdk_import_preserves_uuid_and_is_restartable(vault, monkeypatc
 
 
 def test_failed_import_validation_rolls_back_new_credentials(vault, monkeypatch):
-    from api.app.credential_admin import import_references
+    from metatables.api.app.credential_admin import import_references
     uid = uuid4()
     with vault.factory() as session:
         session.add(DataSource(created_by_user_uid=vault.user, display_name="old reference", class_type="postgresql",
@@ -217,7 +220,7 @@ def test_failed_import_validation_rolls_back_new_credentials(vault, monkeypatch)
         session.commit()
     def fail(source):
         raise RuntimeError("Database validation failed")
-    monkeypatch.setattr("api.app.credential_admin.validate_connection", fail)
+    monkeypatch.setattr("metatables.api.app.credential_admin.validate_connection", fail)
     with pytest.raises(RuntimeError), vault.factory() as session:
         import_references(vault.store, session, vault.user, SimpleNamespace(resolve=lambda *a: "import password"))
     with vault.factory() as session:
@@ -226,9 +229,9 @@ def test_failed_import_validation_rolls_back_new_credentials(vault, monkeypatch)
 
 
 def test_credential_cli_requires_admin_before_accessing_store(vault, tmp_path, monkeypatch):
-    from api.app.credential_admin import local_store
+    from metatables.api.app.credential_admin import local_store
     configuration = tmp_path / "configuration.yaml"
     configuration.write_text("local_mode_available: true\n")
-    monkeypatch.setattr("api.app.credential_admin.resolve_sdk_user_identity", lambda: SimpleNamespace(actor_facts=(frozenset(), False)))
+    monkeypatch.setattr("metatables.api.app.credential_admin.resolve_sdk_user_identity", lambda: SimpleNamespace(actor_facts=(frozenset(), False)))
     with pytest.raises(RuntimeError, match="admin access"), local_store(vault.database, configuration):
         pytest.fail("Nonadmin opened the store")

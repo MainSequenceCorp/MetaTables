@@ -15,7 +15,7 @@ from metatables.local_connection import CLIENT_FILE, publish_development_client
 def project(tmp_path, monkeypatch):
     subprocess.run(['git', 'init', str(tmp_path)], check=True, capture_output=True)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv('METATABLES_API_URL', 'https://original.example')
+    monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18500')
     monkeypatch.setenv('METATABLES_LOCAL_TOKEN', 'original')
     return tmp_path
 
@@ -36,7 +36,7 @@ def test_global_local_scope_restores_original_target_and_sdk_session(project, mo
     result = CliRunner().invoke(app, ['--local', 'runtime', 'status'])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)['bootstrap']['status'] == 'migration_required'
-    assert get_api_url() == 'https://original.example'
+    assert get_api_url() == 'http://127.0.0.1:18500'
     assert os.environ['METATABLES_LOCAL_TOKEN'] == 'original'
 
 
@@ -54,7 +54,7 @@ def test_invalid_local_connection_never_runs_client_operation(project, monkeypat
     assert result.exit_code != 0
     assert 'Start or restart' in result.output
     assert 'secret-' not in result.output
-    assert os.environ['METATABLES_API_URL'] == 'https://original.example'
+    assert os.environ['METATABLES_API_URL'] == 'http://127.0.0.1:18500'
 
 
 def test_upgrade_accepts_application_reference_and_revision(monkeypatch):

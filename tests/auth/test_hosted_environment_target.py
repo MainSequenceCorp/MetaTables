@@ -6,9 +6,9 @@ from uuid import uuid4
 import pytest
 from fastapi import Response
 
-from api.app.auth.boundary import AdmittedCaller
-from api.app.platform_cache import PlatformCache
-from api.app.routes import runtime_context as route
+from metatables.api.app.auth.boundary import AdmittedCaller
+from metatables.api.app.platform_cache import PlatformCache
+from metatables.api.app.routes import runtime_context as route
 from metatables.runtime_contract import HostedEnvironment, RuntimeContext
 
 
@@ -47,8 +47,8 @@ def test_target_resolution_does_not_invent_an_environment(monkeypatch, failure):
 
 @pytest.mark.parametrize("local,switch_available", [(True, True), (True, False), (False, True)])
 def test_runtime_descriptor_distinguishes_switch_target_from_active_environment(monkeypatch, local, switch_available):
-    from api.app.configuration import DeploymentConfiguration
-    from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+    from metatables.api.app.configuration import DeploymentConfiguration
+    from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
     uid = uuid4()
     environment = HostedEnvironment(uid=str(uid), name="Development", status="verified")

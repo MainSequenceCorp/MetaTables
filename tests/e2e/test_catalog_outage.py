@@ -7,10 +7,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
-from api.app.auth.boundary import trusted_actor_facts
-from api.app.main import create_app
-from api.app.runtime import RuntimeConfig
-from api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.app.auth.boundary import trusted_actor_facts
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import RuntimeConfig
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 
 
 def test_authorized_table_query_returns_secret_safe_503_on_catalog_outage(monkeypatch):
@@ -37,13 +37,13 @@ def test_authorized_table_query_returns_secret_safe_503_on_catalog_outage(monkey
             return Context()
 
     monkeypatch.setattr(
-        "api.app.auth.local_actor._session_factory", lambda _url, _allow_sqlite: UnavailableSessionFactory()
+        "metatables.api.app.auth.local_actor._session_factory", lambda _url, _allow_sqlite: UnavailableSessionFactory()
     )
     app.dependency_overrides[trusted_actor_facts] = lambda: actor
     with TestClient(app) as client:
         from dataclasses import replace
 
-        from api.backend.integrations.runtime_binding import RuntimeStorageBinding
+        from metatables.api.backend.integrations.runtime_binding import RuntimeStorageBinding
         client.app.state.runtime = replace(client.app.state.runtime, bootstrap=None, binding=RuntimeStorageBinding("postgresql://fixture/catalog"))
         response = client.post(
             f"/meta-tables/{uuid4()}/validate-contract",

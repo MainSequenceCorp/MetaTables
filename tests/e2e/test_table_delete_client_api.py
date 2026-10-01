@@ -9,17 +9,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import app
-from api.app.routes.table_delete import data_source_provider, physical_table_deleter
-from api.backend.backends.adapters.postgresql_table_delete import PhysicalTableDeleteError
-from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, PhysicalOperation
-from api.backend.persistence.models import MetaTable as StoredTable
 from metatables import MetaTable
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import app
+from metatables.api.app.routes.table_delete import data_source_provider, physical_table_deleter
+from metatables.api.backend.backends.adapters.postgresql_table_delete import (
+    PhysicalTableDeleteError,
+)
+from metatables.api.backend.domain.catalog_rules import TableRegistration
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, PhysicalOperation
+from metatables.api.backend.persistence.models import MetaTable as StoredTable
 
 
 def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkeypatch):
@@ -76,7 +78,7 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
     app.dependency_overrides[physical_table_deleter] = lambda: physical_drop
     try:
         with TestClient(app) as client:
-            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 MetaTable, "_sdk_owned_query_context",

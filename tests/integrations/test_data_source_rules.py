@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from api.backend.domain.data_source_rules import (
+from metatables.api.backend.domain.data_source_rules import (
     DataSourceAdmissionError,
     require_data_source_access,
 )

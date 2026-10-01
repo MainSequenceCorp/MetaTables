@@ -11,21 +11,26 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 
-from api.backend.backends.adapters.postgresql_introspection import introspect_postgresql_table
-from api.backend.backends.adapters.postgresql_table_delete import drop_postgresql_table
-from api.backend.backends.adapters.postgresql_time_index_delete import (
+from metatables.api.backend.backends.adapters.postgresql_introspection import (
+    introspect_postgresql_table,
+)
+from metatables.api.backend.backends.adapters.postgresql_table_delete import drop_postgresql_table
+from metatables.api.backend.backends.adapters.postgresql_time_index_delete import (
     delete_postgresql_time_index_tail,
 )
-from api.backend.backends.adapters.postgresql_time_index_queries import (
+from metatables.api.backend.backends.adapters.postgresql_time_index_queries import (
     fetch_postgresql_time_index_query,
 )
-from api.backend.backends.adapters.postgresql_time_index_stats import (
+from metatables.api.backend.backends.adapters.postgresql_time_index_stats import (
     fetch_postgresql_index_statistics,
 )
-from api.backend.backends.adapters.postgresql_time_index_write import (
+from metatables.api.backend.backends.adapters.postgresql_time_index_write import (
     write_postgresql_time_index_chunk,
 )
-from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
+from metatables.api.backend.integrations.runtime_data_sources import (
+    ConnectionSettings,
+    RuntimeDataSource,
+)
 
 
 def test_disposable_postgresql_time_index_reads_and_suffix_delete():
@@ -81,9 +86,11 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
                     "2026-09-28T10:00:00Z", "b", 4,
                 ),
             )
-        from api.backend.backends.adapters.postgresql_cascade_delete import drop_postgresql_tables
-        from api.backend.backends.adapters.postgresql_tables import create_physical_table
-        from api.backend.contracts.table_contracts import normalize_table_contract
+        from metatables.api.backend.backends.adapters.postgresql_cascade_delete import (
+            drop_postgresql_tables,
+        )
+        from metatables.api.backend.backends.adapters.postgresql_tables import create_physical_table
+        from metatables.api.backend.contracts.table_contracts import normalize_table_contract
         created = create_physical_table(source=source, schema_name=schema, table_name='sql_rows',
             contract=normalize_table_contract({'physical': {}, 'columns': [
                 {'name': 'uid', 'data_type': 'uuid', 'primary_key': True},
@@ -96,7 +103,7 @@ def test_disposable_postgresql_time_index_reads_and_suffix_delete():
         with admin, admin.cursor() as cursor:
             cursor.execute(sql.SQL('CREATE VIEW {} AS SELECT * FROM {}').format(
                 sql.Identifier(schema, 'dependent_view'), sql.Identifier(schema, 'sql_rows')))
-        from api.backend.backends.contracts import PhysicalTableDeleteError
+        from metatables.api.backend.backends.contracts import PhysicalTableDeleteError
         with pytest.raises(PhysicalTableDeleteError):
             drop_postgresql_tables(source=source, tables=[(schema, 'sql_rows')])
         with admin, admin.cursor() as cursor:

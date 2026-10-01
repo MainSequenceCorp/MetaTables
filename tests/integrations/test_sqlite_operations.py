@@ -9,7 +9,7 @@ from alembic import command
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 from sqlalchemy import create_engine, inspect
 
-from api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.backends.contracts import SQLExecutionError
 
 
 def execute_fixture_sql(*, source, sql_text, operation="select", **kwargs):
@@ -17,23 +17,23 @@ def execute_fixture_sql(*, source, sql_text, operation="select", **kwargs):
     # the real SQLite authorizer without introducing a privileged SQL executor.
     import sqlite3
 
-    from api.backend.backends.access import ExecutionIdentity
-    from api.backend.backends.registry import backend_for
+    from metatables.api.backend.backends.access import ExecutionIdentity
+    from metatables.api.backend.backends.registry import backend_for
     with sqlite3.connect(source.connection.path.as_uri() + "?mode=rw", uri=True) as raw:
         tables = frozenset(("main", row[0]) for row in raw.execute("SELECT name FROM sqlite_master WHERE type='table'"))
     identity = ExecutionIdentity(uuid4(), "fixture", None, tables, tables)
     return backend_for(source).sql.execute(identity=identity, sql_text=sql_text, operation=operation, **kwargs)
 
-from api.backend.backends.adapters.postgresql_time_index_write import (
+from metatables.api.backend.backends.adapters.postgresql_time_index_write import (
     TimeIndexWriteError,
     write_postgresql_time_index_chunk,
 )
-from api.backend.backends.adapters.sqlite_introspection import validate_sqlite_contract
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
-from api.backend.integrations.local_workspace import select_local_workspace
-from examples.tutorial.migrations import migration
-from examples.tutorial.operations import INSTRUMENTS
-from examples.tutorial.tables import Asset, DailyClose
+from metatables.api.backend.backends.adapters.sqlite_introspection import validate_sqlite_contract
+from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
+from metatables.api.backend.integrations.local_workspace import select_local_workspace
+from metatables.examples.tutorial.migrations import migration
+from metatables.examples.tutorial.operations import INSTRUMENTS
+from metatables.examples.tutorial.tables import Asset, DailyClose
 from metatables.migrations import alembic_config_for_provider
 
 
@@ -112,7 +112,7 @@ def test_sqlite_rejects_unrepresentable_contracts_before_effects():
 
 
 def test_sub_microsecond_timestamps_fail_before_serialization():
-    from api.backend.contracts.values import utc_timestamp
+    from metatables.api.backend.contracts.values import utc_timestamp
     from metatables.dtype_codec import TIMESTAMP_TZ, serialize_remote_value
 
     for validate in (lambda v: serialize_remote_value(v, TIMESTAMP_TZ), utc_timestamp):
@@ -168,13 +168,13 @@ def test_uuid_coordinate_reads_and_deletes_match_migrated_storage(sqlite_source,
     from alembic.operations import Operations
     from sqlalchemy import Column, DateTime, Float, Uuid
 
-    from api.backend.backends.adapters.postgresql_time_index_delete import (
+    from metatables.api.backend.backends.adapters.postgresql_time_index_delete import (
         delete_postgresql_time_index_tail,
     )
-    from api.backend.backends.adapters.postgresql_time_index_queries import (
+    from metatables.api.backend.backends.adapters.postgresql_time_index_queries import (
         fetch_postgresql_time_index_query,
     )
-    from api.backend.contracts.values import coerce_selection
+    from metatables.api.backend.contracts.values import coerce_selection
 
     source, engine = sqlite_source
     with engine.begin() as connection:
@@ -229,7 +229,7 @@ def test_uuid_coordinate_reads_and_deletes_match_migrated_storage(sqlite_source,
 
 
 def test_compiled_temporal_parameters_reject_precision_loss(sqlite_source):
-    from api.backend.backends.contracts import SQLExecutionError
+    from metatables.api.backend.backends.contracts import SQLExecutionError
 
     source, _ = sqlite_source
     with pytest.raises(ValueError):
@@ -244,8 +244,10 @@ def test_compiled_temporal_parameters_reject_precision_loss(sqlite_source):
 def test_missing_store_is_secret_safe_and_never_created(sqlite_source, tmp_path):
     from dataclasses import replace
 
-    from api.backend.backends.adapters.postgresql_connection import PhysicalConnectionUnavailable
-    from api.backend.backends.adapters.postgresql_introspection import (
+    from metatables.api.backend.backends.adapters.postgresql_connection import (
+        PhysicalConnectionUnavailable,
+    )
+    from metatables.api.backend.backends.adapters.postgresql_introspection import (
         PhysicalIntrospectionError,
         introspect_postgresql_table,
     )

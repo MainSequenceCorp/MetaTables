@@ -10,7 +10,7 @@ from metatables.local_connection import project_root
 
 
 def init_local(configuration: Path | None) -> Path:
-    from api.app.configuration import DeploymentConfiguration
+    from metatables.api.app.configuration import DeploymentConfiguration
 
     root = project_root()
     path = (configuration or root / 'configuration.yaml').resolve()

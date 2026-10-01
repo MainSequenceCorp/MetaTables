@@ -3,7 +3,7 @@
 from alembic import command
 from sqlalchemy import inspect
 
-from api.backend.backends.migration_connection import migration_connection_description
+from metatables.api.backend.backends.migration_connection import migration_connection_description
 from metatables.migrations import alembic_config_for_provider
 
 

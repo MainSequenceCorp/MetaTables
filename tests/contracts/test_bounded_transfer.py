@@ -14,9 +14,9 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from api.backend.backends.pages import collect_page
-from api.backend.persistence.models import Base, UploadReceipt
-from api.backend.persistence.upload_receipts import ReceiptError, claim, finish
+from metatables.api.backend.backends.pages import collect_page
+from metatables.api.backend.persistence.models import Base, UploadReceipt
+from metatables.api.backend.persistence.upload_receipts import ReceiptError, claim, finish
 from metatables.transfer import (
     DEFAULT_LIMITS,
     CollectionBudget,
@@ -29,7 +29,7 @@ from metatables.transfer import (
 
 
 def test_byte_short_page_keeps_continuation_and_rejects_zero_progress(monkeypatch):
-    from api.backend.backends import pages
+    from metatables.api.backend.backends import pages
     small = DEFAULT_LIMITS.model_copy(update={"max_response_bytes": 100, "envelope_reserve_bytes": 20,
                                              "max_row_bytes": 80})
     monkeypatch.setattr(pages, "PageBudget", lambda: PageBudget(small))
@@ -63,7 +63,7 @@ def test_collection_limits_do_not_return_partial_success():
 
 
 def test_body_limit_counts_chunked_input_before_application():
-    from api.app.transfer import TransferMiddleware
+    from metatables.api.app.transfer import TransferMiddleware
     invoked = []
     async def app(scope, receive, send):
         invoked.append(True)
@@ -83,7 +83,7 @@ def test_body_limit_counts_chunked_input_before_application():
 def test_disconnect_reaches_active_database_cancellation():
     from threading import Event
 
-    from api.app.transfer import TransferMiddleware
+    from metatables.api.app.transfer import TransferMiddleware
     from metatables.transfer_contract import on_disconnect
 
     cancelled = Event()
@@ -121,12 +121,12 @@ def test_transport_disables_nested_write_retries_and_preserves_local_headers(mon
     session = requests.Session()
     session.headers["X-MetaTables-Local-Token"] = "private-test-token"
     with pytest.raises(TransferOutcomeUnknown):
-        data_request(s=session, loaders=None, r_type="GET", url="https://example.test/set-last-update-index-time/")
+        data_request(s=session, loaders=None, r_type="GET", url="http://127.0.0.1:18500/set-last-update-index-time/")
     assert len(attempts) == 1
     assert attempts[0]["X-MetaTables-Local-Token"] == "private-test-token"
     monkeypatch.setattr("metatables.transport.time.sleep", lambda _: None)
     with pytest.raises(TransferRetryExhausted):
-        data_request(s=session, loaders=None, r_type="POST", url="https://example.test/read/", retry_safe=True)
+        data_request(s=session, loaders=None, r_type="POST", url="http://127.0.0.1:18500/read/", retry_safe=True)
     assert len(attempts) == 4
 
 
@@ -144,7 +144,7 @@ def test_upload_sizing_stable_keys_and_partial_outcome(monkeypatch):
         calls.append(body)
         return SimpleNamespace(status_code=204)
     monkeypatch.setattr(upload, "data_request", request)
-    resource = SimpleNamespace(build_session=lambda: None, LOADERS=None, get_object_url=lambda: "https://example.test")
+    resource = SimpleNamespace(build_session=lambda: None, LOADERS=None, get_object_url=lambda: "http://127.0.0.1:18500")
     frame = pd.DataFrame([{"x": "a" * 20}] * 5)
     op = str(uuid4())
     upload.upload_frame(resource, frame, update_uid=uuid4(), chunk_size=50_000,
@@ -219,7 +219,7 @@ def test_receipt_claim_race_restart_conflict_and_controlled_retry(tmp_path):
 def test_sql_early_read_stops_but_write_finishes_all_results(write):
     from contextlib import contextmanager
 
-    from api.backend.backends.restricted_sql import RestrictedSQL
+    from metatables.api.backend.backends.restricted_sql import RestrictedSQL
 
     class Cursor:
         description = [("x",)]
@@ -252,7 +252,7 @@ def test_sql_early_read_stops_but_write_finishes_all_results(write):
 def test_postgresql_stream_command_completion_preserves_affected_count(monkeypatch):
     from psycopg.pq import ExecStatus
 
-    from api.backend.backends import streaming
+    from metatables.api.backend.backends import streaming
     result = SimpleNamespace(status=ExecStatus.COMMAND_OK, command_tuples=7)
     results = iter([result, None])
     def fetch(_):
@@ -272,7 +272,7 @@ def test_time_reader_yields_typed_pages_and_stops_without_prefetch(monkeypatch):
 
     from metatables import TimeIndexMetaTable, models
     table = TimeIndexMetaTable.model_construct(uid=uuid4())
-    monkeypatch.setenv("METATABLES_API_URL", "https://example.test")
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(TimeIndexMetaTable, "build_session", classmethod(lambda cls: None))
     monkeypatch.setattr(TimeIndexMetaTable, "_require_time_indexed_table_contract",
         lambda _: ("time", ["time", "id"], {"time": "timestamptz", "id": "text", "x": "int64"}))

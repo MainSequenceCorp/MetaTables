@@ -13,9 +13,9 @@ import pytest
 from psycopg2 import sql
 from test_runtime_and_temporal import make_source
 
-from api.backend.backends.adapters.maintenance import database_operations
-from api.backend.backends.adapters.maintenance.validation import DatabaseValidationError
-from api.backend.integrations.runtime_data_sources import ConnectionSettings
+from metatables.api.backend.backends.adapters.maintenance import database_operations
+from metatables.api.backend.backends.adapters.maintenance.validation import DatabaseValidationError
+from metatables.api.backend.integrations.runtime_data_sources import ConnectionSettings
 
 
 def test_port_queries_copy_latest_truncate_and_timescale_status_in_disposable_schema():

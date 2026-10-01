@@ -13,7 +13,7 @@ the database applies your Reader and Writer grants to every table it touches.
 [The query example](../examples/query.py) selects account rows by name:
 
 ```python
-from examples.query import find_accounts
+from metatables.examples.query import find_accounts
 
 result = find_accounts("runtime-data-source-uuid", "Savings")
 ```

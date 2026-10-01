@@ -2,7 +2,7 @@
 
 import pytest
 
-from api.backend.contracts.storage_layouts import (
+from metatables.api.backend.contracts.storage_layouts import (
     StorageLayoutValidationError,
     normalize_storage_layout,
     render_physical_index_plan,

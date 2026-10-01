@@ -4,15 +4,15 @@ from uuid import uuid4
 
 import pandas as pd
 
-from api.backend.contracts.table_contracts import normalize_table_contract
-from examples.external_table import positions
-from examples.query import account_query
-from examples.tables import Account, Balance
-from examples.updater import BalanceConfig, sample_balances
 from metatables import (
     external_registered_registration_request_from_sqlalchemy_model,
     table_contract_from_sqlalchemy_model,
 )
+from metatables.api.backend.contracts.table_contracts import normalize_table_contract
+from metatables.examples.external_table import positions
+from metatables.examples.query import account_query
+from metatables.examples.tables import Account, Balance
+from metatables.examples.updater import BalanceConfig, sample_balances
 
 
 def test_managed_contracts_have_physical_identity_foreign_key_and_unique_grain():
@@ -63,8 +63,8 @@ def test_updater_example_is_incremental_and_matches_output_grain():
 def test_bounded_reader_example_consumes_each_page(monkeypatch):
     from types import SimpleNamespace
 
-    from examples.bounded_reader import process_balances
     from metatables import TimeIndexTableRef
+    from metatables.examples.bounded_reader import process_balances
     first, second = pd.DataFrame({"balance": [1]}), pd.DataFrame({"balance": [2]})
     def pages(**options):
         assert options["page_size"] == 500

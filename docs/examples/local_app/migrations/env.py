@@ -1,4 +1,4 @@
-from examples.local_app.migrations import migration
+from metatables.examples.local_app.migrations import migration
 from metatables.migrations.env import run_mainsequence_alembic_env
 
 run_mainsequence_alembic_env(default_provider=migration)

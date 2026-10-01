@@ -4,9 +4,13 @@ from uuid import uuid4
 
 import pytest
 
-from api.backend.backends.registry import backend_for
-from api.backend.backends.relation_tables import RelationContext, RelationError, filter_value
-from api.backend.integrations.runtime_data_sources import (
+from metatables.api.backend.backends.registry import backend_for
+from metatables.api.backend.backends.relation_tables import (
+    RelationContext,
+    RelationError,
+    filter_value,
+)
+from metatables.api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
     SQLiteConnectionSettings,
 )

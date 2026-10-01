@@ -18,7 +18,7 @@ def main():
     args = parser.parse_args()
     print(f"MetaTables example: {args.step} ({args.symbol})", flush=True)
     if args.step != "preview" and args.development_client:
-        from api.app.development_client import configure_development_client
+        from metatables.api.app.development_client import configure_development_client
 
         try:
             configure_development_client(args.development_client)
@@ -37,11 +37,10 @@ def main():
         if args.step == "connect":
             return
     if args.step not in {"preview", "connect"}:
-        from examples.scripts.setup_metatables import setup_metatables
-
         # Pin discovery for preparation and the requested step together. Hosted
         # deployments and the local launcher's selected storage use this path.
         from metatables.endpoint import api_endpoint_scope
+        from metatables.examples.scripts.setup_metatables import setup_metatables
 
         with api_endpoint_scope():
             setup_metatables()

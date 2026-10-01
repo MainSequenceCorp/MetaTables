@@ -10,16 +10,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import trusted_actor_facts
-from api.app.auth.local_actor import catalog_session
-from api.app.routes.update_crud import router as crud
-from api.app.routes.update_runs import execution_router, router
-from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import UpdateRun, UpdateRunGraph
-from api.backend.persistence.updates import UpdateRepository
+from metatables.api.app.auth.boundary import trusted_actor_facts
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.routes.update_crud import router as crud
+from metatables.api.app.routes.update_runs import execution_router, router
+from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import UpdateRun, UpdateRunGraph
+from metatables.api.backend.persistence.updates import UpdateRepository
 from tests.catalog.test_migration import catalog, empty_catalog  # noqa: F401
 
 
@@ -47,7 +47,7 @@ def graph_app(catalog, monkeypatch):
         repository.add_upstream_table(update_uid=updates["root"], table_uid=tables["input"])
         session.commit()
 
-    monkeypatch.setattr("api.backend.integrations.run_logs.capture_for_run",
+    monkeypatch.setattr("metatables.api.backend.integrations.run_logs.capture_for_run",
                         lambda state, job: {"mode": "unavailable", "job_run_uid": str(job) if job else None})
 
     def make():
@@ -247,7 +247,7 @@ def test_concurrent_admission_is_one_run_and_oversized_plan_creates_nothing(grap
     payload = {"admission_uid": str(uuid4()), "trace_id": str(uuid4()), "graph_plan": f.plan}
     path = f"/time-index-table-updates/{f.updates['root']}/set-start-of-execution/"
     with monkeypatch.context() as small:
-        small.setattr("api.backend.persistence.run_graphs.MAX_SNAPSHOT_BYTES", 20)
+        small.setattr("metatables.api.backend.persistence.run_graphs.MAX_SNAPSHOT_BYTES", 20)
         assert f.http.patch(path, json=payload).status_code == 409
     with ThreadPoolExecutor(max_workers=4) as pool:
         responses = list(pool.map(lambda _: f.http.patch(path, json=payload), range(4)))

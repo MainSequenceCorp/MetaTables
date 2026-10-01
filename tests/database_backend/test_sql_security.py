@@ -7,12 +7,12 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from api.backend.backends.access import install_session_security
-from api.backend.backends.contracts import SQLExecutionError
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.persistence.database import upgrade_catalog
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import MetaTable, Namespace
+from metatables.api.backend.backends.access import install_session_security
+from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.persistence.database import upgrade_catalog
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import MetaTable, Namespace
 
 
 @pytest.fixture
@@ -263,7 +263,7 @@ def test_rolled_back_revocation_keeps_access(engine, backend, secured):
 
 
 def test_unready_security_blocks_caller_sessions(engine, secured):
-    from api.backend.persistence.models import SQLSecurityState
+    from metatables.api.backend.persistence.models import SQLSecurityState
 
     with Session(engine) as session:
         session.get(SQLSecurityState, 1).ready = False
@@ -341,7 +341,7 @@ def test_provider_version_and_reserved_tables_cannot_be_written(engine, backend,
 def test_mysql_interrupted_reconciliation_is_durable(engine, backend, secured, source, monkeypatch):
     if source.class_type != "mysql":
         return
-    from api.backend.persistence.models import SQLSecurityState
+    from metatables.api.backend.persistence.models import SQLSecurityState
 
     secured.execute("SELECT * FROM allowed")
     original = backend.access.apply
@@ -412,8 +412,8 @@ def test_postgresql_createrole_without_superuser(engine, source):
         return
     from dataclasses import replace
 
-    from api.backend.backends.registry import backend_for
-    from api.backend.persistence.database import create_catalog_engine
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.persistence.database import create_catalog_engine
 
     api_login = "api_" + uuid4().hex[:20]
     password = "TestOnly-Creator-92!"
@@ -479,7 +479,7 @@ def test_postgresql_createrole_without_superuser(engine, source):
 def test_admin_repair_failure_keeps_sql_disabled(
     api_client, source, backend, physical_table, monkeypatch
 ):
-    from api.backend.persistence.models import SQLSecurityState
+    from metatables.api.backend.persistence.models import SQLSecurityState
 
     registered = api_client.http.post(
         "/meta-tables/register/",
@@ -524,7 +524,7 @@ def test_admin_repair_failure_keeps_sql_disabled(
     restored = api_client.http.post("/meta-tables/run-query/", json=query)
     assert restored.status_code == 200, restored.text
     assert restored.json()["results"] == [{"total": 0}]
-    from api.app.auth.boundary import trusted_actor_facts
+    from metatables.api.app.auth.boundary import trusted_actor_facts
 
     api_client.app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
         api_client.user, True, frozenset(), False
@@ -533,7 +533,7 @@ def test_admin_repair_failure_keeps_sql_disabled(
 
 
 def test_namespace_deletion_revokes_inherited_database_access(engine, backend, secured):
-    from api.backend.persistence.catalog import CatalogRepository
+    from metatables.api.backend.persistence.catalog import CatalogRepository
 
     secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[secured.team])
     with Session(engine) as session:
@@ -541,7 +541,7 @@ def test_namespace_deletion_revokes_inherited_database_access(engine, backend, s
         namespace_uid = session.get(MetaTable, secured.table_uid).namespace_uid
         CatalogRepository(session).delete_namespace(namespace_uid=namespace_uid)
         session.commit()
-        from api.backend.persistence.models import SQLSecurityState
+        from metatables.api.backend.persistence.models import SQLSecurityState
 
         assert (
             backend.access.role("namespace", namespace_uid, True)

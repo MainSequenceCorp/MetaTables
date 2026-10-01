@@ -7,13 +7,13 @@ from sqlalchemy import create_engine, event, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from api.backend.domain.catalog_rules import (
+from metatables.api.backend.domain.catalog_rules import (
     CatalogInvariantError,
     TableRegistration,
     TimeIndexSpec,
 )
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.models import (
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.models import (
     Base,
     MetaTable,
     TimeIndexTable,
@@ -21,7 +21,7 @@ from api.backend.persistence.models import (
     UpdateDetails,
     UpdateTableDependency,
 )
-from api.backend.persistence.updates import UpdateRepository
+from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 @pytest.fixture

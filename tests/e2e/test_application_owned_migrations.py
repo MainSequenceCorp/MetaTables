@@ -196,8 +196,8 @@ def test_offline_and_explicit_url_authoring_do_not_require_api(providers, tmp_pa
 def test_connection_checks_provider_identity_and_all_catalog_writers(api_runtime, providers):
     import requests
 
-    from api.backend.persistence.models import MetaTableGrant
     from metatables import MetaTable
+    from metatables.api.backend.persistence.models import MetaTableGrant
 
     migration = providers[0]
     author(migration)

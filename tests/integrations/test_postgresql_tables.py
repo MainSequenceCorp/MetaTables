@@ -11,14 +11,17 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 
-from api.backend.backends.adapters.postgresql_tables import (
+from metatables.api.backend.backends.adapters.postgresql_tables import (
     PhysicalTableError,
     PhysicalTableOutcomeUnknown,
     create_physical_table,
 )
-from api.backend.contracts.table_contracts import normalize_table_contract
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
-from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
+from metatables.api.backend.contracts.table_contracts import normalize_table_contract
+from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
+from metatables.api.backend.integrations.runtime_data_sources import (
+    ConnectionSettings,
+    RuntimeDataSource,
+)
 
 
 def _source(
@@ -86,7 +89,7 @@ def test_rejects_read_only_before_connect(monkeypatch):
 
 def test_rejects_unsupported_expression_and_server_default_before_connect(monkeypatch):
     monkeypatch.setattr(
-        "api.backend.backends.adapters.postgresql_tables.open_postgresql_connection",
+        "metatables.api.backend.backends.adapters.postgresql_tables.open_postgresql_connection",
         lambda *args, **kwargs: pytest.fail("connect should not run"),
     )
     contract = _contract()
@@ -134,7 +137,7 @@ def test_commit_error_requires_reconciliation_and_does_not_expose_driver_text(mo
         yield FakeConnection()
 
     monkeypatch.setattr(
-        "api.backend.backends.adapters.postgresql_tables.open_postgresql_connection", fake_open
+        "metatables.api.backend.backends.adapters.postgresql_tables.open_postgresql_connection", fake_open
     )
     with pytest.raises(PhysicalTableOutcomeUnknown) as captured:
         create_physical_table(

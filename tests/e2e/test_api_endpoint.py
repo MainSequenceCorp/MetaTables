@@ -318,4 +318,4 @@ def test_example_launches_have_explicit_local_and_automatic_hosted_targets(label
     assert '--development-client' in local['args']
     assert '--development-client' not in hosted['args']
     assert hosted['env']['METATABLES_API_URL'] == hosted['env']['METATABLES_LOCAL_TOKEN'] == ''
-    assert local['module'] == hosted['module'] == 'examples.tutorial'
+    assert local['module'] == hosted['module'] == 'metatables.examples.tutorial'

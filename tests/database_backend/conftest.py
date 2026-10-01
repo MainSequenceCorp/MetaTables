@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
-from api.backend.persistence.database import create_catalog_engine
+from metatables.api.backend.persistence.database import create_catalog_engine
 
 
 @pytest.fixture(scope="session")
@@ -62,8 +62,8 @@ def pytest_sessionfinish(session, exitstatus):
 def source(engine, engine_kind):
     from pathlib import Path
 
-    from api.backend.backends.registry import engine_descriptor
-    from api.backend.integrations.runtime_data_sources import (
+    from metatables.api.backend.backends.registry import engine_descriptor
+    from metatables.api.backend.integrations.runtime_data_sources import (
         ConnectionSettings,
         MSSQLConnectionSettings,
         RuntimeDataSource,
@@ -113,14 +113,14 @@ def source(engine, engine_kind):
 
 @pytest.fixture
 def backend(source):
-    from api.backend.backends.registry import backend_for
+    from metatables.api.backend.backends.registry import backend_for
 
     return backend_for(source)
 
 
 @pytest.fixture
 def physical_table(engine, source, backend):
-    from api.backend.persistence.database import catalog_migration_connection
+    from metatables.api.backend.persistence.database import catalog_migration_connection
 
     schema = None if source.class_type == "sqlite" else source.connection.default_schema
     metadata = sa.MetaData()
@@ -145,15 +145,15 @@ def api_client(engine, source, monkeypatch, tmp_path):
 
     from fastapi.testclient import TestClient
 
-    from api.app.auth.boundary import AdmittedCaller, admit_request, trusted_actor_facts
-    from api.app.auth.local_actor import catalog_session
-    from api.app.main import create_app
-    from api.app.routes.table_introspection import data_source_provider
-    from api.app.runtime import RuntimeConfig
-    from api.backend.backends.contracts import OperationContext
-    from api.backend.domain.permission_rules import TrustedActorFacts
-    from api.backend.persistence.database import catalog_session_factory, upgrade_catalog
-    from api.backend.persistence.models import DataSource
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request, trusted_actor_facts
+    from metatables.api.app.auth.local_actor import catalog_session
+    from metatables.api.app.main import create_app
+    from metatables.api.app.routes.table_introspection import data_source_provider
+    from metatables.api.app.runtime import RuntimeConfig
+    from metatables.api.backend.backends.contracts import OperationContext
+    from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+    from metatables.api.backend.persistence.database import catalog_session_factory, upgrade_catalog
+    from metatables.api.backend.persistence.models import DataSource
 
     upgrade_catalog(engine)
     factory = catalog_session_factory(engine)
@@ -170,7 +170,7 @@ def api_client(engine, source, monkeypatch, tmp_path):
                 is_runtime=True,
             )
         )
-        from api.backend.backends.registry import backend_for
+        from metatables.api.backend.backends.registry import backend_for
         session.flush()
         backend_for(source).access.initialize(session)
         session.commit()
@@ -178,8 +178,8 @@ def api_client(engine, source, monkeypatch, tmp_path):
 
     def sessions():
         with factory() as session:
-            from api.backend.backends.access import install_session_security
-            from api.backend.backends.registry import backend_for
+            from metatables.api.backend.backends.access import install_session_security
+            from metatables.api.backend.backends.registry import backend_for
             install_session_security(session, lambda: backend_for(source))
             yield session
             if session.info.pop("physical_write_pending", False):
@@ -188,7 +188,7 @@ def api_client(engine, source, monkeypatch, tmp_path):
     from fastapi import Depends
 
     def provider(session=Depends(catalog_session)):
-        from api.backend.backends.registry import engine_descriptor
+        from metatables.api.backend.backends.registry import engine_descriptor
 
         borrow = engine_descriptor(source.class_type).borrow_request_transaction
         selected = replace(
@@ -210,14 +210,14 @@ def api_client(engine, source, monkeypatch, tmp_path):
     configuration.write_text("local_mode_available: false\n")
     app = create_app(RuntimeConfig(local_mode=False, configuration_path=configuration))
     app.dependency_overrides[catalog_session] = sessions
-    from api.app.routes.data_sources import registration_session
+    from metatables.api.app.routes.data_sources import registration_session
     app.dependency_overrides[registration_session] = sessions
     app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
         user, True, frozenset(), True
     )
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, is_admin=True)
     app.dependency_overrides[data_source_provider] = provider
-    from api.backend.integrations.runtime_data_sources import DataSourceMetadata
+    from metatables.api.backend.integrations.runtime_data_sources import DataSourceMetadata
 
     metadata = DataSourceMetadata(
         uid=source.uid,
@@ -229,7 +229,7 @@ def api_client(engine, source, monkeypatch, tmp_path):
 
     )
     monkeypatch.setattr(
-        "api.app.routes.table_response.response_data_source_provider",
+        "metatables.api.app.routes.table_response.response_data_source_provider",
         lambda request: SimpleNamespace(metadata=lambda uid: metadata),
     )
     with TestClient(app) as client:

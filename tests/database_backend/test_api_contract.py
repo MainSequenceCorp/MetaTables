@@ -4,7 +4,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 
-from api.backend.persistence.models import MetaTable
+from metatables.api.backend.persistence.models import MetaTable
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 from metatables.models import _strip_client_metadata
 

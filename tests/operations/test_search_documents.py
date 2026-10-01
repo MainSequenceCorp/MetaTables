@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from api.backend.operations.search_documents import (
+from metatables.api.backend.operations.search_documents import (
     build_search_document,
     embedding_similarity,
     normalized_embedding,

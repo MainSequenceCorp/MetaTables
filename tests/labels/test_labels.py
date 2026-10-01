@@ -9,12 +9,22 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.domain.label_rules import LabelInvariantError, label_slug, normalize_label_name
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.labels import LabelRepository
-from api.backend.persistence.models import Base, Label, MetaTable, MetaTableLabel, UpdateNodeLabel
-from api.backend.persistence.updates import UpdateRepository
+from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+from metatables.api.backend.domain.label_rules import (
+    LabelInvariantError,
+    label_slug,
+    normalize_label_name,
+)
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.labels import LabelRepository
+from metatables.api.backend.persistence.models import (
+    Base,
+    Label,
+    MetaTable,
+    MetaTableLabel,
+    UpdateNodeLabel,
+)
+from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 @pytest.fixture

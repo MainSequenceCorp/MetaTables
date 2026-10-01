@@ -7,12 +7,12 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from api.app.bootstrap import RuntimeBootstrap
-from api.app.runtime import RuntimeConfig
-from api.app.runtime_control import write_state
-from api.app.source_registrations import read_registry, reconcile_runtime
-from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
-from api.backend.persistence.models import DataSource
+from metatables.api.app.bootstrap import RuntimeBootstrap
+from metatables.api.app.runtime import RuntimeConfig
+from metatables.api.app.runtime_control import write_state
+from metatables.api.app.source_registrations import read_registry, reconcile_runtime
+from metatables.api.backend.persistence.database import create_catalog_engine, upgrade_catalog
+from metatables.api.backend.persistence.models import DataSource
 
 
 def test_hosted_bootstrap_preserves_registered_datasource_uid(tmp_path, monkeypatch):
@@ -35,7 +35,7 @@ def test_hosted_bootstrap_preserves_registered_datasource_uid(tmp_path, monkeypa
     # Keep the actual migration/registration transaction; isolate hosted driver
     # and schema-access setup, which the engine contract tests cover separately.
     monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
-    monkeypatch.setattr("api.backend.backends.registry.backend_for", lambda source:
+    monkeypatch.setattr("metatables.api.backend.backends.registry.backend_for", lambda source:
         SimpleNamespace(access=SimpleNamespace(initialize=lambda session: None)))
 
     def inspect_registration():

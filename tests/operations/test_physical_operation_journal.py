@@ -8,10 +8,10 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
-from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.models import Base, MetaTable, PhysicalOperation
-from api.backend.persistence.physical_operations import PhysicalOperationRepository
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.models import Base, MetaTable, PhysicalOperation
+from metatables.api.backend.persistence.physical_operations import PhysicalOperationRepository
 
 
 @pytest.fixture

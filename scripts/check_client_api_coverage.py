@@ -62,8 +62,8 @@ def test_exists(reference):
 
 def check() -> list[str]:
     import metatables
-    from api.app.main import create_app
-    from api.app.runtime import RuntimeConfig
+    from metatables.api.app.main import create_app
+    from metatables.api.app.runtime import RuntimeConfig
 
     data = json.loads(MANIFEST.read_text())
     schema = create_app(RuntimeConfig(local_mode=False)).openapi()

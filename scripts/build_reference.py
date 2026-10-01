@@ -19,8 +19,8 @@ def rendered_files() -> dict[Path, str]:
     from typer.main import get_command
 
     import metatables
-    from api.app.main import create_app
-    from api.app.runtime import RuntimeConfig
+    from metatables.api.app.main import create_app
+    from metatables.api.app.runtime import RuntimeConfig
     from metatables.cli.app import app
 
     inventory = json.loads((PROJECT / 'tests/contracts/capabilities.json').read_text())
@@ -70,9 +70,10 @@ def rendered_files() -> dict[Path, str]:
         capabilities.append(f"| `{entry['command']}` | {entry['status']} | {'hidden' if entry['hidden'] else 'visible'} | {cell(entry['note'])} |")
     files[Path('docs/reference/capabilities.md')] = '\n'.join(capabilities) + '\n'
     # Publish the actual tested guide assets, with no separate handwritten examples.
-    for path in sorted((PROJECT / 'examples').rglob('*')):
+    examples = PROJECT / 'src/metatables/examples'
+    for path in sorted(examples.rglob('*')):
         if path.suffix not in {'.py', '.json', '.md', '.csv', '.mako'}: continue
-        relative = path.relative_to(PROJECT / 'examples')
+        relative = path.relative_to(examples)
         destination = Path('docs/examples') / relative
         content = path.read_text()
         if path.suffix == '.md':

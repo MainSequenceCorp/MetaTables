@@ -8,24 +8,24 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
-from api.app.auth.boundary import AdmittedCaller, admit_request, trusted_actor_facts
-from api.app.auth.local_actor import catalog_session
-from api.app.main import create_app
-from api.app.routes.table_introspection import data_source_provider
-from api.app.runtime import RuntimeConfig
-from api.backend.backends.registry import backend_for
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.data_source_provider import LocalDataSourceClient
-from api.backend.integrations.runtime_data_sources import (
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request, trusted_actor_facts
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import create_app
+from metatables.api.app.routes.table_introspection import data_source_provider
+from metatables.api.app.runtime import RuntimeConfig
+from metatables.api.backend.backends.registry import backend_for
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.integrations.data_source_provider import LocalDataSourceClient
+from metatables.api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
     SQLiteConnectionSettings,
 )
-from api.backend.persistence.database import (
+from metatables.api.backend.persistence.database import (
     catalog_session_factory,
     create_catalog_engine,
     upgrade_catalog,
 )
-from api.backend.persistence.models import (
+from metatables.api.backend.persistence.models import (
     DataSource,
     MetaTable,
     MetaTableForeignKey,
@@ -244,7 +244,7 @@ def test_self_referencing_import_reimport_and_writer_refresh(external_api, engin
 
 
 def test_discovery_lists_tables_and_views_before_import(external_api, source, monkeypatch):
-    from api.backend.backends.relation_tables import RelationTables
+    from metatables.api.backend.backends.relation_tables import RelationTables
 
     http = external_api.http
     with monkeypatch.context() as guard:
@@ -284,7 +284,7 @@ def test_discovery_lists_tables_and_views_before_import(external_api, source, mo
 
 
 def test_discovery_does_not_apply_the_import_batch_limit(external_api, source, monkeypatch):
-    from api.backend.backends.relation_tables import RelationTables
+    from metatables.api.backend.backends.relation_tables import RelationTables
 
     discover = RelationTables.discover_relations
 
@@ -406,7 +406,7 @@ def test_view_only_grant_cannot_spoof_underlying_access(api_client, source, rela
 
 
 def test_runtime_catalog_cannot_be_aliased_as_external(api_client, source):
-    from api.backend.backends.relation_tables import RelationContext, RelationError
+    from metatables.api.backend.backends.relation_tables import RelationContext, RelationError
 
     with pytest.raises(RelationError, match="external_source_is_runtime_catalog"):
         backend_for(source).tables.discover_relations(
@@ -422,7 +422,7 @@ def test_python_client_import_read_and_writer_refresh(
     from metatables import MetaTable as PublicTable
     from metatables import models
 
-    monkeypatch.setenv("METATABLES_API_URL", "https://contract.test")
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(PublicTable, "build_session", classmethod(lambda cls: object()))
     monkeypatch.setattr(
         models,

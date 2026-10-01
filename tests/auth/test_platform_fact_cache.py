@@ -9,10 +9,10 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from api.app.auth import boundary
-from api.app.platform_cache import PLATFORM_FACTS_TTL_SECONDS, PlatformCache
-from api.app.routes.runtime_context import cached_environment
-from api.app.runtime import LocalIdentity, RuntimeConfig, RuntimeState
+from metatables.api.app.auth import boundary
+from metatables.api.app.platform_cache import PLATFORM_FACTS_TTL_SECONDS, PlatformCache
+from metatables.api.app.routes.runtime_context import cached_environment
+from metatables.api.app.runtime import LocalIdentity, RuntimeConfig, RuntimeState
 
 
 @pytest.fixture(params=[True, False], ids=["developer", "hosted"])

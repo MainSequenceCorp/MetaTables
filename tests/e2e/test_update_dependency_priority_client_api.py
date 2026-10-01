@@ -10,15 +10,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import app
-from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, TimeIndexTable, UpdateDetails
-from api.backend.persistence.updates import UpdateRepository
 from metatables import TimeIndexMetaTable, TimeIndexTableUpdate, TimeIndexTableUpdateDetails
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import app
+from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, TimeIndexTable, UpdateDetails
+from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, monkeypatch):
@@ -97,7 +97,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
     )
     try:
         with TestClient(app) as client:
-            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(
                 TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object())
             )
@@ -126,7 +126,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                 str(nodes["first"]), "update_priority"
             ] == 1
 
-            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(
                 TimeIndexMetaTable, "build_session", classmethod(lambda cls: object())
             )
@@ -213,7 +213,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             assert public_node.get_all_dependencies_update_priority().empty
             assert public_node.clear_dependencies()["cleared_update_dependency_count"] == 0
 
-            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(
                 TimeIndexTableUpdateDetails,
                 "build_session",

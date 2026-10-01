@@ -23,6 +23,12 @@ def test_local_cli_bootstrap_migrate_write_read_restart(tmp_path, with_admin):
     root = Path(__file__).resolve().parents[2]
     project = tmp_path / 'application'
     project.mkdir()
+    for name in ('api', 'examples'):
+        package = project / name
+        package.mkdir()
+        (package / '__init__.py').write_text(
+            f'raise AssertionError("MetaTables imported the consuming application\'s {name} package")\n'
+        )
     for args in (['init', '-b', 'local-test'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-m', 'Fixture'], ['remote', 'add', 'origin', 'https://example.test/local/application.git']):
         subprocess.run(['git', *args], cwd=project, check=True, capture_output=True)
     (project / 'configuration.yaml').write_text('local_credentials:\n  provider: file\n  key_directory: .local/keys\n')
@@ -93,13 +99,13 @@ def test_local_cli_bootstrap_migrate_write_read_restart(tmp_path, with_admin):
                         if iteration == 0:
                             cli('--local', 'runtime', 'initialize')
                             cli('--local', 'migrations', 'upgrade', '--provider', 'unapproved', success=False)
-                            cli('--local', 'migrations', 'upgrade', '--provider', 'examples.local_app.migrations:migration')
+                            cli('--local', 'migrations', 'upgrade', '--provider', 'metatables.examples.local_app.migrations:migration')
                         else:
                             # Read the previous row before running the idempotent writer again.
-                            read = subprocess.run([sys.executable, '-m', 'examples.local_app', '--read-only'], cwd=project, env=env, capture_output=True, text=True, timeout=15)
+                            read = subprocess.run([sys.executable, '-m', 'metatables.examples.local_app', '--read-only'], cwd=project, env=env, capture_output=True, text=True, timeout=15)
                             assert read.returncode == 0, read.stderr
                             assert json.loads(read.stdout) == [{'key': 'hello', 'message': 'My local MetaTables application'}]
-                        example = subprocess.run([sys.executable, '-m', 'examples.local_app'], cwd=project, env=env, capture_output=True, text=True, timeout=30)
+                        example = subprocess.run([sys.executable, '-m', 'metatables.examples.local_app'], cwd=project, env=env, capture_output=True, text=True, timeout=30)
                         assert example.returncode == 0, example.stdout + example.stderr
                         assert json.loads(example.stdout) == [{'key': 'hello', 'message': 'My local MetaTables application'}]
                         assert 'metatables_local_example.note' in cli('--local', 'meta-table', 'list').stdout

@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 SOURCE_SKILLS_PATH = Path(".agents/skills/client")
 BUNDLED_SKILLS_PATH = "_client_skills"
-_REFERENCE = re.compile(r"`((?:docs|examples|scripts)/[^`\n]+)`")
+_REFERENCE = re.compile(r"`((?:docs|src/metatables/examples|scripts)/[^`\n]+)`")
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 

@@ -44,7 +44,7 @@ def main():
             env = dict(os.environ, METATABLES_TEST_CATALOG_URL=catalog,
                        METATABLES_TEST_PHYSICAL_URL=physical)
             migrate = """import os
-from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
+from metatables.api.backend.persistence.database import create_catalog_engine, upgrade_catalog
 engine = create_catalog_engine(os.environ['METATABLES_TEST_CATALOG_URL'])
 upgrade_catalog(engine)
 engine.dispose()

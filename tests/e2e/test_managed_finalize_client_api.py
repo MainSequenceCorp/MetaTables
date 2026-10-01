@@ -9,16 +9,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import app
-from api.app.routes.managed_finalize import data_source_provider, physical_finalization_introspector
-from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, MetaTableColumn
-from api.backend.persistence.models import MetaTable as StoredTable
 from metatables import MetaTable
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import app
+from metatables.api.app.routes.managed_finalize import (
+    data_source_provider,
+    physical_finalization_introspector,
+)
+from metatables.api.backend.domain.catalog_rules import TableRegistration
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, MetaTableColumn
+from metatables.api.backend.persistence.models import MetaTable as StoredTable
 
 
 def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_path, monkeypatch):
@@ -87,7 +90,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
     app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
     try:
         with TestClient(app) as client:
-            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 models, "_with_current_metatable_code_repository_context",
@@ -135,7 +138,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
 
 
 def test_physical_finalization_resolves_fk_to_default_schema_catalog_binding(tmp_path):
-    from api.backend.operations.finalize_managed import contract_from_physical_snapshot
+    from metatables.api.backend.operations.finalize_managed import contract_from_physical_snapshot
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -178,7 +181,7 @@ def test_physical_finalization_resolves_fk_to_default_schema_catalog_binding(tmp
 
 
 def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
-    from api.backend.persistence.models import TimeIndexTable
+    from metatables.api.backend.persistence.models import TimeIndexTable
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)

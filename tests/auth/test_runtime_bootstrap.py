@@ -5,10 +5,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, select, text
 
-from api.app.main import create_app
-from api.app.runtime import LocalIdentity, RuntimeConfig
-from api.backend.integrations.local_workspace import LocalWorkspace
-from api.backend.persistence.models import DataSource
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
+from metatables.api.backend.integrations.local_workspace import LocalWorkspace
+from metatables.api.backend.persistence.models import DataSource
 
 
 @pytest.fixture
@@ -16,7 +16,7 @@ def bootstrap_client(tmp_path, monkeypatch):
     import mainsequence.code_repository_context as sdk
     from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 
-    import api.app.runtime as runtime
+    import metatables.api.app.runtime as runtime
     source = GitCodeRepositorySourceContext(repository_root=tmp_path,
         canonical_repository_identity="https://example.test/project", repository_branch="test",
         repository_ref="refs/heads/test", commit_sha="a" * 40)
@@ -60,7 +60,7 @@ def test_first_launch_explicit_migration_and_restart(bootstrap_client, monkeypat
     assert client.get(f"/data-sources/{row.uid}/summary/").json()["highlight_fields"] == []
     assert "metatables_catalog_version" in inspect(state.bootstrap.engine).get_table_names()
     assert "alembic_version" not in inspect(state.bootstrap.engine).get_table_names()
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Startup must not migrate"))
     with make() as restarted:
         value = restarted.get("/runtime-context/").json()
@@ -73,8 +73,8 @@ def test_legacy_local_runtime_keeps_data_and_credentials_across_branches(bootstr
     from dataclasses import replace
     from uuid import UUID
 
-    import api.app.bootstrap as boot
-    from api.backend.integrations.local_workspace import select_local_workspace
+    import metatables.api.app.bootstrap as boot
+    from metatables.api.backend.integrations.local_workspace import select_local_workspace
 
     client, path, make = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
@@ -100,7 +100,7 @@ def test_legacy_local_runtime_keeps_data_and_credentials_across_branches(bootstr
                       repository_ref=f"refs/heads/{branch}", commit_sha="b" * 40)
         proposed = select_local_workspace(source=git, values={"METATABLES_LOCAL_STORAGE_DIR": str(path.parent / "defaults")})
         assert proposed.database_path != path  # The saved file must take precedence.
-        monkeypatch.setattr("api.app.runtime.resolve_sdk_identity", lambda: replace(state.identity, workspace=proposed))
+        monkeypatch.setattr("metatables.api.app.runtime.resolve_sdk_identity", lambda: replace(state.identity, workspace=proposed))
         monkeypatch.setattr("mainsequence.code_repository_context.validate_git_source_context", lambda: git)
         with make() as restarted:
             current = restarted.app.state.runtime
@@ -153,8 +153,8 @@ def test_local_read_only_registration_uses_catalog_credentials_without_sdk(boots
 
     from mainsequence.client import Secret
 
-    from api.backend.integrations.catalog_data_sources import resolve_source
-    from api.backend.persistence.models import Credential
+    from metatables.api.backend.integrations.catalog_data_sources import resolve_source
+    from metatables.api.backend.persistence.models import Credential
     client, _, make = bootstrap_client
     monkeypatch.setattr(Secret, "create", lambda *a, **kw: pytest.fail("Local registration called SDK Secrets"))
     monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("Local resolution called SDK Secrets"))
@@ -175,7 +175,7 @@ def test_local_read_only_registration_uses_catalog_credentials_without_sdk(boots
         assert resolve_source(saved, bound, binding=state.binding).connection.password == body["password"]
     url = f"/data-sources/{row['uid']}/"
     observed = []
-    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", lambda source: observed.append(source))
+    monkeypatch.setattr("metatables.api.app.routes.data_sources.validate_connection", lambda source: observed.append(source))
     assert client.post(url + "validate/").status_code == 200
     assert observed[0].connection.password == body["password"]
     changed = client.patch(url, json={"password": "replacement"})
@@ -191,7 +191,7 @@ def test_local_read_only_registration_uses_catalog_credentials_without_sdk(boots
 
 
 def test_missing_local_key_leaves_settings_readable_and_blocks_save(bootstrap_client):
-    from api.backend.persistence.models import CredentialVault
+    from metatables.api.backend.persistence.models import CredentialVault
     client, _, make = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     state = client.app.state.runtime
@@ -212,7 +212,7 @@ def test_missing_local_key_leaves_settings_readable_and_blocks_save(bootstrap_cl
 
 def test_failed_migration_never_activates(bootstrap_client, monkeypatch):
     client, path, _ = bootstrap_client
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     def fail(engine):
         raise RuntimeError("private password must not leak")
     monkeypatch.setattr(boot, "upgrade_catalog", fail)
@@ -224,7 +224,7 @@ def test_failed_migration_never_activates(bootstrap_client, monkeypatch):
 
 
 def test_migration_comparison_does_not_initialize_a_missing_database(bootstrap_client, monkeypatch):
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     client, path, _ = bootstrap_client
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Reading migration status must not migrate"))
     descriptor = client.get("/runtime-context/").json()["bootstrap"]
@@ -236,7 +236,7 @@ def test_migration_comparison_does_not_initialize_a_missing_database(bootstrap_c
 
 
 def test_migration_comparison_reads_database_changes_after_activation(bootstrap_client, monkeypatch):
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     client, _, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     manager = client.app.state.runtime.bootstrap
@@ -258,7 +258,7 @@ def test_migration_comparison_reads_new_files_without_restarting(bootstrap_clien
 
     from alembic.config import Config
 
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     client, _, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     root = tmp_path / "new_migrations"
@@ -307,7 +307,7 @@ def test_migration_comparison_reports_unknown_revision_and_read_failures(bootstr
 def test_migration_comparison_does_not_claim_empty_files_are_current(bootstrap_client, monkeypatch, tmp_path):
     from alembic.config import Config
 
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     client, path, _ = bootstrap_client
     root = tmp_path / "empty_migrations"
     (root / "versions").mkdir(parents=True)
@@ -329,7 +329,7 @@ def test_existing_database_activation_checks_schema(bootstrap_client, monkeypatc
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "ready" and not response.json()["active"]
     assert client.get("/data-sources/").status_code == 200
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Selecting must not migrate"))
     assert client.post("/runtime-bootstrap/activate/").status_code == 200
     engine = client.app.state.runtime.bootstrap.engine
@@ -341,8 +341,8 @@ def test_existing_database_activation_checks_schema(bootstrap_client, monkeypatc
 
 
 def test_shared_sqlite_transaction_commits_and_rolls_back(bootstrap_client):
-    from api.backend.backends.adapters.sqlite_connection import open_sqlite_connection
-    from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
+    from metatables.api.backend.backends.adapters.sqlite_connection import open_sqlite_connection
+    from metatables.api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
     client, path, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     state = client.app.state.runtime
@@ -401,7 +401,7 @@ def test_unknown_revision_is_not_migrated_or_activated(bootstrap_client):
 
 
 def test_pending_bootstrap_remains_owned_by_configuring_caller(bootstrap_client):
-    from api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
     client, path, _ = bootstrap_client
     candidate = client.get("/runtime-context/").json()["bootstrap"]["candidate"]
     assert client.post("/runtime-bootstrap/configure/", json=candidate).status_code == 200
@@ -465,7 +465,7 @@ def destroy_body(path):
 def test_destroy_local_removes_data_and_selection_without_migrating(bootstrap_client, monkeypatch):
     import json
 
-    import api.app.bootstrap as boot
+    import metatables.api.app.bootstrap as boot
     client, path, make = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     state = client.app.state.runtime
@@ -541,7 +541,7 @@ def test_destroy_local_rejects_unowned_files_without_partial_deletion(bootstrap_
 
 
 def test_destroy_local_requires_current_path_confirmation_and_owner(bootstrap_client):
-    from api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
     client, path, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     assert client.post("/runtime-bootstrap/destroy-local/", json={"path": str(path)}).status_code == 422
@@ -560,7 +560,7 @@ def test_destroy_local_refuses_hosted_runtime(bootstrap_client):
     client, path, _ = bootstrap_client
     state = client.app.state.runtime
     client.app.state.runtime = replace(state, config=RuntimeConfig(local_mode=False))
-    from api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
     client.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(state.identity.user_uid)
     try:
         assert client.post("/runtime-bootstrap/destroy-local/", json=destroy_body(path)).status_code == 403
@@ -597,7 +597,7 @@ def test_destroy_local_refuses_another_process_initialization_lock(bootstrap_cli
 
 
 def test_destroy_local_refuses_unfinished_catalog_work(bootstrap_client):
-    from api.backend.persistence.models import PhysicalOperation
+    from metatables.api.backend.persistence.models import PhysicalOperation
     client, path, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     state = client.app.state.runtime
@@ -633,4 +633,4 @@ def test_failed_local_destruction_stays_inactive_and_can_be_retried(bootstrap_cl
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))

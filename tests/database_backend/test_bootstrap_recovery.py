@@ -3,9 +3,9 @@
 import pytest
 import sqlalchemy as sa
 
-from api.backend.backends.contracts import CatalogConfigurationError
-from api.backend.operations.bootstrap_migrations import read_progress, validate_progress
-from api.backend.persistence.database import upgrade_catalog
+from metatables.api.backend.backends.contracts import CatalogConfigurationError
+from metatables.api.backend.operations.bootstrap_migrations import read_progress, validate_progress
+from metatables.api.backend.persistence.database import upgrade_catalog
 
 
 def test_lost_ddl_acknowledgement_requires_repair_or_atomic_rollback(engine, backend):
@@ -29,7 +29,7 @@ def test_lost_ddl_acknowledgement_requires_repair_or_atomic_rollback(engine, bac
 
 
 def test_acknowledged_steps_resume_after_process_interruption(engine, backend, monkeypatch):
-    import api.backend.operations.bootstrap_migrations as bootstrap
+    import metatables.api.backend.operations.bootstrap_migrations as bootstrap
 
     original = bootstrap.save
     stopped = False
@@ -67,8 +67,8 @@ def test_acknowledged_steps_resume_after_process_interruption(engine, backend, m
 
 
 def test_schema_drift_is_rejected_without_automatic_repair(engine):
-    from api.backend.backends.registry import engine_descriptor
-    from api.backend.operations.catalog_schema import validate_system_schema
+    from metatables.api.backend.backends.registry import engine_descriptor
+    from metatables.api.backend.operations.catalog_schema import validate_system_schema
 
     upgrade_catalog(engine)
     with engine.begin() as connection:
@@ -81,8 +81,8 @@ def test_schema_drift_is_rejected_without_automatic_repair(engine):
 
 
 def test_matching_index_name_does_not_hide_a_missing_unique_constraint(engine, backend):
-    from api.backend.operations.catalog_schema import validate_system_schema
-    from api.backend.persistence.models import DataSource
+    from metatables.api.backend.operations.catalog_schema import validate_system_schema
+    from metatables.api.backend.persistence.models import DataSource
 
     upgrade_catalog(engine)
     original = next(

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from api.backend.contracts.table_contracts import (
+from metatables.api.backend.contracts.table_contracts import (
     ContractValidationError,
     normalize_table_contract,
 )

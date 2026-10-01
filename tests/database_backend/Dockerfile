@@ -11,7 +11,6 @@ COPY pyproject.toml README.md LICENSE MANIFEST.in ./
 COPY scripts/ scripts/
 COPY api/ api/
 COPY src/ src/
-COPY examples/ examples/
 COPY docs/ docs/
 COPY .mainsequence/workflows/metatables-api.yaml .mainsequence/workflows/metatables-api.yaml
 COPY .agents/skills/client/ .agents/skills/client/

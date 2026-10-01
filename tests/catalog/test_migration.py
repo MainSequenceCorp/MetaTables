@@ -10,13 +10,13 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
-from api.backend.persistence.database import (
+from metatables.api.backend.persistence.database import (
     catalog_migration_connection,
     create_catalog_engine,
     migration_config,
     upgrade_catalog,
 )
-from api.backend.persistence.models import (
+from metatables.api.backend.persistence.models import (
     Base,
     DataSource,
     Label,
@@ -280,9 +280,9 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
 
     from sqlalchemy.orm import Session
 
-    from api.backend.domain.permission_rules import TrustedActorFacts
-    from api.backend.persistence.grants import GrantRepository
-    from api.backend.persistence.models import GrantAudit, MetaTableGrant
+    from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+    from metatables.api.backend.persistence.grants import GrantRepository
+    from metatables.api.backend.persistence.models import GrantAudit, MetaTableGrant
 
     engine = empty_catalog
     config = migration_config()

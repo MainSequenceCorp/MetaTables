@@ -1,8 +1,5 @@
-"""The workflow deploys this API with development controls disabled."""
+"""Hosted workflow entrypoint; the server is installed as metatables.api."""
 
-from pathlib import Path
+from metatables.api.metatables.main import app
 
-from api.app.main import create_app
-from api.app.runtime import RuntimeConfig
-
-app = create_app(RuntimeConfig(configuration_path=Path(__file__).with_name("configuration.yaml")))
+__all__ = ["app"]

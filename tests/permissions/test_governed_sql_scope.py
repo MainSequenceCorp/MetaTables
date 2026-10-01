@@ -6,7 +6,7 @@ from pathlib import Path
 
 def test_public_sql_path_contains_no_sql_analysis():
     root = Path(__file__).resolve().parents[2]
-    for name in ("api/app/routes/table_sql.py", "api/backend/backends/restricted_sql.py"):
+    for name in ("src/metatables/api/app/routes/table_sql.py", "src/metatables/api/backend/backends/restricted_sql.py"):
         tree = ast.parse((root / name).read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
@@ -19,4 +19,4 @@ def test_public_sql_path_contains_no_sql_analysis():
                     "validate_relations",
                     "paginate_sql",
                 }
-    assert not (root / "api/backend/backends/sql_authorization.py").exists()
+    assert not (root / "src/metatables/api/backend/backends/sql_authorization.py").exists()

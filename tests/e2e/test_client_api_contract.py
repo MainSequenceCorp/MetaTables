@@ -15,9 +15,9 @@ import requests
 import uvicorn
 from fastapi.testclient import TestClient
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.main import app
 from metatables import MetaTable
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.main import app
 
 ACTOR_UID = "42a688b0-52a1-4c2c-9a35-2f2ff6ba34a6"
 RELEASE_UID = "df687829-9cb7-4ca9-ae56-cf11caf5d566"
@@ -54,7 +54,7 @@ def test_public_client_validates_contract_through_asgi(monkeypatch, asgi_client)
         requests.append((r_type, url, payload))
         assert s is sentinel_session
         assert r_type == "POST"
-        assert urlsplit(url).netloc == "metatables.test"
+        assert urlsplit(url).netloc == "127.0.0.1:18500"
         return asgi_client.request(
             r_type,
             urlsplit(url).path,
@@ -63,7 +63,7 @@ def test_public_client_validates_contract_through_asgi(monkeypatch, asgi_client)
         )
 
     sentinel_session = object()
-    monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: sentinel_session))
     monkeypatch.setattr(models, "make_request", in_process_request)
 

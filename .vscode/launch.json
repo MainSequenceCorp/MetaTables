@@ -34,7 +34,7 @@
       "type": "debugpy",
       "request": "launch",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "module": "examples.tutorial",
+      "module": "metatables.examples.tutorial",
       "cwd": "${workspaceFolder}",
       "args": [
         "read",
@@ -62,7 +62,7 @@
       "type": "debugpy",
       "request": "launch",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "module": "examples.tutorial",
+      "module": "metatables.examples.tutorial",
       "cwd": "${workspaceFolder}",
       "args": [
         "read",
@@ -90,7 +90,7 @@
       "type": "debugpy",
       "request": "launch",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "module": "examples.tutorial",
+      "module": "metatables.examples.tutorial",
       "cwd": "${workspaceFolder}",
       "args": [
         "read",
@@ -118,7 +118,7 @@
       "type": "debugpy",
       "request": "launch",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "module": "examples.tutorial",
+      "module": "metatables.examples.tutorial",
       "cwd": "${workspaceFolder}",
       "args": [
         "read",

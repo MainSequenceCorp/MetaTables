@@ -13,7 +13,7 @@ FENCE = re.compile(r'^```python\s*\n(.*?)^```', re.M | re.S)
 
 def check(project: Path = PROJECT) -> list[str]:
     files = [project / 'README.md']
-    files += list((project / 'examples').rglob('*.md'))
+    files += list((project / 'src/metatables/examples').rglob('*.md'))
     files += list((project / 'docs').rglob('*.md'))
     files += list((project / '.agents/skills').rglob('SKILL.md'))
     errors = []
@@ -36,7 +36,7 @@ def check(project: Path = PROJECT) -> list[str]:
             try: ast.parse(snippet)
             except SyntaxError as exc: errors.append(f'{name}: Python block {number}: {exc.msg}')
         if path.name == 'SKILL.md':
-            for reference in re.findall(r'`((?:docs|examples|scripts)/[^`\n]+)`', source):
+            for reference in re.findall(r'`((?:docs|src/metatables/examples|scripts)/[^`\n]+)`', source):
                 if not (project / reference).is_file(): errors.append(f'{name}: missing skill reference {reference}')
     return errors
 

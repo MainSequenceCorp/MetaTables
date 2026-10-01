@@ -9,11 +9,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from api.app import runtime
-from api.app.auth import boundary, local_actor
-from api.app.main import create_app
-from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
-from api.backend.persistence.models import Base
+from metatables.api.app import runtime
+from metatables.api.app.auth import boundary, local_actor
+from metatables.api.app.main import create_app
+from metatables.api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
+from metatables.api.backend.persistence.models import Base
 
 
 @pytest.fixture
@@ -128,4 +128,4 @@ def test_scaffold_still_requires_authentication(hosted):
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))

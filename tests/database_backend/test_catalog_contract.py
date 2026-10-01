@@ -2,8 +2,8 @@
 
 import sqlalchemy as sa
 
-from api.backend.persistence.database import upgrade_catalog
-from api.backend.persistence.models import Base
+from metatables.api.backend.persistence.database import upgrade_catalog
+from metatables.api.backend.persistence.models import Base
 
 
 def test_explicit_bootstrap_creates_complete_catalog(engine):
@@ -28,7 +28,12 @@ def test_runtime_uniqueness_null_identifiers_and_catalog_cascade(engine):
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import Session
 
-    from api.backend.persistence.models import DataSource, MetaTable, MetaTableGrant, Namespace
+    from metatables.api.backend.persistence.models import (
+        DataSource,
+        MetaTable,
+        MetaTableGrant,
+        Namespace,
+    )
 
     upgrade_catalog(engine)
     user, source_uid = uuid4(), uuid4()
@@ -121,7 +126,7 @@ def test_optional_constraint_names_are_null_distinct(engine):
 
     from sqlalchemy.orm import Session
 
-    from api.backend.persistence.models import MetaTable, MetaTableIndex
+    from metatables.api.backend.persistence.models import MetaTable, MetaTableIndex
 
     upgrade_catalog(engine)
     with Session(engine) as session:
@@ -152,8 +157,11 @@ def test_populated_upgrade_preserves_every_audit_record(engine, backend):
     from alembic import command
     from sqlalchemy.orm import Session
 
-    from api.backend.persistence.database import catalog_migration_connection, migration_config
-    from api.backend.persistence.models import GrantAudit, MetaTable
+    from metatables.api.backend.persistence.database import (
+        catalog_migration_connection,
+        migration_config,
+    )
+    from metatables.api.backend.persistence.models import GrantAudit, MetaTable
 
     config = migration_config()
     with catalog_migration_connection(engine) as connection:

@@ -8,13 +8,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from api.app.configuration import DeploymentConfiguration
-from api.app.main import create_app
-from api.app.runtime import LocalIdentity, RuntimeConfig
-from api.app.runtime_control import RuntimeControl, write_state
-from api.backend.integrations.local_workspace import select_local_workspace
-from api.backend.persistence.database import create_catalog_engine
-from api.backend.persistence.models import (
+from metatables.api.app.configuration import DeploymentConfiguration
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
+from metatables.api.app.runtime_control import RuntimeControl, write_state
+from metatables.api.backend.integrations.local_workspace import select_local_workspace
+from metatables.api.backend.persistence.database import create_catalog_engine
+from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableGrant,
     PhysicalOperation,
@@ -31,8 +31,8 @@ def runtime(monkeypatch, tmp_path, stub_git_source):
     configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     workspace = select_local_workspace(source=stub_git_source,
         values={"METATABLES_LOCAL_STORAGE_DIR": str(tmp_path / "storage")})
-    monkeypatch.setattr("api.app.runtime.resolve_sdk_identity", lambda: LocalIdentity(uuid4(), workspace))
-    monkeypatch.setattr("api.app.runtime.validate_local_listener", lambda config: None)
+    monkeypatch.setattr("metatables.api.app.runtime.resolve_sdk_identity", lambda: LocalIdentity(uuid4(), workspace))
+    monkeypatch.setattr("metatables.api.app.runtime.validate_local_listener", lambda config: None)
     config = RuntimeConfig(local_mode=True, developer_mode=True, configuration_path=configuration,
         bind_host="127.0.0.1", bind_port=18473, listener_fd=9, local_token="t" * 48)
     app = create_app(config)
@@ -84,7 +84,7 @@ def test_switch_drains_and_hands_off_without_changing_binding(runtime):
 
 
 def test_hosted_source_can_be_saved_before_switch_without_changing_local_binding(runtime, monkeypatch):
-    from api.app.bootstrap import RuntimeBootstrap
+    from metatables.api.app.bootstrap import RuntimeBootstrap
 
     inspect = RuntimeBootstrap.inspect
     migrations = RuntimeBootstrap.migration_descriptor
@@ -140,7 +140,7 @@ def test_registered_sources_can_be_managed_before_runtime_selection(runtime, mon
     uid = created.json()["uid"]
     assert runtime.client.patch(f"/data-sources/{uid}/", json={"display_name": "Reporting warehouse"}).status_code == 200
     observed = []
-    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", lambda source: observed.append(source.uid))
+    monkeypatch.setattr("metatables.api.app.routes.data_sources.validate_connection", lambda source: observed.append(source.uid))
     assert runtime.client.post(f"/data-sources/{uid}/validate/").status_code == 200
     assert observed == [UUID(uid)]
     page = runtime.client.get("/data-sources/?search=Reporting&limit=1").json()
@@ -154,9 +154,9 @@ def test_registered_sources_can_be_managed_before_runtime_selection(runtime, mon
 def test_password_registration_and_rotation_store_only_secret_uid_before_switch(runtime, monkeypatch):
     from mainsequence.client import Secret
 
-    from api.app.source_registrations import registry_path
+    from metatables.api.app.source_registrations import registry_path
     created = []
-    from api.backend.integrations.local_credentials import LocalCredentialStore
+    from metatables.api.backend.integrations.local_credentials import LocalCredentialStore
     original_create = LocalCredentialStore.create
     def create_credential(self, value, purpose):
         uid = original_create(self, value, purpose)
@@ -190,7 +190,7 @@ def test_disabled_capability_and_unsupervised_process_cannot_switch(runtime):
 
 @pytest.mark.parametrize("operation", ["discovery", "import"])
 def test_missing_source_credential_reports_recovery_and_can_be_replaced(runtime, operation):
-    from api.backend.integrations.credential_store import CredentialStoreError
+    from metatables.api.backend.integrations.credential_store import CredentialStoreError
 
     # A copied registration can retain a reference that is absent in this catalog.
     response = runtime.client.post("/data-sources/", json={
@@ -221,7 +221,7 @@ def test_missing_source_credential_reports_recovery_and_can_be_replaced(runtime,
 
 
 def test_migrations_do_not_copy_registrations_from_another_catalog(runtime):
-    from api.backend.persistence.models import DataSource
+    from metatables.api.backend.persistence.models import DataSource
     uid = str(uuid4())
     candidate = {
         "uid": uid, "display_name": "From another local catalog", "class_type": "mssql",
@@ -258,7 +258,7 @@ def test_switch_rejects_an_inflight_request(runtime):
 def test_switch_record_failure_keeps_current_worker_admitting_requests(runtime, monkeypatch):
     def cannot_write(*args):
         raise OSError("full disk")
-    monkeypatch.setattr("api.app.runtime_control.write_state", cannot_write)
+    monkeypatch.setattr("metatables.api.app.runtime_control.write_state", cannot_write)
     response = runtime.client.post("/runtime-mode/", json={"mode": "hosted"})
     assert response.status_code == 503 and "current mode remains active" in response.text
     assert not runtime.control.draining and runtime.events == []
@@ -324,7 +324,7 @@ def test_switch_rejects_unfinished_work(runtime, pending):
 def test_supervisor_persists_only_ready_workers_and_rolls_back(monkeypatch, tmp_path):
     import os
 
-    from api.app.development import DevelopmentSupervisor
+    from metatables.api.app.development import DevelopmentSupervisor
 
     configuration = tmp_path / "configuration.yaml"
     configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
@@ -340,7 +340,7 @@ def test_supervisor_persists_only_ready_workers_and_rolls_back(monkeypatch, tmp_
             boots.append(json.load(stream))
         child = Child(); children.append(child)
         return child
-    monkeypatch.setattr("api.app.development.subprocess.Popen", start)
+    monkeypatch.setattr("metatables.api.app.development.subprocess.Popen", start)
     supervisor = DevelopmentSupervisor(project_dir=tmp_path, configuration=configuration,
         process_env={},
         listener=SimpleNamespace(fileno=lambda: 999), token="t" * 48, admin_port=19473)
@@ -365,4 +365,4 @@ def test_supervisor_persists_only_ready_workers_and_rolls_back(monkeypatch, tmp_
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
