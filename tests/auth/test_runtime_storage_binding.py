@@ -128,6 +128,29 @@ def test_valid_local_restart_checks_schema_without_migrating(local):
     assert restarted.bootstrap.workspace.tables_path == local.workspace.tables_path
 
 
+@pytest.mark.parametrize("operation", ["query", "select", "insert", "update", "delete", "upsert"])
+def test_external_sql_target_reports_policy_conflict_before_credentials(local, monkeypatch, operation):
+    from mainsequence.client import Secret
+
+    monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("Resolved an external Secret"))
+    uid = uuid4()
+    with local.factory() as session:
+        session.add(DataSource(uid=uid, created_by_user_uid=local.identity.user_uid,
+            display_name="External reader", class_type="postgresql", is_default=False,
+            storage_access_mode="read_only", configuration={"host": "never-connect.invalid",
+                "database_name": "db", "database_user": "reader", "password_secret_uid": str(uuid4())}))
+        session.commit()
+    if operation == "query":
+        response = local.client.post("/meta-tables/run-query/", json={"data_source_uid": str(uid), "sql": "SELECT 1"})
+    else:
+        response = local.client.post("/meta-tables/execute-operation/", json={
+            "data_source_uid": str(uid), "operation": operation, "statement": {"sql": "SELECT 1"}})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "data_source_not_selected_runtime"
+    assert "read_rows()" in response.json()["detail"]["detail"]
+    assert local.app.state.runtime.binding.source_uid == local.workspace.data_source.uid
+
+
 def test_missing_hosted_catalog_cannot_be_selected_after_startup(monkeypatch):
     from fastapi import HTTPException
 

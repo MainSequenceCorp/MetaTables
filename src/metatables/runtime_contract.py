@@ -5,6 +5,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class DataSourceResolutionError(RuntimeError):
+    """The selected API cannot supply a usable, consistent DataSource target."""
+
+
 class HostedEnvironment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     uid: str | None
@@ -62,3 +66,27 @@ class RuntimeContext(BaseModel):
     paramstyle: Literal["named", "pyformat", "qmark"] | None
     data_source: dict | None
     default_schema: str | None
+
+    def require_data_source_uid(self) -> str:
+        """Validate runtime selection without changing the public dictionary shape."""
+        if self.data_source is None or self.data_source_error:
+            raise DataSourceResolutionError(
+                "The MetaTables API has no usable runtime DataSource. "
+                "Configure and initialize it in the application's Settings page."
+            )
+        uid = self.data_source.get("uid")
+        if not isinstance(uid, str) or not uid.strip():
+            raise DataSourceResolutionError(
+                "The MetaTables API returned a runtime DataSource without a valid UID."
+            )
+        return uid.strip()
+
+    def require_sql_dialect(self) -> tuple[str, str]:
+        """Read one coherent SQL wire contract from the selected runtime."""
+        self.require_data_source_uid()
+        expected = {"postgresql": "pyformat", "sqlite": "named", "mysql": "pyformat", "mssql": "qmark"}
+        if self.dialect not in expected or self.paramstyle != expected[self.dialect]:
+            raise DataSourceResolutionError(
+                "The MetaTables API returned an incomplete or inconsistent DataSource SQL dialect."
+            )
+        return self.dialect, self.paramstyle

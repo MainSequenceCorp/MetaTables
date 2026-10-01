@@ -1,4 +1,4 @@
-"""Resolve one API target from the deployment workflow or an explicit URL."""
+"""Resolve the Environment's API deployment or a local development URL."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
 from importlib.resources import files
+from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -37,7 +38,7 @@ class _Operation:
 
 _operation: ContextVar[_Operation | None] = ContextVar("metatables_api_operation", default=None)
 _lock = threading.RLock()
-_key: tuple[str, str] | None = None
+_key: tuple[str, ...] | None = None
 _pending: Future | None = None
 _generation = 0
 
@@ -79,6 +80,21 @@ def _validate_url(value: str) -> str:
     return value.rstrip("/")
 
 
+def _local_url(value: str) -> str:
+    url = _validate_url(value)
+    hostname = urlsplit(url).hostname
+    try:
+        loopback = hostname == "localhost" or ip_address(hostname).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise ApiResolutionError(
+            "METATABLES_API_URL is only for a loopback development API. "
+            "Unset it to discover the hosted deployment in the current Environment."
+        )
+    return url
+
+
 def _workflow_text() -> str:
     # Resolve our own source tree, never the consuming application's cwd.
     module = Path(__file__).resolve()
@@ -89,7 +105,7 @@ def _workflow_text() -> str:
     try:
         return files("metatables").joinpath("_api_workflow.yaml").read_text(encoding="utf-8")
     except OSError as exc:
-        raise ApiResolutionError("The installed MetaTables package is missing its API deployment workflow. Reinstall it or set METATABLES_API_URL.") from exc
+        raise ApiResolutionError("The installed MetaTables package is missing its API deployment workflow. Reinstall it.") from exc
 
 
 def deployment_name() -> str:
@@ -138,22 +154,37 @@ def _release_access(release, *, timeout: float = 30.0):
         time.sleep(min(delay, max(0, deadline - time.monotonic())))
 
 
-def _discover(generation: int) -> ApiEndpoint:
-    from mainsequence.client import ResourceRelease
+def _discover(generation: int, environment_uid: str) -> ApiEndpoint:
+    from mainsequence.client import CodeRepositoryBranch, ResourceRelease
 
     name = deployment_name()
     if "name" not in (ResourceRelease.FILTERSET_FIELDS or {}):
         raise ApiResolutionError("Install a compatible SDK with the exact-name ResourceRelease filter.")
-    # Explicit SDK discovery avoids the consumer's branch inference. The
-    # platform still enforces visibility; the exact name bounds the query.
-    matches = ResourceRelease.filter_admin(name=name, release_kind="fastapi", timeout=30)
+    # The API can belong to another repository. Resolve each candidate's owning
+    # Environment through public SDK metadata before selecting any release.
+    candidates = ResourceRelease.filter_admin(name=name, release_kind="fastapi", timeout=30)
+    for release in candidates:
+        if (release.name != name or release.release_kind != "fastapi" or not release.uid
+                or not release.code_repository_branch_uid):
+            raise ApiResolutionError("SDK discovery returned invalid API deployment ownership metadata.")
+    branch_uids = sorted({release.code_repository_branch_uid for release in candidates})
+    environments = {}
+    # Bound each metadata request and read shared owners only once per discovery.
+    for start in range(0, len(branch_uids), 100):
+        batch = branch_uids[start:start + 100]
+        for branch in CodeRepositoryBranch.filter(uid__in=batch, timeout=30):
+            if branch.uid not in batch or branch.uid in environments:
+                raise ApiResolutionError("SDK discovery returned unexpected API deployment ownership metadata.")
+            environments[branch.uid] = branch.organization_environment_uid
+        if any(uid not in environments for uid in batch):
+            raise ApiResolutionError("Cannot verify the Environment of every visible API deployment; check branch metadata access.")
+    matches = [release for release in candidates
+               if environments[release.code_repository_branch_uid] == environment_uid]
     if not matches:
-        raise ApiResolutionError(f"No visible FastAPI deployment named {name!r}. Apply the API workflow or set METATABLES_API_URL.")
+        raise ApiResolutionError(f"No visible FastAPI deployment named {name!r} in Environment {environment_uid!r}. Apply the API workflow in that Environment.")
     if len(matches) != 1:
-        raise ApiResolutionError(f"More than one visible FastAPI deployment named {name!r}; use distinct API deployment names or METATABLES_API_URL.")
+        raise ApiResolutionError(f"More than one visible FastAPI deployment named {name!r} in Environment {environment_uid!r}; remove duplicate deployments in that Environment.")
     release = matches[0]
-    if release.name != name or release.release_kind != "fastapi" or not release.uid:
-        raise ApiResolutionError("SDK discovery returned a deployment that does not match the API workflow.")
     access = _release_access(release)
     # Access tokens and admission state are deliberately excluded from this cache.
     endpoint = ApiEndpoint(_validate_url(access["rpc_url"]), str(release.uid), name, generation)
@@ -163,17 +194,21 @@ def _discover(generation: int) -> ApiEndpoint:
 
 
 def resolve_api_endpoint() -> ApiEndpoint:
-    """Resolve once per process/configuration; an explicit URL always wins."""
+    """Resolve once per platform/Environment, or select a loopback development API."""
     global _key, _pending, _generation
     operation = _operation.get()
     if operation is not None and operation.endpoint is not None:
         return operation.endpoint
     explicit = os.environ.get("METATABLES_API_URL", "").strip()
     if explicit:
+        explicit = _local_url(explicit)
         selected_key = ("explicit", explicit)
     else:
         from mainsequence.client import ResourceRelease
-        selected_key = ("automatic", ResourceRelease.get_object_url())
+        from mainsequence.code_repository_context import resolve_organization_environment_uid
+
+        environment_uid = resolve_organization_environment_uid("MetaTables API discovery")
+        selected_key = ("automatic", ResourceRelease.get_object_url(), environment_uid)
     with _lock:
         if _key != selected_key:
             _key, _pending = selected_key, None
@@ -184,7 +219,7 @@ def resolve_api_endpoint() -> ApiEndpoint:
         pending, generation = _pending, _generation
     if owner:
         try:
-            endpoint = ApiEndpoint(_validate_url(explicit), generation=generation) if explicit else _discover(generation)
+            endpoint = ApiEndpoint(explicit, generation=generation) if explicit else _discover(generation, environment_uid)
         except BaseException as exc:
             pending.set_exception(exc)
             with _lock:

@@ -20,6 +20,7 @@ from metatables.api.backend.backends.operations import (
 from metatables.api.backend.backends.registry import backend_for
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.integrations.runtime_binding import RuntimeBindingError
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import MetaTable
@@ -71,6 +72,14 @@ def _resolve_backend(sources, uid):
         return backend_for(sources.get(uid))
     except DataSourceAdmissionError as exc:
         raise HTTPException(exc.status_code, exc.code) from exc
+    except RuntimeBindingError as exc:
+        if exc.code != "data_source_not_selected_runtime":
+            raise HTTPException(503, "DataSource is unavailable.") from exc
+        raise HTTPException(409, {
+            "code": exc.code,
+            "detail": "SQL requires the selected runtime DataSource. "
+                      "Use registered-table read_rows() or iter_rows() for another source.",
+        }) from exc
     except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
         raise HTTPException(503, "DataSource is unavailable.") from exc
 

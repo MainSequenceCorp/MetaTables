@@ -81,3 +81,18 @@ def test_boundary_guard_rejects_platform_environment_fields_and_scope_aliases(tm
     for field in ('environment_uid', 'environment_name', 'scope_uid', 'scope_kind'):
         (source / 'bad_scope.py').write_text(f'def check(source, {field}):\n    return source.{field}\n')
         assert any('platform Environment' in error for error in check_boundaries(tmp_path))
+
+
+def test_endpoint_discovery_can_read_environment_without_replicating_catalog_policy(tmp_path):
+    source = tmp_path / "src/metatables"
+    source.mkdir(parents=True)
+    code = (
+        "from mainsequence.code_repository_context import resolve_organization_environment_uid\n"
+        "def select_release(branch):\n"
+        "    environment_uid = resolve_organization_environment_uid('API discovery')\n"
+        "    return branch.organization_environment_uid == environment_uid\n"
+    )
+    (source / "endpoint.py").write_text(code)
+    assert check_boundaries(tmp_path) == []
+    (source / "models.py").write_text(code)
+    assert any("platform Environment" in error for error in check_boundaries(tmp_path))

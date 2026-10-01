@@ -4675,7 +4675,7 @@ def _with_current_metatable_code_repository_context(payload):
     from metatables.runtime_context import get_runtime_context
     context = get_runtime_context()
     selected = payload_json.get("data_source_uid")
-    if selected and str(selected) != context.data_source["uid"]:
+    if selected and str(selected) != context.require_data_source_uid():
         raise ValueError("Requested DataSource differs from the effective API DataSource.")
     return payload_json
 
@@ -4691,7 +4691,9 @@ class PodDataSource:
 
     def set_remote_db(self):
         from metatables.runtime_context import get_runtime_context
-        self.data_source = DataSource(**get_runtime_context().data_source)
+        context = get_runtime_context()
+        uid = context.require_data_source_uid()
+        self.data_source = DataSource(**{**context.data_source, "uid": uid})
         return self.data_source
 
 

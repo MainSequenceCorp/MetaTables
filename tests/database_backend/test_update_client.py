@@ -18,6 +18,8 @@ from metatables.api.backend.persistence.updates import UpdateRepository
 def test_client_chunk_read_grants_and_authoritative_statistics(
     api_client, source, physical_table, monkeypatch
 ):
+    from metatables import transport, upload
+
     with api_client.factory() as session:
         table = CatalogRepository(session).register_table(
             TableRegistration(
@@ -62,13 +64,15 @@ def test_client_chunk_read_grants_and_authoritative_statistics(
     )
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object()))
-    monkeypatch.setattr(
-        models,
-        "make_request",
-        lambda *, r_type, url, payload=None, **kwargs: api_client.http.request(
-            r_type, urlsplit(url).path, json=(payload or {}).get("json")
-        ),
-    )
+    def request(*, r_type, url, payload=None, **kwargs):
+        return api_client.http.request(
+            r_type, urlsplit(url).path, json=(payload or {}).get("json"),
+            params=(payload or {}).get("params"),
+        )
+    monkeypatch.setattr(models, "make_request", request)
+    monkeypatch.setattr(models, "data_request", request)
+    monkeypatch.setattr(transport, "data_request", request)
+    monkeypatch.setattr(upload, "data_request", request)
     TimeIndexTableUpdate.post_data_frame_in_chunks(
         pd.DataFrame(
             [

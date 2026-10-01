@@ -11,6 +11,13 @@ Date: 2026-09-29
 
 Status: Accepted.
 
+Clarified 2026-10-01 (MetaTables #9): the compiler obtains the runtime DataSource
+UID, dialect and parameter style together, with no caller configuration. The
+default path covers PostgreSQL/TimescaleDB, SQLite, MySQL and MSSQL. An explicit
+different source must not inherit the runtime source's dialect. Offline explicit
+UID/dialect compilation remains supported but does not relax API execution
+binding. Optional external bounded reads retain ADR 0010's source selection.
+
 Amended 2026-09-29: one selected execution DataSource, explicit workflow and
 transaction ownership, first-bootstrap recovery, and a Compose database test suite.
 

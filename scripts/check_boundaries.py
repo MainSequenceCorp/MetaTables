@@ -23,10 +23,11 @@ SDK_MODULES = frozenset({
 })
 SHARED_MODULES = frozenset({'metatables.local_connection', 'metatables.local_files', 'metatables.sdk_compat', 'metatables.update_configuration_contract',
                            'metatables.transfer_contract', 'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs'})
-# Read-only platform provenance for the initialization descriptor. These exact
-# identifiers are allowed only at the SDK admission/display boundary; catalog
+# Read-only platform provenance for initialization and endpoint discovery. These exact
+# identifiers are allowed only at the SDK admission/display/discovery boundary; catalog
 # models, constraints and storage policy remain forbidden from owning them.
 DISPLAY_PROVENANCE = {
+    "src/metatables/endpoint.py": {"environment_uid", "organization_environment_uid", "resolve_organization_environment_uid"},
     "src/metatables/cli/local.py": {"sdk_session_environment", "vite_environment", "api_environment"},
     "src/metatables/sdk_compat.py": {"is_organization_admin"},
     'src/metatables/api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},

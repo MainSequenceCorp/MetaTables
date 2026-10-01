@@ -424,13 +424,13 @@ def test_python_client_import_read_and_writer_refresh(
 
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(PublicTable, "build_session", classmethod(lambda cls: object()))
-    monkeypatch.setattr(
-        models,
-        "make_request",
-        lambda *, r_type, url, payload=None, **kwargs: external_api.http.request(
-            r_type, urlsplit(url).path, json=(payload or {}).get("json")
-        ),
-    )
+    def request(*, r_type, url, payload=None, **kwargs):
+        return external_api.http.request(
+            r_type, urlsplit(url).path, json=(payload or {}).get("json"),
+            params=(payload or {}).get("params"),
+        )
+    monkeypatch.setattr(models, "make_request", request)
+    monkeypatch.setattr(models, "data_request", request)
     preview = PublicTable.import_from_data_source(source.uid, relation_names=["customers"])
     assert not preview["committed"]
     result = PublicTable.import_from_data_source(

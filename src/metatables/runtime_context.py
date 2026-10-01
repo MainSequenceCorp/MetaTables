@@ -54,10 +54,7 @@ def get_runtime_context() -> RuntimeContext:
     )
     raise_for_response(response)
     context = RuntimeContext.model_validate(response.json())
-    if context.data_source is None or context.data_source_error:
-        raise RuntimeError(
-            "The MetaTables API has no usable DataSource setting. Configure it in the application's Settings page."
-        )
+    context.require_data_source_uid()
     if context.git_source is not None and context.git_source != local_source_descriptor():
         raise RuntimeError(
             "Local API Git source changed; restart the API and client for this workspace."

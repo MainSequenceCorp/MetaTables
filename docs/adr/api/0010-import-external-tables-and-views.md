@@ -9,6 +9,15 @@ client and Vite import/Rows views. Verification and boundaries are recorded belo
 
 Owner: MetaTables API. The Python client and Vite application consume its contract.
 
+Clarified 2026-10-01 (MetaTables #9): default compiler calls discover the API's
+runtime DataSource automatically. Selecting an imported MetaTable for an optional
+external read uses that table's registered source through `read_rows()` or
+`iter_rows()` and the same API. It does not mutate the default, replace Environment
+selection or authorize external writes. Arbitrary external SQL and joins remain
+outside this implementation; SQL selection of another source reports a specific
+policy conflict. Client guides must show the working external read workflow and
+must not present `data_source_uid` alone as enabling arbitrary external SQL.
+
 Related decisions: [ADR 0002: Administration and ownership](0002-application-administration-and-table-ownership.md),
 [ADR 0007: Database-enforced table access](0007-database-enforced-table-access.md),
 [ADR 0008: Database backend contract](0008-mysql-mssql-table-workflows.md), and
