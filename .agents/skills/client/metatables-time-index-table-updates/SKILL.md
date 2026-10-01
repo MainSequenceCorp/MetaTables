@@ -17,6 +17,11 @@ this skill's `references/` directory. The client CLI bundles the matching versio
 guides and examples there, including their linked documents. In the MetaTables
 source checkout, read the same paths from the repository root.
 
+For application development and mutation tests, use the
+[local development skill](../metatables-local-development/SKILL.md) to select and
+verify local SQLite before writing, then return to the intended environment after
+verification within the requested scope.
+
 Read `docs/client/build-an-updater.md`,
 `docs/concepts/time-index-tables-and-updates.md`, and the tested
 `examples/updater.py`. Use `docs/client/read-existing-time-index-tables.md` and

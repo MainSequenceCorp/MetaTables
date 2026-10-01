@@ -207,6 +207,29 @@ def test_legacy_history_has_no_invented_graph(graph_app):
     run = response.json()
     assert graph(f, run)["availability"] == "unavailable"
     assert f.http.get("/table-update-runs/", params={"table_update_uid": str(f.updates["root"])}).json()["count"] == 1
+    history = f.http.get("/table-update-runs/").json()
+    assert history["count"] == 1
+    assert history["results"][0]["uid"] == run["uid"]
+    assert history["results"][0]["root_run_uid"] is None
+    assert history["results"][0]["graph_availability"] == "unavailable"
+    assert f.http.get("/table-update-runs/", params={"root_only": True}).json()["count"] == 0
+    root, _ = start(f)
+    dependency, _ = start(f, "shared", root)
+    history = f.http.get("/table-update-runs/", params={"root_only": True, "limit": 1}).json()
+    assert history["count"] == 1
+    assert history["results"][0]["uid"] == root["uid"]
+    all_runs = f.http.get("/table-update-runs/").json()
+    assert all_runs["count"] == 3
+    assert {r["uid"] for r in all_runs["results"]} == {root["uid"], dependency["uid"], run["uid"]}
+    older = f.http.get("/table-update-runs/", params={"limit": 1, "offset": 2}).json()
+    assert older["count"] == 3 and older["results"][0]["uid"] == run["uid"]
+    with Session(f.engine) as session:
+        GrantRepository(session).revoke_table_grant(table_uid=f.tables["root"],
+            principal_kind="user", principal_uid=f.actor.user_uid)
+        session.commit()
+    assert f.http.get("/table-update-runs/", params={"root_only": True}).json()["count"] == 0
+    remaining = f.http.get("/table-update-runs/").json()
+    assert remaining["count"] == 1 and remaining["results"][0]["uid"] == dependency["uid"]
 
 
 def test_concurrent_admission_is_one_run_and_oversized_plan_creates_nothing(graph_app, monkeypatch):

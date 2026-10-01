@@ -17,6 +17,11 @@ this skill's `references/` directory. The client CLI bundles the matching versio
 guides and examples there, including their linked documents. In the MetaTables
 source checkout, read the same paths from the repository root.
 
+For application development and mutation tests, use the
+[local development skill](../metatables-local-development/SKILL.md) to select and
+verify local SQLite before writing, then return to the intended environment after
+verification within the requested scope.
+
 Read `docs/client/define-and-migrate-tables.md`,
 `docs/concepts/table-contracts-and-lifecycle.md`, and the tested
 `examples/tables.py`. Managed authoring is migration-first: define SQLAlchemy
@@ -76,9 +81,18 @@ revision for every later schema change.
 
 ## Execute through the approved runtime
 
-Client-side `current`, `upgrade`, `downgrade`, direct migration connections, and
-database autogeneration are unsupported. `--sqlalchemy-url` does not bypass that
-boundary.
+Direct client-side Alembic execution, `current`, `downgrade`, migration
+connections and database autogeneration are unsupported. `--sqlalchemy-url` does
+not bypass that boundary. The supported upgrade command executes inside the API.
+After verifying Local mode and the selected DataSource, use:
+
+```bash
+metatables --local migrations upgrade --provider ledger
+```
+
+`ledger` is the approved alias, not a Python provider reference. Only `head` is
+supported. The global `--local` selects the running project's API connection;
+inspect runtime status because Admin can switch that API to Hosted.
 
 The API applies a provider through `POST /application-migrations/upgrade/`, which
 accepts only an alias listed in its `application_migration_providers`. The

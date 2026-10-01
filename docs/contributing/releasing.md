@@ -42,7 +42,9 @@ substitute for the published SDK in a release. The selected SDK artifact must
 provide ordinary `Secret.get_by_uid`, independent Git source context, and
 `CallerAssertionVerifier.from_environment` through its `server` extra.
 
-The minimum and lockfile now select published SDK `8.1.27`, which supplies those
+The next MetaTables stable release is `0.1.4`; its supported SDK range is
+`mainsequence[server]>=9.0.1,<10`. Development builds use `0.1.4.devN`.
+The minimum and lockfile now select published SDK `9.0.1`, which supplies those
 interfaces. Runtime compatibility is verified manually with the published artifact;
 package/static CI does not establish runtime compatibility. When changing the SDK
 minimum, update it in `pyproject.toml`, then run:
@@ -52,6 +54,14 @@ uv lock --upgrade-package mainsequence
 uv sync --frozen --all-extras
 uv run --frozen --all-extras python -m metatables.sdk_compat
 ```
+
+SDK 9.0.1 upgrade verification used a fresh Python 3.13 environment resolving
+the built MetaTables 0.1.4 wheel and the published SDK together with their declared
+dependencies. The SDK capability check and installed-wheel tests passed, including
+approved application migrations over loopback HTTP, tutorial updaters and readers,
+SQLite persistence across API restart, and copied client skills. These checks
+exercise local SQLite; they do not establish hosted deployment or other database
+engine compatibility. The stable 0.1.4 publication remains a release step.
 
 The reusable `checks.yml` runs on pull requests and is called by both publishing
 workflows. It checks the lockfile, Ruff, the documentation build, distribution

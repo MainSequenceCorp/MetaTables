@@ -75,8 +75,9 @@ exact paths and evidence classifications.
 
 ## Run logs
 
-The Admin **Runs** menu reads root invocations through
-`GET /table-update-runs/?root_only=true`. Select a root or dependency run with
+The Admin **Runs** menu reads all recorded attempts through
+`GET /table-update-runs/`. Its optional **Root invocations** filter sends
+`root_only=true`. Select a root or dependency run with
 `GET /table-update-runs/{run_uid}/graph/` to inspect its saved topology and node
 states. This graph uses that invocation's attempt records, not mutable updater
 details. Current access filters every graph and log read. See

@@ -55,6 +55,10 @@ Copy the installed client's skills into a consuming application explicitly:
 metatables copy-metatables-skills --path /path/to/application
 ```
 
+The local development skill guides application work through local SQLite setup,
+verified test writes, and an explicit switch back to the intended environment.
+The other skills cover table contracts, application migrations and producers.
+
 The command uses the Main Sequence SDK helper, writes to
 `.agents/skills/metatables/`, and records the client version. It works without
 login or an API. Use `--dry-run` to preview the copy, or put global `--json` before
