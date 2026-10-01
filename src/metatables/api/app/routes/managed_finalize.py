@@ -1,0 +1,244 @@
+"""Finalize reserved Alembic-managed MetaTables from current physical shape."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from metatables.api.app.auth.boundary import trusted_actor_facts
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.routes.table_introspection import data_source_provider
+from metatables.api.backend.backends.operations import (
+    PhysicalConnectionUnavailable,
+    PhysicalIntrospectionError,
+    introspect_physical_table,
+)
+from metatables.api.backend.contracts.table_contracts import ContractValidationError
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
+from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.integrations.data_source_provider import DataSourceProvider
+from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from metatables.api.backend.operations.finalize_managed import contract_from_physical_snapshot
+from metatables.api.backend.operations.register_catalog import time_index_spec_from_contract
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.locking import lock_catalog
+from metatables.api.backend.persistence.models import (
+    MetaTable,
+    MetaTableColumn,
+    MetaTableForeignKey,
+    MetaTableIndex,
+    TimeIndexTable,
+)
+from metatables.api.backend.persistence.projections import (
+    materialize_contract_projection,
+    resolved_foreign_key_targets,
+)
+
+router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
+
+
+class FinalizeManagedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    meta_table_uids: list[UUID] = Field(min_length=1, max_length=200)
+    migration_package: str | None = Field(default=None, max_length=128)
+    migration_namespace: str | None = Field(default=None, max_length=255)
+    migration_provider_key: str | None = Field(default=None, max_length=384)
+    alembic_version_meta_table_uid: UUID | None = None
+    alembic_revision: str | None = Field(default=None, max_length=255)
+    code_repository_context: dict[str, Any] | None = None
+
+
+def physical_finalization_introspector() -> Callable[..., dict]:
+    return introspect_physical_table
+
+
+def _row(table: MetaTable | None, uid: UUID, *, previous: str = "unknown", exists: bool = False,
+         finalized: bool = False, deleted: bool = False, error: dict | None = None,
+         specialization: TimeIndexTable | None = None) -> dict:
+    return {
+        "meta_table_uid": str(uid),
+        "identifier": table.identifier if table else None,
+        "physical_schema": table.physical_schema if table else None,
+        "physical_table_name": table.physical_table_name if table else None,
+        "previous_provisioning_status": previous,
+        "provisioning_status": "deleted" if deleted else table.provisioning_status if table else "unknown",
+        "table_kind": "time_indexed" if specialization else "relational" if table else "unknown",
+        "time_indexed": specialization is not None,
+        "cadence": specialization.cadence if specialization else None,
+        "finalized": finalized,
+        "physical_table_exists": exists,
+        "deleted": deleted,
+        "schema_management_mode": table.schema_management_mode if table else None,
+        "migration_package": table.migration_package if table else None,
+        "migration_namespace": table.migration_namespace if table else None,
+        "migration_provider_key": table.migration_provider_key if table else None,
+        "alembic_version_meta_table_uid": (
+            str(table.alembic_version_meta_table_uid) if table and table.alembic_version_meta_table_uid else None
+        ),
+        "alembic_revision": table.alembic_revision if table else None,
+        "error": error,
+    }
+
+
+@router.post("/finalize-managed/")
+def finalize_managed(
+    payload: FinalizeManagedRequest,
+    response: Response,
+    actor: TrustedActorFacts = Depends(trusted_actor_facts),
+    session: Session = Depends(catalog_session),
+    sources: DataSourceProvider = Depends(data_source_provider),
+    physical_introspect: Callable[..., dict] = Depends(physical_finalization_introspector),
+) -> dict:
+    """Reconcile each requested row and return a per-table result envelope."""
+    requested = list(dict.fromkeys(payload.meta_table_uids))
+    lock_catalog(session)
+    guards = {
+        "migration_package": payload.migration_package,
+        "migration_namespace": payload.migration_namespace,
+        "migration_provider_key": payload.migration_provider_key or (
+            f"{payload.migration_package}:{payload.migration_namespace}"
+            if payload.migration_package and payload.migration_namespace else None
+        ),
+    }
+    version_root = payload.alembic_version_meta_table_uid
+    root_table = session.get(MetaTable, version_root) if version_root is not None else None
+    if version_root is not None and (root_table is None or root_table.management_mode != 'platform_managed' or root_table.schema_management_mode != 'alembic_managed' or (root_table.alembic_version_meta_table_uid is not None) or any((value is not None and getattr(root_table, field) != value for field, value in guards.items())) or (not GrantRepository(session).may_access_table(table_uid=version_root, actor=actor, edit=True))):
+        raise HTTPException(status_code=404, detail="Alembic version MetaTable was not found.")
+    rows = []
+    source_uid = None
+    for uid in requested:
+        table = session.get(MetaTable, uid, with_for_update=True)
+        if (
+            table is None or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, edit=True)
+        ):
+            rows.append(_row(None, uid, error={"code": "meta_table_not_found", "detail": "MetaTable was not found."}))
+            continue
+        previous = table.provisioning_status
+        specialization = session.get(TimeIndexTable, uid)
+        if source_uid is None:
+            source_uid = table.data_source_uid
+        if source_uid != table.data_source_uid or (
+            root_table is not None and root_table.data_source_uid != table.data_source_uid
+        ):
+            rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                             error={"code": "mixed_data_sources", "detail": "All finalized MetaTables must use one data source."}))
+            continue
+        if table.management_mode != "platform_managed" or table.schema_management_mode != "alembic_managed":
+            rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                             error={"code": "not_alembic_managed", "detail": "Only Alembic-managed MetaTables may be finalized."}))
+            continue
+        if any(value is not None and getattr(table, field) != value for field, value in guards.items()):
+            rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                             error={"code": "provider_mismatch", "detail": "MetaTable belongs to another Alembic provider."}))
+            continue
+        try:
+            source = sources.get(table.data_source_uid)
+            snapshot = physical_introspect(
+                source=source, physical_schema=table.physical_schema,
+                physical_table_name=table.physical_table_name,
+            )
+        except PhysicalIntrospectionError as exc:
+            if exc.code == "physical_table_not_found":
+                if uid == version_root:
+                    rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                                     error={"code": "physical_table_missing", "detail": "Alembic version table is missing."}))
+                else:
+                    rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                                     finalized=True, deleted=True))
+                    session.delete(table)
+                continue
+            rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
+                             error={"code": exc.code, "detail": "Physical introspection failed."}))
+            continue
+        except DataSourceAdmissionError as exc:
+            session.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+        except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
+            session.rollback()
+            raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
+        try:
+            with session.begin_nested():
+                contract = contract_from_physical_snapshot(
+                    session=session, table=table, snapshot=snapshot
+                )
+                targets = resolved_foreign_key_targets(
+                    session, data_source_uid=table.data_source_uid, contract=contract,
+                )
+                session.execute(delete(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
+                session.execute(delete(MetaTableIndex).where(MetaTableIndex.meta_table_uid == uid))
+                session.execute(delete(MetaTableColumn).where(MetaTableColumn.meta_table_uid == uid))
+                session.flush()
+                table.table_contract = contract
+                table.contract_version = contract["version"]
+                authoring = contract.get("authoring") or {}
+                has_time_profile = (
+                    contract.get("table_kind") == "time_indexed"
+                    or isinstance(authoring, dict) and isinstance(authoring.get("time_indexed"), dict)
+                )
+                if specialization is None and has_time_profile:
+                    spec = time_index_spec_from_contract({}, contract)
+                    specialization = TimeIndexTable(
+                        meta_table_uid=uid,
+                        time_index_name=spec.time_index_name,
+                        index_names=list(spec.index_names),
+                        storage_layout=spec.normalized_layout(),
+                        cadence=spec.cadence,
+                        partition_strategy=(
+                            (authoring.get("time_indexed") or {}).get("partition_strategy")
+                            if isinstance(authoring, dict) else None
+                        ) or "backend_default",
+                    )
+                    session.add(specialization)
+                    table.kind = "time_index"
+                table.physical_schema = contract["physical"]["schema"] or table.physical_schema
+                table.introspection_snapshot = snapshot
+                table.provisioning_status = "active"
+                table.protect_from_deletion = True
+                if "alembic_revision" in payload.model_fields_set:
+                    table.alembic_revision = payload.alembic_revision
+                if version_root is not None and uid != version_root:
+                    table.alembic_version_meta_table_uid = version_root
+                materialize_contract_projection(
+                    session, table=table, contract=contract, foreign_key_targets=targets
+                )
+            rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                             exists=True, finalized=previous != "active"))
+        except (CatalogInvariantError, ContractValidationError, IntegrityError) as exc:
+            rows.append(_row(
+                table, uid, previous=previous, specialization=specialization, exists=True,
+                error={
+                    "code": getattr(exc, "code", "physical_contract_reconciliation_failed"),
+                    "detail": "Physical table contract could not be reconciled.",
+                },
+            ))
+            continue
+    try:
+        session.commit()
+    except (IntegrityError, SQLAlchemyError) as exc:
+        session.rollback()
+        raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
+    finalized_count = sum(row["finalized"] for row in rows)
+    active_count = sum(row["provisioning_status"] == "active" for row in rows)
+    reserved_count = sum(row["provisioning_status"] == "reserved" for row in rows)
+    failed_count = sum(row["error"] is not None for row in rows)
+    deleted_count = sum(row["deleted"] for row in rows)
+    result = {
+        "ok": failed_count == 0 and reserved_count == 0,
+        "finalized_count": finalized_count,
+        "active_count": active_count,
+        "deleted_count": deleted_count,
+        "reserved_count": reserved_count,
+        "failed_count": failed_count,
+        "tables": rows,
+    }
+    response.status_code = 200 if result["ok"] else 409
+    return result

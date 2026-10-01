@@ -74,8 +74,8 @@ def test_vite_registries_through_real_local_api(api_runtime, tmp_path):
 
 @pytest.fixture(params=["sqlite", "sqlite_override", "postgresql"])
 def api_runtime(request, tmp_path, monkeypatch):
-    from examples.tutorial import updaters as tutorial_updaters
-    from examples.tutorial.migrations import migration
+    from metatables.examples.tutorial import updaters as tutorial_updaters
+    from metatables.examples.tutorial.migrations import migration
 
     # Existing runtime tests control the tutorial's draw; failure tests override it.
     monkeypatch.setattr(tutorial_updaters, 'random', lambda: 0.75)
@@ -94,8 +94,8 @@ def api_runtime(request, tmp_path, monkeypatch):
     from mainsequence.client import Secret
     from mainsequence.client.models_user import User
 
-    from api.app.main import create_app
-    from api.app.runtime import RuntimeConfig
+    from metatables.api.app.main import create_app
+    from metatables.api.app.runtime import RuntimeConfig
 
     source = GitCodeRepositorySourceContext(
         repository_root=tmp_path / "checkout",
@@ -162,7 +162,7 @@ def api_runtime(request, tmp_path, monkeypatch):
         from sqlalchemy import create_engine
         from sqlalchemy.engine import make_url
 
-        from api.app.auth import boundary
+        from metatables.api.app.auth import boundary
         parsed = make_url(url)
         assert parsed.host == "127.0.0.1" and parsed.database == "metatables_test_physical"
         monkeypatch.setattr("mainsequence.client.Secret.get_by_uid", lambda uid, **kwargs: SimpleNamespace(value=__import__('pydantic').SecretStr('test-caller-password-seed')))
@@ -299,11 +299,11 @@ def api_runtime(request, tmp_path, monkeypatch):
 def test_real_tutorial(api_runtime):
     from alembic import command
 
-    from examples.tutorial.migrations import migration
-    from examples.tutorial.operations import read_returns, seed_assets
-    from examples.tutorial.tables import Asset, DailyClose, DailyReturn
-    from examples.tutorial.updaters import run_pipeline
     from metatables import MetaTable
+    from metatables.examples.tutorial.migrations import migration
+    from metatables.examples.tutorial.operations import read_returns, seed_assets
+    from metatables.examples.tutorial.tables import Asset, DailyClose, DailyReturn
+    from metatables.examples.tutorial.updaters import run_pipeline
     from metatables.migrations import alembic_config_for_provider
     from metatables.runtime_context import get_runtime_context
 
@@ -401,11 +401,11 @@ def test_real_tutorial(api_runtime):
 
 @pytest.mark.parametrize("api_runtime", ["sqlite", "sqlite_override", "postgresql"], indirect=True)
 def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_runtime, monkeypatch):
-    from api.backend.persistence.models import MetaTableGrant
-    from examples.scripts.setup_metatables import setup_metatables
-    from examples.tutorial.operations import read_returns, seed_assets
-    from examples.tutorial.updaters import run_pipeline
     from metatables import MetaTable
+    from metatables.api.backend.persistence.models import MetaTableGrant
+    from metatables.examples.scripts.setup_metatables import setup_metatables
+    from metatables.examples.tutorial.operations import read_returns, seed_assets
+    from metatables.examples.tutorial.updaters import run_pipeline
 
     assert MetaTable.filter() == []
     first = setup_metatables()
@@ -430,7 +430,7 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     assert len(read_returns('SPY')) == 22
     api_runtime.restart()
     assert roots[0].get_graph() == saved_graph
-    from examples.tutorial.updaters import RecordedPrices
+    from metatables.examples.tutorial.updaters import RecordedPrices
     with monkeypatch.context() as failure:
         def fail_prices(self):
             raise RuntimeError('intentional price failure')
@@ -474,11 +474,11 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
 def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_states(
     api_runtime, monkeypatch
 ):
-    from examples.scripts.setup_metatables import setup_metatables
-    from examples.tutorial import updaters
-    from examples.tutorial.operations import read_returns, read_volatility, seed_assets
-    from examples.tutorial.tables import DailyClose, DailyReturn, RollingVolatility
     from metatables import MetaTable, TableUpdateRun
+    from metatables.examples.scripts.setup_metatables import setup_metatables
+    from metatables.examples.tutorial import updaters
+    from metatables.examples.tutorial.operations import read_returns, read_volatility, seed_assets
+    from metatables.examples.tutorial.tables import DailyClose, DailyReturn, RollingVolatility
     from metatables.runtime_context import get_runtime_context
 
     context = get_runtime_context()

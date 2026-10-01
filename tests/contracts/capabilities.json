@@ -17,6 +17,7 @@
     "DEFAULT_ALEMBIC_VERSION_TABLE_NAME",
     "DEFAULT_PLATFORM_MANAGED_PROVISIONING",
     "DataSource",
+    "DataSourceResolutionError",
     "LastUpdateIndexTimePayload",
     "LastUpdateMultiIndexStatsPayload",
     "ManagedMetaTableCollectionCreateRow",

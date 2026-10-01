@@ -7,15 +7,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import trusted_actor_facts
-from api.app.auth.local_actor import catalog_session
-from api.app.routes.table_update_pipeline import router
-from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base
-from api.backend.persistence.updates import UpdateRepository
+from metatables.api.app.auth.boundary import trusted_actor_facts
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.routes.table_update_pipeline import router
+from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base
+from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 def test_pipeline_links_visibility_and_revocation(tmp_path):

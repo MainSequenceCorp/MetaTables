@@ -8,10 +8,13 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
-from api.backend.contracts.table_contracts import ContractValidationError, normalize_table_contract
-from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.models import (
+from metatables.api.backend.contracts.table_contracts import (
+    ContractValidationError,
+    normalize_table_contract,
+)
+from metatables.api.backend.domain.catalog_rules import TableRegistration
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.models import (
     Base,
     MetaTable,
     MetaTableColumn,
@@ -108,7 +111,7 @@ def test_registration_persists_normalized_contract_and_projections(session):
 
 @pytest.mark.parametrize("unique", [True, False])
 def test_refresh_self_reference_uses_new_composite_key_projection(session, unique):
-    from api.backend.operations.import_relations import replace_projection
+    from metatables.api.backend.operations.import_relations import replace_projection
 
     row = CatalogRepository(session).register_table(_registration(
         data_source_uid=uuid4(), name="hierarchy", contract=_contract("hierarchy"),

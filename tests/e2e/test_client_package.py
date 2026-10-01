@@ -17,11 +17,14 @@ from metatables.cli.app import app
 
 
 def test_unconfigured_metatable_client_uses_automatic_discovery(monkeypatch):
+    from mainsequence import code_repository_context
+
     from metatables import endpoint
 
     monkeypatch.delenv("METATABLES_API_URL", raising=False)
     endpoint.reset_api_endpoint()
-    monkeypatch.setattr(endpoint, "_discover", lambda generation: endpoint.ApiEndpoint("https://automatic.test"))
+    monkeypatch.setattr(code_repository_context, "resolve_organization_environment_uid", lambda operation: "environment")
+    monkeypatch.setattr(endpoint, "_discover", lambda generation, environment_uid: endpoint.ApiEndpoint("https://automatic.test"))
     assert MetaTable.ROOT_URL is None
     assert MetaTable.get_object_url() == "https://automatic.test/meta-tables"
     endpoint.reset_api_endpoint()
@@ -43,9 +46,10 @@ def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkey
         assert session is not platform_session
         assert session.headers["X-MetaTables-Local-Token"] == "local-private-token" * 3
     assert "X-MetaTables-Local-Token" not in platform_session.headers
-    monkeypatch.setenv("METATABLES_API_URL", "https://metatables.example.test")
-    assert MetaTable.build_session() is platform_session
-    assert "X-MetaTables-Local-Token" not in MetaTable.build_session().headers
+    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
+    with api_endpoint_scope(ApiEndpoint("https://metatables.example.test", release_uid="hosted-release")):
+        assert MetaTable.build_session() is not platform_session
+        assert "X-MetaTables-Local-Token" not in MetaTable.build_session().headers
 
 
 @pytest.mark.parametrize(
@@ -59,14 +63,14 @@ def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkey
     ],
 )
 def test_client_uses_resource_endpoint_paths(monkeypatch, model, path):
-    monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
-    assert model.get_object_url() == f"https://metatables.test/{path}"
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18501")
+    assert model.get_object_url() == f"http://127.0.0.1:18501/{path}"
 
 
 def test_named_update_run_lookup_uses_metatables_origin(monkeypatch):
-    monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18501")
     assert TimeIndexTableUpdate.get_object_url("TableUpdateRun") == (
-        "https://metatables.test/table-update-runs"
+        "http://127.0.0.1:18501/table-update-runs"
     )
 
 
@@ -77,8 +81,8 @@ def test_effective_data_source_is_an_api_owned_projection():
     assert "organization_uid" not in DataSource.model_fields
 
 
-def test_release_url_configures_all_metatables_models(monkeypatch):
-    monkeypatch.setenv("METATABLES_API_URL", "https://release-uid.fapi.example.test/")
+def test_local_url_configures_all_metatables_models(monkeypatch):
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18502/")
     for model, path in (
         (MetaTable, "meta-tables"),
         (TimeIndexMetaTable, "time-index-meta-tables"),
@@ -87,9 +91,9 @@ def test_release_url_configures_all_metatables_models(monkeypatch):
         (TableUpdateRun, "table-update-runs"),
     ):
         assert model.ROOT_URL is None
-        assert model.get_object_url() == f"https://release-uid.fapi.example.test/{path}"
+        assert model.get_object_url() == f"http://127.0.0.1:18502/{path}"
     assert TimeIndexTableUpdate.get_object_url("TableUpdateRun") == (
-        "https://release-uid.fapi.example.test/table-update-runs"
+        "http://127.0.0.1:18502/table-update-runs"
     )
     from mainsequence.client import Secret as PlatformSecret
     assert not issubclass(DataSource, PlatformSecret)

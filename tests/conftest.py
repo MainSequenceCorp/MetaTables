@@ -24,7 +24,7 @@ def stub_git_source(monkeypatch, tmp_path):
 
 @pytest.fixture
 def stub_source_metadata(monkeypatch):
-    from api.app.routes import table_response
+    from metatables.api.app.routes import table_response
 
     class Provider:
         def metadata(self, uid, **scope):

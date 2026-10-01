@@ -13,15 +13,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from api.app import runtime
-from api.app.auth import boundary, local_actor
-from api.app.auth.caller_assertions import AuthenticatedCaller, InvalidCallerAssertion
-from api.app.main import create_app
-from api.app.runtime import LocalIdentity, RuntimeConfig
-from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base
+from metatables.api.app import runtime
+from metatables.api.app.auth import boundary, local_actor
+from metatables.api.app.auth.caller_assertions import AuthenticatedCaller, InvalidCallerAssertion
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
+from metatables.api.backend.domain.catalog_rules import TableRegistration
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base
 
 TOKEN = "t" * 48
 BASE_URL = "http://127.0.0.1:18473"
@@ -35,10 +35,10 @@ def fake_listener_for_asgi_transport(monkeypatch, tmp_path):
     monkeypatch.setenv("METATABLES_LOCAL_STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
     monkeypatch.delenv("METATABLES_DATA_SOURCE_UID", raising=False)
-    from api.backend.integrations import credential_keys
-    from api.backend.integrations.credential_keys import FileKeyProvider
+    from metatables.api.backend.integrations import credential_keys
+    from metatables.api.backend.integrations.credential_keys import FileKeyProvider
     monkeypatch.setattr(credential_keys, "key_provider", lambda *_: FileKeyProvider(tmp_path / "keys"))
-    from api.app.bootstrap import RuntimeBootstrap
+    from metatables.api.app.bootstrap import RuntimeBootstrap
     original = RuntimeBootstrap.__init__
     def initialize(self, *args):
         original(self, *args)
@@ -51,7 +51,7 @@ def fake_listener_for_asgi_transport(monkeypatch, tmp_path):
 def make_local_identity(monkeypatch, tmp_path):
     from mainsequence.code_repository_context import get_git_source_context
 
-    from api.backend.integrations.local_workspace import LocalWorkspace
+    from metatables.api.backend.integrations.local_workspace import LocalWorkspace
     source = get_git_source_context()
     def make(user, scope):
         workspace = LocalWorkspace(scope, source, tmp_path / "metatables.sqlite")
@@ -140,7 +140,7 @@ def test_local_startup_resolves_sdk_once_and_pure_routes_need_no_directory(monke
 
 
 def test_browser_uses_api_workspace_without_git_header(monkeypatch, make_local_identity):
-    from api.backend.integrations.local_workspace import source_descriptor
+    from metatables.api.backend.integrations.local_workspace import source_descriptor
 
     identity = make_local_identity(uuid4(), uuid4())
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
@@ -154,7 +154,7 @@ def test_browser_uses_api_workspace_without_git_header(monkeypatch, make_local_i
 def test_optional_native_client_source_still_rejects_other_checkouts(monkeypatch, make_local_identity):
     import json
 
-    from api.backend.integrations.local_workspace import source_descriptor
+    from metatables.api.backend.integrations.local_workspace import source_descriptor
 
     identity = make_local_identity(uuid4(), uuid4())
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
@@ -184,7 +184,7 @@ def test_api_git_drift_is_rejected_without_client_git_header(monkeypatch, make_l
 
 
 def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(monkeypatch, make_local_identity):
-    from api.backend.persistence.models import Namespace, NamespaceGrant
+    from metatables.api.backend.persistence.models import Namespace, NamespaceGrant
 
     identity = make_local_identity(uuid4(), uuid4())
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
@@ -275,7 +275,7 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
         with local_client(local_config()) as client:
             from dataclasses import replace
 
-            from api.backend.integrations.runtime_binding import RuntimeStorageBinding
+            from metatables.api.backend.integrations.runtime_binding import RuntimeStorageBinding
             client.app.state.runtime = replace(client.app.state.runtime, bootstrap=None, binding=RuntimeStorageBinding("sqlite:///fixture", identity.workspace))
             url = f"/meta-tables/{table_uid}/validate-contract"
             headers = {"Origin": "http://localhost:8090"}
@@ -333,7 +333,7 @@ def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatc
         with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
             from dataclasses import replace
 
-            from api.backend.integrations.runtime_binding import RuntimeStorageBinding
+            from metatables.api.backend.integrations.runtime_binding import RuntimeStorageBinding
             client.app.state.runtime = replace(client.app.state.runtime, bootstrap=None, binding=RuntimeStorageBinding("postgresql://fixture/catalog"))
             headers = {"X-MainSequence-Caller-Assertion": "verified"}
             filters = { "limit": 10}
@@ -456,4 +456,4 @@ def test_browser_origin_allowlist_is_explicit_and_configurable():
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))

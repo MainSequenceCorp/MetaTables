@@ -5,9 +5,9 @@ from uuid import uuid4
 
 import pytest
 
-from api.backend.backends.adapters.source_validation import validate_connection
-from api.backend.integrations.catalog_data_sources import resolve_source
-from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from metatables.api.backend.backends.adapters.source_validation import validate_connection
+from metatables.api.backend.integrations.catalog_data_sources import resolve_source
+from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
 
 def source(engine, **configuration):

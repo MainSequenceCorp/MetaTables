@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from api.backend.domain.index_statistics import IndexStatisticsError, merge_index_statistics
+from metatables.api.backend.domain.index_statistics import (
+    IndexStatisticsError,
+    merge_index_statistics,
+)
 
 
 def test_nested_progress_and_column_bounds_merge_without_regression():

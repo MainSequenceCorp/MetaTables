@@ -4,7 +4,7 @@ Start with an existing table you can view. Complete [installation and
 connection](installation-and-connection.md), then run:
 
 ```bash
-python -m examples.quickstart TABLE_UID
+python -m metatables.examples.quickstart TABLE_UID
 ```
 
 The [example](../examples/quickstart.py) retrieves the resource through

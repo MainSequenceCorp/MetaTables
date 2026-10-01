@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from mainsequence.server.caller_assertions import AuthenticatedCaller, CallerAssertionVerifier
 
-from api.app.auth.caller_assertions import (
+from metatables.api.app.auth.caller_assertions import (
     ASSERTION_HEADER,
     CallerAssertionUnavailable,
     InvalidCallerAssertion,

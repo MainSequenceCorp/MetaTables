@@ -125,7 +125,7 @@ def vite_environment(source: Mapping[str, str], *, token: str, port: int) -> dic
 
 def api_environment(source: Mapping[str, str], *, runtime: str, **_transport) -> dict[str, str]:
     """Mode is an explicit worker argument; environment carries private inputs only."""
-    from api.app.development import worker_process_env
+    from metatables.api.app.development import worker_process_env
     return worker_process_env(source, runtime)
 
 
@@ -176,7 +176,7 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
     vite_entrypoint = admin_dir / "node_modules/vite/bin/vite.js" if admin_dir else None
     if vite_entrypoint and not vite_entrypoint.is_file():
         raise RuntimeError("Run npm ci in metatablesadmin before launching")
-    from api.app.configuration import DeploymentConfiguration
+    from metatables.api.app.configuration import DeploymentConfiguration
     configuration = (args.configuration or project_dir / "configuration.yaml").resolve()
     default_missing = args.configuration is None and not configuration.exists()
     try:
@@ -223,7 +223,7 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
 
 def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
                   default_missing, deployment, source, open_browser):
-    from api.app.development import DevelopmentSupervisor
+    from metatables.api.app.development import DevelopmentSupervisor
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -251,7 +251,7 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
         else:
             config_args = [] if default_missing else ["--configuration", str(configuration)]
             children.append(subprocess.Popen(
-                [sys.executable, "-m", "api.app.development", "--hosted-listener-fd",
+                [sys.executable, "-m", "metatables.api.app.development", "--hosted-listener-fd",
                  str(listener.fileno()), *config_args], cwd=project_dir,
                 env=api_environment(source, runtime="hosted"), pass_fds=(listener.fileno(),)))
         if admin_dir:

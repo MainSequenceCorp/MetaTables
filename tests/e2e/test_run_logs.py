@@ -12,11 +12,11 @@ import structlog.contextvars as cvars
 from mainsequence.logconf import logger
 from sqlalchemy import select
 
-from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import UpdateRun
-from api.backend.persistence.updates import UpdateRepository
+from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import UpdateRun
+from metatables.api.backend.persistence.updates import UpdateRepository
 from metatables.local_run_logs import LocalLogWriter, ensure_store, store_path
 from metatables.log_contract import LogCapture
 from metatables.run_logging import run_log_context
@@ -27,7 +27,7 @@ from tests.auth.test_runtime_bootstrap import bootstrap_client
 @pytest.fixture
 def log_app(bootstrap_client, monkeypatch):
     monkeypatch.setattr(
-        "api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True)
+        "metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True)
     )
     http, path, make = bootstrap_client
     response = http.post("/runtime-bootstrap/migrate/")
@@ -363,7 +363,7 @@ def test_hosted_adapter_uses_generic_sdk_filter_and_same_response(log_app, monke
     )
     f.http.app.state.runtime = replace(f.state, config=replace(f.state.config, local_mode=False))
     # Keep the same fixture identity admission while using the hosted reader.
-    from api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
 
     f.http.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
         user_uid=f.state.identity.user_uid
@@ -386,7 +386,7 @@ def test_hosted_adapter_uses_generic_sdk_filter_and_same_response(log_app, monke
 
 
 def test_snapshot_lifetime_runtime_binding_and_missing_capture(log_app, monkeypatch):
-    from api.backend.integrations import run_logs
+    from metatables.api.backend.integrations import run_logs
 
     f = log_app
     run = start(f)

@@ -11,17 +11,22 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import app
-from api.app.routes.update_chunk_insert import data_source_provider, physical_chunk_writer
-from api.backend.backends.adapters.postgresql_time_index_write import TimeIndexWriteSnapshot
-from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, TimeIndexTable, UploadReceipt
-from api.backend.persistence.updates import UpdateRepository
 from metatables import TimeIndexTableUpdate
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import app
+from metatables.api.app.routes.update_chunk_insert import (
+    data_source_provider,
+    physical_chunk_writer,
+)
+from metatables.api.backend.backends.adapters.postgresql_time_index_write import (
+    TimeIndexWriteSnapshot,
+)
+from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, TimeIndexTable, UploadReceipt
+from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path, monkeypatch):
@@ -31,7 +36,7 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
 
     # This test covers the client wire and catalog admission with a fake physical
     # source. Real database caller admission is exercised by the engine matrix.
-    monkeypatch.setattr("api.backend.backends.operations.caller_table_source",
+    monkeypatch.setattr("metatables.api.backend.backends.operations.caller_table_source",
                         lambda source, session, actor, **kwargs: source)
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
@@ -97,7 +102,7 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
     app.dependency_overrides[physical_chunk_writer] = lambda: physical_write
     try:
         with TestClient(app) as client:
-            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
                 upload, "data_request",

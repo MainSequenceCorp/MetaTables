@@ -12,16 +12,16 @@ from scripts.check_distribution_sources import check
 def _distributions(project, *, metadata_name="mainsequence-metatable", metadata_version="0.1.0", omit=None, stale=False, license_expression="MIT", artifact_license="License terms", license_file_metadata=True):
     (project / "pyproject.toml").write_text('[project]\nname = "mainsequence-metatable"\nversion = "0.1.0"\nlicense = "MIT"\nlicense-files = ["LICENSE"]\n')
     sources = {
-        "api/__init__.py": "",
+        "src/metatables/api/__init__.py": "",
         "src/metatables/__init__.py": "",
         "src/metatables/_admin_source.json": '{"repository":"fixture/admin","revision":"pinned","tree_sha256":"fixture"}\n',
-        "api/backend/migrations/script.py.mako": "template",
+        "src/metatables/api/backend/migrations/script.py.mako": "template",
         "src/metatables/migrations/templates/env.py.mako": "template",
         "src/metatables/migrations/templates/script.py.mako": "template",
         "docs/example.md": "example",
         ".agents/skills/client/metatables-test/SKILL.md": "Read `docs/example.md`.",
         ".mainsequence/workflows/metatables-api.yaml": "resources: []\n",
-        "api/metatables/configuration.yaml": "local_mode_available: false\n",
+        "src/metatables/api/metatables/configuration.yaml": "local_mode_available: false\n",
         "uv.lock": "version = 1",
         "LICENSE": "License terms",
     }
@@ -36,7 +36,7 @@ def _distributions(project, *, metadata_name="mainsequence-metatable", metadata_
         headers += b"License-File: LICENSE\n"
     with ZipFile(dist / "mainsequence_metatable-0.1.0-py3-none-any.whl", "w") as archive:
         for name, text in sources.items():
-            if name.startswith(("api/", "src/metatables/")) and name != omit:
+            if name.startswith("src/metatables/") and name != omit:
                 archive.writestr(name.removeprefix("src/"), text)
         for name, source in {
             "metatables/_api_workflow.yaml": ".mainsequence/workflows/metatables-api.yaml",
@@ -81,7 +81,7 @@ def test_expected_development_version_checks_both_artifacts(tmp_path):
     assert any("sdist: metadata" in error for error in errors)
 
 
-@pytest.mark.parametrize("omit", ["src/metatables/__init__.py", "api/backend/migrations/script.py.mako", "docs/example.md", "uv.lock"])
+@pytest.mark.parametrize("omit", ["src/metatables/__init__.py", "src/metatables/api/backend/migrations/script.py.mako", "docs/example.md", "uv.lock"])
 def test_missing_sources_resources_and_lockfile_are_refused(tmp_path, omit):
     _distributions(tmp_path, omit=omit)
     assert any("omits" in error for error in check(tmp_path))
@@ -90,6 +90,22 @@ def test_missing_sources_resources_and_lockfile_are_refused(tmp_path, omit):
 def test_deleted_module_is_refused(tmp_path):
     _distributions(tmp_path, stale=True)
     assert any("deleted source module" in error for error in check(tmp_path))
+
+
+@pytest.mark.parametrize("name", ["api/__init__.py", "examples/__init__.py", "api.py", "examples.py"])
+def test_generic_top_level_modules_are_refused(tmp_path, name):
+    dist = _distributions(tmp_path)
+    wheel = next(dist.glob("*.whl"))
+    with ZipFile(wheel, "a") as archive:
+        archive.writestr(name, "")
+    assert f"wheel installs a file outside the MetaTables namespace: {name}" in check(tmp_path)
+
+
+def test_top_level_metadata_cannot_claim_consumer_packages(tmp_path):
+    dist = _distributions(tmp_path)
+    with ZipFile(next(dist.glob("*.whl")), "a") as archive:
+        archive.writestr("mainsequence_metatable-0.1.0.dist-info/top_level.txt", "api\nexamples\nmetatables\n")
+    assert "wheel must declare only the metatables top-level package" in check(tmp_path)
 
 
 @pytest.mark.parametrize("resource", [

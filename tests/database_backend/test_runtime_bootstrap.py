@@ -8,12 +8,12 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import event, inspect
 
-from api.app.auth.boundary import AdmittedCaller, admit_request, trusted_actor_facts
-from api.app.main import create_app
-from api.app.runtime import LocalIdentity, RuntimeConfig
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.local_workspace import LocalWorkspace
-from api.backend.persistence.models import DataSource
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request, trusted_actor_facts
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.integrations.local_workspace import LocalWorkspace
+from metatables.api.backend.persistence.models import DataSource
 
 
 def test_settings_bootstrap_is_explicit_and_uses_one_source(
@@ -22,7 +22,7 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
     import mainsequence.code_repository_context as sdk
     from mainsequence.client import Secret
 
-    import api.app.runtime as runtime
+    import metatables.api.app.runtime as runtime
 
     git = sdk.GitCodeRepositorySourceContext(
         repository_root=tmp_path,
@@ -112,8 +112,10 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
         )
         assert http.get("/meta-tables/").status_code == 200
         # Execution rejects another source before requesting its Secret.
-        from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
-        from api.backend.integrations.runtime_binding import RuntimeBindingError
+        from metatables.api.backend.integrations.catalog_data_sources import (
+            CatalogDataSourceProvider,
+        )
+        from metatables.api.backend.integrations.runtime_binding import RuntimeBindingError
 
         state = app.state.runtime
 
@@ -127,7 +129,7 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
 
         with pytest.raises(RuntimeBindingError, match="not_selected_runtime"):
             provider.get(uuid4())
-    import api.app.bootstrap as bootstrap
+    import metatables.api.app.bootstrap as bootstrap
 
     def unexpected_ddl(*args):
         raise AssertionError("Restart must not run migrations")

@@ -12,13 +12,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
-from api.backend.operations.create_table import create_catalog_table_physical
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import MetaTable, PhysicalOperation
+from metatables.api.backend.domain.catalog_rules import TableRegistration
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.integrations.runtime_data_sources import (
+    ConnectionSettings,
+    RuntimeDataSource,
+)
+from metatables.api.backend.operations.create_table import create_catalog_table_physical
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import MetaTable, PhysicalOperation
 
 
 def _local_url(name):
@@ -72,7 +75,7 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
             assert uid == source.uid
             return source
 
-    from api.backend.persistence.database import create_catalog_engine
+    from metatables.api.backend.persistence.database import create_catalog_engine
     engine = create_catalog_engine(catalog_url)
     factory = sessionmaker(engine, expire_on_commit=False)
     table_uid = None

@@ -5,9 +5,9 @@ from uuid import uuid4
 import pytest
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 
-from api.backend.integrations.data_source_provider import LocalDataSourceClient
-from api.backend.integrations.local_workspace import select_local_workspace
-from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from metatables.api.backend.integrations.data_source_provider import LocalDataSourceClient
+from metatables.api.backend.integrations.local_workspace import select_local_workspace
+from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_selection_never_creates_files_or_runs_migrations(scope):
 
 
 def test_explicit_file_binding_rejects_another_workspace(scope):
-    from api.backend.integrations.local_workspace import bind_workspace_files
+    from metatables.api.backend.integrations.local_workspace import bind_workspace_files
     source, values = scope
     workspace = select_local_workspace(source=source, values=values)
     bind_workspace_files(workspace)

@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from api.app.development_client import (
+from metatables.api.app.development_client import (
     CLIENT_FILE,
     clear_development_client,
     configure_development_client,
@@ -15,7 +15,7 @@ from api.app.development_client import (
 
 def test_connection_is_private_current_and_does_not_replace_sdk_session(tmp_path, monkeypatch):
     monkeypatch.setenv("MAINSEQUENCE_ACCESS_TOKEN", "sdk-session")
-    monkeypatch.setenv("METATABLES_API_URL", "http://old-api.test")
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setenv("METATABLES_LOCAL_TOKEN", "stale-token")
     launch = publish_development_client(tmp_path, port=18474, token="x" * 48)
     path = tmp_path / CLIENT_FILE

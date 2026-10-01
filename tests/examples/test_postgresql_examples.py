@@ -10,10 +10,10 @@ import pytest
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.engine import make_url
 
-from examples.external_table import positions
-from examples.query import account_query
-from examples.tables import Account, Balance, Base
-from examples.updater import BalanceConfig, sample_balances
+from metatables.examples.external_table import positions
+from metatables.examples.query import account_query
+from metatables.examples.tables import Account, Balance, Base
+from metatables.examples.updater import BalanceConfig, sample_balances
 
 
 def test_documented_tables_query_and_produced_rows_in_postgresql():

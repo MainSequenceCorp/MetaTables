@@ -12,7 +12,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from api.app.development import DevelopmentSupervisor
+from metatables.api.app.development import DevelopmentSupervisor
 
 IDENTITY = """
 import os, runpy
@@ -20,7 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 from mainsequence import code_repository_context as sdk
-from api.app import runtime
+from metatables.api.app import runtime
 source=sdk.GitCodeRepositorySourceContext(Path.cwd(), 'example.test/development', 'test', 'refs/heads/test', 'a'*40)
 sdk.get_git_source_context=lambda **kw: source
 sdk.validate_git_source_context=lambda: source
@@ -31,7 +31,7 @@ from pydantic import SecretStr
 Secret.get_by_uid=classmethod(lambda cls, uid, **kwargs: SimpleNamespace(value=SecretStr('test-transition-caller-seed')))
 User.get_authenticated_user_details=classmethod(lambda cls: SimpleNamespace(
     uid=os.environ['FIXTURE_USER_UID'], is_active=True, is_organization_admin=True, active_team_uids=[]))
-runpy.run_module('api.app.development', run_name='__main__')
+runpy.run_module('metatables.api.app.development', run_name='__main__')
 """
 
 
@@ -74,7 +74,7 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
                             **kwargs, stdout=log, stderr=log)
         workers.append(worker)
         return worker
-    monkeypatch.setattr("api.app.development.subprocess.Popen", spawn)
+    monkeypatch.setattr("metatables.api.app.development.subprocess.Popen", spawn)
     token = "t" * 48
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0)); listener.listen(128)

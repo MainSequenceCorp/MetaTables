@@ -59,21 +59,19 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
             if name not in headers.get_all("License-File", []):
                 errors.append(f"{kind}: metadata omits license file: {name}")
 
-    api_expected = {
-        str(path.relative_to(project))
-        for path in (project / "api").rglob("*.py")
-    }
-    client_sources = tuple((project / "src/metatables").rglob("*.py"))
-    wheel_expected = api_expected | {
-        str(path.relative_to(project / "src")) for path in client_sources
-    } | {str(path.relative_to(project)) for path in (project / "examples").rglob("*.py")}
-    sdist_expected = api_expected | {
-        str(path.relative_to(project)) for path in client_sources
-    }
+    package_sources = tuple((project / "src/metatables").rglob("*.py"))
+    wheel_expected = {path.relative_to(project / "src").as_posix() for path in package_sources}
+    sdist_expected = {path.relative_to(project).as_posix() for path in package_sources}
     workflow_path = ".mainsequence/workflows/metatables-api.yaml"
     workflow_source = (project / workflow_path).read_bytes()
     with ZipFile(wheels[0]) as archive:
         wheel_files = set(archive.namelist())
+        for name in sorted(wheel_files):
+            if not name.startswith("metatables/") and not name.split("/", 1)[0].endswith(".dist-info"):
+                errors.append(f"wheel installs a file outside the MetaTables namespace: {name}")
+            if name.endswith(".dist-info/top_level.txt"):
+                if archive.read(name).decode().split() != ["metatables"]:
+                    errors.append("wheel must declare only the metatables top-level package")
         admin_manifest = "metatables/_admin_source.json"
         if admin_manifest not in wheel_files or archive.read(admin_manifest) != (project / "src" / admin_manifest).read_bytes():
             errors.append("wheel must bundle the exact pinned Admin source manifest")
@@ -108,7 +106,7 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
         wheel_modules = {
             name
             for name in archive.namelist()
-            if name.startswith(("api/", "metatables/", "examples/")) and name.endswith(".py")
+            if name.startswith("metatables/") and name.endswith(".py")
             and not name.startswith("metatables/_client_skills/")
         }
     with tarfile.open(sources[0], "r:gz") as archive:
@@ -139,24 +137,24 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
             name.split("/", 1)[1]
             for member in archive.getmembers()
             if (name := member.name).count("/") >= 1
-            and name.split("/", 1)[1].startswith(("api/", "src/metatables/"))
+            and name.split("/", 1)[1].startswith("src/metatables/")
             and name.endswith(".py")
         }
     for resource in (
-        "api/backend/migrations/script.py.mako",
+        "metatables/api/backend/migrations/script.py.mako",
         "metatables/migrations/templates/env.py.mako",
         "metatables/migrations/templates/script.py.mako",
-        "api/metatables/configuration.yaml",
+        "metatables/api/metatables/configuration.yaml",
     ):
         if resource not in wheel_files:
             errors.append(f"wheel omits migration resource: {resource}")
-    for root in ("docs", "examples", "scripts", "tests", ".agents/skills"):
+    for root in ("docs", "src/metatables/examples", "scripts", "tests", ".agents/skills"):
         for path in (project / root).rglob("*"):
             if path.is_file() and path.suffix in {".md", ".json", ".py", ".csv", ".mako"}:
                 name = path.relative_to(project).as_posix()
                 if name not in sdist_files:
                     errors.append(f"sdist omits verification/documentation source: {name}")
-    for name in ("pyproject.toml", "README.md", "uv.lock", "LICENSE", "compose.database-tests.yml",
+    for name in ("pyproject.toml", "README.md", "uv.lock", "LICENSE", "compose.database-tests.yml", "api/metatables/main.py",
                  "tests/database_backend/Dockerfile", "tests/database_backend/Dockerfile.dockerignore"):
         if (project / name).is_file() and name not in sdist_files:
             errors.append(f"sdist omits project metadata: {name}")

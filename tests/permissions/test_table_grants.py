@@ -9,11 +9,11 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, MetaTable, MetaTableGrant
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError, TableRegistration
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, MetaTable, MetaTableGrant
 
 
 @pytest.fixture

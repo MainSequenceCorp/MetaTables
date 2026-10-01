@@ -11,20 +11,26 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import app
-from api.app.routes.table_cascade import cascade_deleter
-from api.app.routes.table_introspection import data_source_provider, physical_introspector
-from api.app.routes.table_registration import physical_creator
-from api.app.routes.table_sql import sql_executor
-from api.backend.backends.contracts import SQLExecutionError
-from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, PhysicalOperation, TimeIndexTable
-from api.backend.persistence.models import MetaTable as StoredTable
 from metatables import MetaTable, TimeIndexMetaTable
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import app
+from metatables.api.app.routes.table_cascade import cascade_deleter
+from metatables.api.app.routes.table_introspection import (
+    data_source_provider,
+    physical_introspector,
+)
+from metatables.api.app.routes.table_registration import physical_creator
+from metatables.api.app.routes.table_sql import sql_executor
+from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.integrations.runtime_data_sources import (
+    ConnectionSettings,
+    RuntimeDataSource,
+)
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, PhysicalOperation, TimeIndexTable
+from metatables.api.backend.persistence.models import MetaTable as StoredTable
 
 CONTRACT = {'physical': {}, 'columns': [{'name': 'observed_at', 'data_type': 'datetime'},
     {'name': 'value', 'data_type': 'int64'}], 'indexes': [], 'foreign_keys': []}
@@ -48,15 +54,15 @@ def closed_app(tmp_path, monkeypatch):
         connection=ConnectionSettings(host='localhost', port=5432, database_name='fixture', database_user='fixture',
             password=None, ssl_mode='disable', default_schema='public', default_charset=None,
             connection_timezone=None, tls_ca_certificate=None, tls_client_certificate=None, tls_client_key=None))
-    from api.backend.backends.access import ExecutionIdentity
-    from api.backend.backends.postgresql_access import PostgreSQLAccess
+    from metatables.api.backend.backends.access import ExecutionIdentity
+    from metatables.api.backend.backends.postgresql_access import PostgreSQLAccess
     monkeypatch.setattr(PostgreSQLAccess, 'admit_committed', lambda self, session, actor, **kw:
         ExecutionIdentity(actor.user_uid, 'wire-test', None, frozenset(), frozenset()))
     calls = []
     class Sources:
         def get(self, uid, **scope):
             if uid != source_uid:
-                from api.backend.domain.data_source_rules import DataSourceAdmissionError
+                from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
                 raise DataSourceAdmissionError('execution_source_mismatch', 'Wrong runtime source', status_code=409)
             assert scope == {}
             calls.append(('source', uid))
@@ -82,7 +88,7 @@ def closed_app(tmp_path, monkeypatch):
                 return http.request(r_type, target.path + ('?' + target.query if target.query else ''), json=(payload or {}).get('json'),
                                     params=(payload or {}).get('params'))
             for cls in (MetaTable, TimeIndexMetaTable):
-                monkeypatch.setenv("METATABLES_API_URL", 'https://metatables.test')
+                monkeypatch.setenv("METATABLES_API_URL", 'http://127.0.0.1:18500')
                 monkeypatch.setattr(cls, 'build_session', classmethod(lambda cls: object()))
                 monkeypatch.setattr(cls, '_sdk_owned_query_context', classmethod(lambda cls, *args: {'code_repository_branch_uid': str(uuid4())}))
                 monkeypatch.setattr(cls, '_with_sdk_owned_create_context', classmethod(lambda cls, operation, values: values))
@@ -194,8 +200,8 @@ def test_inherited_collection_create_and_pagination_keep_all_results(closed_app)
 
 
 def test_response_hydration_looks_up_only_visible_sources_and_preserves_orphans(closed_app, monkeypatch):
-    from api.app.routes import table_response
-    from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+    from metatables.api.app.routes import table_response
+    from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
     f = closed_app
     table = MetaTable.register(data_source_uid=str(f.source.uid), management_mode='platform_managed', table_contract=CONTRACT)
     calls = []
@@ -217,8 +223,8 @@ def test_response_hydration_looks_up_only_visible_sources_and_preserves_orphans(
 
 
 def test_inherited_update_and_run_reads_use_output_grants(closed_app, monkeypatch):
-    from api.backend.persistence.updates import UpdateRepository
     from metatables import TableUpdateRun, TimeIndexTableUpdate, TimeIndexTableUpdateDetails
+    from metatables.api.backend.persistence.updates import UpdateRepository
     f = closed_app
     table = TimeIndexMetaTable.register(data_source_uid=str(f.source.uid), time_index_name='observed_at',
         identifier='read_updates', table_contract=CONTRACT)
@@ -231,7 +237,7 @@ def test_inherited_update_and_run_reads_use_output_grants(closed_app, monkeypatc
         node_uid, run_uid = str(node.uid), str(run.uid)
         session.commit()
     for cls in (TimeIndexTableUpdate, TableUpdateRun, TimeIndexTableUpdateDetails):
-        monkeypatch.setenv("METATABLES_API_URL", 'https://metatables.test')
+        monkeypatch.setenv("METATABLES_API_URL", 'http://127.0.0.1:18500')
     node = TimeIndexTableUpdate.get(pk=node_uid)
     assert node.output_table.uid == table.uid
     patched = node.patch(ogm_dependencies_linked=True)
@@ -254,15 +260,15 @@ def test_inherited_update_and_run_reads_use_output_grants(closed_app, monkeypatc
 
 
 def test_update_delete_removes_only_update_history_and_links(closed_app, monkeypatch):
-    from api.backend.persistence.models import (
+    from metatables import TimeIndexTableUpdate
+    from metatables.api.backend.persistence.models import (
         UpdateDependency,
         UpdateDetails,
         UpdateNode,
         UpdateRun,
         UpdateTableDependency,
     )
-    from api.backend.persistence.updates import UpdateRepository
-    from metatables import TimeIndexTableUpdate
+    from metatables.api.backend.persistence.updates import UpdateRepository
     f = closed_app
     table = TimeIndexMetaTable.register(data_source_uid=str(f.source.uid), time_index_name='observed_at',
         identifier='delete_updates', table_contract=CONTRACT)
@@ -279,7 +285,7 @@ def test_update_delete_removes_only_update_history_and_links(closed_app, monkeyp
         node_uid, parent_uid, run_uid, child_uid = node.uid, parent.uid, run.uid, child.uid
         session.get(UpdateDetails, node.uid).active_update = True
         session.commit()
-    monkeypatch.setenv("METATABLES_API_URL", 'https://metatables.test')
+    monkeypatch.setenv("METATABLES_API_URL", 'http://127.0.0.1:18500')
     node = TimeIndexTableUpdate.get(pk=str(node_uid))
     before = len(f.calls)
     assert f.http.delete(f'/time-index-table-updates/{node_uid}/').status_code == 409

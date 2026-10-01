@@ -72,7 +72,7 @@ def test_copy_and_refresh_preserve_other_namespaces_and_deliver_portable_referen
     for name in SKILLS:
         skill = bundle / name
         instructions = (skill / "SKILL.md").read_text()
-        for reference in re.findall(r"`((?:docs|examples|scripts)/[^`\n]+)`", instructions):
+        for reference in re.findall(r"`((?:docs|src/metatables/examples|scripts)/[^`\n]+)`", instructions):
             assert (skill / "references" / reference).is_file(), reference
         for path in skill.rglob("*.md"):
             for reference in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", path.read_text()):

@@ -9,15 +9,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import app
-from api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, UpdateDetails
-from api.backend.persistence.updates import UpdateRepository
 from metatables import TimeIndexTableUpdate
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import app
+from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, UpdateDetails
+from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch):
@@ -82,7 +82,7 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
     ]
     try:
         with TestClient(app) as client:
-            monkeypatch.setenv("METATABLES_API_URL", "https://metatables.test")
+            monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(
                 TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object())
             )

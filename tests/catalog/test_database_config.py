@@ -2,7 +2,7 @@
 
 import pytest
 
-from api.backend.persistence.database import create_catalog_engine
+from metatables.api.backend.persistence.database import create_catalog_engine
 
 
 def test_runtime_database_is_explicit(monkeypatch):

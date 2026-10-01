@@ -5,8 +5,8 @@ from uuid import uuid4
 import pytest
 from pydantic import SecretStr
 
-from api.app.source_passwords import password_configuration
-from api.backend.integrations.credential_store import SDKCredentialStore
+from metatables.api.app.source_passwords import password_configuration
+from metatables.api.backend.integrations.credential_store import SDKCredentialStore
 
 
 def test_secret_create_can_resolve_uid_when_the_platform_returns_only_a_name(monkeypatch):

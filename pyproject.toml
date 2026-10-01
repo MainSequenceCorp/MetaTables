@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mainsequence-metatable"
-version = "0.1.5"
+version = "0.1.6"
 description = "Main Sequence MetaTables Python client and standalone API"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -62,20 +62,20 @@ mysql = ["PyMySQL[rsa]>=1.1.1,<1.2"]
 mssql = []
 
 [tool.setuptools.packages.find]
-where = ["src", "."]
-include = ["metatables*", "api*", "examples*"]
+where = ["src"]
+include = ["metatables*"]
 
 [tool.setuptools.cmdclass]
-build_py = "scripts.build_package.BuildPy"
+build_py = "metatables._build.BuildPy"
 
 [tool.setuptools.package-data]
 "metatables" = ["_admin_source.json"]
 "metatables.migrations.templates" = ["*.mako"]
-"api.backend.migrations" = ["script.py.mako", "versions/*.py"]
-"api.metatables" = ["configuration.yaml"]
-"examples" = ["data_sources/*.json"]
-"examples.local_app" = ["migrations/*.mako"]
-"examples.tutorial" = ["data/*.csv", "migrations/*.mako"]
+"metatables.api.backend.migrations" = ["script.py.mako", "versions/*.py"]
+"metatables.api.metatables" = ["configuration.yaml"]
+"metatables.examples" = ["data_sources/*.json"]
+"metatables.examples.local_app" = ["migrations/*.mako"]
+"metatables.examples.tutorial" = ["data/*.csv", "migrations/*.mako"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
@@ -130,4 +130,4 @@ ignore = ["E203", "E501"]
 
 [tool.ruff.lint.isort]
 # Treat these as your own packages so they sort as "first-party".
-known-first-party = ["api", "metatables"]
+known-first-party = ["metatables"]

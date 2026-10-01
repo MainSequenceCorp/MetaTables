@@ -22,6 +22,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `DEFAULT_ALEMBIC_VERSION_TABLE_NAME` | `metatables` | constant |
 | `DEFAULT_PLATFORM_MANAGED_PROVISIONING` | `metatables` | constant |
 | `DataSource` | `metatables.models` | class |
+| `DataSourceResolutionError` | `metatables.runtime_contract` | class |
 | `LastUpdateIndexTimePayload` | `metatables.models` | class |
 | `LastUpdateMultiIndexStatsPayload` | `metatables.models` | class |
 | `ManagedMetaTableCollectionCreateRow` | `metatables.models` | class |

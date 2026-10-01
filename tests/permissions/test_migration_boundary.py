@@ -6,8 +6,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.engine import make_url
 
-from api.backend.backends.migration_connection import migration_connection_description
-from api.backend.integrations.runtime_data_sources import (
+from metatables.api.backend.backends.migration_connection import migration_connection_description
+from metatables.api.backend.integrations.runtime_data_sources import (
     ConnectionSettings,
     MSSQLConnectionSettings,
     RuntimeDataSource,

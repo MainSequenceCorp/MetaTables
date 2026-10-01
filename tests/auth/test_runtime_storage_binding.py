@@ -7,12 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
-from api.app.main import create_app
-from api.app.runtime import LocalIdentity, RuntimeConfig, initialize_runtime
-from api.backend.integrations.local_workspace import select_local_workspace
-from api.backend.integrations.runtime_binding import RuntimeBindingError
-from api.backend.persistence.database import create_catalog_engine
-from api.backend.persistence.models import DataSource, MetaTable, MetaTableGrant
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import LocalIdentity, RuntimeConfig, initialize_runtime
+from metatables.api.backend.integrations.local_workspace import select_local_workspace
+from metatables.api.backend.integrations.runtime_binding import RuntimeBindingError
+from metatables.api.backend.persistence.database import create_catalog_engine
+from metatables.api.backend.persistence.models import DataSource, MetaTable, MetaTableGrant
 
 
 @pytest.fixture
@@ -21,8 +21,8 @@ def local(monkeypatch, tmp_path, stub_git_source):
     workspace = select_local_workspace(source=stub_git_source,
         values={'METATABLES_LOCAL_STORAGE_DIR': str(tmp_path / 'storage')})
     identity = LocalIdentity(uuid4(), workspace)
-    monkeypatch.setattr('api.app.runtime.resolve_sdk_identity', lambda: identity)
-    monkeypatch.setattr('api.app.runtime.validate_local_listener', lambda config: None)
+    monkeypatch.setattr('metatables.api.app.runtime.resolve_sdk_identity', lambda: identity)
+    monkeypatch.setattr('metatables.api.app.runtime.validate_local_listener', lambda config: None)
     configuration = tmp_path / 'configuration.yaml'
     configuration.write_text('local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n')
     config = RuntimeConfig(configuration_path=configuration, local_mode=True, bind_host='127.0.0.1', bind_port=18473,
@@ -128,11 +128,34 @@ def test_valid_local_restart_checks_schema_without_migrating(local):
     assert restarted.bootstrap.workspace.tables_path == local.workspace.tables_path
 
 
+@pytest.mark.parametrize("operation", ["query", "select", "insert", "update", "delete", "upsert"])
+def test_external_sql_target_reports_policy_conflict_before_credentials(local, monkeypatch, operation):
+    from mainsequence.client import Secret
+
+    monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("Resolved an external Secret"))
+    uid = uuid4()
+    with local.factory() as session:
+        session.add(DataSource(uid=uid, created_by_user_uid=local.identity.user_uid,
+            display_name="External reader", class_type="postgresql", is_default=False,
+            storage_access_mode="read_only", configuration={"host": "never-connect.invalid",
+                "database_name": "db", "database_user": "reader", "password_secret_uid": str(uuid4())}))
+        session.commit()
+    if operation == "query":
+        response = local.client.post("/meta-tables/run-query/", json={"data_source_uid": str(uid), "sql": "SELECT 1"})
+    else:
+        response = local.client.post("/meta-tables/execute-operation/", json={
+            "data_source_uid": str(uid), "operation": operation, "statement": {"sql": "SELECT 1"}})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "data_source_not_selected_runtime"
+    assert "read_rows()" in response.json()["detail"]["detail"]
+    assert local.app.state.runtime.binding.source_uid == local.workspace.data_source.uid
+
+
 def test_missing_hosted_catalog_cannot_be_selected_after_startup(monkeypatch):
     from fastapi import HTTPException
 
-    from api.app.auth.local_actor import catalog_session_factory
-    from api.app.runtime import data_source_provider
+    from metatables.api.app.auth.local_actor import catalog_session_factory
+    from metatables.api.app.runtime import data_source_provider
     monkeypatch.delenv('METATABLES_CATALOG_DATABASE_URL', raising=False)
     state = initialize_runtime(RuntimeConfig(local_mode=False))
     monkeypatch.setenv('METATABLES_CATALOG_DATABASE_URL', 'postgresql://fixture/late')
@@ -146,14 +169,14 @@ def test_missing_hosted_catalog_cannot_be_selected_after_startup(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
 
 
 def test_database_permission_status_reads_state_without_repair_or_secrets(local, monkeypatch):
     from mainsequence.client import Secret
 
-    from api.backend.backends.sqlite_access import SQLiteAccess
-    from api.backend.persistence.models import SQLSecurityState
+    from metatables.api.backend.backends.sqlite_access import SQLiteAccess
+    from metatables.api.backend.persistence.models import SQLSecurityState
     monkeypatch.setattr(SQLiteAccess, "initialize", lambda *args: pytest.fail("Reading status must not repair"))
     monkeypatch.setattr(Secret, "get_by_uid", lambda *args: pytest.fail("Reading status must not resolve Secrets"))
     response = local.client.get("/security/database-permissions/")
@@ -171,7 +194,7 @@ def test_database_permission_status_reads_state_without_repair_or_secrets(local,
 
 @pytest.mark.parametrize("ready,pending,status", [(False, False, "repair_required"), (True, True, "pending")])
 def test_database_permission_status_reports_paused_and_pending_states(local, ready, pending, status):
-    from api.backend.persistence.models import SQLSecurityState
+    from metatables.api.backend.persistence.models import SQLSecurityState
     with local.factory() as session:
         state = session.get(SQLSecurityState, 1)
         state.ready, state.pending = ready, pending
@@ -186,7 +209,7 @@ def test_database_permission_status_reports_paused_and_pending_states(local, rea
 
 
 def test_database_permission_status_identifies_missing_table_policies(local):
-    from api.backend.persistence.models import SQLTablePolicy
+    from metatables.api.backend.persistence.models import SQLTablePolicy
     with local.factory() as session:
         checked = MetaTable(data_source_uid=local.workspace.data_source.uid, kind="relational",
             physical_table_name="checked", management_mode="external_registered",
@@ -205,7 +228,7 @@ def test_database_permission_status_identifies_missing_table_policies(local):
 
 
 def test_failed_database_permission_repair_is_visible_until_successful_repair(local, monkeypatch):
-    from api.backend.backends.sqlite_access import SQLiteAccess
+    from metatables.api.backend.backends.sqlite_access import SQLiteAccess
     with monkeypatch.context() as patch:
         def fail(*args):
             raise RuntimeError("private diagnostic")
@@ -220,7 +243,7 @@ def test_failed_database_permission_repair_is_visible_until_successful_repair(lo
 
 
 def test_missing_database_permission_state_can_be_repaired(local):
-    from api.backend.persistence.models import SQLSecurityState
+    from metatables.api.backend.persistence.models import SQLSecurityState
     with local.factory() as session:
         session.delete(session.get(SQLSecurityState, 1)); session.commit()
     data = local.client.get("/security/database-permissions/").json()
@@ -230,7 +253,7 @@ def test_missing_database_permission_state_can_be_repaired(local):
 
 
 def test_database_permission_state_is_admin_only(local):
-    from api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
     local.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4())
     assert local.client.get("/security/database-permissions/").status_code == 403
 
@@ -242,8 +265,8 @@ def test_external_source_management_does_not_reconcile_runtime_permissions(
 ):
     from uuid import UUID
 
-    from api.backend.backends.sqlite_access import SQLiteAccess
-    from api.backend.persistence.models import Credential, SQLSecurityState
+    from metatables.api.backend.backends.sqlite_access import SQLiteAccess
+    from metatables.api.backend.persistence.models import Credential, SQLSecurityState
 
     with local.factory() as session:
         state = session.get(SQLSecurityState, 1)
@@ -261,7 +284,7 @@ def test_external_source_management_does_not_reconcile_runtime_permissions(
 
     monkeypatch.setattr(SQLiteAccess, "reconcile", reconcile)
     validated = []
-    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", validated.append)
+    monkeypatch.setattr("metatables.api.app.routes.data_sources.validate_connection", validated.append)
     response = local.client.post("/data-sources/", json={
         "display_name": "Read-only external source", "class_type": engine,
         "storage_access_mode": "read_only", "password": "local-test-password",

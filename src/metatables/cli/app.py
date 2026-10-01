@@ -55,8 +55,8 @@ _json_output = False
 
 
 def _credential_command(operation, database, configuration, **options):
-    from api.app import credential_admin
-    from api.backend.integrations.credential_store import CredentialStoreError
+    from metatables.api.app import credential_admin
+    from metatables.api.backend.integrations.credential_store import CredentialStoreError
     try:
         result = getattr(credential_admin, operation)(database, configuration, **options)
         typer.echo("Credential operation completed." if result is None else f"Credentials processed: {result}")
@@ -176,7 +176,7 @@ def serve(
         raise typer.BadParameter("Select --local to run the local runtime.")
     from contextlib import ExitStack
 
-    from api.app.configuration import DeploymentConfiguration
+    from metatables.api.app.configuration import DeploymentConfiguration
     from metatables.local_connection import project_root
 
     from .admin_install import admin_installation

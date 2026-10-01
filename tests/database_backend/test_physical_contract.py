@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from api.backend.backends.contracts import TimeIndexWriteError
+from metatables.api.backend.backends.contracts import TimeIndexWriteError
 
 
 def arguments(source, physical_table):
@@ -59,9 +59,9 @@ def test_chunk_replace_read_statistics_delete(backend, source, physical_table):
 def test_write_admission_and_scope_fail_closed(backend, source, physical_table):
     from dataclasses import replace
 
-    from api.backend.backends.contracts import SQLExecutionError
-    from api.backend.backends.registry import backend_for
-    from api.backend.domain.data_source_rules import DataSourceAdmissionError
+    from metatables.api.backend.backends.contracts import SQLExecutionError
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 
     readonly = replace(
         source, storage_access_mode='read_only'
@@ -77,14 +77,14 @@ def test_write_admission_and_scope_fail_closed(backend, source, physical_table):
 
 
 def test_backend_contract_and_unknown_engine(source, backend):
-    from api.backend.backends.contracts import (
+    from metatables.api.backend.backends.contracts import (
         CatalogBackend,
         DatabaseBackend,
         SQLBackend,
         TableBackend,
     )
-    from api.backend.backends.registry import engine_descriptor
-    from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+    from metatables.api.backend.backends.registry import engine_descriptor
+    from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 
     assert isinstance(backend, DatabaseBackend)
     assert isinstance(backend.tables, TableBackend)
@@ -99,7 +99,7 @@ def test_declared_uuid_json_boolean_and_timestamp_round_trip(engine, source, bac
 
     import sqlalchemy as sa
 
-    from api.backend.persistence.database import catalog_migration_connection
+    from metatables.api.backend.persistence.database import catalog_migration_connection
 
     schema = backend.catalog.schema(source.connection.default_schema)
     table = sa.Table(
@@ -151,8 +151,8 @@ def test_declared_uuid_json_boolean_and_timestamp_round_trip(engine, source, bac
 def test_disabled_source_cannot_read_or_write(source, physical_table):
     from dataclasses import replace
 
-    from api.backend.backends.registry import backend_for
-    from api.backend.domain.data_source_rules import DataSourceAdmissionError
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 
     disabled = replace(
         source, storage_access_mode='disabled'
@@ -173,11 +173,11 @@ def test_lost_commit_acknowledgement_reports_unknown_without_replay(
 ):
     from contextlib import contextmanager
 
-    from api.backend.backends.contracts import TimeIndexWriteOutcomeUnknown
+    from metatables.api.backend.backends.contracts import TimeIndexWriteOutcomeUnknown
 
     if source.class_type in {"sqlite", "postgresql", "timescale_db"}:
         # Inject only the driver acknowledgement failure; physical work is real.
-        import api.backend.backends.adapters.postgresql_time_index_write as adapter
+        import metatables.api.backend.backends.adapters.postgresql_time_index_write as adapter
 
         original = adapter.open_postgresql_connection
 
@@ -229,10 +229,10 @@ def test_failed_physical_write_preserves_catalog_transaction(
     import sqlalchemy as sa
     from sqlalchemy.orm import Session
 
-    from api.backend.backends.contracts import OperationContext
-    from api.backend.backends.registry import backend_for
-    from api.backend.persistence.database import upgrade_catalog
-    from api.backend.persistence.models import Label
+    from metatables.api.backend.backends.contracts import OperationContext
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.persistence.database import upgrade_catalog
+    from metatables.api.backend.persistence.models import Label
 
     upgrade_catalog(engine)
     uid = uuid4()

@@ -8,16 +8,16 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import create_app
-from api.app.routes.data_sources import registration_session
-from api.app.runtime import RuntimeConfig
-from api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
-from api.backend.integrations.credential_store import SDKCredentialStore
-from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
-from api.backend.persistence.database import create_catalog_engine, upgrade_catalog
-from api.backend.persistence.models import DataSource, MetaTable
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import create_app
+from metatables.api.app.routes.data_sources import registration_session
+from metatables.api.app.runtime import RuntimeConfig
+from metatables.api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
+from metatables.api.backend.integrations.credential_store import SDKCredentialStore
+from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from metatables.api.backend.persistence.database import create_catalog_engine, upgrade_catalog
+from metatables.api.backend.persistence.models import DataSource, MetaTable
 
 
 @pytest.fixture
@@ -53,7 +53,7 @@ def test_draft_connection_uses_entered_password_without_saving(registry, monkeyp
     observed = []
     monkeypatch.setattr(Secret, "create", lambda **kwargs: pytest.fail("Draft test must not create a Secret"))
     monkeypatch.setattr(Secret, "get_by_uid", lambda *args, **kwargs: pytest.fail("Entered password must override its saved reference"))
-    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", lambda source: observed.append(source))
+    monkeypatch.setattr("metatables.api.app.routes.data_sources.validate_connection", lambda source: observed.append(source))
     body = registration(password="  transient-password  ", storage_access_mode="disabled")
     body["class_type"] = engine
     response = registry.http.post("/data-sources/test-connection/", json=body)
@@ -69,7 +69,7 @@ def test_draft_connection_uses_entered_password_without_saving(registry, monkeyp
 def test_draft_connection_failure_is_safe_and_does_not_register_source(registry, monkeypatch):
     def fail(source):
         raise RuntimeError("private-password in driver diagnostic")
-    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", fail)
+    monkeypatch.setattr("metatables.api.app.routes.data_sources.validate_connection", fail)
     response = registry.http.post("/data-sources/test-connection/", json=registration(password="private-password"))
     assert response.status_code == 503
     assert "Connection failed" in response.text and "private-password" not in response.text
@@ -81,12 +81,12 @@ def test_draft_connection_does_not_require_an_initialized_catalog(registry, monk
         pytest.fail("Draft connection test must not open the catalog")
     registry.app.dependency_overrides[catalog_session] = unavailable
     registry.app.dependency_overrides[registration_session] = unavailable
-    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", lambda source: None)
+    monkeypatch.setattr("metatables.api.app.routes.data_sources.validate_connection", lambda source: None)
     assert registry.http.post("/data-sources/test-connection/", json=registration(password="transient")).status_code == 200
 
 
 def test_draft_connection_is_admin_only_and_validation_does_not_echo_password(registry, monkeypatch):
-    monkeypatch.setattr("api.app.routes.data_sources.validate_connection", lambda source: pytest.fail("Opened a rejected connection"))
+    monkeypatch.setattr("metatables.api.app.routes.data_sources.validate_connection", lambda source: pytest.fail("Opened a rejected connection"))
     body = registration(password="private-password")
     body["configuration"]["port"] = "private-password"
     response = registry.http.post("/data-sources/test-connection/", json=body)
@@ -162,7 +162,7 @@ def test_password_validation_and_admin_admission_precede_secret_creation(registr
 
 
 def test_catalog_datasource_is_selectable_and_listed_once(registry):
-    from api.app.bootstrap import registered_hosted_source
+    from metatables.api.app.bootstrap import registered_hosted_source
     f = registry
     created = f.http.post('/data-sources/', json=registration())
     uid = created.json()['uid']
@@ -250,7 +250,7 @@ def test_hosted_registry_rejects_injected_sqlite_before_connection_or_secrets(re
             status='AVAILABLE', is_default=True))
         session.commit()
     monkeypatch.setattr(Secret, 'get_by_uid', lambda *a: pytest.fail('SQLite requested a Secret'))
-    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', lambda *a: pytest.fail('Opened local storage'))
+    monkeypatch.setattr('metatables.api.app.routes.data_sources.validate_connection', lambda *a: pytest.fail('Opened local storage'))
     assert f.http.post(f'/data-sources/{uid}/validate/').status_code == 409
     assert f.http.get(f'/data-sources/{uid}/').status_code == 409
     assert f.http.patch(f'/data-sources/{uid}/', json={'is_default': True}).status_code == 409
@@ -259,8 +259,8 @@ def test_hosted_registry_rejects_injected_sqlite_before_connection_or_secrets(re
     for operation in (provider.default_uid, lambda: provider.metadata(uid), lambda: provider.get(uid)):
         with pytest.raises(DataSourceIntegrationError, match='hosted_runtime_rejects_local_storage'):
             operation()
-    from api.app.routes.table_introspection import data_source_provider
-    from api.backend.persistence.models import MetaTableGrant
+    from metatables.api.app.routes.table_introspection import data_source_provider
+    from metatables.api.backend.persistence.models import MetaTableGrant
     table_uid = uuid4()
     with f.factory() as session:
         session.add(MetaTable(uid=table_uid, data_source_uid=uid, kind='relational',
@@ -304,7 +304,7 @@ def test_engine_management_and_validation(registry, monkeypatch, engine, port, s
     assert source['configuration']['default_schema'] == schema
     observed = []
     monkeypatch.setattr(Secret, 'get_by_uid', lambda uid, **kwargs: SimpleNamespace(value=SecretStr('private-value')))
-    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', lambda source: observed.append(source))
+    monkeypatch.setattr('metatables.api.app.routes.data_sources.validate_connection', lambda source: observed.append(source))
     assert registry.http.post(f'/data-sources/{uid}/validate/').status_code == 200
     assert observed[0].class_type == engine
     assert observed[0].connection.password == 'private-value'
@@ -353,11 +353,11 @@ def test_validation_failure_is_secret_safe_and_can_recover(registry, monkeypatch
     url = f"/data-sources/{source['uid']}/"
     def failure(source):
         raise RuntimeError('private-value in driver diagnostic')
-    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', failure)
+    monkeypatch.setattr('metatables.api.app.routes.data_sources.validate_connection', failure)
     response = registry.http.post(url + 'validate/')
     assert response.status_code == 503 and 'private-value' not in response.text
     assert registry.http.get(url).json()['status'] == 'FAILED'
-    monkeypatch.setattr('api.app.routes.data_sources.validate_connection', lambda source: None)
+    monkeypatch.setattr('metatables.api.app.routes.data_sources.validate_connection', lambda source: None)
     assert registry.http.post(url + 'validate/').json()['status'] == 'AVAILABLE'
 
 
@@ -375,11 +375,11 @@ def test_python_client_uses_registry_http_contract(registry, monkeypatch, exampl
     def request(*, r_type, url, payload=None, **kwargs):
         return registry.http.request(r_type, urlsplit(url).path, **(payload or {}))
 
-    monkeypatch.setenv("METATABLES_API_URL", 'https://registry.test')
+    monkeypatch.setenv("METATABLES_API_URL", 'http://127.0.0.1:18500')
     monkeypatch.setattr(ClientSource, 'build_session', classmethod(lambda cls: object()))
     monkeypatch.setattr(base, 'make_request', request)
     monkeypatch.setattr(models, 'make_request', request)
-    values = json.loads((Path(__file__).resolve().parents[2] / 'examples/data_sources' / f'{example}.json').read_text())
+    values = json.loads((Path(__file__).resolve().parents[2] / 'src/metatables/examples/data_sources' / f'{example}.json').read_text())
     source = ClientSource.register(**values)
     assert ClientSource.get_by_uid(source.uid).display_name == values['display_name']
     assert [s.uid for s in ClientSource.filter(search='Analytics')] == [source.uid]
@@ -392,7 +392,7 @@ def test_python_client_uses_registry_http_contract(registry, monkeypatch, exampl
 def test_unresolved_operations_block_source_deletion(registry):
     from uuid import UUID
 
-    from api.backend.persistence.models import PhysicalOperation
+    from metatables.api.backend.persistence.models import PhysicalOperation
     uid = registry.http.post('/data-sources/', json=registration()).json()['uid']
     with registry.factory() as session:
         operation = PhysicalOperation(data_source_uid=UUID(uid), operation_kind='create_table',

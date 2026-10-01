@@ -8,13 +8,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from api.app.auth.boundary import AdmittedCaller, admit_request
-from api.app.auth.local_actor import catalog_session
-from api.app.main import create_app
-from api.backend.domain.catalog_rules import TableRegistration
-from api.backend.persistence.catalog import CatalogRepository
-from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.models import Base, GrantAudit, MetaTableGrant
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import create_app
+from metatables.api.backend.domain.catalog_rules import TableRegistration
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import Base, GrantAudit, MetaTableGrant
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -50,8 +50,8 @@ def security(tmp_path, monkeypatch, request):
     app.dependency_overrides[catalog_session] = sessions
     caller = [AdmittedCaller(writer)]
     app.dependency_overrides[admit_request] = lambda: caller[0]
-    monkeypatch.setattr('api.app.routes.security.directory_candidates', lambda: ([], []))
-    monkeypatch.setattr('api.app.routes.security.validate_principal', lambda *args: None)
+    monkeypatch.setattr('metatables.api.app.routes.security.directory_candidates', lambda: ([], []))
+    monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda *args: None)
     with TestClient(app) as http:
         yield SimpleNamespace(http=http, app=app, caller=caller, writer=writer, reader=reader,
             stranger=stranger, admin=admin, team=team, uid=uid, engine=engine)
@@ -107,7 +107,7 @@ def test_reader_cannot_share_and_admin_can_recover_without_implicit_table_rights
 
 def test_reader_sees_assigned_names_without_unrelated_directory_candidates(security, monkeypatch):
     f = security
-    monkeypatch.setattr('api.app.routes.security.directory_candidates', lambda: ([
+    monkeypatch.setattr('metatables.api.app.routes.security.directory_candidates', lambda: ([
         {'uid': str(f.writer), 'name': 'Alice Writer', 'email': 'alice@example.test'},
         {'uid': str(f.reader), 'name': 'Bob Reader', 'email': 'bob@example.test'},
         {'uid': str(f.stranger), 'name': 'Unrelated user', 'email': 'other@example.test'},
@@ -182,7 +182,7 @@ def test_live_team_and_namespace_contributions(security):
 
 def test_external_deletion_only_unregisters_and_retains_history(security):
     f = security
-    from api.app.routes.table_delete import data_source_provider, physical_table_deleter
+    from metatables.api.app.routes.table_delete import data_source_provider, physical_table_deleter
     f.app.dependency_overrides[data_source_provider] = lambda: None
     f.app.dependency_overrides[physical_table_deleter] = lambda: lambda **kwargs: pytest.fail("External table storage must never be dropped")
     result = f.http.delete(f'/meta-tables/{f.uid}/')
@@ -194,7 +194,7 @@ def test_external_deletion_only_unregisters_and_retains_history(security):
 def test_external_tables_cannot_request_migration_connections(security, monkeypatch):
     from mainsequence.client import Secret
 
-    from api.app.routes.table_introspection import data_source_provider
+    from metatables.api.app.routes.table_introspection import data_source_provider
     monkeypatch.setattr(Secret, 'get_by_uid', lambda *a, **kw: pytest.fail('No credential lookup'))
     f = security
     f.app.dependency_overrides[data_source_provider] = lambda: None
@@ -215,7 +215,7 @@ def test_public_client_access_roundtrip(security, monkeypatch, model_name):
 
     from metatables import models
     f = security
-    monkeypatch.setenv('METATABLES_API_URL', 'https://security.test')
+    monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18500')
     cls = getattr(models, model_name)
     monkeypatch.setattr(cls, 'build_session', classmethod(lambda cls: None))
     def transport(*, s, loaders, r_type, url, payload, time_out):
@@ -242,7 +242,7 @@ def test_effective_access_previews_independent_contributions_without_mutation(se
             principal_kind='team', principal_uid=f.team, can_edit=True)
         grant_uid = grant.uid
         session.commit()
-    monkeypatch.setattr('api.app.routes.security.validate_principal', lambda kind, uid:
+    monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda kind, uid:
                         SimpleNamespace(is_organization_admin=False, active_team_uids=[f.team]))
     response = f.http.get(f'/meta-tables/{f.uid}/effective-access/',
         params={'user_uid': str(f.reader), 'without_grant_uid': str(grant_uid)})

@@ -1,17 +1,25 @@
 # Architecture and dependency boundaries
 
 The distribution has two public surfaces. `src/metatables` is the installed
-client, authoring helpers, migrations, updaters, and readers. `api` is the HTTP service, catalog, domain rules, and physical storage
-operations. Client applications import `metatables`.
+client, authoring helpers, migrations, updaters, and readers. `src/metatables/api`
+contains the HTTP service, catalog, domain rules, and physical storage operations.
+Client applications import `metatables`; server modules use `metatables.api` and
+bundled examples use `metatables.examples`. Package discovery is restricted to
+`src`, so the wheel owns only the `metatables` top-level package.
+
+`api/metatables/main.py` is a file entrypoint for the platform deployment workflow.
+It imports the namespaced server and is omitted from the wheel. There are no
+top-level `api` or `examples` compatibility packages: applications can own those
+names independently, including when they launch the installed MetaTables CLI.
 
 | Directory | Owns |
 | --- | --- |
-| `api/app` | FastAPI routes, dependency wiring, HTTP errors, local launcher admission. |
-| `api/backend/domain` and `contracts` | Storage access constraints, lifecycle, permission decisions, payload normalization. |
-| `api/backend/persistence` | Catalog ORM, queries, grants, membership, journals, update state. |
-| `api/backend/integrations` | SDK adapters and physical operations with PostgreSQL and SQLite communication adapters. |
-| `api/backend/backends` | DatabaseBackend contract, engine registry, catalog, table and SQL implementations. |
-| `api/backend/migrations` | Catalog schema history. |
+| `src/metatables/api/app` | FastAPI routes, dependency wiring, HTTP errors, local launcher admission. |
+| `src/metatables/api/backend/domain` and `contracts` | Storage access constraints, lifecycle, permission decisions, payload normalization. |
+| `src/metatables/api/backend/persistence` | Catalog ORM, queries, grants, membership, journals, update state. |
+| `src/metatables/api/backend/integrations` | SDK adapters and physical operations with PostgreSQL and SQLite communication adapters. |
+| `src/metatables/api/backend/backends` | DatabaseBackend contract, engine registry, catalog, table and SQL implementations. |
+| `src/metatables/api/backend/migrations` | Catalog schema history. |
 | `src/metatables/models.py` | API resource clients and MetaTables-specific DataSource behavior. |
 | `src/metatables/migrations` | Application provider lifecycle and scoped Alembic access. |
 | `src/metatables/updaters` | Producer execution and configuration hashing. |

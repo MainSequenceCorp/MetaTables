@@ -15,16 +15,19 @@ import pandas as pd
 import psycopg2
 import pytest
 
-from api.backend.backends.adapters.maintenance import (
+from metatables.api.backend.backends.adapters.maintenance import (
     database_operations,
     postgresql,
     temporal,
     timescaledb,
 )
-from api.backend.backends.adapters.maintenance.runtime import DatabaseOperationError
-from api.backend.backends.adapters.maintenance.validation import DatabaseValidationError
-from api.backend.domain.data_source_rules import DataSourceAdmissionError
-from api.backend.integrations.runtime_data_sources import ConnectionSettings, RuntimeDataSource
+from metatables.api.backend.backends.adapters.maintenance.runtime import DatabaseOperationError
+from metatables.api.backend.backends.adapters.maintenance.validation import DatabaseValidationError
+from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
+from metatables.api.backend.integrations.runtime_data_sources import (
+    ConnectionSettings,
+    RuntimeDataSource,
+)
 
 
 def make_source(*, kind="postgresql", access="read_write"):
@@ -139,7 +142,7 @@ def test_runtime_dispatch_binds_the_current_source_and_schema(monkeypatch):
 
 @pytest.mark.parametrize("kind", ["postgresql", "timescale_db"])
 def test_timescale_policies_use_current_database_extension(kind, monkeypatch):
-    from api.backend.backends.native import PostgreSQLBackend
+    from metatables.api.backend.backends.native import PostgreSQLBackend
 
     source = make_source(kind=kind)
     seen = {}
@@ -173,8 +176,8 @@ def test_timescale_policies_use_current_database_extension(kind, monkeypatch):
 def test_timescale_detection_queries_selected_database(kind, installed, monkeypatch):
     from contextlib import contextmanager
 
-    from api.backend.backends.adapters import postgresql_connection
-    from api.backend.backends.registry import backend_for
+    from metatables.api.backend.backends.adapters import postgresql_connection
+    from metatables.api.backend.backends.registry import backend_for
 
     source = make_source(kind=kind)
     connection = MagicMock()

@@ -14,8 +14,8 @@ import pytest
 STARTUP = """
 import socket
 from fastapi.testclient import TestClient
-from api.app.main import create_app
-from api.app.runtime import RuntimeConfig
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import RuntimeConfig
 
 with socket.socket() as listener:
     listener.bind(('127.0.0.1', 0))

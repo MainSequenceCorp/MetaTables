@@ -45,7 +45,7 @@ through Settings; startup never runs Alembic.
 The [documentation index](docs/index.md) separates client, API, operations, and
 contributor guides. The [capability reference](docs/reference/capabilities.md)
 records implemented and unavailable operations, including inherited methods and
-CLI commands. Runnable guide assets live in [examples](examples/README.md).
+CLI commands. Runnable guide assets live in [examples](src/metatables/examples/README.md).
 
 ## Client skills
 

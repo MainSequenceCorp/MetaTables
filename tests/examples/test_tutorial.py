@@ -13,12 +13,18 @@ from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
-from examples.tutorial.frames import START, daily_returns, recorded_prices, rolling_volatility
-from examples.tutorial.migrations import migration
-from examples.tutorial.operations import seed_operation
-from examples.tutorial.tables import Asset, DailyClose, DailyReturn
-from examples.tutorial.tables import RollingVolatility as VolatilityTable
-from examples.tutorial.updaters import (
+from metatables import TimeIndexMetaTable, UpdateStatistics
+from metatables.examples.tutorial.frames import (
+    START,
+    daily_returns,
+    recorded_prices,
+    rolling_volatility,
+)
+from metatables.examples.tutorial.migrations import migration
+from metatables.examples.tutorial.operations import seed_operation
+from metatables.examples.tutorial.tables import Asset, DailyClose, DailyReturn
+from metatables.examples.tutorial.tables import RollingVolatility as VolatilityTable
+from metatables.examples.tutorial.updaters import (
     DailyReturns,
     RecordedPrices,
     ReturnConfig,
@@ -26,7 +32,6 @@ from examples.tutorial.updaters import (
     VolatilityConfig,
     build_pipeline,
 )
-from metatables import TimeIndexMetaTable, UpdateStatistics
 from metatables.migrations import alembic_config_for_provider
 
 
@@ -84,7 +89,7 @@ def bound_tutorial_tables(monkeypatch):
 def test_connected_updaters_use_explicit_storage_and_incremental_statistics(
     monkeypatch, bound_tutorial_tables
 ):
-    monkeypatch.setattr("examples.tutorial.updaters.random", lambda: 0.75)
+    monkeypatch.setattr("metatables.examples.tutorial.updaters.random", lambda: 0.75)
     updater = DailyReturns(
         config=ReturnConfig(price_table=DailyClose), output_table=DailyReturn, hash_namespace="test"
     )
@@ -211,7 +216,7 @@ def test_returns_failure_draw_happens_once_even_when_sample_is_complete(
         reads.append(kwargs)
         return recorded_prices()
 
-    monkeypatch.setattr("examples.tutorial.updaters.random", choose)
+    monkeypatch.setattr("metatables.examples.tutorial.updaters.random", choose)
     monkeypatch.setattr(updater.prices, "get_df_between_dates", stored_prices)
     if fails:
         with pytest.raises(RuntimeError, match="Simulated DailyReturns failure"):

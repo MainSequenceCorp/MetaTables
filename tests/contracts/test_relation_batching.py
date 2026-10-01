@@ -6,22 +6,30 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
-from api.backend.backends.relation_tables import (
+from metatables.api.backend.backends.relation_tables import (
     RelationAdapter,
     RelationError,
     RelationInspection,
     SQLiteRelations,
 )
-from api.backend.contracts.relation_import import ImportRelations
-from api.backend.domain.permission_rules import TrustedActorFacts
-from api.backend.integrations.data_source_provider import LocalDataSourceClient
-from api.backend.integrations.runtime_data_sources import (
+from metatables.api.backend.contracts.relation_import import ImportRelations
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.integrations.data_source_provider import LocalDataSourceClient
+from metatables.api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
     SQLiteConnectionSettings,
 )
-from api.backend.operations.import_relations import import_relations
-from api.backend.persistence.database import catalog_session_factory, create_catalog_engine
-from api.backend.persistence.models import Base, DataSource, MetaTable, MetaTableForeignKey
+from metatables.api.backend.operations.import_relations import import_relations
+from metatables.api.backend.persistence.database import (
+    catalog_session_factory,
+    create_catalog_engine,
+)
+from metatables.api.backend.persistence.models import (
+    Base,
+    DataSource,
+    MetaTable,
+    MetaTableForeignKey,
+)
 
 
 @pytest.fixture

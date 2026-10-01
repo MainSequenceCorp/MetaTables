@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import sqlalchemy as sa
 
-from api.backend.backends.restricted_sql import json_value
+from metatables.api.backend.backends.restricted_sql import json_value
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 
 

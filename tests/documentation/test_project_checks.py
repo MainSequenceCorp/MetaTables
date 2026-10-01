@@ -18,14 +18,14 @@ def test_dependency_ownership():
 
 
 def test_database_backend_boundary_rejects_driver_and_adapter_imports(tmp_path):
-    for directory in ('api/app/routes', 'api/backend/operations'):
+    for directory in ('src/metatables/api/app/routes', 'src/metatables/api/backend/operations'):
         source = tmp_path / directory
         source.mkdir(parents=True, exist_ok=True)
         for code in ('import pymysql', 'import psycopg2', 'import pyodbc', 'import sqlite3',
-                     'from api.backend.backends.adapters.postgresql_sql import execute_postgresql_sql'):
+                     'from metatables.api.backend.backends.adapters.postgresql_sql import execute_postgresql_sql'):
             (source / 'coupled.py').write_text(code + '\n')
             assert any('behind DatabaseBackend' in item for item in check_boundaries(tmp_path))
-        (source / 'coupled.py').write_text('from api.backend.backends.registry import backend_for\n')
+        (source / 'coupled.py').write_text('from metatables.api.backend.backends.registry import backend_for\n')
     assert check_boundaries(tmp_path) == []
 
 
@@ -34,7 +34,7 @@ def test_supported_capabilities_match_routes_methods_and_behavior_evidence():
 
 
 def test_boundary_guard_rejects_platform_transport_and_client_execution(tmp_path):
-    source = tmp_path / 'api/app'
+    source = tmp_path / 'src/metatables/api/app'
     source.mkdir(parents=True)
     (source / 'coupled.py').write_text(
         'import httpx\nfrom metatables.updaters import TimeIndexTableUpdater\n'
@@ -66,7 +66,7 @@ def test_boundary_guard_rejects_client_database_and_registered_branch_dependency
     assert any('registered branch' in error for error in errors)
     assert any('authorized migration adapter' in error for error in errors)
 def test_boundary_guard_rejects_replicated_ownership_policy(tmp_path):
-    source = tmp_path / 'api/backend'
+    source = tmp_path / 'src/metatables/api/backend'
     source.mkdir(parents=True)
     (source / 'bad_scope.py').write_text(
         'def check(source, organization_uid):\n'
@@ -76,8 +76,23 @@ def test_boundary_guard_rejects_replicated_ownership_policy(tmp_path):
 
 
 def test_boundary_guard_rejects_platform_environment_fields_and_scope_aliases(tmp_path):
-    source = tmp_path / 'api/backend'
+    source = tmp_path / 'src/metatables/api/backend'
     source.mkdir(parents=True)
     for field in ('environment_uid', 'environment_name', 'scope_uid', 'scope_kind'):
         (source / 'bad_scope.py').write_text(f'def check(source, {field}):\n    return source.{field}\n')
         assert any('platform Environment' in error for error in check_boundaries(tmp_path))
+
+
+def test_endpoint_discovery_can_read_environment_without_replicating_catalog_policy(tmp_path):
+    source = tmp_path / "src/metatables"
+    source.mkdir(parents=True)
+    code = (
+        "from mainsequence.code_repository_context import resolve_organization_environment_uid\n"
+        "def select_release(branch):\n"
+        "    environment_uid = resolve_organization_environment_uid('API discovery')\n"
+        "    return branch.organization_environment_uid == environment_uid\n"
+    )
+    (source / "endpoint.py").write_text(code)
+    assert check_boundaries(tmp_path) == []
+    (source / "models.py").write_text(code)
+    assert any("platform Environment" in error for error in check_boundaries(tmp_path))

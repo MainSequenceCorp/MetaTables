@@ -23,15 +23,16 @@ SDK_MODULES = frozenset({
 })
 SHARED_MODULES = frozenset({'metatables.local_connection', 'metatables.local_files', 'metatables.sdk_compat', 'metatables.update_configuration_contract',
                            'metatables.transfer_contract', 'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs'})
-# Read-only platform provenance for the initialization descriptor. These exact
-# identifiers are allowed only at the SDK admission/display boundary; catalog
+# Read-only platform provenance for initialization and endpoint discovery. These exact
+# identifiers are allowed only at the SDK admission/display/discovery boundary; catalog
 # models, constraints and storage policy remain forbidden from owning them.
 DISPLAY_PROVENANCE = {
+    "src/metatables/endpoint.py": {"environment_uid", "organization_environment_uid", "resolve_organization_environment_uid"},
     "src/metatables/cli/local.py": {"sdk_session_environment", "vite_environment", "api_environment"},
     "src/metatables/sdk_compat.py": {"is_organization_admin"},
-    'api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},
-    'api/app/runtime.py': {'environment_cache'},
-    'api/app/routes/runtime_context.py': {'environment', 'environment_uid', 'hosted_environment',
+    'src/metatables/api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},
+    'src/metatables/api/app/runtime.py': {'environment_cache'},
+    'src/metatables/api/app/routes/runtime_context.py': {'environment', 'environment_uid', 'hosted_environment',
                                          'verified_environment', 'OrganizationEnvironment', 'environment_target',
                                          'developer_hosted_environment', 'hosted_environment_target', 'organization_environment_uid',
                                          'cached_environment', 'environment_cache'},
@@ -42,7 +43,7 @@ PLATFORM_PATH = re.compile(r'/(?:orm/api|auth/jwt-token|api/v1/data[-_]sources)(
 
 def check(project: Path = PROJECT) -> list[str]:
     errors = []
-    roots = [project / root for root in ('api', 'src/metatables', 'docs', 'examples', 'tests', '.agents/skills')]
+    roots = [project / root for root in ('api', 'src/metatables', 'docs', 'tests', '.agents/skills')]
     files = [project / 'README.md', project / 'pyproject.toml']
     files += [p for root in roots for p in root.rglob('*') if p.suffix in {'.py', '.md', '.json', '.toml'}]
     for path in files:
@@ -54,6 +55,10 @@ def check(project: Path = PROJECT) -> list[str]:
                 continue  # Historical source evidence, not a runtime dependency.
             if term.lower() in source.lower(): errors.append(f'{name}: retired project reference')
         if path.suffix != '.py' or not name.startswith(('src/metatables/', 'api/')): continue
+        is_api = name.startswith(('src/metatables/api/', 'api/'))
+        is_client = name.startswith('src/metatables/') and not name.startswith(('src/metatables/api/', 'src/metatables/examples/'))
+        if name.startswith('src/metatables/examples/'):
+            continue
         try:
             tree = ast.parse(source)
         except SyntaxError as exc:
@@ -83,26 +88,28 @@ def check(project: Path = PROJECT) -> list[str]:
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {'import_module', '__import__'} and node.args and isinstance(node.args[0], ast.Constant):
                 modules = [node.args[0].value] if isinstance(node.args[0].value, str) else []
             for module in modules:
-                shared_database_workflow = name.startswith(('api/app/routes/', 'api/backend/operations/'))
-                if shared_database_workflow and (module.startswith('api.backend.backends.adapters') or module.split('.')[0] in {'psycopg2', 'pymysql', 'pyodbc', 'sqlite3'}):
+                shared_database_workflow = name.startswith(('src/metatables/api/app/routes/', 'src/metatables/api/backend/operations/'))
+                if shared_database_workflow and (module.startswith('metatables.api.backend.backends.adapters') or module.split('.')[0] in {'psycopg2', 'pymysql', 'pyodbc', 'sqlite3'}):
                     errors.append(f'{name}:{node.lineno}: physical database mechanics belong behind DatabaseBackend')
                 if module.startswith('mainsequence') and module not in SDK_MODULES:
                     errors.append(f'{name}:{node.lineno}: SDK import needs ownership review: {module}')
                 if module.split('.')[0] == 'duckdb':
                     errors.append(f'{name}:{node.lineno}: removed database adapter is not supported')
-                if name.startswith('src/metatables/') and module.split('.')[0] in {'sqlite3', 'psycopg2'}:
+                if is_client and module.split('.')[0] in {'sqlite3', 'psycopg2'}:
                     errors.append(f'{name}:{node.lineno}: ordinary client code must not open databases')
-                if name.startswith('api/'):
+                if is_api:
                     if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
                         errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
-                    if module.startswith('metatables') and module not in SHARED_MODULES:
+                    if module.startswith('metatables') and not module.startswith('metatables.api') and module not in SHARED_MODULES:
                         errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
-                if name.startswith('src/metatables/') and module.startswith('api') and name not in {'src/metatables/cli/app.py', 'src/metatables/cli/local.py', 'src/metatables/cli/project.py'}:
+                if module.split('.')[0] in {'api', 'examples'}:
+                    errors.append(f'{name}:{node.lineno}: shipped modules must use the MetaTables namespace')
+                if is_client and module.startswith('metatables.api') and name not in {'src/metatables/cli/app.py', 'src/metatables/cli/local.py', 'src/metatables/cli/project.py'}:
                     errors.append(f'{name}:{node.lineno}: client must not import API internals')
-            if name.startswith('src/metatables/') and isinstance(node, ast.ImportFrom):
+            if is_client and isinstance(node, ast.ImportFrom):
                 if node.module == 'mainsequence.code_repository_context' and any(a.name == 'require_code_repository_branch_context' for a in node.names):
                     errors.append(f'{name}:{node.lineno}: MetaTables must use effective API context, not require a registered branch')
-            if name.startswith('src/metatables/') and '/migrations/' not in name and name != 'src/metatables/cli/migrations.py':
+            if is_client and '/migrations/' not in name and name != 'src/metatables/cli/migrations.py':
                 if isinstance(node, ast.Call) and ((isinstance(node.func, ast.Name) and node.func.id == 'create_engine') or (isinstance(node.func, ast.Attribute) and node.func.attr == 'create_engine')):
                     errors.append(f'{name}:{node.lineno}: only the authorized migration adapter may open a client database')
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLATFORM_PATH.search(node.value):

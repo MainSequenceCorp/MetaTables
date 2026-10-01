@@ -1,4 +1,4 @@
-"""Run with python -m examples.local_app from your application's Git checkout."""
+"""Run with python -m metatables.examples.local_app from your application's Git checkout."""
 
 import json
 
@@ -8,9 +8,9 @@ from metatables import configure_local_client
 def write_and_read(*, write: bool = True):
     from sqlalchemy import MetaData, select
 
-    from examples.local_app.tables import Note
     from metatables import MetaTable
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, dialect_insert
+    from metatables.examples.local_app.tables import Note
 
     resource = MetaTable.get(identifier=Note.__metatable_identifier__)
     table = Note.__table__.to_metadata(MetaData(), schema=resource.physical_schema,

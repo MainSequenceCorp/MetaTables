@@ -9,6 +9,7 @@ _DIALECTS = {"postgresql": (postgresql, "pyformat"), "sqlite": (sqlite, "named")
              "mysql": (mysql, "pyformat"), "mssql": (mssql, "qmark")}
 
 from metatables.dtype_codec import DATE, TIMESTAMP_TZ, sqlalchemy_type_to_token
+from metatables.endpoint import pin_api_endpoint
 from metatables.models import (
     COMPILED_SQL_V1,
     MetaTableCompiledSQLDialect,
@@ -18,6 +19,7 @@ from metatables.models import (
     MetaTableOperationLimits,
     MetaTableStatementPayload,
 )
+from metatables.runtime_contract import DataSourceResolutionError
 
 
 def build_operation(
@@ -59,6 +61,7 @@ def build_operation(
     )
 
 
+@pin_api_endpoint
 def compile_sqlalchemy_statement(
     statement: Any,
     *,
@@ -74,11 +77,19 @@ def compile_sqlalchemy_statement(
     if data_source_uid is None or dialect is None:
         from metatables.runtime_context import get_runtime_context
         runtime = get_runtime_context()
-    if data_source_uid is None:
-        data_source_uid = str(runtime.data_source.uid)
-
-    if dialect is None:
-        dialect = runtime.dialect
+        runtime_uid = runtime.require_data_source_uid()
+        runtime_dialect, runtime_paramstyle = runtime.require_sql_dialect()
+        if data_source_uid is not None and str(data_source_uid) != runtime_uid:
+            raise DataSourceResolutionError(
+                "The requested DataSource differs from the API runtime. "
+                "Its SQL dialect cannot be inferred from the runtime source. "
+                "Use registered-table reads for another source, or supply its dialect for offline compilation."
+            )
+        if dialect is not None and dialect != runtime_dialect:
+            raise DataSourceResolutionError("The requested SQL dialect differs from the API runtime DataSource.")
+        data_source_uid = runtime_uid
+        dialect = runtime_dialect
+        paramstyle = paramstyle or runtime_paramstyle
     if dialect not in _DIALECTS:
         raise ValueError("Unsupported SQL dialect")
     module, expected_paramstyle = _DIALECTS[dialect]
