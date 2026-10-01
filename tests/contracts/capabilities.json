@@ -771,8 +771,8 @@
       "model": "MetaTable",
       "method": "issue_migration_connection",
       "defined_by": "MetaTable",
-      "status": "unsupported",
-      "note": "Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending.",
+      "status": "tested",
+      "note": "Returns the configured runtime connection after provider catalog Writer admission; database DDL privileges belong to the environment login.",
       "routes": [
         {
           "method": "POST",
@@ -780,7 +780,8 @@
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin"
+        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope",
+        "tests/permissions/test_migration_boundary.py::test_connection_uses_configured_login_and_driver_options"
       ]
     },
     {
@@ -1189,7 +1190,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime"
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_in_client_and_reuses_the_selected_runtime"
       ],
       "defined_by": "TableUpdateRun"
     },
@@ -1293,7 +1294,7 @@
         }
       ],
       "tests": [
-        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_via_api_and_reuses_the_selected_runtime"
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_in_client_and_reuses_the_selected_runtime"
       ],
       "defined_by": "TableUpdateRun"
     },
@@ -1825,8 +1826,8 @@
       "model": "TimeIndexMetaTable",
       "method": "issue_migration_connection",
       "defined_by": "MetaTable",
-      "status": "unsupported",
-      "note": "Returns 409 direct_migration_connections_disabled after table authorization in both runtime modes; API-mediated execution is pending.",
+      "status": "tested",
+      "note": "Returns the configured runtime connection after provider catalog Writer admission; database DDL privileges belong to the environment login.",
       "routes": [
         {
           "method": "POST",
@@ -1834,7 +1835,8 @@
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_no_direct_migration_credentials_for_writer_or_admin"
+        "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope",
+        "tests/permissions/test_migration_boundary.py::test_connection_uses_configured_login_and_driver_options"
       ]
     },
     {
@@ -3088,23 +3090,29 @@
     {
       "command": "migrations current",
       "hidden": false,
-      "status": "unsupported",
-      "note": "Fails before transport or reservations pending API-mediated application migrations.",
-      "tests": []
+      "status": "tested",
+      "note": "Runs application-local Alembic with the selected environment connection; revision also supports offline authoring and an explicit authoring URL.",
+      "tests": [
+        "tests/e2e/test_application_owned_migrations.py::test_two_client_only_providers_evolve_downgrade_and_preserve_system_history"
+      ]
     },
     {
       "command": "migrations downgrade",
       "hidden": false,
-      "status": "unsupported",
-      "note": "Fails before transport or reservations pending API-mediated application migrations.",
-      "tests": []
+      "status": "tested",
+      "note": "Runs application-local Alembic with the selected environment connection; revision also supports offline authoring and an explicit authoring URL.",
+      "tests": [
+        "tests/e2e/test_application_owned_migrations.py::test_two_client_only_providers_evolve_downgrade_and_preserve_system_history"
+      ]
     },
     {
       "command": "migrations revision",
       "hidden": false,
-      "status": "implemented",
-      "note": "Only --no-autogenerate offline revision authoring is available. Database autogeneration is blocked, including explicit URL overrides.",
-      "tests": []
+      "status": "tested",
+      "note": "Runs application-local Alembic with the selected environment connection; revision also supports offline authoring and an explicit authoring URL.",
+      "tests": [
+        "tests/e2e/test_application_owned_migrations.py::test_two_client_only_providers_evolve_downgrade_and_preserve_system_history"
+      ]
     },
     {
       "command": "migrations scaffold",
@@ -3117,9 +3125,9 @@
       "command": "migrations upgrade",
       "hidden": false,
       "status": "tested",
-      "note": "API-mediated head upgrade for installed, configuration-approved provider aliases; direct migration connections remain disabled.",
+      "note": "Runs application-local Alembic with the selected environment connection; revision also supports offline authoring and an explicit authoring URL.",
       "tests": [
-        "tests/e2e/test_local_cli_workflow.py::test_local_cli_bootstrap_migrate_write_read_restart"
+        "tests/e2e/test_application_owned_migrations.py::test_two_client_only_providers_evolve_downgrade_and_preserve_system_history"
       ]
     },
     {

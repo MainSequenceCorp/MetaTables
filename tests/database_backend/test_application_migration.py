@@ -1,36 +1,28 @@
-from dataclasses import replace
+"""Application Alembic environments work against every requested engine."""
 
+from alembic import command
 from sqlalchemy import inspect
 
-from api.backend.integrations.runtime_binding import RuntimeStorageBinding
+from api.backend.backends.migration_connection import migration_connection_description
+from metatables.migrations import alembic_config_for_provider
 
 
-def test_approved_provider_and_dialect_admission(api_client, engine, source, tmp_path, monkeypatch):
+def test_client_provider_and_dialect_admission(api_client, engine, source):
     from tests.database_backend.provider import migration
 
-    configuration = tmp_path / "deployment.yaml"
-    configuration.write_text(
-        "application_migration_providers:\n  contract: tests.database_backend.provider:migration\n"
+    assert (
+        api_client.http.post(
+            "/application-migrations/upgrade/", json={"provider": "contract"}
+        ).status_code
+        == 404
     )
-    state = api_client.app.state.runtime
-    api_client.app.state.runtime = replace(
-        state,
-        config=replace(state.config, configuration_path=configuration),
-        binding=RuntimeStorageBinding(catalog_url=str(engine.url), source_uid=source.uid),
-    )
-    dialects = migration.supported_dialects
-    monkeypatch.setattr(migration, "supported_dialects", ())
-    denied = api_client.http.post("/application-migrations/upgrade/", json={"provider": "contract"})
-    assert denied.status_code == 409 and "does not declare support" in denied.text
-    assert "contract_measurement" not in inspect(engine).get_table_names(schema=None if source.class_type == "sqlite" else source.connection.default_schema)
-    monkeypatch.setattr(migration, "supported_dialects", dialects)
-    response = api_client.http.post(
-        "/application-migrations/upgrade/", json={"provider": "contract"}
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["revision"] == "contract_0001"
-    assert "contract_measurement" in inspect(engine).get_table_names(schema=None if source.class_type == "sqlite" else source.connection.default_schema)
-    repeated = api_client.http.post(
-        "/application-migrations/upgrade/", json={"provider": "contract"}
-    )
-    assert repeated.status_code == 200 and not repeated.json()["migrated"], repeated.text
+    connection = migration_connection_description(source)
+    config = alembic_config_for_provider(migration, sqlalchemy_url=connection["uri"])
+    config.attributes["metatables_migration_tls"] = connection["tls"]
+    config.attributes["metatables_default_schema"] = connection["default_schema"]
+    schema = None if source.class_type == "sqlite" else source.connection.default_schema
+    command.upgrade(config, "head")
+    assert inspect(engine).has_table("contract_measurement", schema=schema)
+    command.upgrade(config, "head")
+    command.downgrade(config, "base")
+    assert not inspect(engine).has_table("contract_measurement", schema=schema)

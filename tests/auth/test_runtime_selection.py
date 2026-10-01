@@ -265,7 +265,7 @@ def test_switch_record_failure_keeps_current_worker_admitting_requests(runtime, 
     assert runtime.client.get("/data-sources/").status_code == 200
 
 
-def test_direct_migration_connection_is_disabled_without_creating_a_lease(runtime, monkeypatch):
+def test_migration_connection_holds_runtime_until_released(runtime, monkeypatch):
 
     engine = create_catalog_engine(runtime.workspace.catalog_url, allow_sqlite=True)
     owner = runtime.app.state.runtime.identity.user_uid
@@ -281,10 +281,13 @@ def test_direct_migration_connection_is_disabled_without_creating_a_lease(runtim
                                        access_level="writer"))
             session.commit()
         result = runtime.client.post(f"/meta-tables/{uid}/migration-connection/", json={})
-        assert result.status_code == 409, result.text
-        assert result.json()["detail"]["code"] == "direct_migration_connections_disabled"
+        assert result.status_code == 200, result.text
+        lease = result.json()['runtime_lease_uid']
+        assert runtime.control.migrations
+        assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 409
+        assert runtime.client.post(f"/runtime-migrations/{lease}/release/", json={}).status_code == 200
         assert not runtime.control.migrations
-        assert runtime.client.get("/runtime-context/").json()["application_migrations_available"] is False
+        assert "application_migrations_available" not in runtime.client.get("/runtime-context/").json()
         assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 202
     finally:
         engine.dispose()

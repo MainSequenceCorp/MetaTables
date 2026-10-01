@@ -44,7 +44,7 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert payload["updated_count"] == 4
+    assert payload["updated_count"] == 5
     assert payload["pinned_version"] == version("mainsequence-metatable")
     if source_checkout_root() is None:
         assert payload["source"] == "metatables/_client_skills"
@@ -58,6 +58,8 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     assert (installed / "metatables-migrations/SKILL.md").is_file()
     assert (installed / "metatables-migrations/references/docs/client/define-and-migrate-tables.md").is_file()
     assert (installed / "metatables-time-index-table-updates/SKILL.md").is_file()
+    assert (installed / "metatables-upgrade-legacy-app/SKILL.md").is_file()
+    assert (installed / "metatables-upgrade-legacy-app/references/docs/client/upgrade-legacy-app.md").is_file()
 
 
 def test_migration_templates_are_installed():
@@ -80,7 +82,7 @@ def test_api_deployment_name_is_readable_outside_the_checkout(tmp_path, monkeypa
         assert Path(source_path).parent.name == expected
         deployment = yaml.safe_load(files('api.metatables').joinpath('configuration.yaml').read_text())
         assert deployment['local_mode_available'] is False
-        assert deployment['application_migration_providers']['market-tutorial'] == 'examples.tutorial.migrations:migration'
+        assert 'application_migration_providers' not in deployment
 
 
 def test_tutorial_provider_and_revision_are_installed():
@@ -93,7 +95,7 @@ def test_tutorial_provider_and_revision_are_installed():
 
     provider = load_alembic_metatable_migration_provider('examples.tutorial.migrations:migration')
     config = alembic_config_for_provider(provider, sqlalchemy_url='sqlite://')
-    assert ScriptDirectory.from_config(config).get_heads() == ['0001']
+    assert ScriptDirectory.from_config(config).get_heads() == ['0002']
     assert files('examples.tutorial').joinpath('data/yahoo_spy_qqq_iwm_2026-06-15_2026-07-17.csv').is_file()
 
 

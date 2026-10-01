@@ -168,21 +168,8 @@ class PostgreSQLCatalog:
                 )
 
     @contextmanager
-    def migration_guard(self, connection):
-        from sqlalchemy.orm import Session
-
-        with Session(bind=connection.engine) as session:
-            yield session
-
-    @contextmanager
     def migration_connection(self, engine):
         with engine.connect() as connection, connection.begin():
-            yield connection
-
-    @contextmanager
-    def application_migration_connection(self, engine):
-        with self.migration_connection(engine) as connection:
-            connection.exec_driver_sql("SET LOCAL search_path TO public")
             yield connection
 
 
@@ -191,17 +178,6 @@ class SQLiteCatalog(PostgreSQLCatalog):
 
     def initialize_namespace(self, connection):
         pass
-
-    @contextmanager
-    def migration_guard(self, connection):
-        from sqlalchemy.orm import Session
-        with Session(bind=connection) as session:
-            yield session
-
-    @contextmanager
-    def application_migration_connection(self, engine):
-        with self.migration_connection(engine) as connection:
-            yield connection
 
     def create_engine(self, url, *, native_values=False):
         options = {"timeout": 30, "check_same_thread": False}

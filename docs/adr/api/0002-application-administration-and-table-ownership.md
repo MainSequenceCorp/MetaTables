@@ -1,9 +1,15 @@
 # ADR 0002: Application administration and table ownership
 
+> Amendment (2026-10-01): [ADR 0013](0013-application-owned-migrations.md) establishes application-owned
+> client Alembic execution using the configured environment connection. Its DDL
+> privileges belong to the environment database role. It supersedes this ADR's
+> conflicting application-migration execution and credential restrictions;
+> governed API operations and MetaTables system migrations remain separate.
+
+
 Date: 2026-09-29
 
-Status: Accepted and implemented. Direct migration credentials remain disabled;
-approved server execution is covered by [ADR 0004](0004-approved-application-migrations.md).
+Status: Accepted and implemented; application migrations amended by [ADR 0013](0013-application-owned-migrations.md).
 
 Owner: MetaTables API. Scope: application administration and resource
 authorization, with client and Admin UI consumers.
@@ -221,7 +227,9 @@ Old Settings and Security URLs redirect to the guarded routes.
 Settings can mount before catalog initialization only after admin admission.
 Non-admins retain table Access panels and their permitted table operations.
 
-## Amendment: block direct application migration connections (2026-09-29)
+## Superseded amendment: block direct application migration connections (2026-09-29)
+
+Superseded on 2026-10-01 by ADR 0013. The following text records the prior decision.
 
 A client holding a database connection can execute DDL outside the API's table
 checks, and API revocation cannot revoke an already-open connection. Checking

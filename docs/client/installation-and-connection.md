@@ -11,7 +11,7 @@ require running another service locally.
 Install in your application's Python environment on macOS or Linux:
 
 ```bash
-python -m pip install "mainsequence-metatable==0.1.4" "mainsequence[server]==9.0.1"
+python -m pip install "mainsequence-metatable==0.1.5" "mainsequence[server]==9.0.1"
 mainsequence login
 metatables init --local
 metatables serve --local --admin
@@ -20,9 +20,9 @@ metatables serve --local --admin
 Run from an application Git checkout with a commit and an `origin` remote. Python
 3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. The package
 requires published `mainsequence[server]>=9.0.1,<10`; no SDK checkout is needed.
-The next stable release is MetaTables 0.1.4, paired with published SDK 9.0.1.
+The next stable release is MetaTables 0.1.5, paired with published SDK 9.0.1.
 The pinned command above applies after that stable release is published; before
-then, install the exact `0.1.4.devN` artifact produced by the development publishing
+then, install the exact `0.1.5.devN` artifact produced by the development publishing
 workflow alongside `mainsequence[server]==9.0.1`. SDK 8 is outside this release's
 dependency range.
 `python -m metatables.sdk_compat` checks the required SDK interfaces without network
@@ -69,11 +69,11 @@ The API uses your SDK login for identity. Native local requests use the private
 launcher token and Git provenance; SDK platform credentials are not redirected to
 the local API. See the [complete write/read example](../examples/local_app/README.md)
 and [runtime guide](../operations/local-runtime.md) for explicit initialization,
-provider approval, persistence and credentials.
+application migrations, persistence and credentials.
 
 ## Copy client skills into an application
 
-After installing MetaTables, explicitly copy its four client usage skills into a
+After installing MetaTables, explicitly copy its five client usage skills into a
 consuming project:
 
 ```bash
@@ -87,10 +87,16 @@ metatables --json copy-metatables-skills --path /path/to/application
 `metatables` does not copy skills.
 
 The destination is `<application>/.agents/skills/metatables/`. It contains the
-local development, table, application migration and time-index updater skills, with matching
+local development, table, application migration, time-index updater and legacy
+application upgrade skills, with matching
 guide/example snapshots in each skill's `references/` folder. The installed client
 version is recorded in `PINNED_FROM.txt`. Skills for API implementation or
 MetaTables project development are outside this bundle.
+
+Use `metatables-upgrade-legacy-app` when replacing older MainSequence/MetaTables
+imports, declared SQL scopes or API-owned application migration setup. The
+[legacy application upgrade guide](upgrade-legacy-app.md) explains the current
+DataSource contract and includes before/after repository compiler examples.
 
 Use `metatables-local-development` to guide application work from local setup
 through verification and an explicit return to the intended environment. It

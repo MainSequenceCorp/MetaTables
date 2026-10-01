@@ -309,11 +309,12 @@ def test_fork_discards_inherited_cache_and_scope(platform):
     assert json.loads(result) == ["lookup", "access"]
 
 
-def test_example_launches_have_explicit_local_and_automatic_hosted_targets():
+@pytest.mark.parametrize('label', ['DailyReturns', 'RollingVolatility'])
+def test_example_launches_have_explicit_local_and_automatic_hosted_targets(label):
     project = Path(__file__).resolve().parents[2]
     launches = json.loads((project / '.vscode/launch.json').read_text())["configurations"]
-    local = next(row for row in launches if row['name'] == 'MetaTables Examples: Local API')
-    hosted = next(row for row in launches if row['name'] == 'MetaTables Examples: Hosted deployment')
+    local = next(row for row in launches if row['name'] == f'MetaTables Examples: Local API - {label} root')
+    hosted = next(row for row in launches if row['name'] == f'MetaTables Examples: Hosted deployment - {label} root')
     assert '--development-client' in local['args']
     assert '--development-client' not in hosted['args']
     assert hosted['env']['METATABLES_API_URL'] == hosted['env']['METATABLES_LOCAL_TOKEN'] == ''

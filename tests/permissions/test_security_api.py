@@ -191,14 +191,17 @@ def test_external_deletion_only_unregisters_and_retains_history(security):
         assert len(list(session.scalars(select(GrantAudit).where(GrantAudit.target_uid == f.uid)))) == 4
 
 
-def test_no_direct_migration_credentials_for_writer_or_admin(security, monkeypatch):
+def test_external_tables_cannot_request_migration_connections(security, monkeypatch):
     from mainsequence.client import Secret
+
+    from api.app.routes.table_introspection import data_source_provider
     monkeypatch.setattr(Secret, 'get_by_uid', lambda *a, **kw: pytest.fail('No credential lookup'))
     f = security
+    f.app.dependency_overrides[data_source_provider] = lambda: None
     path = f'/meta-tables/{f.uid}/migration-connection/'
     result = f.http.post(path, json={})
     assert result.status_code == 409
-    assert result.json()['detail']['code'] == 'direct_migration_connections_disabled'
+    assert result.json()['detail'] == 'MetaTable is not Alembic managed.'
     assert not {'uri', 'tls', 'connection', 'password'}.intersection(result.json())
     f.caller[0] = AdmittedCaller(f.reader)
     assert f.http.post(path, json={}).status_code == 404

@@ -151,7 +151,7 @@ def _hosted(run, capture, query, start, end, budget, jobs):
         return rows, "error", bool(rows)
 
 
-def read_logs(state, cache, runs, params, *, scope):
+def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
     query = _query(params)
     token = params.get("cursor")
     signature = (storage_key(state), scope, query)
@@ -192,9 +192,9 @@ def read_logs(state, cache, runs, params, *, scope):
             )
 
         rows, statuses, segments, captures = [], {}, [], []
-        budget, hosted_budget, truncated = [0], [0], len(runs) > MAX_RUNS
+        budget, hosted_budget, truncated = [0], [0], len(runs) > max_runs
         jobs = {}
-        for run in runs[:MAX_RUNS]:
+        for run in runs[:max_runs]:
             capture = LogCapture.model_validate(run.log_capture or {"mode": "unavailable"})
             status, found, more = "unavailable", [], False
             if state.config.local_mode and capture.mode == "local":

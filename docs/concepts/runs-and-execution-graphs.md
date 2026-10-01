@@ -20,10 +20,12 @@ The graph is an extension of existing run history, not a separate scheduling or
 job system. A root invocation containing no executable dependencies still has a
 valid graph: its updater and output table.
 
-## Example: prices and returns
+## Example: prices, returns, and volatility
 
 The tutorial's `DailyReturns` updater depends on `RecordedPrices`.
 `RecordedPrices` writes `daily_close`; `DailyReturns` writes `daily_return`.
+The tutorial also has a `RollingVolatility` updater that depends on that same
+configured `DailyReturns` producer and writes `rolling_volatility`.
 
 ```mermaid
 flowchart LR
@@ -37,6 +39,18 @@ is enabled, an attempt for `RecordedPrices`. Calling it again at 14:00 creates
 new run UIDs and a new saved graph. The 14:00 result never replaces the 09:00
 result. If the later price update fails, that invocation can show `RecordedPrices`
 as failed and `DailyReturns` as blocked while the earlier graph remains successful.
+
+The tutorial selects its root per invocation with `--root returns` or
+`--root volatility`. Invoking volatility makes returns a dependency attempt;
+invoking returns makes it the root attempt. This does not change the return
+producer's definition or identity. The example calls only the chosen root's
+`run()` and lets the library execute dependencies and record node states.
+
+The return updater raises a simulated error with 50% probability per calculation
+attempt. With a returns root, that node fails. With a volatility root, the failed
+returns dependency blocks volatility before calculation. Both invocations fail;
+earlier successful graphs and published observations remain available. Successful
+repeats can be empty updates because the recorded fixture is finite.
 
 Edges distinguish updater dependencies, explicitly declared table inputs
 (`reads`), and updater outputs (`writes`). A table node represents input/output
@@ -75,27 +89,31 @@ today's definitions.
 
 ## Runs in Admin
 
-**Runs** lists root invocations. The compact history on the left identifies each
+**Runs** lists recorded attempts by default. Use **Attempts → Root invocations**
+to restrict history to roots. The compact history on the left identifies each
 run by date/time, source updater, outcome indicator, and duration. Selecting a row
-shows its saved graph on the right. Filter by updater, outcome, or start time.
-Each invocation remains separate, even when several occur within one day.
-History can be collapsed to give the graph the full width without changing the
+shows that Run's UID, timestamps, outcome and duration on the right. The updater
+is metadata, and dependency attempts have a separate **Parent execution** action.
+The saved graph supplies execution context; its root's identity and metrics do
+not replace the selected record's summary or actions. Filter by updater, outcome,
+or start time. Each attempt remains separate, even within the same invocation;
+dependency attempts are indented under their root when both are listed.
+History can be collapsed to give the run the full width without changing the
 selected run.
 
 A table's **Updates** tab lists attempts by producers of that table. An updater's
 **Historical Updates** tab lists its attempts. These include executions made as
-dependencies of another root: selecting one opens its root graph and selects the
-corresponding updater node.
+dependencies of another root: selecting one shows its root invocation with that
+attempt's row highlighted.
 
-Selecting a graph node keeps its table connections visible and opens a compact
-details panel in the graph's lower-left corner. It shows timing, result and
-dependency links. A separate, full-width **Run logs** section below the graph
-reads the selected updater's exact attempt. Selecting a table or clearing the
-inspector shows the root updater's logs, labeled with its name and attempt UID.
-Logs remain visible when history is collapsed or the inspector is closed.
-Node links open the corresponding
-table or updater definition. Refresh preserves the selected run. The run and node
-are retained in the URL, so sharing or reopening it identifies the same execution.
+The **Invocation** timeline draws the saved graph on the invocation's clock: one
+row per updater attempt, dependencies first, with the attempt record, the reported
+calculation and the wait for dependencies. Log events sit on their attempt's row.
+Selecting a row opens that attempt. **Lineage graph** shows the saved table and
+updater topology on demand. **Logs** below reads the whole invocation in time
+order, or **This attempt** only, and remains visible when history is collapsed.
+Refresh preserves the selected run. The run is retained in the URL, so sharing or
+reopening it identifies the same execution.
 
 ## Ownership and logs
 
@@ -105,7 +123,8 @@ stores the run history. One platform job may produce several MetaTables root run
 and a local Python invocation needs no platform job.
 
 Logs belong to exact attempt run UIDs, with a shared execution UUID for correlation
-across an invocation. They are read separately from the graph. Local runtime
+across an invocation. They are read separately from the graph, per attempt or
+merged across the invocation's attempts. Local runtime
 captures structured logs in files; hosted capture uses platform logging through
 the SDK. Expired logs do not erase the saved graph or recorded outcome.
 

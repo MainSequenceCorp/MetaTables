@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 
 class LocalCredentialConfiguration(BaseModel):
@@ -16,7 +16,6 @@ class LocalCredentialConfiguration(BaseModel):
 class DeploymentConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     local_mode_available: StrictBool = False
-    application_migration_providers: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     local_credentials: LocalCredentialConfiguration = Field(default_factory=LocalCredentialConfiguration)
 
     @classmethod

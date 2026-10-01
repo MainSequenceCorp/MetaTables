@@ -1,5 +1,12 @@
 # ADR 0001: One API execution path with SQLite for local development
 
+> Amendment (2026-10-01): [ADR 0013](0013-application-owned-migrations.md) establishes application-owned
+> client Alembic execution using the configured environment connection. Its DDL
+> privileges belong to the environment database role. It supersedes this ADR's
+> conflicting application-migration execution and credential restrictions;
+> governed API operations and MetaTables system migrations remain separate.
+
+
 Date: 2026-09-28
 
 Status: Accepted.
@@ -23,8 +30,8 @@ dependency until these interfaces are published.
 
 **Security supersession:** [ADR 0002](0002-application-administration-and-table-ownership.md)
 replaces creator/configurator administration with platform admin admission and
-blocks the direct application migration connections described below pending
-API-mediated execution. System bootstrap migrations remain available.
+previously blocked direct application migration connections. [ADR 0013](0013-application-owned-migrations.md)
+restores client execution with configured runtime credentials. System bootstrap migrations remain separate.
 
 **MySQL and MSSQL follow-up:** [ADR 0008](0008-mysql-mssql-table-workflows.md)
 requires complete system-schema creation, migrations and table workflows for both

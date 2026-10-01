@@ -7,7 +7,6 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | Method | Path | Operation | Success responses |
 | --- | --- | --- | --- |
 | GET | `/` | Hello | 200 |
-| POST | `/application-migrations/upgrade/` | Upgrade Application | 200 |
 | GET | `/data-sources/` | List Sources | 200 |
 | POST | `/data-sources/` | Create Source | 201 |
 | POST | `/data-sources/test-connection/` | Test Source Connection | 200 |
@@ -67,6 +66,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/table-update-runs/` | Create Update Run | 201 |
 | GET | `/table-update-runs/{run_uid}/` | Get Run | 200 |
 | GET | `/table-update-runs/{run_uid}/graph/` | Get Run Graph | 200 |
+| GET | `/table-update-runs/{run_uid}/invocation-logs/` | Invocation Logs | 200 |
 | GET | `/table-update-runs/{run_uid}/logs/` | Run Logs | 200 |
 | PATCH | `/table-update-runs/{run_uid}/node-state/` | Report Node Progress | 200 |
 | GET | `/time-index-meta-tables/` | List Tables | 200 |

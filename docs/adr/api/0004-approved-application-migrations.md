@@ -1,8 +1,17 @@
 # ADR 0004: Execute approved application migrations inside the API
 
+> Amendment (2026-10-01): [ADR 0013](0013-application-owned-migrations.md) establishes application-owned
+> client Alembic execution using the configured environment connection. Its DDL
+> privileges belong to the environment database role. It supersedes this ADR's
+> conflicting application-migration execution and credential restrictions;
+> governed API operations and MetaTables system migrations remain separate.
+
+
 Date: 2026-09-29
 
-Status: Accepted and implemented; verified with disposable SQLite and PostgreSQL.
+Status: Superseded by [ADR 0013](0013-application-owned-migrations.md) on 2026-10-01.
+
+The original decision below is retained as history; it is no longer the implementation contract.
 
 Owner: MetaTables API.
 

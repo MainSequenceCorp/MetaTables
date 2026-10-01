@@ -9,7 +9,7 @@ import yaml
 from metatables.local_connection import project_root
 
 
-def init_local(configuration: Path | None, providers: list[str]) -> Path:
+def init_local(configuration: Path | None) -> Path:
     from api.app.configuration import DeploymentConfiguration
 
     root = project_root()
@@ -22,16 +22,6 @@ def init_local(configuration: Path | None, providers: list[str]) -> Path:
         raise RuntimeError('configuration.yaml must contain a mapping.')
     DeploymentConfiguration.model_validate(values)
     updated = dict(values, local_mode_available=True)
-    approved = dict(updated.get('application_migration_providers', {}))
-    for value in providers:
-        alias, separator, reference = value.partition('=')
-        if not separator or not alias or ':' not in reference or ':' in alias:
-            raise RuntimeError('Use --provider alias=package.migrations:migration.')
-        if alias in approved and approved[alias] != reference:
-            raise RuntimeError(f'Provider {alias!r} already has a different reference. Edit configuration.yaml explicitly.')
-        approved[alias] = reference
-    if providers:
-        updated['application_migration_providers'] = approved
     DeploymentConfiguration.model_validate(updated)
     if values != updated or not path.exists():
         # Preserve existing settings. Avoid rewriting an already initialized file.

@@ -1,9 +1,10 @@
 # Define and migrate managed tables
 
-Deployment-approved application providers can upgrade inside the API through
-`POST /application-migrations/upgrade/`; see the [tutorial](tutorial.md). Direct
-connections and general client-side Alembic execution remain blocked in both
-runtime modes. Admin system migrations in Settings remain separate.
+Each application owns its Alembic provider and revision history. The MetaTables
+client runs that code in the application's Python environment using the selected
+runtime's database connection. The API supplies authorization, catalog reservation,
+and finalization. MetaTables system migrations remain separate admin operations.
+See [ADR 0013](../adr/api/0013-application-owned-migrations.md).
 
 Managed table authoring is migration-first. Define SQLAlchemy models, select a
 provider, create and review an Alembic revision, apply it, and finalize the catalog
@@ -42,38 +43,51 @@ template, and versions directory under the chosen source root. Edit its
 creation alone does not select all imported models or migrate a database.
 Use `--source-root` and `--code-repository-root` if your layout differs from `src/`.
 
-## Current authoring boundary
+## Author and execute in the application
 
-Scaffolding and offline revision authoring remain available:
-
-```bash
-metatables migrations revision --provider ledger.migrations:migration --no-autogenerate --message "create ledger"
-```
-
-Review and install the revision in the API Python environment. `current`,
-`downgrade`, and database autogeneration fail before endpoint resolution
-or reservations. An explicit `--sqlalchemy-url` does not bypass this restriction.
-`issue_migration_connection()` returns 409 for authorized Writers and provides no
-connection material. Writer remains the table authority required for future schema
-work; being an admin does not enable the disabled direct execution path.
-
-Approve the installed provider, then apply its head:
+Use the same Python provider reference for authoring and execution:
 
 ```bash
-metatables init --local --provider ledger=ledger.migrations:migration
-metatables --local migrations upgrade --provider ledger
+metatables migrations revision --provider ledger.migrations:migration --message "create ledger"
+metatables migrations upgrade --provider ledger.migrations:migration
+metatables migrations current --provider ledger.migrations:migration
+metatables migrations downgrade 0001 --provider ledger.migrations:migration
 ```
 
-`--provider` for execution is an alias, whereas authoring commands use a Python
-reference. Only `head` is accepted for execution. The API upgrade endpoint accepts only an alias from code-owned
-`application_migration_providers`. Reviewed provider code must be installed in the
-API. The API selects its active runtime DataSource, reserves and authorizes every
-provider table, applies Alembic head, journals physical work, and finalizes the
-catalog. Callers cannot upload revisions, select a database, or downgrade.
+Revision defaults to autogeneration against the selected environment connection.
+Use `--no-autogenerate` for offline authoring, or `--sqlalchemy-url` for an explicit
+authoring database. Review generated DDL before applying it. Upgrade and downgrade
+accept Alembic revision targets. Applied revision IDs are read from the database.
 
-Existing active tables retain their query, write, updater, and sharing operations.
-Contract finalization verifies existing physical storage and Writer access; it
-neither creates storage nor runs a migration.
+For local work, initialize the runtime explicitly and select its API connection:
+
+```bash
+metatables init --local
+metatables --local runtime initialize
+metatables --local migrations upgrade --provider ledger.migrations:migration
+```
+
+The local API must already be running; `--local` selects its connection, so inspect
+runtime status to verify the database actually selected in Settings.
+
+Python setup code can call `metatables.upgrade_application("ledger.migrations:migration")`.
+For current and downgrade, use `metatables.migrations.runner.run_migration` with
+`operation="current"` or `operation="downgrade", revision="0001"`.
+
+The provider is installed only in the application process. Remove the retired
+`application_migration_providers` setting from existing deployment configuration;
+replace old aliases with application Python references. No API provider registration,
+application code installation, or redeployment is required.
+
+The connection uses the selected DataSource's configured database login. Environment
+operators supply its CREATE/ALTER/DROP and ownership privileges. MetaTables does not
+provision migration roles or sandbox DDL. API Writer checks continue to protect
+catalog operations and connection admission; they do not limit direct database DDL.
+Runtime connection credentials are private and must not be logged or persisted.
+
+The client reserves bindings, executes Alembic, closes its database connection,
+and finalizes physical contracts through the API. Finalization refreshes catalog
+metadata and governed-SQL permissions, including cleanup of dropped provider tables.
 
 ## Evolve and recover
 

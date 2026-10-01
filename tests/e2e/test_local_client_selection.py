@@ -57,11 +57,16 @@ def test_invalid_local_connection_never_runs_client_operation(project, monkeypat
     assert os.environ['METATABLES_API_URL'] == 'https://original.example'
 
 
-def test_upgrade_rejects_python_reference_and_non_head_before_transport(monkeypatch):
+def test_upgrade_accepts_application_reference_and_revision(monkeypatch):
     from metatables.runtime import upgrade_application
-    for arguments in (['--provider', 'module:migration'], ['old', '--provider', 'ledger']):
-        result = CliRunner().invoke(app, ['migrations', 'upgrade', *arguments])
-        assert result.exit_code != 0
-        assert 'API-approved provider alias' in result.output
-    with pytest.raises(ValueError, match='approved provider alias'):
-        upgrade_application('module:migration')
+    calls = []
+    def run(provider, **kwargs):
+        calls.append((provider, kwargs))
+        return {'ok': True}
+    monkeypatch.setattr('metatables.migrations.runner.run_migration', run)
+    result = CliRunner().invoke(app, ['migrations', 'upgrade', '0001', '--provider', 'ledger.migrations:migration'])
+    assert result.exit_code == 0, result.output
+    assert calls[-1][0] == 'ledger.migrations:migration'
+    assert calls[-1][1]['revision'] == '0001'
+    assert upgrade_application('ledger.migrations:migration', revision='0002') == {'ok': True}
+    assert calls[-1][1]['revision'] == '0002'

@@ -148,17 +148,16 @@ def copy_metatables_skills(
 def init_project(
     local: bool = typer.Option(False, "--local"),
     configuration: Path | None = typer.Option(None, "--configuration"),
-    provider: list[str] | None = typer.Option(None, "--provider", help="Approve alias=package.migrations:migration; repeat for multiple providers."),
 ) -> None:
     """Enable local development in this application's Git checkout."""
     if not local:
         raise typer.BadParameter("Select --local to initialize local development.")
     from .project import init_local
     try:
-        path = init_local(configuration, provider or [])
+        path = init_local(configuration)
     except (RuntimeError, OSError, ValueError) as exc:
         raise typer.BadParameter(str(exc)) from None
-    typer.echo(f"Local configuration: {path}\nNext: mainsequence login, then metatables serve --local --admin.\nApprove application providers with --provider alias=package.migrations:migration. Database initialization remains explicit.")
+    typer.echo(f"Local configuration: {path}\nNext: mainsequence login, then metatables serve --local --admin.\nDatabase initialization remains explicit.")
 
 
 @app.command("serve")

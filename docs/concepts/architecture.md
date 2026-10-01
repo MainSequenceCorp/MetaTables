@@ -80,10 +80,12 @@ from Reader/Writer table ownership. The platform supplies current admin and Team
 facts through the SDK; MetaTables evaluates its own grants with live namespace
 inheritance. The API enforces the same rules in both runtimes.
 
-All ordinary reads and writes go through the API. Direct application-table
-migration connections are disabled. Deployment-approved providers execute through
-`/application-migrations/upgrade/` in the selected API database. Providers declare
-the dialects their migration scripts support. System migrations run explicitly in Settings.
+All ordinary reads and writes go through the API. Application migrations run
+Alembic in the application's client process using the selected environment's
+configured database connection and existing DDL privileges. The API authorizes
+catalog participation, reserves tables and finalizes physical contracts. Providers
+declare the dialects their scripts support. System migrations run explicitly in
+Settings. See [ADR 0013](../adr/api/0013-application-owned-migrations.md).
 
 There are two migration histories: **catalog migrations** evolve the service's
 own database; **application-table migrations** evolve a user's tables through a

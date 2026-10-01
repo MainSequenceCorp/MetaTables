@@ -79,11 +79,11 @@ def start(f):
     return SimpleNamespace(**response.json()["table_update_run"])
 
 
-def emit(f, run, message="example.produced", fail=False):
+def emit(f, run, message="example.produced", fail=False, update_uid=None, table_uid=None):
     with run_log_context(
         run,
-        update_uid=f.update_uid,
-        output_table_uid=f.table_uid,
+        update_uid=update_uid or f.update_uid,
+        output_table_uid=table_uid or f.table_uid,
         update_hash="logs",
         execution_uid="execution",
     ):
@@ -174,6 +174,65 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
         )
         session.commit()
     assert f.http.get(url, params={**query, "cursor": page["next_cursor"]}).status_code == 404
+
+
+def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app):
+    f = log_app
+    standalone = start(f)
+    emit(f, standalone, "standalone.produced")
+    assert f.http.patch(f"/time-index-table-updates/{f.update_uid}/set-end-of-execution/",
+        json={"table_update_run_uid": standalone.uid, "error_on_update": False}).status_code == 200
+    alone = f.http.get(f"/table-update-runs/{standalone.uid}/invocation-logs/").json()
+    assert {row["run_uid"] for row in alone["rows"]} == {standalone.uid}
+    with f.state.bootstrap.factory() as session:
+        table = CatalogRepository(session).register_table(TableRegistration(
+            data_source_uid=f.state.workspace.data_source.uid, physical_table_name="log_upstream",
+            identifier="log_upstream", management_mode="external_registered",
+            schema_management_mode="external_registered", provisioning_status="active",
+            time_index=TimeIndexSpec(time_index_name="time_index", index_names=("time_index",),
+                                     columns_by_name={"time_index": "datetime"})))
+        GrantRepository(session).set_table_grant(table_uid=table.uid, principal_kind="user",
+            principal_uid=f.state.identity.user_uid, can_view=True, can_edit=True)
+        repository = UpdateRepository(session)
+        upstream = repository.register_update(output_table_uid=table.uid, update_hash="upstream",
+            build_configuration={"configuration_schema_version": 2,
+                                 "table_updater_class_import_path": {"module": "example", "qualname": "Upstream"}})
+        repository.add_upstream_update(update_uid=f.update_uid, upstream_uid=upstream.uid)
+        upstream_table, upstream_uid = table.uid, upstream.uid
+        session.commit()
+    trace = str(uuid4())
+
+    def admit(update_uid, **payload):
+        response = f.http.patch(f"/time-index-table-updates/{update_uid}/set-start-of-execution/",
+                                json={"admission_uid": str(uuid4()), "trace_id": trace, **payload})
+        assert response.status_code == 201, response.text
+        return SimpleNamespace(**response.json()["table_update_run"])
+
+    root = admit(f.update_uid, graph_plan={"update_tree": True, "update_only_tree": False, "nodes": [
+        {"update_uid": str(f.update_uid), "update_hash": "logs", "upstream_update_uids": [str(upstream_uid)]},
+        {"update_uid": str(upstream_uid), "update_hash": "upstream"}]})
+    dependency = admit(upstream_uid, root_run_uid=root.uid)
+    emit(f, dependency, "upstream.produced", update_uid=upstream_uid, table_uid=upstream_table)
+    emit(f, root, "root.produced")
+    url = f"/table-update-runs/{dependency.uid}/invocation-logs/"
+    page = f.http.get(url).json()
+    assert [(row["run_uid"], row["event"]) for row in page["rows"] if row["event"].endswith(".produced")] == [
+        (dependency.uid, "upstream.produced"), (root.uid, "root.produced")]
+    assert [row["timestamp"] for row in page["rows"]] == sorted(row["timestamp"] for row in page["rows"])
+    assert set(page["run_statuses"]) == {root.uid, dependency.uid}
+    assert f.http.get(f"/table-update-runs/{root.uid}/invocation-logs/").json()["rows"] == page["rows"]
+    narrowed = f.http.get(url, params={"run_uid": root.uid, "limit": 1}).json()
+    assert {row["run_uid"] for row in narrowed["rows"]} == {root.uid} and narrowed["next_cursor"]
+    rest = f.http.get(url, params={"run_uid": root.uid, "limit": 1, "cursor": narrowed["next_cursor"]})
+    assert rest.status_code == 200 and rest.json()["rows"][0]["run_uid"] == root.uid
+    assert f.http.get(url, params={"run_uid": standalone.uid}).status_code == 422
+    with f.state.bootstrap.factory() as session:
+        GrantRepository(session).revoke_table_grant(table_uid=upstream_table, principal_kind="user",
+                                                    principal_uid=f.state.identity.user_uid)
+        session.commit()
+    limited = f.http.get(f"/table-update-runs/{root.uid}/invocation-logs/").json()
+    assert {row["run_uid"] for row in limited["rows"]} == {root.uid}
+    assert f.http.get(url).status_code == 404
 
 
 def test_failed_producer_keeps_failure_record_and_restores_context(log_app):

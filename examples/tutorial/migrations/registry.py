@@ -1,9 +1,11 @@
-"""Only the three application tables belong to this migration provider."""
+"""The instrument table and three time-index tables belong to this provider."""
 
 from metatables.migrations import build_metatable_model_registry
 
-from ..tables import Asset, Base, DailyClose, DailyReturn
+from ..tables import Asset, Base, DailyClose, DailyReturn, RollingVolatility
 
 
 def metatable_provider_models():
-    return build_metatable_model_registry([Asset, DailyClose, DailyReturn], base=Base)
+    return build_metatable_model_registry(
+        [Asset, DailyClose, DailyReturn, RollingVolatility], base=Base
+    )

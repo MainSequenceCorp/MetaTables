@@ -151,8 +151,8 @@ def test_public_sql_and_migration_connection_check_local_scope(closed_app):
     assert f.http.post('/meta-tables/execute-operation/', json=mixed).status_code == 409
     reserved = MetaTable.bulk_create([reservation(f.source.uid)])[0]
     response = f.http.post(f'/meta-tables/{reserved.uid}/migration-connection/', json={})
-    assert response.status_code == 409
-    assert response.json()['detail']['code'] == 'direct_migration_connections_disabled'
+    assert response.status_code == 200, response.text
+    assert response.json()['credential_kind'] == 'configured_runtime_connection'
     assert not any(item[0] == 'issue' for item in f.calls)
     with Session(f.engine) as session:
         GrantRepository(session).revoke_table_grant(table_uid=UUID(reserved.uid),

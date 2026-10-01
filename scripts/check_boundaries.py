@@ -95,11 +95,7 @@ def check(project: Path = PROJECT) -> list[str]:
                 if name.startswith('api/'):
                     if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
                         errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
-                    # Approved server providers reuse authoring/config builders;
-                    # this route never calls migration client execution/transport.
-                    server_provider_builder = (name == 'api/app/routes/application_migrations.py'
-                                               and module == 'metatables.migrations')
-                    if module.startswith('metatables') and module not in SHARED_MODULES and not server_provider_builder:
+                    if module.startswith('metatables') and module not in SHARED_MODULES:
                         errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
                 if name.startswith('src/metatables/') and module.startswith('api') and name not in {'src/metatables/cli/app.py', 'src/metatables/cli/local.py', 'src/metatables/cli/project.py'}:
                     errors.append(f'{name}:{node.lineno}: client must not import API internals')

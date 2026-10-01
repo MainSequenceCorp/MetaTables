@@ -1,6 +1,6 @@
 ---
 name: metatables-migrations
-description: "Create and evolve managed application tables through Alembic migration providers with the installed MetaTables Python client. Covers provider scope, scaffolding, offline revisions, approved API-side execution, and reservation or finalization failures. Excludes API catalog migrations, client-library implementation, API/server changes and repository tooling."
+description: "Create and evolve managed application tables through Alembic migration providers with the installed MetaTables Python client. Covers provider scope, scaffolding, revision authoring, client-side execution, and reservation or finalization failures. Excludes API catalog migrations, client-library implementation, API/server changes and repository tooling."
 ---
 
 # MetaTables client application migrations
@@ -11,6 +11,10 @@ Apply this skill to applications that consume the installed `metatables` Python
 client. It covers application-facing models and workflows. Client-library
 implementation, this repository's development/release tooling, and API internals
 have separate ownership.
+
+For upgrading older client imports, SQL scopes or provider integration, use the
+[legacy upgrade skill](../metatables-upgrade-legacy-app/SKILL.md). This skill
+covers authoring and running application schema revisions.
 
 In a copied skill, resolve the `docs/` and `examples/` paths below relative to
 this skill's `references/` directory. The client CLI bundles the matching version's
@@ -25,8 +29,8 @@ verification within the requested scope.
 Read `docs/client/define-and-migrate-tables.md`,
 `docs/concepts/table-contracts-and-lifecycle.md`, and the tested
 `examples/tables.py`. Managed authoring is migration-first: define SQLAlchemy
-models, select a provider, author a revision, then let the API apply it and
-finalize the catalog bindings. Use the
+models, select a provider, author and apply a revision with the client, then
+finalize catalog bindings through the API. Use the
 [table skill](../metatables-meta-tables/SKILL.md) for contract design.
 
 Check `docs/reference/capabilities.md` and `metatables migrations --help` before
@@ -36,14 +40,15 @@ are not application-provider revisions.
 
 ## Source and runtime context
 
-- The API selects its active runtime DataSource. Do not accept a caller-supplied
-  DataSource, database URL, revision path, or branch override.
+- The API selects its active runtime DataSource. Upgrade and downgrade use that
+  environment connection. An explicit `--sqlalchemy-url` is available for revision
+  authoring; use it only when that authoring target is intended.
 - Git source facts come from the current checkout through the SDK. Do not ask the
   user to choose a branch or environment for a migration.
 - An explicit `METATABLES_API_URL` selects an API endpoint, not a branch or a
   storage binding. See `docs/client/installation-and-connection.md`.
-- Provider aliases are API deployment configuration, not Python import paths
-  supplied by a request.
+- Provider references resolve in the application process, for example
+  `ledger.migrations:migration`. The API needs no provider code or allowlist.
 
 ## Author the migration
 
@@ -66,12 +71,11 @@ are not application-provider revisions.
 5. Edit the generated `registry.py` so it returns exactly the models owned by
    that migration stream. Scaffolding alone selects no models and creates no
    tables.
-6. Create and review an offline Alembic revision:
+6. Create and review an Alembic revision (defaults to autogeneration):
 
    ```bash
    metatables migrations revision \
      --provider ledger.migrations:migration \
-     --no-autogenerate \
      --message "create ledger"
    ```
 
@@ -79,33 +83,32 @@ Use `--source-root` and `--code-repository-root` when the application does not
 use the default `src/` layout. Keep applied revisions immutable; add a new
 revision for every later schema change.
 
-## Execute through the approved runtime
+## Execute with the environment connection
 
-Direct client-side Alembic execution, `current`, `downgrade`, migration
-connections and database autogeneration are unsupported. `--sqlalchemy-url` does
-not bypass that boundary. The supported upgrade command executes inside the API.
-After verifying Local mode and the selected DataSource, use:
+After verifying the intended runtime, use the application's provider reference:
 
 ```bash
-metatables --local migrations upgrade --provider ledger
+metatables --local migrations upgrade --provider ledger.migrations:migration
+metatables --local migrations current --provider ledger.migrations:migration
+metatables --local migrations downgrade 0001 --provider ledger.migrations:migration
 ```
 
-`ledger` is the approved alias, not a Python provider reference. Only `head` is
-supported. The global `--local` selects the running project's API connection;
-inspect runtime status because Admin can switch that API to Hosted.
+The global `--local` selects the running project's API connection; inspect runtime
+status because Admin can switch that API to Hosted. Upgrade/downgrade accept
+Alembic targets. Use `--no-autogenerate` for offline revision authoring.
 
-The API applies a provider through `POST /application-migrations/upgrade/`, which
-accepts only an alias listed in its `application_migration_providers`. The
-deployment must already install the reviewed provider code. The API reserves the
-provider's catalog rows, runs Alembic to the provider head, and finalizes the
-physical bindings. The caller needs Writer access to every existing provider
-table and cannot upload revisions, choose a database or target revision, or
-downgrade. See `docs/api/tables-and-migrations.md`.
+The client imports and executes application revisions, using the connection
+resolved for the selected environment. Environment operators supply the database
+login's DDL privileges. MetaTables does not mint migration roles or sandbox DDL.
+API Writer checks govern connection admission and provider catalog operations.
+The client reserves catalog entries, runs Alembic, closes its physical connection,
+and finalizes contracts through the API. Treat connection material as private.
 
-Use the application's tested setup entry point when one exists;
-`examples/scripts/setup_metatables.py` and `docs/client/tutorial.md` show the
-pattern. Do not replace it with direct model registration or an undocumented
-request body.
+Use the application's setup entry point when available. Python code can call
+`metatables.upgrade_application("ledger.migrations:migration")`;
+`examples/scripts/setup_metatables.py` shows the pattern. Remove the retired
+`application_migration_providers` setting and use Python references instead of aliases.
+Application migration histories remain separate from API system migrations.
 
 ## Lifecycle invariants
 
@@ -134,13 +137,14 @@ Read `docs/operations/recovery-and-observability.md`.
 - If Alembic succeeds but finalization fails, physical DDL may already be
   committed. Inspect every per-table result and the actual schema before
   retrying.
-- Treat an uncertain journal outcome as reconciliation work. Do not blindly
-  retry, stamp, downgrade, cascade-delete, or register around it.
+- Inspect partial DDL before retrying, especially on engines without transactional
+  DDL. A finalization-only failure can be retried without reapplying committed
+  revisions. Client DDL has no API executor journal.
 - Destructive catalog deletion is not migration recovery and never bypasses
   schema-management protection.
 
 ## Validation
 
-Verify provider scope, revision content, the approved-provider configuration,
+Verify provider scope, revision content, the selected environment connection,
 repeat execution, and final active bindings. Report separately what was checked
 offline and what was exercised against a configured API.

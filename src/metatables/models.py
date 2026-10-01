@@ -903,7 +903,8 @@ class MetaTableMigrationConnection(BasePydanticModel):
     role_name: str | None = None
     owner_role_name: str | None = None
     expires_at: datetime.datetime | None = None
-    uri: str
+    uri: str = Field(repr=False)
+    tls: dict[str, Any] = Field(default_factory=dict, repr=False)
     runtime_lease_uid: UUID | None = None
     runtime_instance_id: str | None = None
 
@@ -1739,7 +1740,11 @@ class MetaTable(
         payload = request if request is not None else ManagedMetaTableFinalizeRequest(**kwargs)
         if isinstance(payload, Mapping):
             payload = ManagedMetaTableFinalizeRequest(**payload)
-        payload = _with_current_metatable_code_repository_context(payload)
+        revision_supplied = "alembic_revision" in payload.model_fields_set
+        revision = payload.alembic_revision
+        payload = _payload_json(_with_current_metatable_code_repository_context(payload))
+        if revision_supplied:
+            payload["alembic_revision"] = revision
         response_json = cls._post_action(
             "finalize-managed",
             payload,

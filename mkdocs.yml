@@ -22,6 +22,7 @@ nav:
       - Current API behavior: concepts/permissions-namespaces-labels.md
   - Python client:
       - Installation: client/installation-and-connection.md
+      - Upgrade a legacy application: client/upgrade-legacy-app.md
       - First API request: client/quickstart.md
       - Market-data tutorial: client/tutorial.md
       - Managed tables and migrations: client/define-and-migrate-tables.md
@@ -77,3 +78,4 @@ nav:
           - "0009: Shared CredentialStore and cross-platform keys": adr/api/0009-shared-credential-store.md
           - "0010: Import external tables and views": adr/api/0010-import-external-tables-and-views.md
           - "0012: Bounded data transfer and safe retries": adr/api/0012-bounded-data-transfer-and-safe-retries.md
+          - "0013: Application-owned migrations": adr/api/0013-application-owned-migrations.md

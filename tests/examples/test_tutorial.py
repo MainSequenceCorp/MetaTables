@@ -13,11 +13,19 @@ from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
-from examples.tutorial.frames import START, daily_returns, recorded_prices
+from examples.tutorial.frames import START, daily_returns, recorded_prices, rolling_volatility
 from examples.tutorial.migrations import migration
 from examples.tutorial.operations import seed_operation
 from examples.tutorial.tables import Asset, DailyClose, DailyReturn
-from examples.tutorial.updaters import DailyReturns, RecordedPrices, ReturnConfig
+from examples.tutorial.tables import RollingVolatility as VolatilityTable
+from examples.tutorial.updaters import (
+    DailyReturns,
+    RecordedPrices,
+    ReturnConfig,
+    RollingVolatility,
+    VolatilityConfig,
+    build_pipeline,
+)
 from metatables import TimeIndexMetaTable, UpdateStatistics
 from metatables.migrations import alembic_config_for_provider
 
@@ -58,9 +66,10 @@ def test_incremental_return_keeps_preceding_close_and_completed_sample_is_empty(
     assert len(recorded_prices(symbols=("SPY",))) == 23
 
 
-def test_connected_updaters_use_explicit_storage_and_incremental_statistics(monkeypatch):
+@pytest.fixture
+def bound_tutorial_tables(monkeypatch):
     # Bind isolated catalog responses locally; construction must not need transport.
-    for model in (DailyClose, DailyReturn):
+    for model in (DailyClose, DailyReturn, VolatilityTable):
         uid = str(uuid4())
         metadata = TimeIndexMetaTable.model_construct(uid=uid)
         for attribute, value in {
@@ -71,6 +80,11 @@ def test_connected_updaters_use_explicit_storage_and_incremental_statistics(monk
         }.items():
             monkeypatch.setattr(model, attribute, value, raising=False)
 
+
+def test_connected_updaters_use_explicit_storage_and_incremental_statistics(
+    monkeypatch, bound_tutorial_tables
+):
+    monkeypatch.setattr("examples.tutorial.updaters.random", lambda: 0.75)
     updater = DailyReturns(
         config=ReturnConfig(price_table=DailyClose), output_table=DailyReturn, hash_namespace="test"
     )
@@ -113,11 +127,107 @@ def test_connected_updaters_use_explicit_storage_and_incremental_statistics(monk
     assert all(read["dimension_filters"] == {"symbol": ["SPY", "QQQ", "IWM"]} for read in reads)
 
 
+def test_volatility_has_full_windows_per_symbol_and_retains_incremental_history():
+    returns = daily_returns(recorded_prices())
+    volatility = rolling_volatility(returns)
+    assert len(volatility) == 54
+    assert volatility.groupby(level="symbol").size().to_dict() == {"IWM": 18, "QQQ": 18, "SPY": 18}
+    assert volatility.index.names == ["time_index", "symbol"]
+    assert str(volatility.index.levels[0].dtype) == "datetime64[ns, UTC]"
+    assert volatility.index.is_unique and volatility.index.is_monotonic_increasing
+    for symbol in ("SPY", "QQQ", "IWM"):
+        values = returns.xs(symbol, level="symbol").daily_return
+        expected = values.rolling(5, min_periods=5).std(ddof=1).dropna() * 252 ** 0.5
+        pd.testing.assert_series_equal(
+            volatility.xs(symbol, level="symbol").annualized_volatility,
+            expected,
+            check_names=False,
+        )
+    boundary = pd.Timestamp("2026-07-15", tz="UTC")
+    assert_frame_equal(
+        rolling_volatility(returns, after=boundary),
+        volatility.loc[volatility.index.get_level_values("time_index") > boundary],
+    )
+    empty = rolling_volatility(returns, after=pd.Timestamp("2026-07-17", tz="UTC"))
+    assert empty.empty
+    assert str(empty.index.levels[0].dtype) == "datetime64[ns, UTC]"
+    assert rolling_volatility(returns.iloc[:0]).empty
+    assert rolling_volatility(returns, window_sessions=30).empty
+    with pytest.raises(ValueError, match="at least two"):
+        rolling_volatility(returns, window_sessions=1)
+
+
+def test_roots_share_the_same_return_producer_and_volatility_reads_its_output(
+    monkeypatch, bound_tutorial_tables
+):
+    returns_root = build_pipeline("returns")
+    volatility_root = build_pipeline("volatility")
+    assert isinstance(volatility_root, RollingVolatility)
+    assert volatility_root.output_table is VolatilityTable
+    dependent_returns = volatility_root.dependencies()["returns"]
+    assert dependent_returns.update_hash == returns_root.update_hash
+    assert dependent_returns.output_table is returns_root.output_table is DailyReturn
+    assert dependent_returns.prices.update_hash == returns_root.prices.update_hash
+    assert volatility_root.hash_namespace == dependent_returns.hash_namespace == "market-tutorial"
+    different_window = RollingVolatility(
+        config=VolatilityConfig(price_table=DailyClose, return_table=DailyReturn, window_sessions=10),
+        output_table=VolatilityTable,
+        hash_namespace="market-tutorial",
+    )
+    assert different_window.update_hash != volatility_root.update_hash
+    assert different_window.returns.update_hash == dependent_returns.update_hash
+    reads = []
+    returns = daily_returns(recorded_prices())
+
+    def stored_returns(**kwargs):
+        reads.append(kwargs)
+        return returns
+
+    monkeypatch.setattr(dependent_returns, "get_df_between_dates", stored_returns)
+    volatility_root.update_statistics = UpdateStatistics()
+    assert_frame_equal(volatility_root.update(), rolling_volatility(returns))
+    boundary = pd.Timestamp("2026-07-15", tz="UTC")
+    volatility_root.update_statistics = UpdateStatistics(max_time_index_value=boundary)
+    assert_frame_equal(volatility_root.update(), rolling_volatility(returns, after=boundary))
+    assert all(read == {"start_date": START, "dimension_filters": {"symbol": ["SPY", "QQQ", "IWM"]}} for read in reads)
+
+
+@pytest.mark.parametrize("draw, fails", [(0.0, True), (0.499, True), (0.5, False), (0.999, False)])
+def test_returns_failure_draw_happens_once_even_when_sample_is_complete(
+    monkeypatch, bound_tutorial_tables, draw, fails
+):
+    updater = build_pipeline("returns")
+    updater.update_statistics = UpdateStatistics(
+        max_time_index_value=pd.Timestamp("2026-07-17", tz="UTC")
+    )
+    draws = []
+    reads = []
+
+    def choose():
+        draws.append(draw)
+        return draw
+
+    def stored_prices(**kwargs):
+        reads.append(kwargs)
+        return recorded_prices()
+
+    monkeypatch.setattr("examples.tutorial.updaters.random", choose)
+    monkeypatch.setattr(updater.prices, "get_df_between_dates", stored_prices)
+    if fails:
+        with pytest.raises(RuntimeError, match="Simulated DailyReturns failure"):
+            updater.update()
+        assert not reads
+    else:
+        assert updater.update().empty
+        assert len(reads) == 1
+    assert draws == [draw]
+
+
 def test_fixed_migration_upgrades_matches_contracts_and_downgrades_on_sqlite(tmp_path):
     url = f"sqlite+pysqlite:///{tmp_path / 'tutorial.sqlite'}"
     config = alembic_config_for_provider(migration, sqlalchemy_url=url)
     config.set_main_option("sqlalchemy.echo", "false")
-    assert set(migration.metatable_models) == {Asset, DailyClose, DailyReturn}
+    assert set(migration.metatable_models) == {Asset, DailyClose, DailyReturn, VolatilityTable}
     command.upgrade(config, "head")
     engine = create_engine(url)
     try:
@@ -125,6 +235,7 @@ def test_fixed_migration_upgrades_matches_contracts_and_downgrades_on_sqlite(tmp
             Asset.__tablename__,
             DailyClose.__tablename__,
             DailyReturn.__tablename__,
+            VolatilityTable.__tablename__,
             migration.version_table,
         }
         with engine.connect() as connection:
@@ -132,11 +243,39 @@ def test_fixed_migration_upgrades_matches_contracts_and_downgrades_on_sqlite(tmp
                 connection.execute(
                     text(f'SELECT version_num FROM "{migration.version_table}"')
                 ).scalar_one()
-                == "0001"
+                == "0002"
             )
         command.check(config)
         command.downgrade(config, "base")
         assert inspect(engine).get_table_names() == [migration.version_table]
+    finally:
+        engine.dispose()
+
+
+def test_new_revision_preserves_existing_tutorial_observations(tmp_path):
+    url = f"sqlite+pysqlite:///{tmp_path / 'existing-tutorial.sqlite'}"
+    config = alembic_config_for_provider(migration, sqlalchemy_url=url)
+    config.set_main_option("sqlalchemy.echo", "false")
+    command.upgrade(config, "0001")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(Asset.__table__.insert(), {
+                "uid": uuid4(), "symbol": "SPY", "name": "Existing instrument",
+            })
+            connection.execute(DailyClose.__table__.insert(), {
+                "time_index": START, "symbol": "SPY", "adjusted_close": 123.0,
+            })
+            connection.execute(DailyReturn.__table__.insert(), {
+                "time_index": START, "symbol": "SPY", "daily_return": 0.01,
+            })
+        for _ in range(2):
+            command.upgrade(config, "head")
+            with engine.connect() as connection:
+                assert connection.execute(select(Asset.name)).scalar_one() == "Existing instrument"
+                assert connection.execute(select(DailyClose.adjusted_close)).scalar_one() == 123.0
+                assert connection.execute(select(DailyReturn.daily_return)).scalar_one() == 0.01
+                assert connection.execute(select(func.count()).select_from(VolatilityTable.__table__)).scalar_one() == 0
     finally:
         engine.dispose()
 
@@ -158,6 +297,7 @@ def test_tutorial_migration_seed_and_observations_in_postgresql():
                 Asset.__tablename__,
                 DailyClose.__tablename__,
                 DailyReturn.__tablename__,
+                VolatilityTable.__tablename__,
                 migration.version_table,
             ]
             assert all(not inspect(connection).has_table(name) for name in names)

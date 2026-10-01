@@ -53,10 +53,11 @@ requests receive 503 while the worker drains. Clients reload `/runtime-context/`
 and clear their views after a new instance appears. Admin sends
 `X-MetaTables-Runtime-Instance`; an old value is rejected with 409.
 
-`GET /runtime-context/` reports `is_admin`, the admitted `user_uid`, and
-`application_migrations_available: false`. Direct migration requests return 409
-`direct_migration_connections_disabled` after table authorization, with no
-connection material. Admin system migrations remain available.
+`GET /runtime-context/` reports `is_admin` and the admitted `user_uid`.
+Application migration availability is independent of API provider configuration:
+the client loads its provider and requests the selected environment connection.
+See [migration connections](tables-and-migrations.md#migration-connection).
+Admin system migrations remain separate.
 
 The [Security section](../security/ownership-and-sharing.md#http-interface)
 documents table/namespace sharing, effective-access explanations, audit history,

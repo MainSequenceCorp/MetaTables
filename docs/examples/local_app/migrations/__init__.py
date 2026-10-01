@@ -1,4 +1,4 @@
-"""Only this application's note table belongs to this approved provider."""
+"""Only this application's note table belongs to this application-owned provider."""
 
 from examples.local_app.tables import Base, Note
 from metatables.migrations import (

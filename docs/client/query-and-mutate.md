@@ -24,6 +24,10 @@ and MySQL use `pyformat`, SQL Server uses ordered `qmark`, and SQLite uses named
 parameters. The API checks the wire dialect and the runtime binding. There is no
 list of declared table scopes and no SQL parser in the API.
 
+For applications still passing `scope_tables` or importing the removed scope
+classes, follow [upgrade a legacy application](upgrade-legacy-app.md). Remove the
+scope machinery instead of recreating it as per-query client checks.
+
 Use `dialect_upsert(table, values, key_columns=[...])` for a single-row upsert.
 Keys must identify a primary or unique key; MySQL also requires other unique
 constraints to identify the same row. Temporal parameters carry type information.

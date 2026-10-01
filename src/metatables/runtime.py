@@ -1,4 +1,4 @@
-"""Public API-mediated runtime inspection, bootstrap and approved migrations."""
+"""Public API-mediated runtime inspection, bootstrap and application-owned migrations."""
 
 from metatables.endpoint import pin_api_endpoint
 
@@ -31,8 +31,8 @@ def initialize_runtime(*, timeout: float | None = 120) -> dict:
     return _request('runtime-bootstrap/migrate/', 'POST', {}, timeout=timeout)
 
 
-def upgrade_application(provider: str, *, timeout: float | None = 300) -> dict:
-    """Apply the head of an installed, API-approved provider alias."""
-    if not provider or ':' in provider or len(provider) > 128:
-        raise ValueError('Select an approved provider alias from configuration.yaml, for example --provider ledger.')
-    return _request('application-migrations/upgrade/', 'POST', {'provider': provider}, timeout=timeout)
+def upgrade_application(provider: str | None = None, *, revision: str = 'head', timeout: float | None = 300) -> dict:
+    """Run an application-local provider using the selected environment connection."""
+    from metatables.migrations.runner import run_migration
+
+    return run_migration(provider, revision=revision, timeout=timeout)

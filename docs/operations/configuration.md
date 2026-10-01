@@ -7,7 +7,6 @@ implement a second platform HTTP client or token exchange.
 | --- | --- | --- |
 | `METATABLES_API_URL` | Python client / CLI | Explicit base URL; unset/empty selects automatic discovery from the packaged API workflow. |
 | `local_mode_available` in `configuration.yaml` | API / launcher | Enables developer Local/Hosted selection; strict boolean, default false. |
-| `application_migration_providers` in `configuration.yaml` | API | Maps public aliases to reviewed, installed Alembic providers. Empty by default. |
 | `METATABLES_LOCAL_TOKEN` | Local launcher and client | Private ASCII token of at least 40 characters. |
 | `METATABLES_LOCAL_ALLOWED_ORIGINS` | Local API | Comma-separated exact loopback HTTP(S) origins with explicit ports; empty by default. |
 | `METATABLES_LOCAL_STORAGE_DIR` | Local API | Root for the checkout's local runtime SQLite file, shared across Git branches; defaults to `~/.local/share/metatables`. |
@@ -45,17 +44,12 @@ Resolved passwords and TLS material remain in memory, never in selection files.
 Separate catalog URLs, physical-file overrides and default-source UID overrides are
 retired. Neither startup nor runtime-mode selection automatically runs Alembic.
 
-Enable the repository tutorial provider on an API deployment with:
-
-```yaml
-application_migration_providers:
-  market-tutorial: examples.tutorial.migrations:migration
-```
-
-The provider and revisions must be installed/importable in that API process.
-This is deployment code approval: users cannot edit the mapping through Settings
-or upload module paths, database URLs, or revisions to the migration endpoint.
-The same mapping applies to Local and Hosted storage in the developer launcher.
+Application providers run in their own Python process through the client. Use
+`metatables migrations upgrade --provider ledger.migrations:migration` with the
+application installed locally. The selected runtime supplies its database connection;
+the environment operator configures the login's DDL privileges. Remove the retired
+`application_migration_providers` key from existing configuration files. See
+[application migrations](../client/define-and-migrate-tables.md).
 
 ## Transfer capacity
 

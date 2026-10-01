@@ -10,7 +10,8 @@ from examples.tutorial import __main__ as tutorial
 
 
 @pytest.mark.parametrize("target", ["Local API", "Hosted deployment"])
-def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, target):
+@pytest.mark.parametrize("root, label", [("returns", "DailyReturns"), ("volatility", "RollingVolatility")])
+def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, target, root, label):
     from api.app import development_client
     from examples.scripts import setup_metatables
     from examples.tutorial import operations, updaters
@@ -18,17 +19,73 @@ def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, tar
 
     project = Path(__file__).resolve().parents[2]
     launches = json.loads((project / '.vscode/launch.json').read_text())['configurations']
-    launch = next(item for item in launches if item['name'] == f'MetaTables Examples: {target}')
+    launch = next(item for item in launches if item['name'] == f'MetaTables Examples: {target} - {label} root')
     events = []
     monkeypatch.setattr(development_client, 'configure_development_client', lambda path: events.append('connect'))
     monkeypatch.setattr(endpoint, 'resolve_api_endpoint', lambda: endpoint.ApiEndpoint('http://127.0.0.1:18473'))
     monkeypatch.setattr(setup_metatables, 'setup_metatables', lambda: events.append('migrate'))
     monkeypatch.setattr(operations, 'seed_assets', lambda: events.append('seed'))
-    monkeypatch.setattr(updaters, 'run_pipeline', lambda: events.append('update'))
-    monkeypatch.setattr(tutorial, 'run_step', lambda args: events.append(args.step))
+    monkeypatch.setattr(updaters, 'run_pipeline', lambda selected: events.append(('update', selected)))
+
+    class Result:
+        def tail(self, size):
+            assert size == 6
+            return 'observations'
+
+    def read_returns(symbol):
+        events.append(('read', 'returns', symbol))
+        return Result()
+
+    def read_volatility(symbol):
+        events.append(('read', 'volatility', symbol))
+        return Result()
+
+    monkeypatch.setattr(operations, 'read_returns', read_returns)
+    monkeypatch.setattr(operations, 'read_volatility', read_volatility)
     monkeypatch.setattr(sys, 'argv', ['examples.tutorial', *launch['args']])
     tutorial.main()
-    assert events == (['connect'] if target == 'Local API' else []) + ['migrate', 'seed', 'update', 'read']
+    assert events == (['connect'] if target == 'Local API' else []) + ['migrate', 'seed', ('update', root), ('read', root, 'SPY')]
+
+
+@pytest.mark.parametrize("root", ["returns", "volatility"])
+def test_prepare_update_invokes_only_one_root(monkeypatch, root):
+    from examples.scripts import setup_metatables
+    from examples.tutorial import operations, updaters
+    from metatables import endpoint
+
+    events = []
+    monkeypatch.setattr(endpoint, 'resolve_api_endpoint', lambda: endpoint.ApiEndpoint('http://127.0.0.1:18473'))
+    monkeypatch.setattr(setup_metatables, 'setup_metatables', lambda: events.append('migrate'))
+    monkeypatch.setattr(operations, 'seed_assets', lambda: events.append('seed'))
+
+    def run(selected):
+        events.append(('update', selected))
+        return {'completed': True}
+
+    monkeypatch.setattr(updaters, 'run_pipeline', run)
+    monkeypatch.setattr(sys, 'argv', ['examples.tutorial', 'update', '--prepare-data', '--root', root])
+    tutorial.main()
+    assert events == ['migrate', 'seed', ('update', root)]
+
+
+def test_failed_preparation_does_not_read_existing_results(monkeypatch):
+    from examples.scripts import setup_metatables
+    from examples.tutorial import operations, updaters
+    from metatables import endpoint
+
+    monkeypatch.setattr(endpoint, 'resolve_api_endpoint', lambda: endpoint.ApiEndpoint('http://127.0.0.1:18473'))
+    monkeypatch.setattr(setup_metatables, 'setup_metatables', lambda: None)
+    monkeypatch.setattr(operations, 'seed_assets', lambda: None)
+
+    def fail(root):
+        assert root == 'volatility'
+        raise RuntimeError('Simulated DailyReturns failure')
+
+    monkeypatch.setattr(updaters, 'run_pipeline', fail)
+    monkeypatch.setattr(tutorial, 'run_step', lambda args: pytest.fail('Read ran after updater failure'))
+    monkeypatch.setattr(sys, 'argv', ['examples.tutorial', 'read', '--prepare-data', '--root', 'volatility'])
+    with pytest.raises(RuntimeError, match='Simulated DailyReturns failure'):
+        tutorial.main()
 
 
 def test_migration_failure_prevents_populating_or_running_example(monkeypatch):

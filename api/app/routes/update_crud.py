@@ -16,6 +16,7 @@ from api.app.auth.local_actor import catalog_session
 from api.app.routes.table_response import project_table_response
 from api.app.routes.update_runs import _run_payload
 from api.backend.domain.permission_rules import TrustedActorFacts
+from api.backend.persistence import run_graphs
 from api.backend.persistence.grants import GrantRepository
 from api.backend.persistence.labels import LabelRepository
 from api.backend.persistence.models import (
@@ -207,7 +208,7 @@ def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor
             item = _run_payload(row)
             graph = session.get(UpdateRunGraph, row.root_run_uid) if row.root_run_uid else None
             saved = next((node for node in graph.snapshot['nodes'] if node['id'] == f'update:{row.update_uid}'), None) if graph else None
-            item['updater_label'] = saved['label'] if saved else session.get(UpdateNode, row.update_uid).update_hash
+            item['updater_label'] = saved['label'] if saved else run_graphs.updater_label(session.get(UpdateNode, row.update_uid))
             item['graph_availability'] = 'available' if graph else 'unavailable'
             if graph is None:
                 item['root_run_uid'] = None
@@ -220,9 +221,12 @@ def get_run(run_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_fact
     run = session.get(UpdateRun, run_uid)
     if run is None:
         raise HTTPException(404, 'Run not found.')
-    admitted_update(session, actor, run.update_uid)
+    update = admitted_update(session, actor, run.update_uid)
     result = _run_payload(run)
-    if run.root_run_uid is None or session.get(UpdateRunGraph, run.root_run_uid) is None:
+    graph = session.get(UpdateRunGraph, run.root_run_uid) if run.root_run_uid else None
+    saved = next((node for node in graph.snapshot['nodes'] if node['id'] == f'update:{run.update_uid}'), None) if graph else None
+    result['updater_label'] = saved['label'] if saved else run_graphs.updater_label(update)
+    if graph is None:
         result.update(root_run_uid=None, graph_availability='unavailable')
     return result
 

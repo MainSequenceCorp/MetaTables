@@ -57,7 +57,7 @@ def test_local_cli_bootstrap_migrate_write_read_restart(tmp_path, with_admin):
                                 env=env, capture_output=True, text=True, timeout=45)
         assert (result.returncode == 0) == success, result.stdout + result.stderr
         return result
-    cli('init', '--local', '--provider', 'local-example=examples.local_app.migrations:migration')
+    cli('init', '--local')
     before = (project / 'configuration.yaml').read_bytes()
     cli('init', '--local')
     assert (project / 'configuration.yaml').read_bytes() == before
@@ -93,7 +93,7 @@ def test_local_cli_bootstrap_migrate_write_read_restart(tmp_path, with_admin):
                         if iteration == 0:
                             cli('--local', 'runtime', 'initialize')
                             cli('--local', 'migrations', 'upgrade', '--provider', 'unapproved', success=False)
-                            cli('--local', 'migrations', 'upgrade', '--provider', 'local-example')
+                            cli('--local', 'migrations', 'upgrade', '--provider', 'examples.local_app.migrations:migration')
                         else:
                             # Read the previous row before running the idempotent writer again.
                             read = subprocess.run([sys.executable, '-m', 'examples.local_app', '--read-only'], cwd=project, env=env, capture_output=True, text=True, timeout=15)

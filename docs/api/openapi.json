@@ -3031,11 +3031,6 @@
             "title": "Api Endpoint",
             "type": "string"
           },
-          "application_migrations_available": {
-            "default": false,
-            "title": "Application Migrations Available",
-            "type": "boolean"
-          },
           "bootstrap": {
             "anyOf": [
               {
@@ -4312,22 +4307,6 @@
         "title": "UpdateRegistrationRequest",
         "type": "object"
       },
-      "UpgradeRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "provider": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Provider",
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider"
-        ],
-        "title": "UpgradeRequest",
-        "type": "object"
-      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -4396,45 +4375,6 @@
           }
         },
         "summary": "Hello"
-      }
-    },
-    "/application-migrations/upgrade/": {
-      "post": {
-        "operationId": "upgrade_application_application_migrations_upgrade__post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpgradeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Upgrade Application",
-        "tags": [
-          "Runtime"
-        ]
       }
     },
     "/data-sources/": {
@@ -5575,9 +5515,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "409": {
-            "description": "Direct connections are disabled pending API-mediated migrations."
           },
           "422": {
             "content": {
@@ -7226,6 +7163,170 @@
           }
         },
         "summary": "Get Run Graph",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/table-update-runs/{run_uid}/invocation-logs/": {
+      "get": {
+        "description": "One time-ordered page across the readable attempts of the selected run's invocation.\n\n`run_uid` narrows the page to one attempt of that invocation. A run without a\nsaved graph is its own invocation.",
+        "operationId": "invocation_logs_table_update_runs__run_uid__invocation_logs__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "debug",
+                    "info",
+                    "warning",
+                    "error",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_uid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Invocation Logs",
         "tags": [
           "TimeIndexTableUpdates"
         ]

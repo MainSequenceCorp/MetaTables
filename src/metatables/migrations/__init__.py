@@ -94,7 +94,7 @@ class AlembicProviderPhysicalStateError(RuntimeError):
         self.missing = [
             table
             for table in response.tables
-            if table.provisioning_status != "active" or not table.physical_table_exists
+            if _finalize_table_failed(table)
         ]
         detail = ", ".join(
             (
@@ -664,6 +664,12 @@ class AlembicMetaTableMigration:
             item = finalized_by_uid.get(model_uid)
             if item is None:
                 item = finalized_by_identity.get(_physical_identity_from_model(model))
+            if item is not None and item.deleted:
+                model.__metatable__ = None
+                model.__metatable_uid__ = None
+                if hasattr(model, "__time_index_meta_table__"):
+                    model.__time_index_meta_table__ = None
+                continue
             if item is not None:
                 finalized_meta_table = _metatable_from_finalize_result(model, item)
                 _bind_model_to_existing_metatable(model, finalized_meta_table)
@@ -680,6 +686,8 @@ class AlembicMetaTableMigration:
         if self.after_register_metatables is not None:
             registered_metatables = []
             for model in self.metatable_models:
+                if (item := finalized_by_uid.get(str(prepared_uid_by_model.get(model)))) is not None and item.deleted:
+                    continue
                 meta_table = finalized_by_model.get(model) or _bound_meta_table_for_model(model)
                 if meta_table is None:
                     model_name = getattr(model, "__qualname__", repr(model))
@@ -745,6 +753,9 @@ class AlembicMetaTableMigration:
                     _validate_metatable_runtime_data_source(
                         existing_meta_table, data_source_uid=data_source_uid
                     )
+                    if (existing_meta_table.migration_provider_key != self.migration_provider_key
+                            or existing_meta_table.alembic_version_meta_table_uid != self.alembic_registry.get_meta_table_uid()):
+                        raise ValueError("Existing MetaTable belongs to a different migration provider.")
                     provisioning_status = _meta_table_provisioning_status(existing_meta_table)
                     if provisioning_status in {"active", "reserved"}:
                         _bind_model_to_existing_metatable(model, existing_meta_table)
@@ -967,7 +978,7 @@ def alembic_config_for_provider(
     config.set_main_option("script_location", migration.script_location)
     version_locations = _configure_alembic_version_locations(config, migration.version_locations)
     config.set_main_option("sqlalchemy.url", sqlalchemy_url.replace("%", "%%"))
-    config.set_main_option("sqlalchemy.echo", "true")
+    config.set_main_option("sqlalchemy.echo", "false")
     config.set_main_option("version_table", migration.version_table)
     if migration.version_table_schema:
         config.set_main_option("version_table_schema", migration.version_table_schema)
@@ -1570,7 +1581,7 @@ def _finalize_result_physical_identity(
 
 
 def _finalize_table_failed(item: ManagedMetaTableFinalizeTableResult) -> bool:
-    return (
+    return not item.deleted and (
         item.provisioning_status != "active"
         or item.physical_table_exists is False
         or item.error not in (None, "", {})

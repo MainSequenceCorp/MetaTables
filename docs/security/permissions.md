@@ -1,8 +1,8 @@
 # Administration and table permissions
 
 These matrices describe the implemented [security model](index.md).
-Writer is the authorization required for schema operations; application migration
-execution itself is blocked pending API-mediated execution.
+Writer authorizes migration connection admission and catalog operations. Application
+DDL runs in the client with the configured environment login's database privileges.
 
 ## Application administration
 
@@ -42,7 +42,7 @@ schema-maintainer, or updater-operator roles.
 | Roll back time-index data | No | Yes |
 | Edit descriptions, labels, and table configuration | No | Yes |
 | Finalize an existing managed contract | No | Yes |
-| Execute application-table migrations | Unavailable | Unavailable pending API-mediated execution |
+| Request application migration connection and finalize catalog | No | Yes |
 | Register, configure, and operate the table's updaters | No | Yes |
 | Manage the table's dependencies | No | Yes |
 | Grant, change, or revoke Reader/Writer access to the table | No | Yes |
@@ -60,8 +60,9 @@ Permissions follow the resources actually affected:
 - A query needs Reader access to every table it reads and Writer access to every
   table it changes. Supplying an authorized table UID does not authorize arbitrary
   SQL against other tables.
-- A cascade needs Writer access to every affected table. Future API-mediated
-  migrations must enforce the same rule, including their migration registry.
+- A cascade needs Writer access to every affected table. Migration connection
+  admission checks all provider catalog tables, including their registry. The
+  resulting direct connection is governed by database privileges, not table grants.
 - An updater needs Writer access to its output and Reader access to its inputs.
   A read-only `TimeIndexTableRef` does not require control of the upstream producer.
   Running an upstream producer requires Writer access to that producer's output.
@@ -77,7 +78,8 @@ unsupported.
 
 For an external table, deletion removes its MetaTables registration; it does not
 drop the externally owned physical relation. Application system tables and grant
-records cannot be edited as ordinary table data or through a user's migration.
+records cannot be edited as ordinary API table data. Direct migration access uses
+the environment login's privileges; its restrictions are the environment operator's responsibility.
 
 ## Choosing the right page
 

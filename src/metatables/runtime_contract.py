@@ -41,7 +41,6 @@ from .transfer_contract import TransferLimits
 
 class RuntimeContext(BaseModel):
     transfer_limits: TransferLimits | None = None
-    application_migrations_available: bool = False
     credential_store: CredentialStoreDescriptor | None = None
     is_admin: bool = False
     user_uid: str | None = None

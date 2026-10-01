@@ -1,4 +1,4 @@
-"""Portable approved-provider fixture exercised through the migration API."""
+"""Portable application provider exercised through the client Alembic environment."""
 
 import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
