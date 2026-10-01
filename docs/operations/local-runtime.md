@@ -25,9 +25,14 @@ an existing checkout with dependencies installed. `--port` and `--admin-port`
 select other ports. The local process launcher supports macOS and Linux.
 
 The CLI and VS Code use the same supervisor. VS Code continues to select its
-existing Admin checkout and exported SDK session. `--sdk-session-source vscode`
-reads the project's extension-managed `.env`; the default `cli` uses
-`mainsequence login` credentials.
+existing Admin checkout. Both `--sdk-session-source` values use the saved session
+that `mainsequence login` and the Main Sequence VS Code extension share on this
+machine: the API process receives only the backend and reads the session itself.
+`vscode` takes the backend from the project's extension-managed `.env`, the
+default `cli` from the CLI configuration. On a machine without a saved session,
+`vscode` uses the tokens the extension exported into `.env` and `cli` uses
+credentials already set in the environment. The launch prints which one it used
+(`credentials: saved session` or `credentials: exported tokens`).
 
 In another terminal, use `metatables --local runtime status`. Python applications
 call `metatables.configure_local_client()` before client operations. The private

@@ -21,10 +21,58 @@ from urllib.request import urlopen
 VITE_PROCESS_ENV = frozenset(
     {"PATH", "HOME", "USER", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TERM"}
 )
+# Token variables the SDK reads. The API process never inherits them when it
+# uses the saved session: a copy would win over the session and could expire.
+SDK_TOKEN_VARIABLES = (
+    "MAINSEQUENCE_ACCESS_TOKEN",
+    "MAINSEQUENCE_REFRESH_TOKEN",
+    "MAIN_SEQUENCE_USER_TOKEN",
+    "MAIN_SEQUENCE_REFRESH_TOKEN",
+)
+_EXPORT_START = "# BEGIN MAINSEQUENCE AUTH (managed by VS Code)"
+_EXPORT_END = "# END MAINSEQUENCE AUTH"
+_EXPORT_KEYS = frozenset({"MAINSEQUENCE_ENDPOINT", "MAINSEQUENCE_ACCESS_TOKEN", "MAINSEQUENCE_REFRESH_TOKEN"})
+
+
+def _extension_export(env_path: Path) -> dict[str, str]:
+    """Return the session values the VS Code extension exported into a checkout `.env`."""
+    # Both extension export formats use these canonical values. Prefer the
+    # managed block when present; older exports have no comment markers.
+    try:
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        lines = []
+    if lines.count(_EXPORT_START) == 1 and lines.count(_EXPORT_END) == 1 and lines.index(_EXPORT_START) < lines.index(_EXPORT_END):
+        lines = lines[lines.index(_EXPORT_START) + 1:lines.index(_EXPORT_END)]
+    elif _EXPORT_START in lines or _EXPORT_END in lines:
+        raise RuntimeError(f"Malformed Main Sequence auth block in {env_path}. Refresh the backend repository's tokens in the extension.")
+    values: dict[str, str] = {}
+    for line in lines:
+        assignment = line.strip()
+        if assignment.startswith("export "):
+            assignment = assignment[7:].lstrip()
+        name, separator, value = assignment.partition("=")
+        name = name.strip()
+        if separator and name in _EXPORT_KEYS:
+            try:
+                parts = shlex.split(value, comments=True)
+            except ValueError:
+                parts = []
+            values[name] = parts[0] if len(parts) == 1 else ""
+    return {name: value for name, value in values.items() if value}
 
 
 def sdk_session_environment(source: str = "cli", *, project_dir: Path | None = None) -> dict[str, str]:
-    """Load the explicitly selected developer session before SDK model imports."""
+    """Select the developer's SDK session before SDK model imports.
+
+    The Main Sequence CLI and the VS Code extension share one saved session per
+    backend in the machine's credential store. When it holds a session for the
+    selected backend, the API process gets only that backend and reads the
+    session itself, so it never runs on a token copy that can expire. Tokens
+    are passed only on a machine without that session: the extension's `.env`
+    export (its fallback without a credential store) for `vscode`, credentials
+    already set in this environment for `cli`.
+    """
     if os.environ.get("MAINSEQUENCE_AUTH_MODE", "").strip() == "runtime_credential":
         raise RuntimeError("Local debugging requires a developer SDK login, not runtime credentials.")
     import mainsequence.cli.config as config
@@ -32,45 +80,24 @@ def sdk_session_environment(source: str = "cli", *, project_dir: Path | None = N
     if source == "vscode":
         if project_dir is None:
             raise RuntimeError("The VS Code session requires the backend checkout directory.")
-        # Both extension export formats use these canonical values. Prefer the
-        # managed block when present; older exports have no comment markers.
         env_path = project_dir / ".env"
-        start = "# BEGIN MAINSEQUENCE AUTH (managed by VS Code)"
-        end = "# END MAINSEQUENCE AUTH"
-        try:
-            lines = env_path.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeError):
-            lines = []
-        keys = {"MAINSEQUENCE_ENDPOINT", "MAINSEQUENCE_ACCESS_TOKEN", "MAINSEQUENCE_REFRESH_TOKEN"}
-        values: dict[str, str] = {}
-        if lines.count(start) == 1 and lines.count(end) == 1 and lines.index(start) < lines.index(end):
-            lines = lines[lines.index(start) + 1:lines.index(end)]
-        elif start in lines or end in lines:
-            raise RuntimeError(f"Malformed Main Sequence auth block in {env_path}. Refresh the backend repository's tokens in the extension.")
-        for line in lines:
-            assignment = line.strip()
-            if assignment.startswith("export "):
-                assignment = assignment[7:].lstrip()
-            name, separator, value = assignment.partition("=")
-            name = name.strip()
-            if separator and name in keys:
-                try:
-                    parts = shlex.split(value, comments=True)
-                except ValueError:
-                    parts = []
-                values[name] = parts[0] if len(parts) == 1 else ""
-        missing = sorted(name for name in keys if not values.get(name))
+        values = _extension_export(env_path)
+        endpoint = config.normalize_backend_url(values.get("MAINSEQUENCE_ENDPOINT") or config.backend_url())
+        if endpoint and config.stored_session_available(endpoint):
+            return {"MAINSEQUENCE_AUTH_MODE": "jwt", "MAINSEQUENCE_ENDPOINT": endpoint}
+        missing = [name for name in ("MAINSEQUENCE_ACCESS_TOKEN", "MAINSEQUENCE_REFRESH_TOKEN") if not values.get(name)]
         if missing:
             raise RuntimeError(
-                f"Missing SDK session values in {env_path}: {', '.join(missing)}. "
-                "In the Main Sequence extension, select the backend code repository "
-                "and refresh its tokens to export the session into that file."
+                f"No saved SDK session for {endpoint or 'the configured backend'}, and {env_path} "
+                f"holds no exported session (missing {', '.join(missing)}). Run 'mainsequence login' "
+                "with the backend .venv, or sign in from the Main Sequence extension."
             )
         tokens = {"access": values["MAINSEQUENCE_ACCESS_TOKEN"], "refresh": values["MAINSEQUENCE_REFRESH_TOKEN"]}
-        endpoint = config.normalize_backend_url(values["MAINSEQUENCE_ENDPOINT"])
     elif source == "cli":
-        tokens = config.get_tokens()
         endpoint = config.backend_url()
+        if endpoint and config.stored_session_available(endpoint):
+            return {"MAINSEQUENCE_AUTH_MODE": "jwt", "MAINSEQUENCE_ENDPOINT": endpoint}
+        tokens = config.get_tokens()
         if not tokens.get("access"):
             raise RuntimeError("No saved SDK session. Run 'mainsequence login' with the backend .venv first.")
     else:
@@ -173,8 +200,12 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
         except RuntimeError as exc:
             print(f"MetaTables launch failed: {exc}", file=sys.stderr, flush=True)
             return 1
+        for name in SDK_TOKEN_VARIABLES:
+            source.pop(name, None)
         source.update(sdk_session)
-        print(f"SDK session source: {args.sdk_session_source}; platform: {sdk_session['MAINSEQUENCE_ENDPOINT']}", flush=True)
+        credentials = "exported tokens" if "MAINSEQUENCE_ACCESS_TOKEN" in sdk_session else "saved session"
+        print(f"SDK session source: {args.sdk_session_source}; platform: {sdk_session['MAINSEQUENCE_ENDPOINT']}; "
+              f"credentials: {credentials}", flush=True)
     from metatables.local_connection import CLIENT_FILE, read_development_client
     from metatables.local_files import process_lock
     with ExitStack() as lifetime:

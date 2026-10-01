@@ -4,6 +4,11 @@ Date: 2026-09-30
 
 Status: Accepted.
 
+Amended 2026-10-01: both SDK session sources use the developer's saved session
+from the machine's credential store, which the Main Sequence CLI and the VS Code
+extension share. The API process receives only its backend and reads that
+session itself; tokens reach it only on a machine without a saved session.
+
 Implementation status: Implemented. The installed CLI provides project setup,
 API/Vite orchestration, managed Admin reuse, local connection selection, runtime
 status/initialization and approved-provider upgrades. Focused checks cover
@@ -198,9 +203,17 @@ mechanism rather than creating a second independent runtime lifecycle.
 
 Keep the current transport: browser requests go to Vite's `/api` proxy, which
 supplies the process token to the loopback API. Python clients use their private
-local connection directly. SDK session credentials reach the API process; they
-do not enter the frontend bundle or browser storage. Support the existing CLI
-and VS Code SDK session sources.
+local connection directly. The Main Sequence CLI and the VS Code extension keep
+one saved session per backend in the machine's credential store. Both SDK session
+sources, `cli` and `vscode`, select that session for the API's backend; the API
+process receives only the backend and reads the session itself, so it never runs
+on a token copy that can expire, and inherited token variables are removed from
+its environment. `vscode` takes the backend from the project's extension-managed
+`.env`, and `cli` from the CLI configuration. Token values reach the API process
+only on a machine without a saved session for that backend: the extension's
+`.env` export, its fallback without a credential store, for `vscode`, or
+credentials already set in the environment for `cli`. SDK credentials never enter
+the frontend bundle or browser storage.
 
 The supervisor owns only the processes it launches. Wait for API/Vite readiness,
 report startup failures, stop the sibling service on failure, and stop both on
