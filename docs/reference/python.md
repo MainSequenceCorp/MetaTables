@@ -87,9 +87,12 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `build_meta_table_storage_hash` | `metatables.hashing` | function |
 | `combine_index_min_max_stats` | `metatables.models` | function |
 | `compute_metatable_contract_hash` | `metatables.sqlalchemy_contracts` | function |
+| `configure_local_client` | `metatables.local_connection` | function |
 | `external_registered_registration_request_from_sqlalchemy_model` | `metatables.sqlalchemy_contracts` | function |
 | `get_index_progress_chunk_stats` | `metatables.models` | function |
+| `get_runtime_status` | `metatables.runtime` | function |
 | `get_session_data_source` | `metatables.models` | function |
+| `initialize_runtime` | `metatables.runtime` | function |
 | `load_alembic_metatable_migration_provider` | `metatables.migrations` | function |
 | `normalize_identifier_part` | `metatables.schema_names` | function |
 | `parse_schema_table_name` | `metatables.schema_names` | function |
@@ -109,3 +112,4 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `sqlalchemy_naming_convention` | `metatables.schema_names` | function |
 | `table_contract_from_sqlalchemy_model` | `metatables.sqlalchemy_contracts` | function |
 | `time_indexed_registration_request_from_sqlalchemy_model` | `metatables.sqlalchemy_contracts` | function |
+| `upgrade_application` | `metatables.runtime` | function |

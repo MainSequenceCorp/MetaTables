@@ -56,3 +56,7 @@ The provider and revisions must be installed/importable in that API process.
 This is deployment code approval: users cannot edit the mapping through Settings
 or upload module paths, database URLs, or revisions to the migration endpoint.
 The same mapping applies to Local and Hosted storage in the developer launcher.
+
+## Transfer capacity
+
+Transfer contract v1 uses API-owned defaults from `metatables.transfer_contract.DEFAULT_LIMITS`: 8 concurrent data requests per process, 1 second admission wait, 60 second request deadline, and an 8 MiB serialized response limit. Ingress must admit the documented 12,100,000-byte body limit or clients will encounter the lower proxy limit. More workers multiply admitted concurrency and memory usage. Client budgets can be smaller; they do not enlarge server limits. See [all units and defaults](../client/bounded-transfers.md#discover-limits).

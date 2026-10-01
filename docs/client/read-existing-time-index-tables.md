@@ -30,3 +30,7 @@ index and dtypes.
 
 A table reference used as an updater dependency contributes lineage and read
 access only. It does not become an executable upstream producer.
+
+## Incremental readers
+
+Use `TimeIndexTableRef.iter_batches()` for typed UTC/indexed pages with no prefetch. Existing DataFrame helpers return all selected rows within their collection budget or raise; they never silently return a partial frame. See [bounded transfers](bounded-transfers.md) and the [executable batch reader](../examples/bounded_reader.py).

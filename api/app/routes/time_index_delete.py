@@ -29,7 +29,6 @@ from api.backend.domain.permission_rules import TrustedActorFacts
 from api.backend.integrations.data_source_provider import DataSourceProvider
 from api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from api.backend.persistence.grants import GrantRepository
-from api.backend.persistence.locking import lock_catalog
 from api.backend.persistence.models import MetaTable, MetaTableColumn, TimeIndexTable
 
 router = APIRouter(prefix="/time-index-meta-tables", tags=["TimeIndexMetaTables"])
@@ -64,9 +63,8 @@ def delete_after_date(
     )
     if payload.after_date is None and not scoped:
         raise HTTPException(status_code=422, detail="after_date or a dimension scope is required.")
-    lock_catalog(session)
-    table = session.get(MetaTable, table_uid, with_for_update=True)
-    specialization = session.get(TimeIndexTable, table_uid, with_for_update=True)
+    table = session.get(MetaTable, table_uid)
+    specialization = session.get(TimeIndexTable, table_uid)
     if (
         table is None or specialization is None or table.provisioning_status != 'active' or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True))
     ):

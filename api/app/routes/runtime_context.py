@@ -54,10 +54,11 @@ def developer_hosted_environment(cache: PlatformCache[UUID, HostedEnvironment]) 
         return HostedEnvironment(uid=None, status="unavailable")
 
 
-@router.get("/runtime-context/", response_model=RuntimeContext)
+@router.get("/runtime-context/", response_model=RuntimeContext, response_model_exclude_unset=True)
 def runtime_context(
     request: Request, response: Response,
     caller: AdmittedCaller = Depends(admit_request),
+    transfer_contract: int | None = None,
 ):
     state = request.app.state.runtime
     from api.app.configuration import DeploymentConfiguration
@@ -69,6 +70,8 @@ def runtime_context(
     environment_target = environment
     if state.config.local_mode and state.config.developer_mode and deployment.local_mode_available and control is not None and control.shutdown is not None:
         environment_target = developer_hosted_environment(state.environment_cache)
+    from metatables.transfer_contract import DEFAULT_LIMITS
+
     result = {
         "credential_store": state.credential_store.descriptor(),
         "application_migrations_available": bool(getattr(deployment, "application_migration_providers", {})),
@@ -90,6 +93,8 @@ def runtime_context(
         "data_source": None, "dialect": None, "paramstyle": None,
         "default_schema": None,
     }
+    if transfer_contract == 1:
+        result["transfer_limits"] = DEFAULT_LIMITS.model_dump()
     response.headers["Cache-Control"] = "no-store"
     if state.bootstrap is not None and not state.bootstrap.active:
         result["data_source_error"] = "runtime_not_initialized"

@@ -29,7 +29,9 @@ nav:
       - Queries and mutations: client/query-and-mutate.md
       - Updaters: client/build-an-updater.md
       - Readers: client/read-existing-time-index-tables.md
+      - Bounded transfers: client/bounded-transfers.md
       - Local storage: client/local-storage.md
+      - Local CLI example: examples/local_app/README.md
       - Examples: examples/README.md
       - DataSource examples: examples/data_sources/README.md
       - Tutorial files: examples/tutorial/README.md
@@ -63,6 +65,7 @@ nav:
       - Index: adr/index.md
       - Python client:
           - "0003: API endpoint resolution": adr/client/0003-api-endpoint-resolution.md
+          - "0011: Local CLI workflow with reusable Admin": adr/client/0011-cli-local-development-with-managed-admin.md
       - API:
           - "0001: Unified API storage": adr/api/0001-unified-api-storage-and-local-sqlite.md
           - "0002: Administration and table ownership": adr/api/0002-application-administration-and-table-ownership.md
@@ -73,3 +76,4 @@ nav:
           - "0008: MySQL and MSSQL table workflows": adr/api/0008-mysql-mssql-table-workflows.md
           - "0009: Shared CredentialStore and cross-platform keys": adr/api/0009-shared-credential-store.md
           - "0010: Import external tables and views": adr/api/0010-import-external-tables-and-views.md
+          - "0012: Bounded data transfer and safe retries": adr/api/0012-bounded-data-transfer-and-safe-retries.md

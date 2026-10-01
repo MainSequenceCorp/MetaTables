@@ -94,3 +94,7 @@ mean a physical operation remains authorized.
 Back up the runtime database as a unit. System migrations and application-provider migrations have independent histories. A root HTTP response is not proof those dependencies are
 ready. Hosted platform integration must be verified in its actual environment;
 isolated tests do not establish deployment readiness.
+
+## Bounded transfer rollout
+
+Apply catalog revision `0008_upload_receipts` before updating writers. Keep all traffic through Main Sequence; Artifacts and temporary URLs are not dependencies. Concurrent PostgreSQL/MySQL/SQL Server admission uses transaction-held shared catalog guards, while permission publication uses exclusive guards. Run the targeted engine matrix before production rollout: the current change has local SQLite and focused contract evidence, not hosted buffering/cancellation/RSS benchmarks. See [transfer compatibility](../client/bounded-transfers.md#retries-and-compatibility).

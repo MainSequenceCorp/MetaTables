@@ -82,9 +82,12 @@
     "build_meta_table_storage_hash",
     "combine_index_min_max_stats",
     "compute_metatable_contract_hash",
+    "configure_local_client",
     "external_registered_registration_request_from_sqlalchemy_model",
     "get_index_progress_chunk_stats",
+    "get_runtime_status",
     "get_session_data_source",
+    "initialize_runtime",
     "load_alembic_metatable_migration_provider",
     "normalize_identifier_part",
     "parse_schema_table_name",
@@ -103,7 +106,8 @@
     "slugify_identifier",
     "sqlalchemy_naming_convention",
     "table_contract_from_sqlalchemy_model",
-    "time_indexed_registration_request_from_sqlalchemy_model"
+    "time_indexed_registration_request_from_sqlalchemy_model",
+    "upgrade_application"
   ],
   "python_methods": [
     {
@@ -792,6 +796,19 @@
         }
       ],
       "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "iter_rows",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [],
+      "note": "Bounded structured relation pages, offset consistency, no prefetch. Hosted driver verification remains pending."
     },
     {
       "model": "MetaTable",
@@ -1822,6 +1839,19 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "iter_batches",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/{table_uid}/get-data-between-dates-from-remote/"
+        }
+      ],
+      "tests": [],
+      "note": "Typed time-index pages with collection row/byte/deadline budgets. Hosted driver verification remains pending."
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "iter_filter",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
@@ -1833,6 +1863,19 @@
         }
       ],
       "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "iter_rows",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/read/"
+        }
+      ],
+      "tests": [],
+      "note": "Inherited structured relation iterator. Hosted driver verification remains pending."
     },
     {
       "model": "TimeIndexMetaTable",
@@ -2459,6 +2502,19 @@
     },
     {
       "model": "TimeIndexTableUpdate",
+      "method": "reconcile_upload_receipt",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/reconcile/"
+        }
+      ],
+      "tests": [],
+      "note": "Administrator attestation after inspecting data; fences prior attempts before allowing controlled retry. Hosted driver verification remains pending."
+    },
+    {
+      "model": "TimeIndexTableUpdate",
       "method": "request_to_datetime",
       "defined_by": "BaseObjectOrm",
       "status": "internal",
@@ -2538,6 +2594,19 @@
       "tests": [
         "tests/e2e/test_update_dependency_priority_client_api.py::test_priority_client_filters_hidden_nodes_and_tracks_revocation"
       ]
+    },
+    {
+      "model": "TimeIndexTableUpdate",
+      "method": "upload_receipt",
+      "status": "implemented",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/"
+        }
+      ],
+      "tests": [],
+      "note": "Original caller and current edit grant required; durable outcomes retained indefinitely. Hosted driver verification remains pending."
     },
     {
       "model": "TimeIndexTableUpdate",
@@ -3047,16 +3116,20 @@
     {
       "command": "migrations upgrade",
       "hidden": false,
-      "status": "unsupported",
-      "note": "Fails before transport or reservations pending API-mediated application migrations.",
-      "tests": []
+      "status": "tested",
+      "note": "API-mediated head upgrade for installed, configuration-approved provider aliases; direct migration connections remain disabled.",
+      "tests": [
+        "tests/e2e/test_local_cli_workflow.py::test_local_cli_bootstrap_migrate_write_read_restart"
+      ]
     },
     {
       "command": "serve",
       "hidden": false,
-      "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
-      "tests": []
+      "status": "tested",
+      "note": "Shared local API/Vite launcher with private client connection and managed Admin reuse.",
+      "tests": [
+        "tests/e2e/test_local_cli_workflow.py::test_local_cli_bootstrap_migrate_write_read_restart"
+      ]
     },
     {
       "command": "time-index-table add-label",
@@ -3225,6 +3298,42 @@
       "status": "implemented",
       "hidden": false,
       "note": "Admin-only removal of an unreferenced local credential."
+    },
+    {
+      "command": "init",
+      "hidden": false,
+      "status": "tested",
+      "note": "Enable local development while preserving settings; no database initialization.",
+      "tests": [
+        "tests/e2e/test_local_cli_workflow.py::test_local_cli_bootstrap_migrate_write_read_restart"
+      ]
+    },
+    {
+      "command": "runtime status",
+      "hidden": false,
+      "status": "tested",
+      "note": "Read bootstrap and effective runtime state before or after initialization.",
+      "tests": [
+        "tests/e2e/test_local_cli_workflow.py::test_local_cli_bootstrap_migrate_write_read_restart"
+      ]
+    },
+    {
+      "command": "runtime initialize",
+      "hidden": false,
+      "status": "tested",
+      "note": "Explicit API system migrations under current admin admission.",
+      "tests": [
+        "tests/e2e/test_local_cli_workflow.py::test_local_cli_bootstrap_migrate_write_read_restart"
+      ]
+    },
+    {
+      "command": "admin repair",
+      "hidden": false,
+      "status": "tested",
+      "note": "Explicitly stage pinned source/dependencies; refuse replacement while in use.",
+      "tests": [
+        "tests/e2e/test_admin_installation.py::test_corrupt_source_requires_explicit_repair"
+      ]
     }
   ]
 }

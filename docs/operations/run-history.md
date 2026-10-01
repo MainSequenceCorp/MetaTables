@@ -10,11 +10,13 @@ from a job or a local Python process.
 
 ## Find an execution
 
-In Admin, open **Runs**. The left-hand list shows each invocation's timestamp,
-outcome and duration, including multiple runs on the same day. Select one to see
-its saved graph on the right. Filter by root updater, outcome or start-time
-interval. The URL keeps the selected run and node; refresh reads that same
-invocation. On narrow screens, the list appears above the graph.
+In Admin, open **Runs**. The left-hand list shows all recorded attempts by default,
+including dependency attempts and older records without a captured graph. Each
+entry shows its timestamp, outcome and duration. Select one to inspect its saved
+graph and logs. Choose **Root invocations** in the **Attempts** filter to restrict
+the list explicitly, or filter by updater, outcome or start-time interval. The URL
+keeps these filters and the selected run and node. On narrow screens, the list
+appears above the graph.
 Use **Hide history** to give the graph the full width; **Show history** restores
 the same list, page, and selection.
 
@@ -74,9 +76,10 @@ recorded outcome is preserved even when some dependency nodes are hidden.
 
 Graph records remain available after [logs expire](run-logs.md). Missing logs do
 not change success or failure. Nodes that never started have no attempt logs.
-History created before graph capture remains in the producer's Historical Updates
-tab and displays **Historical graph unavailable**; present-day definitions cannot
-reconstruct that history reliably.
+History created before graph capture remains visible in **Runs** and the producer's
+Historical Updates tab and displays **Historical graph unavailable**; present-day
+definitions cannot reconstruct that history reliably. Explicit root-only filtering
+excludes attempts whose root identity was never recorded.
 
 ## Python and API access
 

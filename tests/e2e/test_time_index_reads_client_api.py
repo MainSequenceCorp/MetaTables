@@ -106,7 +106,7 @@ def test_public_time_index_reads_use_visible_table_and_update(tmp_path, monkeypa
             )
             monkeypatch.setattr(
                 models,
-                "make_request",
+                "data_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json"),
                     params=(payload or {}).get("params"),

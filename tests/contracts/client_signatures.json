@@ -9,7 +9,7 @@
       "returns": "bool"
     },
     "DataSource.get_data_by_time_index": {
-      "parameters": "self, table_update: Any, start_date: datetime.datetime | None=None, end_date: datetime.datetime | None=None, great_or_equal: bool=True, less_or_equal: bool=True, columns: list[str] | None=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None",
+      "parameters": "self, table_update: Any, start_date: datetime.datetime | None=None, end_date: datetime.datetime | None=None, great_or_equal: bool=True, less_or_equal: bool=True, columns: list[str] | None=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, *, page_size: int=500, max_rows: int | None=None, max_bytes: int | None=None, deadline_seconds: float | None=None",
       "returns": "pd.DataFrame"
     },
     "DataSource.insert_data_into_table": {
@@ -64,6 +64,10 @@
       "parameters": "self, *, depth: int=1, include_incoming: bool=False, timeout: int | float | tuple[float, float] | None=None",
       "returns": "dict[str, Any]"
     },
+    "MetaTable.import_from_data_source": {
+      "parameters": "cls, data_source_uid: str | UUID, *, relation_names: list[str] | None=None, physical_schema: str | None=None, namespace: str | None=None, exclude_relation_names: list[str] | None=None, include_views: bool=True, follow_foreign_keys: bool=True, refresh_existing: bool=True, dry_run: bool=True, strict: bool=True, timeout=None",
+      "returns": "dict[str, Any]"
+    },
     "MetaTable.introspect": {
       "parameters": "self, *, timeout: int | float | tuple[float, float] | None=None",
       "returns": "dict[str, Any]"
@@ -72,9 +76,17 @@
       "parameters": "self, request: MetaTableMigrationConnectionRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
       "returns": "MetaTableMigrationConnection"
     },
+    "MetaTable.iter_rows": {
+      "parameters": "self, *, columns=None, filters=None, order_by=None, page_size=100, max_rows=None, max_bytes=None, deadline_seconds=None",
+      "returns": null
+    },
     "MetaTable.patch": {
       "parameters": "self, time_out: None | int=None, *args, **kwargs",
       "returns": null
+    },
+    "MetaTable.read_rows": {
+      "parameters": "self, *, columns: list[str] | None=None, filters: list[dict] | None=None, order_by: list[dict] | None=None, limit: int=100, offset: int=0, statement_timeout_ms: int=15000, timeout=None",
+      "returns": "dict[str, Any]"
     },
     "MetaTable.refresh_table_search_index": {
       "parameters": "self, *, timeout: int | None=None",
@@ -121,11 +133,11 @@
       "returns": null
     },
     "TimeIndexMetaTable.get_data_between_dates_from_api": {
-      "parameters": "self, start_date: datetime.datetime=None, end_date: datetime.datetime=None, great_or_equal: bool=None, less_or_equal: bool=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, columns: list=None",
+      "parameters": "self, start_date: datetime.datetime=None, end_date: datetime.datetime=None, great_or_equal: bool=None, less_or_equal: bool=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, columns: list=None, *, page_size: int=500, max_rows: int | None=None, max_bytes: int | None=None, deadline_seconds: float | None=None",
       "returns": null
     },
     "TimeIndexMetaTable.get_data_between_dates_from_table_update": {
-      "parameters": "cls, table_update_uid: str, start_date: datetime.datetime=None, end_date: datetime.datetime=None, great_or_equal: bool=None, less_or_equal: bool=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, columns: list=None",
+      "parameters": "cls, table_update_uid: str, start_date: datetime.datetime=None, end_date: datetime.datetime=None, great_or_equal: bool=None, less_or_equal: bool=None, dimension_filters: dict[str, list[Any]] | None=None, index_coordinates: list[dict[str, Any]] | None=None, dimension_range_map: list[dict[str, Any]] | None=None, columns: list=None, *, page_size: int=500, max_rows: int | None=None, max_bytes: int | None=None, deadline_seconds: float | None=None",
       "returns": "tuple[pd.DataFrame, TimeIndexMetaTable | None]"
     },
     "TimeIndexMetaTable.get_data_updates": {
@@ -143,6 +155,10 @@
     "TimeIndexMetaTable.index_names": {
       "parameters": "self",
       "returns": "list[str]"
+    },
+    "TimeIndexMetaTable.iter_batches": {
+      "parameters": "self, *, start_date=None, end_date=None, great_or_equal=None, less_or_equal=None, dimension_filters=None, index_coordinates=None, dimension_range_map=None, columns=None, page_size=500, max_rows=None, max_bytes=None, deadline_seconds=None",
+      "returns": null
     },
     "TimeIndexMetaTable.map_columns_to_df": {
       "parameters": "df, column_dtypes_map: dict, time_index_name: str, index_names: list[str]",
@@ -197,8 +213,12 @@
       "returns": null
     },
     "TimeIndexTableUpdate.post_data_frame_in_chunks": {
-      "parameters": "cls, serialized_data_frame: pd.DataFrame, chunk_size: int=50000, table_update: TimeIndexTableUpdate=None, data_source: str=None, index_names: list=None, time_index_name: str='timestamp', overwrite: bool=False, column_dtypes_map: Mapping[str, Any] | None=None",
+      "parameters": "cls, serialized_data_frame: pd.DataFrame, chunk_size: int=10000, table_update: TimeIndexTableUpdate=None, data_source: str=None, index_names: list=None, time_index_name: str='timestamp', overwrite: bool=False, column_dtypes_map: Mapping[str, Any] | None=None, *, operation_id: str | None=None, retry_failed: bool=False, deadline_seconds: float=60",
       "returns": null
+    },
+    "TimeIndexTableUpdate.reconcile_upload_receipt": {
+      "parameters": "self, chunk_key: str, *, outcome: str, evidence: str",
+      "returns": "dict"
     },
     "TimeIndexTableUpdate.set_end_of_execution": {
       "parameters": "self, table_update_run_uid: str, timeout=None, threaded_request=True, **kwargs",
@@ -215,6 +235,10 @@
     "TimeIndexTableUpdate.set_start_of_execution": {
       "parameters": "self, **kwargs",
       "returns": null
+    },
+    "TimeIndexTableUpdate.upload_receipt": {
+      "parameters": "self, chunk_key: str",
+      "returns": "dict"
     },
     "TimeIndexTableUpdate.upsert_data_into_table": {
       "parameters": "self, data: pd.DataFrame, data_source: DataSource, overwrite: bool, records: Sequence[Any] | None=None",
@@ -311,14 +335,6 @@
     "_MetaTablesBaseObjectOrm.get_object_url": {
       "parameters": "cls, custom_endpoint_name=None",
       "returns": null
-    },
-    "MetaTable.import_from_data_source": {
-      "parameters": "cls, data_source_uid: str | UUID, *, relation_names: list[str] | None=None, physical_schema: str | None=None, namespace: str | None=None, exclude_relation_names: list[str] | None=None, include_views: bool=True, follow_foreign_keys: bool=True, refresh_existing: bool=True, dry_run: bool=True, strict: bool=True, timeout=None",
-      "returns": "dict[str, Any]"
-    },
-    "MetaTable.read_rows": {
-      "parameters": "self, *, columns: list[str] | None=None, filters: list[dict] | None=None, order_by: list[dict] | None=None, limit: int=100, offset: int=0, statement_timeout_ms: int=15000, timeout=None",
-      "returns": "dict[str, Any]"
     }
   }
 }

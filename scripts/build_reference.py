@@ -45,7 +45,7 @@ def rendered_files() -> dict[Path, str]:
         python.append(f'| `{name}` | `{module}` | {kind} |')
     files[Path('docs/reference/python.md')] = '\n'.join(python) + '\n'
     cli = [generated + '# CLI reference\n',
-        'Use `metatables --help` and `metatables COMMAND --help` for exact argument types and defaults. Put global `--json` before the resource command. Options under `migrations` belong to the individual command, for example `metatables migrations upgrade --provider ledger.migrations:migration head`.\n',
+        'Use `metatables --help` and `metatables COMMAND --help` for exact argument types and defaults. Put global `--json` and `--local` before the resource command. Options under `migrations` belong to the individual command, for example `metatables --local migrations upgrade --provider ledger`.\n',
         'The list below contains visible leaf commands. Hidden aliases and unavailable compatibility commands are listed in [capabilities](capabilities.md). Unsupported commands fail before transport.\n',
         '| Command | Arguments / options | Purpose |', '| --- | --- | --- |']
     def visit(command, prefix='', hidden=False):

@@ -121,11 +121,13 @@ def fetch_postgresql_time_index_tail(
     )
     with open_postgresql_connection(source, access="read", operation="time_index_tail") as connection:
         try:
-            with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                configure_cursor(cursor, readonly=True, statement_timeout_ms=15000)
+            from api.backend.backends.pages import collect_page
+
+            from .table_cursor import read_cursor
+            with read_cursor(connection, timeout=15000) as cursor:
                 cursor.execute(statement, (*parameters, limit + 1, offset))
-                fetched = cursor.fetchmany(limit + 1)
-                rows = tuple(dict(row) for row in fetched[:limit])
+                fetched, has_more = collect_page(cursor.fetchone, limit)
+                rows = tuple(fetched)
             connection.rollback()
         except DATABASE_ERRORS:
             try:
@@ -137,5 +139,5 @@ def fetch_postgresql_time_index_tail(
         rows=rows,
         limit=limit,
         offset=offset,
-        has_more=len(fetched) > limit,
+        has_more=has_more,
     )

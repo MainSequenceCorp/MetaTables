@@ -14,6 +14,11 @@ Related decisions: [ADR 0002: Administration and ownership](0002-application-adm
 [ADR 0008: Database backend contract](0008-mysql-mssql-table-workflows.md), and
 [ADR 0009: Shared CredentialStore](0009-shared-credential-store.md).
 
+Accepted follow-up, 2026-09-30: [ADR 0012](0012-bounded-data-transfer-and-safe-retries.md)
+applies common byte/deadline budgets and incremental client consumption to these
+structured reads. External read-only admission and preview consistency limits
+remain in force. Local transfer verification is complete; hosted driver verification remains pending.
+
 ## Context and required outcome
 
 An administrator has registered an existing database, potentially using a

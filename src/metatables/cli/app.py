@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
@@ -48,6 +47,10 @@ code_repository.add_typer(updates, name="time-index-table-updates")
 app.add_typer(migrations, name="migrations")
 credentials = typer.Typer(help="Admin-only local credential initialization, import and key rotation")
 app.add_typer(credentials, name="credentials")
+runtime = typer.Typer(help="Inspect and explicitly initialize the API runtime")
+app.add_typer(runtime, name="runtime")
+admin = typer.Typer(help="Manage the reusable local Admin installation")
+app.add_typer(admin, name="admin")
 _json_output = False
 
 
@@ -93,10 +96,27 @@ def remove_unused_credential(uid: UUID = typer.Argument(...), database: Path = t
 def main(
     ctx: typer.Context,
     json_output: bool = typer.Option(False, "--json", help="Emit JSON output."),
+    local: bool = typer.Option(False, "--local", help="Connect to this project’s running local API."),
 ) -> None:
     global _json_output
     _json_output = json_output
     ctx.obj = {"json_output": json_output}
+    if local:
+        from metatables.local_connection import configure_local_client
+        previous = {key: os.environ.get(key) for key in ("METATABLES_API_URL", "METATABLES_LOCAL_TOKEN")}
+        try:
+            url = configure_local_client()
+        except RuntimeError as exc:
+            raise typer.BadParameter(str(exc)) from None
+        def restore():
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        ctx.call_on_close(restore)
+        from metatables.endpoint import ApiEndpoint, api_endpoint_scope
+        ctx.with_resource(api_endpoint_scope(ApiEndpoint(url)))
 
 
 @app.command("copy-metatables-skills")
@@ -124,50 +144,105 @@ def copy_metatables_skills(
             typer.echo(f"  {skill['name']}")
 
 
+@app.command("init")
+def init_project(
+    local: bool = typer.Option(False, "--local"),
+    configuration: Path | None = typer.Option(None, "--configuration"),
+    provider: list[str] | None = typer.Option(None, "--provider", help="Approve alias=package.migrations:migration; repeat for multiple providers."),
+) -> None:
+    """Enable local development in this application's Git checkout."""
+    if not local:
+        raise typer.BadParameter("Select --local to initialize local development.")
+    from .project import init_local
+    try:
+        path = init_local(configuration, provider or [])
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+    typer.echo(f"Local configuration: {path}\nNext: mainsequence login, then metatables serve --local --admin.\nApprove application providers with --provider alias=package.migrations:migration. Database initialization remains explicit.")
+
+
 @app.command("serve")
 def serve(
     local: bool = typer.Option(False, "--local", help="Run the standalone local runtime."),
     port: int = typer.Option(18473, "--port", min=1, max=65535),
-    configuration: Path | None = typer.Option(None, "--configuration", help="Deployment configuration.yaml path."),
+    configuration: Path | None = typer.Option(None, "--configuration"),
+    admin: bool = typer.Option(False, "--admin", help="Run Admin through its Vite development server."),
+    admin_path: Path | None = typer.Option(None, "--admin-path", help="Use an existing prepared Admin checkout."),
+    admin_port: int = typer.Option(19473, "--admin-port", min=1, max=65535),
+    open_browser: bool = typer.Option(True, "--open-browser/--no-open-browser"),
+    sdk_session_source: str = typer.Option("cli", "--sdk-session-source", help="cli or vscode"),
 ) -> None:
-    """Run the MetaTables API for local Python library clients."""
+    """Launch the installed API and optionally the reusable local Admin."""
     if not local:
         raise typer.BadParameter("Select --local to run the local runtime.")
+    from contextlib import ExitStack
+
     from api.app.configuration import DeploymentConfiguration
+    from metatables.local_connection import project_root
+
+    from .admin_install import admin_installation
+    from .local import launch
+    from .local import sdk_session_environment as sdk_session_env
     try:
-        DeploymentConfiguration.load(configuration).require_development()
-    except RuntimeError as exc:
-        raise typer.BadParameter(str(exc)) from exc
-    token = os.environ.get("METATABLES_LOCAL_TOKEN", "")
-    if len(token) < 40 or not token.isascii():
-        raise typer.BadParameter("Set METATABLES_LOCAL_TOKEN to a generated private token of at least 40 ASCII characters.")
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", port))
-        listener.listen(128)
-        os.environ.update({
-            "METATABLES_LOCAL_BIND_HOST": "127.0.0.1",
-            "METATABLES_LOCAL_BIND_PORT": str(port),
-            "METATABLES_LOCAL_LISTENER_FD": str(listener.fileno()),
-        })
-        from api.app.runtime import RuntimeConfig
+        root = project_root()
+        selected = (configuration or root / "configuration.yaml").resolve()
+        DeploymentConfiguration.load(selected).require_development()
+        from metatables.runtime_context import local_source_descriptor
+        from metatables.sdk_compat import require_sdk_capabilities
 
-        config = RuntimeConfig.from_environment(local_mode=True, configuration_path=configuration)
-        # Initialization is explicit through Settings in both runtime modes.
-        import uvicorn
+        from .local import check_ports
+        require_sdk_capabilities(server=True)
+        local_source_descriptor()  # Validate commit, origin and independent Git context.
+        check_ports([port, admin_port] if admin or admin_path else [port])
+        # Fail before installing Admin if the selected SDK session is unavailable.
+        sdk_session_env(sdk_session_source, project_dir=root)
+        with ExitStack() as stack:
+            frontend = stack.enter_context(admin_installation(admin_path)) if admin or admin_path else None
+            result = launch(project_dir=root, admin_dir=frontend, api_port=port,
+                            admin_port=admin_port, configuration=selected,
+                            sdk_session_source=sdk_session_source, open_browser=open_browser)
+    except (RuntimeError, OSError, ValueError) as exc:
+        typer.echo(f"MetaTables: {exc}", err=True)
+        raise typer.Exit(1) from None
+    if result:
+        raise typer.Exit(result)
 
-        from api.app.main import create_app
 
-        typer.echo(f"Local MetaTables API: http://127.0.0.1:{port}")
-        server = uvicorn.Server(uvicorn.Config(create_app(config), proxy_headers=False))
-        server.run(sockets=[listener])
-        if not server.started:
-            raise typer.Exit(1)
+@admin.command("repair")
+def repair_admin_command() -> None:
+    """Explicitly reinstall the pinned Admin revision; refuse while it is in use."""
+    from .admin_install import repair_admin
+    try:
+        typer.echo(f"Admin repaired: {repair_admin()}")
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@runtime.command("status")
+def runtime_status() -> None:
+    """Read bootstrap state and effective runtime, including before initialization."""
+    from metatables.runtime import get_runtime_status
+    _execute(get_runtime_status)
+
+
+@runtime.command("initialize")
+def runtime_initialize() -> None:
+    """Explicitly apply the selected API's system migrations."""
+    from metatables.runtime import initialize_runtime
+    _execute(initialize_runtime)
 
 
 @contextmanager
 def _client_transport():
     """Configure only MetaTables models; do not redirect SDK platform calls."""
+    from urllib.parse import urlsplit
+
+    from metatables.endpoint import api_endpoint_scope
+    target = urlsplit(os.environ.get("METATABLES_API_URL", ""))
+    if os.environ.get("METATABLES_LOCAL_TOKEN") and target.scheme == "http" and target.hostname == "127.0.0.1":
+        with api_endpoint_scope():
+            yield
+        return
     from mainsequence.cli.config import get_tokens
     from mainsequence.client.utils import loaders
 

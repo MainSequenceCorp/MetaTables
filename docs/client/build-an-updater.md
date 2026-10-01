@@ -52,3 +52,7 @@ exact logs. Scheduling remains with Main Sequence Jobs. See
 concepts and [Run history and graphs](../operations/run-history.md) for API examples.
 For rollback or repair of output tails, use the scoped deletion interface described
 in [query and mutate](query-and-mutate.md).
+
+## Upload completion and recovery
+
+Output persistence uses sequential chunks capped by rows and bytes. Chunks commit independently. Retain an `operation_id` when calling `TimeIndexTableUpdate.post_data_frame_in_chunks()` for restart recovery; generic updater runs do not automatically resume an uncertain chunk. Errors retain recovery references. Follow [upload receipts and recovery](bounded-transfers.md#upload-and-recover) before resubmitting.

@@ -30,6 +30,11 @@ ADR 0001's one-API execution path, explicit Settings bootstrap and Secret owners
 still apply. ADR 0007 remains a separate proposed security change; it does not
 block implementing this decision under the current authorization model.
 
+Accepted follow-up, 2026-09-30: [ADR 0012](0012-bounded-data-transfer-and-safe-retries.md)
+extends the backend execution and recovery contract to incremental reads and data
+chunk receipts. Its concurrency changes retain explicit transaction
+ownership and unknown-outcome reconciliation. Local verification is complete; hosted verification of the new transfer behavior remains pending.
+
 ## Context
 
 `POST /data-sources/` accepts `mysql` and `mssql`, and validation opens their

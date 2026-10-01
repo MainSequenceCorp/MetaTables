@@ -69,3 +69,7 @@ Read each operation's response schema rather than assuming one universal envelop
 Never log SDK runtime responses, caller proofs, database passwords, migration
 credentials, or TLS key material. Error translation exposes safe messages/codes.
 An unknown physical commit outcome requires reconciliation, not a blind retry.
+
+## Transfer errors
+
+Data routes return 413 for request/row/response byte limits, 408 for the overall transfer deadline, and 429 with `Retry-After: 1` when per-process admission capacity is exhausted. Existing SQL/driver errors can retain their engine-specific deadline codes and status. Upload conflicts use 409 and uncertainty can use 503. A limit enforced by schema validation can return 422. See [typed client exceptions and recovery](../client/bounded-transfers.md).

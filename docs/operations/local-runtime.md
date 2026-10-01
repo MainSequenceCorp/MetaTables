@@ -8,16 +8,38 @@ databases. MetaTables owns storage selection; the Main Sequence SDK is unchanged
 
 ## Launch
 
-Set `local_mode_available: true` in `configuration.yaml`. The repository's supervised
-VS Code launcher starts the API on `18473` and Admin on `19473`. Settings can switch
-between Local and Hosted while retaining these ports. Standalone Python development
-can run:
+From your application's Git checkout, using the Python environment containing
+MetaTables and your application:
 
 ```bash
-export METATABLES_API_URL=http://127.0.0.1:18473
-export METATABLES_LOCAL_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-metatables serve --local
+mainsequence login
+metatables init --local
+metatables serve --local --admin
 ```
+
+The combined launcher starts the installed API on `18473` and Admin's existing
+Vite development server on `19473`. Admin source and dependencies are prepared
+only when missing; see [installation and reuse](../client/installation-and-connection.md).
+`serve --local` runs only the API. `--admin-path /path/to/MetaTablesAdmin` selects
+an existing checkout with dependencies installed. `--port` and `--admin-port`
+select other ports. The local process launcher supports macOS and Linux.
+
+The CLI and VS Code use the same supervisor. VS Code continues to select its
+existing Admin checkout. Both `--sdk-session-source` values use the saved session
+that `mainsequence login` and the Main Sequence VS Code extension share on this
+machine: the API process receives only the backend and reads the session itself.
+`vscode` takes the backend from the project's extension-managed `.env`, the
+default `cli` from the CLI configuration. On a machine without a saved session,
+`vscode` uses the tokens the extension exported into `.env` and `cli` uses
+credentials already set in the environment. The launch prints which one it used
+(`credentials: saved session` or `credentials: exported tokens`).
+
+In another terminal, use `metatables --local runtime status`. Python applications
+call `metatables.configure_local_client()` before client operations. The private
+`.local/development-client.json` binds the project, token and live launcher process;
+`init` adds `.local/` to `.gitignore`. Stop the launcher with Ctrl-C to stop its
+owned services and remove its connection file. A second launcher for the same
+project fails without replacing that connection.
 
 The launcher validates a private loopback listener and uses the ordinary SDK login
 for user identity and independent Git discovery. Browser writes require the configured
@@ -38,8 +60,10 @@ Data Sources are available. Data Sources shows the configured SQLite file and it
 initialization status from `/runtime-context/`; pending migrations do not mean the
 connection is unconfigured. Credential-backed source registration requires these system migrations; ordinary
 table and update routes also return 503 until initialization.
-Application-table migration execution is
-blocked until API-mediated execution is available; this also applies locally.
+The same explicit action is available as `metatables --local runtime initialize`.
+Apply approved application providers separately with
+`metatables --local migrations upgrade --provider ALIAS`. See the
+[write/read example](../examples/local_app/README.md).
 
 ## Switch modes in one Admin site
 
@@ -56,7 +80,7 @@ migration connections, reserved migrations, unfinished updates or unresolved phy
 operations exist. Stale runtime-instance headers are rejected after a transition.
 No new direct migration connections are issued.
 
-A standalone `metatables serve --local` process has no mode-switching supervisor.
+`metatables serve --local` starts with Local selected and uses the shared supervisor.
 Shared hosted deployments disable local mode. Switching affects the whole API instance.
 
 ## Workspace storage

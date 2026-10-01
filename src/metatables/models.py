@@ -56,7 +56,7 @@ from .dtype_codec import (
     token_to_pandas_series,
 )
 from .endpoint import api_endpoint_scope, get_api_url, pin_api_endpoint, resolve_api_endpoint
-from .transport import api_loaders, release_session
+from .transport import api_loaders, data_request, release_session
 
 
 class _MetaTablesBaseObjectOrm(BaseObjectOrm):
@@ -1200,6 +1200,8 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
         dimension_filters: dict[str, list[Any]] | None = None,
         index_coordinates: list[dict[str, Any]] | None = None,
         dimension_range_map: list[dict[str, Any]] | None = None,
+        *, page_size: int = 500, max_rows: int | None = None,
+        max_bytes: int | None = None, deadline_seconds: float | None = None,
     ) -> pd.DataFrame:
         df = table_update.get_data_between_dates_from_api(
             start_date=start_date,
@@ -1209,7 +1211,8 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
             dimension_filters=dimension_filters,
             index_coordinates=index_coordinates,
             dimension_range_map=dimension_range_map,
-            columns=columns,
+            columns=columns, page_size=page_size, max_rows=max_rows,
+            max_bytes=max_bytes, deadline_seconds=deadline_seconds,
         )
         if len(df) == 0:
             logger.warning(f"No data returned from remote API for {table_update.update_hash}")
@@ -1458,13 +1461,15 @@ class MetaTable(
         session = cls.build_session()
         if on_status is not None:
             on_status(f"Sending HTTP POST {url}...")
-        response = make_request(
+        request = data_request if action_name.strip("/").split("/")[-1] in {"read", "run-query", "execute-operation"} else make_request
+        response = request(
             s=session,
             loaders=cls.LOADERS,
             r_type="POST",
             url=url,
             payload=request_payload,
             time_out=timeout,
+            **({"retry_safe": True} if action_name.strip("/").endswith("/read") else {}),
         )
         if on_status is not None:
             on_status(f"Received HTTP {response.status_code} from POST {url}.")
@@ -1832,6 +1837,31 @@ class MetaTable(
             timeout=timeout,
         )
 
+    @pin_api_endpoint
+    def iter_rows(self, *, columns=None, filters=None, order_by=None, page_size=100,
+                  max_rows=None, max_bytes=None, deadline_seconds=None):
+        """Yield bounded lists of relation rows; ordering does not imply a snapshot."""
+        from .transfer import CollectionBudget, operation_deadline
+        budget = CollectionBudget(max_rows, max_bytes, deadline_seconds)
+        offset = 0
+        while True:
+            budget.check()
+            token = operation_deadline.set(budget.deadline)
+            try:
+                page = self.read_rows(columns=columns, filters=filters, order_by=order_by,
+                                      limit=page_size, offset=offset)
+            finally:
+                operation_deadline.reset(token)
+            rows = page.get("rows", [])
+            budget.add(rows)
+            if page.get("has_more") and not rows:
+                raise ValueError("Server returned a non-progressing page.")
+            if rows:
+                yield rows
+            if not page.get("has_more"):
+                break
+            offset += len(rows)
+
     def introspect(
         self,
         *,
@@ -1949,7 +1979,7 @@ class MetaTable(
         cls = type(self)
         url = f"{cls.get_object_url().rstrip('/')}/run-query/"
         payload = {"json": {"sql": sql, "data_source_uid": str(self.data_source_uid)}}
-        response = make_request(
+        response = data_request(
             s=cls.build_session(),
             loaders=cls.LOADERS,
             r_type="POST",
@@ -2002,6 +2032,8 @@ class MetaTable(
         *,
         timeout: int | float | tuple[float, float] | None = None,
     ) -> dict[str, Any]:
+        from .transfer import CollectionBudget
+        budget = CollectionBudget()
         payload = (
             operation
             if isinstance(operation, MetaTableCompiledSQLOperation)
@@ -2020,6 +2052,7 @@ class MetaTable(
         if not isinstance(rows, list):
             return response
 
+        budget.add(rows)
         requested_max_rows = payload.limits.max_rows
         if len(rows) >= requested_max_rows:
             return response
@@ -2052,6 +2085,7 @@ class MetaTable(
                 last_pagination = page_response.get("pagination") or {}
                 break
 
+            budget.add(page_rows[:remaining_rows])
             accumulated_rows.extend(page_rows[:remaining_rows])
             last_pagination = page_response.get("pagination") or {}
             has_more = bool(last_pagination.get("has_more"))
@@ -2652,7 +2686,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         s = cls.build_session()
         output_table_uid = output_table["uid"]
         url = cls.get_object_url() + f"/{output_table_uid}/set-last-update-index-time/"
-        r = make_request(s=s, loaders=cls.LOADERS, r_type="GET", url=url, time_out=timeout)
+        r = data_request(s=s, loaders=cls.LOADERS, r_type="GET", url=url, time_out=timeout)
 
         if r.status_code == 404:
             raise TimeIndexedProfileDoesNotExist
@@ -2762,118 +2796,52 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
     def post_data_frame_in_chunks(
         cls,
         serialized_data_frame: pd.DataFrame,
-        chunk_size: int = 50_000,
+        chunk_size: int = 10_000,
         table_update: TimeIndexTableUpdate = None,
         data_source: str = None,
         index_names: list = None,
         time_index_name: str = "timestamp",
         overwrite: bool = False,
         column_dtypes_map: Mapping[str, Any] | None = None,
+        *,
+        operation_id: str | None = None,
+        retry_failed: bool = False,
+        deadline_seconds: float = 60,
     ):
+        """Upload sequential bounded chunks. Retain operation_id for restart recovery.
+
+        Each chunk commits independently. Errors carry operation_id, chunk_key,
+        and completed_chunks; inspect upload_receipt before replaying uncertainty.
         """
-        Send a DataFrame to the MetaTables API in bounded chunks.
-        If a chunk is too large (HTTP 413), it's automatically split in half and retried.
-        """
-        s = cls.build_session()
-        update_uid = _require_public_uid(table_update, "TimeIndexTableUpdate")
-        url = cls.get_object_url() + f"/{update_uid}/insert-data-into-table/"
+        from .upload import upload_frame
+        prepare = None
+        if column_dtypes_map is not None:
+            prepare = lambda frame: prepare_dataframe_for_remote_write(
+                frame, column_dtypes_map=column_dtypes_map, time_index_name=time_index_name)
+        return upload_frame(cls, serialized_data_frame,
+            update_uid=_require_public_uid(table_update, "TimeIndexTableUpdate"),
+            chunk_size=chunk_size, overwrite=overwrite, prepare=prepare,
+            operation_id=operation_id, retry_failed=retry_failed, deadline_seconds=deadline_seconds)
 
-        @pin_api_endpoint
-        def _send_chunk_recursively(
-            df_chunk: pd.DataFrame, chunk_idx: int, total_chunks: int, is_sub_chunk: bool = False
-        ):
-            """
-            Internal helper to send a chunk. If it receives a 413 error, it splits
-            the chunk and calls itself on the two halves.
-            """
-            if df_chunk.empty:
-                return
+    @pin_api_endpoint
+    def upload_receipt(self, chunk_key: str) -> dict:
+        """Inspect this caller's retained chunk outcome under current table permissions."""
+        response = data_request(s=self.build_session(), loaders=self.LOADERS, r_type="GET",
+            url=self.get_object_url() + f"/{self._public_uid()}/upload-receipts/{chunk_key}/",
+            retry_safe=True)
+        if response.status_code != 200:
+            raise_for_response(response)
+        return response.json()
 
-            part_label = (
-                f"{chunk_idx + 1}/{total_chunks}"
-                if not is_sub_chunk
-                else f"sub-chunk of {chunk_idx + 1}"
-            )
-
-            # Prepare the payload
-            chunk_stats, _ = get_index_progress_chunk_stats(
-                chunk_df=df_chunk, index_names=index_names, time_index_name=time_index_name
-            )
-            if column_dtypes_map is not None:
-                df_chunk = prepare_dataframe_for_remote_write(
-                    df_chunk,
-                    column_dtypes_map=column_dtypes_map,
-                    time_index_name=time_index_name,
-                )
-            chunk_json_str = df_chunk.to_json(orient="records", date_format="iso")
-            compressed = gzip.compress(chunk_json_str.encode("utf-8"))
-            compressed_b64 = base64.b64encode(compressed).decode("utf-8")
-
-            # For sub-chunks, we treat it as a new, single-chunk upload.
-            payload = dict(
-                json={
-                    "data": compressed_b64,
-                    "chunk_stats": serialize_to_json(chunk_stats),
-                    "overwrite": overwrite,
-                    "chunk_index": 0 if is_sub_chunk else chunk_idx,
-                    "total_chunks": 1 if is_sub_chunk else total_chunks,
-                }
-            )
-
-            try:
-                r = make_request(
-                    s=s, loaders=cls.LOADERS, payload=payload, r_type="POST", url=url, time_out=60 * 15
-                )
-
-                if r.status_code in [200, 204]:
-                    logger.info(f"Chunk {part_label} ({len(df_chunk)} rows) uploaded successfully.")
-                    return
-
-                if r.status_code == 413:
-                    logger.warning(
-                        f"Chunk {part_label} ({len(df_chunk)} rows) is too large (413). "
-                        f"Splitting in half and retrying as new uploads."
-                    )
-                    if len(df_chunk) <= 1:
-                        logger.error(
-                            f"A single row is too large to upload (from chunk {part_label}). Cannot split further."
-                        )
-                        raise Exception(
-                            f"A single row from chunk {part_label} is too large to upload."
-                        )
-
-                    mid_point = len(df_chunk) // 2
-                    first_half = df_chunk.iloc[:mid_point]
-                    second_half = df_chunk.iloc[mid_point:]
-
-                    # Recursively call for each half, marking them as sub-chunks.
-                    _send_chunk_recursively(first_half, chunk_idx, total_chunks, is_sub_chunk=True)
-                    _send_chunk_recursively(second_half, chunk_idx, total_chunks, is_sub_chunk=True)
-                    return
-
-                logger.warning(f"Error in request for chunk {part_label}: {r.text}")
-                raise_for_response(
-                    r,
-                )
-
-            except requests.exceptions.RequestException as e:
-                logger.exception(f"Network error uploading chunk {part_label}: {e}")
-                raise e
-
-        total_rows = len(serialized_data_frame)
-        if total_rows == 0:
-            logger.info("DataFrame is empty, nothing to upload.")
-            return
-
-        total_chunks = math.ceil(total_rows / chunk_size) if chunk_size > 0 else 1
-        logger.info(f"Starting upload of {total_rows} rows in {total_chunks} initial chunk(s).")
-
-        for i in range(total_chunks):
-            start_idx = i * chunk_size
-            end_idx = min((i + 1) * chunk_size, total_rows)
-            chunk_df = serialized_data_frame.iloc[start_idx:end_idx]
-
-            _send_chunk_recursively(chunk_df, i, total_chunks)
+    @pin_api_endpoint
+    def reconcile_upload_receipt(self, chunk_key: str, *, outcome: str, evidence: str) -> dict:
+        """Admin-only attestation after verifying applied/not_applied through table reads."""
+        response = data_request(s=self.build_session(), loaders=self.LOADERS, r_type="POST",
+            url=self.get_object_url() + f"/{self._public_uid()}/upload-receipts/{chunk_key}/reconcile/",
+            payload={"json": {"outcome": outcome, "evidence": evidence}})
+        if response.status_code != 200:
+            raise_for_response(response)
+        return response.json()
 
     @classmethod
     @pin_api_endpoint
@@ -3571,7 +3539,7 @@ class TimeIndexMetaTable(MetaTable):
 
         cls = type(self)
         url = f"{cls.get_object_url()}/{self._public_uid()}/delete-after-date/"
-        r = make_request(
+        r = data_request(
             s=cls.build_session(),
             loaders=cls.LOADERS,
             r_type="POST",
@@ -3627,7 +3595,7 @@ class TimeIndexMetaTable(MetaTable):
         }
         s = self.build_session()
         url = f"{base_url}/{self._public_uid()}/get-last-observation/"
-        r = make_request(
+        r = data_request(retry_safe=True,
             r_type="POST",
             url=url,
             payload=payload,
@@ -3659,95 +3627,89 @@ class TimeIndexMetaTable(MetaTable):
 
     @classmethod
     @pin_api_endpoint
-    def _get_data_between_dates_common(
-        cls,
-        url: str,
-        start_date: datetime.datetime = None,
-        end_date: datetime.datetime = None,
-        great_or_equal: bool = None,
-        less_or_equal: bool = None,
-        dimension_filters: dict[str, list[Any]] | None = None,
-        index_coordinates: list[dict[str, Any]] | None = None,
-        dimension_range_map: list[dict[str, Any]] | None = None,
-        columns: list = None,
-        table_update_uid: str | None = None,
-    ) -> pd.DataFrame | tuple[pd.DataFrame, TimeIndexMetaTable | None]:
-        """Internal shared implementation for fetching data between dates."""
-        return_output_table = table_update_uid is not None
-
-        @pin_api_endpoint
-        def fetch_one_batch(chunk_dimension_range_map):
-            all_results_chunk = []
+    def _iter_date_pages(
+        cls, url, start_date=None, end_date=None, great_or_equal=None, less_or_equal=None,
+        dimension_filters=None, index_coordinates=None, dimension_range_map=None,
+        columns=None, table_update_uid=None, *, page_size=500, max_rows=None,
+        max_bytes=None, deadline_seconds=None,
+    ):
+        from .transfer import DEFAULT_LIMITS, CollectionBudget, operation_deadline
+        if not 1 <= page_size <= DEFAULT_LIMITS.max_page_rows:
+            raise ValueError("page_size must be between 1 and 10000")
+        budget = CollectionBudget(max_rows, max_bytes, deadline_seconds)
+        session = cls.build_session()
+        ranges = (dimension_range_map[n:n + 100] for n in range(0, len(dimension_range_map), 100)) if dimension_range_map else (None,)
+        for selection in ranges:
             offset = 0
-
             while True:
-                payload_json = {
-                    "start_date": start_date.timestamp() if start_date else None,
-                    "end_date": end_date.timestamp() if end_date else None,
-                    "great_or_equal": great_or_equal,
-                    "less_or_equal": less_or_equal,
-                    "columns": columns,
-                    "offset": offset, # pagination offset
-                }
-                if dimension_filters is not None:
-                    payload_json["dimension_filters"] = dimension_filters
-                if index_coordinates is not None:
-                    payload_json["index_coordinates"] = index_coordinates
-                if chunk_dimension_range_map is not None:
-                    payload_json["dimension_range_map"] = chunk_dimension_range_map
-
-                if table_update_uid is not None:
-                    payload_json["table_update_uid"] = str(table_update_uid)
-
-                payload = {"json": payload_json}
-
-                # Perform the POST request
-                r = make_request(
-                    s=s,
-                    loaders=cls.LOADERS,
-                    payload=payload,
-                    r_type="POST",
-                    url=url,
-                )
-                if r.status_code != 200:
-                    logger.warning(f"Error in request: {r.text}")
-                    raise_for_response(r, payload=payload)
-
-                response_data = r.json()
-                # Accumulate results
-                chunk = response_data.get("results", [])
-                all_results_chunk.extend(chunk)
-
-                # Retrieve next offset; if None, we've got all the data in this chunk
-                next_offset = response_data.get("next_offset")
-                if not next_offset:
+                budget.check()
+                body = dict(start_date=start_date.timestamp() if start_date else None,
+                            end_date=end_date.timestamp() if end_date else None,
+                            great_or_equal=great_or_equal, less_or_equal=less_or_equal,
+                            columns=columns, limit=page_size, offset=offset)
+                for key, value in (("dimension_filters", dimension_filters),
+                                   ("index_coordinates", index_coordinates),
+                                   ("dimension_range_map", selection),
+                                   ("table_update_uid", table_update_uid)):
+                    if value is not None:
+                        body[key] = str(value) if key == "table_update_uid" else value
+                token = operation_deadline.set(budget.deadline)
+                try:
+                    response = data_request(s=session, loaders=cls.LOADERS, r_type="POST",
+                                            url=url, payload={"json": body}, retry_safe=True)
+                finally:
+                    operation_deadline.reset(token)
+                if response.status_code != 200:
+                    raise_for_response(response)
+                page = response.json()
+                rows = page.get("results", [])
+                budget.add(rows)
+                next_offset = page.get("next_offset")
+                if next_offset is not None and (not rows or next_offset <= offset):
+                    raise ValueError("Server returned a non-progressing page.")
+                yield rows, page.get("output_table")
+                if next_offset is None:
                     break
-
-                # Update offset for the next iteration
                 offset = next_offset
 
-            return all_results_chunk, response_data
+    @classmethod
+    @pin_api_endpoint
+    def _get_data_between_dates_common(cls, url, start_date=None, end_date=None,
+        great_or_equal=None, less_or_equal=None, dimension_filters=None,
+        index_coordinates=None, dimension_range_map=None, columns=None,
+        table_update_uid=None, *, page_size=500, max_rows=None, max_bytes=None,
+        deadline_seconds=None):
+        """Collect a complete result within explicit row, byte and elapsed budgets."""
+        rows, output = [], None
+        for batch, metadata in cls._iter_date_pages(url, start_date, end_date,
+            great_or_equal, less_or_equal, dimension_filters, index_coordinates,
+            dimension_range_map, columns, table_update_uid, page_size=page_size,
+            max_rows=max_rows, max_bytes=max_bytes, deadline_seconds=deadline_seconds):
+            rows.extend(batch)
+            output = metadata or output
+        frame = pd.DataFrame(rows)
+        return (frame, cls(**output) if output else None) if table_update_uid is not None else frame
 
-        s = cls.build_session()
+    @pin_api_endpoint
+    def iter_batches(self, *, start_date=None, end_date=None, great_or_equal=None,
+                     less_or_equal=None, dimension_filters=None, index_coordinates=None,
+                     dimension_range_map=None, columns=None, page_size=500,
+                     max_rows=None, max_bytes=None, deadline_seconds=None):
+        """Yield typed time-index frames; close the iterator or break to stop reads.
 
-        all_results = []
-        response_data = None
-        if dimension_range_map:
-            chunk_size = 100
-            for start_idx in range(0, len(dimension_range_map), chunk_size):
-                chunk_range_map = dimension_range_map[start_idx : start_idx + chunk_size]
-
-                # Fetch data (including any pagination via next_offset)
-                chunk_results, response_data = fetch_one_batch(chunk_range_map)
-                all_results.extend(chunk_results)
-        else:
-            # If dimension_range_map is None, do a single batch with offset-based pagination.
-            chunk_results, response_data = fetch_one_batch(None)
-            all_results.extend(chunk_results)
-        if not return_output_table:
-            return pd.DataFrame(all_results)
-        output_table = cls(**response_data["output_table"]) if response_data is not None else None
-        return pd.DataFrame(all_results), output_table
+        Pages are offset-based and do not provide a cross-request snapshot.
+        There is no prefetch; at most one page is retained by this iterator.
+        """
+        url = self.get_object_url() + f"/{self._public_uid()}/get-data-between-dates-from-remote/"
+        dimensions = self._build_dimension_payload(dimension_filters=dimension_filters,
+            index_coordinates=index_coordinates, dimension_range_map=dimension_range_map)
+        time_name, index_names, dtypes = self._require_time_indexed_table_contract()
+        for rows, _ in self._iter_date_pages(url, start_date, end_date, great_or_equal,
+            less_or_equal, columns=columns, page_size=page_size, max_rows=max_rows,
+            max_bytes=max_bytes, deadline_seconds=deadline_seconds, **dimensions):
+            if rows:
+                yield self.map_columns_to_df(df=pd.DataFrame(rows), column_dtypes_map=dtypes,
+                                            time_index_name=time_name, index_names=index_names)
 
     def get_data_between_dates_from_api(
         self,
@@ -3759,6 +3721,8 @@ class TimeIndexMetaTable(MetaTable):
         index_coordinates: list[dict[str, Any]] | None = None,
         dimension_range_map: list[dict[str, Any]] | None = None,
         columns: list = None,
+        *, page_size: int = 500, max_rows: int | None = None,
+        max_bytes: int | None = None, deadline_seconds: float | None = None,
     ):
         """Read remote rows through the canonical detail action."""
         url = self.get_object_url() + f"/{self._public_uid()}/get-data-between-dates-from-remote/"
@@ -3770,6 +3734,7 @@ class TimeIndexMetaTable(MetaTable):
 
         return self._get_data_between_dates_common(
             url=url,
+            page_size=page_size, max_rows=max_rows, max_bytes=max_bytes, deadline_seconds=deadline_seconds,
             start_date=start_date,
             end_date=end_date,
             great_or_equal=great_or_equal,
@@ -3793,6 +3758,8 @@ class TimeIndexMetaTable(MetaTable):
         index_coordinates: list[dict[str, Any]] | None = None,
         dimension_range_map: list[dict[str, Any]] | None = None,
         columns: list = None,
+        *, page_size: int = 500, max_rows: int | None = None,
+        max_bytes: int | None = None, deadline_seconds: float | None = None,
     ) -> tuple[pd.DataFrame, TimeIndexMetaTable | None]:
         """
         Fetch rows from the output table of one canonical table-update UID.
@@ -3806,6 +3773,7 @@ class TimeIndexMetaTable(MetaTable):
 
         return cls._get_data_between_dates_common(
             url=url,
+            page_size=page_size, max_rows=max_rows, max_bytes=max_bytes, deadline_seconds=deadline_seconds,
             start_date=start_date,
             end_date=end_date,
             great_or_equal=great_or_equal,

@@ -1,0 +1,293 @@
+"""Focused transfer boundaries and failure recovery; no external database."""
+
+import asyncio
+import base64
+import gzip
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pandas as pd
+import pytest
+import requests
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from api.backend.backends.pages import collect_page
+from api.backend.persistence.models import Base, UploadReceipt
+from api.backend.persistence.upload_receipts import ReceiptError, claim, finish
+from metatables.transfer import (
+    DEFAULT_LIMITS,
+    CollectionBudget,
+    PageBudget,
+    TransferDeadlineError,
+    TransferLimitError,
+    TransferOutcomeUnknown,
+    TransferRetryExhausted,
+)
+
+
+def test_byte_short_page_keeps_continuation_and_rejects_zero_progress(monkeypatch):
+    from api.backend.backends import pages
+    small = DEFAULT_LIMITS.model_copy(update={"max_response_bytes": 100, "envelope_reserve_bytes": 20,
+                                             "max_row_bytes": 80})
+    monkeypatch.setattr(pages, "PageBudget", lambda: PageBudget(small))
+    rows = [{"value": "a" * 30, "id": n} for n in range(5)]
+    result = []
+    offset = 0
+    while True:
+        source = iter(rows[offset:])
+        batch, more = collect_page(lambda: next(source, None), 5)
+        result.extend(batch)
+        offset += len(batch)
+        if not more:
+            break
+    assert result == rows
+    source = iter([{"value": "a" * 100}])
+    with pytest.raises(TransferLimitError):
+        collect_page(lambda: next(source, None), 5)
+    source = iter(rows)
+    with pytest.raises(TransferLimitError):
+        collect_page(lambda: next(source, None), 5, latest=True)
+
+
+def test_collection_limits_do_not_return_partial_success():
+    budget = CollectionBudget(max_rows=2, max_bytes=1000)
+    budget.add([{"x": 1}, {"x": 2}])
+    with pytest.raises(TransferLimitError):
+        budget.add([{"x": 3}])
+    budget.deadline = 0
+    with pytest.raises(TransferDeadlineError):
+        budget.check()
+
+
+def test_body_limit_counts_chunked_input_before_application():
+    from api.app.transfer import TransferMiddleware
+    invoked = []
+    async def app(scope, receive, send):
+        invoked.append(True)
+    middleware = TransferMiddleware(app, DEFAULT_LIMITS.model_copy(update={"max_request_bytes": 10}))
+    messages = iter([{"type": "http.request", "body": b"123456", "more_body": True},
+                     {"type": "http.request", "body": b"123456", "more_body": False}])
+    sent = []
+    async def receive():
+        return next(messages)
+    async def send(value):
+        sent.append(value)
+    asyncio.run(middleware({"type": "http", "path": "/meta-tables/run-query/"}, receive, send))
+    assert not invoked
+    assert sent[0]["status"] == 413
+
+
+def test_disconnect_reaches_active_database_cancellation():
+    from threading import Event
+
+    from api.app.transfer import TransferMiddleware
+    from metatables.transfer_contract import on_disconnect
+
+    cancelled = Event()
+    async def exercise():
+        ready = asyncio.Event()
+        reads = 0
+        async def receive():
+            nonlocal reads
+            reads += 1
+            if reads == 1:
+                return {"type": "http.request", "body": b"{}"}
+            await ready.wait()
+            return {"type": "http.disconnect"}
+        async def send(message):
+            pass
+        async def app(scope, receive, send):
+            await receive()
+            unregister = on_disconnect(cancelled.set)
+            ready.set()
+            assert await asyncio.to_thread(cancelled.wait, 1)
+            unregister()
+        await TransferMiddleware(app)({"type": "http", "path": "/meta-tables/run-query/"}, receive, send)
+    asyncio.run(exercise())
+    assert cancelled.is_set()
+
+
+def test_transport_disables_nested_write_retries_and_preserves_local_headers(monkeypatch):
+    from metatables.transport import data_request
+    attempts = []
+    def request(self, *args, **kwargs):
+        attempts.append(dict(self.headers))
+        assert all(adapter.max_retries.total == 0 for adapter in self.adapters.values())
+        raise requests.ConnectionError("lost acknowledgement")
+    monkeypatch.setattr(requests.Session, "request", request)
+    session = requests.Session()
+    session.headers["X-MetaTables-Local-Token"] = "private-test-token"
+    with pytest.raises(TransferOutcomeUnknown):
+        data_request(s=session, loaders=None, r_type="GET", url="https://example.test/set-last-update-index-time/")
+    assert len(attempts) == 1
+    assert attempts[0]["X-MetaTables-Local-Token"] == "private-test-token"
+    monkeypatch.setattr("metatables.transport.time.sleep", lambda _: None)
+    with pytest.raises(TransferRetryExhausted):
+        data_request(s=session, loaders=None, r_type="POST", url="https://example.test/read/", retry_safe=True)
+    assert len(attempts) == 4
+
+
+def test_upload_sizing_stable_keys_and_partial_outcome(monkeypatch):
+    from metatables import upload
+    limits = DEFAULT_LIMITS.model_copy(update={"max_chunk_rows": 2, "max_row_bytes": 100,
+                                             "max_decoded_bytes": 60})
+    monkeypatch.setattr(upload, "effective_transfer_limits", lambda _: limits)
+    calls = []
+    def request(**kwargs):
+        body = kwargs["payload"]["json"]
+        decoded = gzip.decompress(base64.b64decode(body["data"]))
+        assert len(decoded) <= limits.max_decoded_bytes
+        assert "chunk_stats" not in body
+        calls.append(body)
+        return SimpleNamespace(status_code=204)
+    monkeypatch.setattr(upload, "data_request", request)
+    resource = SimpleNamespace(build_session=lambda: None, LOADERS=None, get_object_url=lambda: "https://example.test")
+    frame = pd.DataFrame([{"x": "a" * 20}] * 5)
+    op = str(uuid4())
+    upload.upload_frame(resource, frame, update_uid=uuid4(), chunk_size=50_000,
+                        overwrite=False, operation_id=op)
+    original = list(calls)
+    calls.clear()
+    upload.upload_frame(resource, frame, update_uid=uuid4(), chunk_size=50_000,
+                        overwrite=False, operation_id=op)
+    assert calls == original
+    def fail(**kwargs):
+        raise requests.ConnectionError("failure after prior chunks")
+    monkeypatch.setattr(upload, "data_request", fail)
+    with pytest.raises(requests.ConnectionError) as error:
+        upload.upload_frame(resource, frame, update_uid=uuid4(), chunk_size=2,
+                            overwrite=False, operation_id=op)
+    assert error.value.operation_id == op
+    assert error.value.completed_chunks == 0
+
+
+def test_receipt_claim_race_restart_conflict_and_controlled_retry(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'receipts.sqlite'}")
+    Base.metadata.create_all(engine)
+    payload = SimpleNamespace(chunk_key=uuid4(), operation_id=uuid4(), overwrite=False, retry_failed=False)
+    actor = SimpleNamespace(user_uid=uuid4())
+    table = SimpleNamespace(uid=uuid4(), data_source_uid=uuid4())
+    update = uuid4()
+    def attempt():
+        with Session(engine) as session:
+            try:
+                return claim(session, payload=payload, actor=actor, table=table,
+                             update_uid=update, records=[{"x": 1}])
+            except ReceiptError as exc:
+                return exc.status_code
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(lambda _: attempt(), range(2)))
+    assert sorted(results, key=str) == [409, "claimed"]
+    with Session(engine) as session:
+        finish(session, payload.chunk_key, "applied")
+        session.commit()
+    engine.dispose()  # New process/connection still sees the acknowledgement.
+    assert attempt() == "applied"
+    with Session(engine) as session:
+        with pytest.raises(ReceiptError) as error:
+            claim(session, payload=payload, actor=actor, table=table,
+                  update_uid=update, records=[{"x": 2}])
+        assert error.value.status_code == 409
+        finish(session, payload.chunk_key, "reconciliation_required")
+        session.commit()
+    payload.retry_failed = True
+    assert attempt() == 409
+    with Session(engine) as session:
+        finish(session, payload.chunk_key, "failed")
+        session.commit()
+    assert attempt() == "claimed"
+    with Session(engine) as session:
+        assert session.get(UploadReceipt, payload.chunk_key).status == "running"
+        old_attempt = session.get(UploadReceipt, payload.chunk_key).attempt_uid
+    with Session(engine) as session:
+        receipt = session.get(UploadReceipt, payload.chunk_key)
+        receipt.attempt_uid = uuid4()
+        receipt.status = "failed"
+        session.commit()
+    with Session(engine) as session:
+        session.info["upload_claim_attempt"] = old_attempt
+        finish(session, payload.chunk_key, "applied")
+        session.commit()
+        assert session.get(UploadReceipt, payload.chunk_key).status == "failed"
+    engine.dispose()
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_sql_early_read_stops_but_write_finishes_all_results(write):
+    from contextlib import contextmanager
+
+    from api.backend.backends.restricted_sql import RestrictedSQL
+
+    class Cursor:
+        description = [("x",)]
+        rowcount = 25
+        def __init__(self):
+            self.fetched = 0
+        def fetchone(self):
+            self.fetched += 1
+            return (self.fetched,) if self.fetched <= 25 else None
+    cursor = Cursor()
+    completed, closed = [], []
+    @contextmanager
+    def connection(*args, **kwargs):
+        yield object()
+    access = SimpleNamespace(connection=connection, result_cursor=lambda _: cursor,
+        submit=lambda *args: None, cancel=lambda *args: None,
+        complete=lambda _: completed.append(True),
+        close_result=lambda conn, cur, incomplete: closed.append(incomplete))
+    backend = SimpleNamespace(access=access,
+        source=SimpleNamespace(storage_access_mode="read_write", status="AVAILABLE"),
+        descriptor=SimpleNamespace(dialect="sqlite"))
+    result = RestrictedSQL(backend).execute(identity=None, sql_text="caller SQL unchanged",
+                                           operation="insert" if write else "select", max_rows=2)
+    assert result["pagination"]["next_offset"] == 2
+    assert cursor.fetched == (26 if write else 2)
+    assert completed == ([True] if write else [])
+    assert closed == [not write]
+
+
+def test_postgresql_stream_command_completion_preserves_affected_count(monkeypatch):
+    from psycopg.pq import ExecStatus
+
+    from api.backend.backends import streaming
+    result = SimpleNamespace(status=ExecStatus.COMMAND_OK, command_tuples=7)
+    results = iter([result, None])
+    def fetch(_):
+        if False:
+            yield
+        return next(results)
+    monkeypatch.setattr(streaming, "fetch", fetch)
+    cursor = SimpleNamespace(_pgconn=None)
+    iterator = streaming.CommandStreamCursor._stream_fetchone_gen(cursor, True)
+    with pytest.raises(StopIteration):
+        next(iterator)
+    assert cursor._rowcount == 7
+
+
+def test_time_reader_yields_typed_pages_and_stops_without_prefetch(monkeypatch):
+    from uuid import uuid4
+
+    from metatables import TimeIndexMetaTable, models
+    table = TimeIndexMetaTable.model_construct(uid=uuid4())
+    monkeypatch.setenv("METATABLES_API_URL", "https://example.test")
+    monkeypatch.setattr(TimeIndexMetaTable, "build_session", classmethod(lambda cls: None))
+    monkeypatch.setattr(TimeIndexMetaTable, "_require_time_indexed_table_contract",
+        lambda _: ("time", ["time", "id"], {"time": "timestamptz", "id": "text", "x": "int64"}))
+    calls = []
+    def request(**kwargs):
+        calls.append(kwargs["payload"]["json"])
+        return SimpleNamespace(status_code=200, json=lambda: {
+            "results": [{"time": "2026-09-30T10:00:00Z", "id": "a", "x": 1}], "next_offset": 1})
+    monkeypatch.setattr(models, "data_request", request)
+    iterator = table.iter_batches(page_size=1)
+    page = next(iterator)
+    iterator.close()
+    assert len(calls) == 1
+    assert page.index.names == ["time", "id"]
+    assert str(page.index.get_level_values("time").dtype) == "datetime64[ns, UTC]"
+    assert page.iloc[0]["x"] == 1
+    with pytest.raises(TransferLimitError):
+        table.get_data_between_dates_from_api(max_rows=1)

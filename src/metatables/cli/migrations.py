@@ -478,8 +478,8 @@ def _prepare_alembic_config(
     prepare_provider_metatables: bool = True,
 ) -> tuple[Any, Any]:
     raise typer.BadParameter(
-        "Application-table migrations are unavailable until API-mediated execution "
-        "is implemented. Direct migration connections are disabled in every runtime."
+        "Direct migration connections and this Alembic operation are disabled. "
+        "Use migrations upgrade --provider ALIAS for API-approved head execution."
     )
 
 
@@ -771,8 +771,8 @@ def current(
     """Unavailable pending API-mediated application migrations."""
 
     raise typer.BadParameter(
-        "Application-table migrations are unavailable until API-mediated execution "
-        "is implemented. Direct migration connections are disabled in every runtime."
+        "Direct migration connections and this Alembic operation are disabled. "
+        "Use migrations upgrade --provider ALIAS for API-approved head execution."
     )
 
 
@@ -865,24 +865,25 @@ def revision(
 
 
 @migrations.command("upgrade")
-@_close_migration_connections
 def upgrade(
-    target_revision: str = typer.Argument("head", help="Target Alembic revision."),
-    provider: str | None = typer.Option(
-        None,
-        "--provider",
-        help="Migration provider reference, for example msm.migrations:migration.",
-    ),
-    timeout: float | None = typer.Option(None, "--timeout"),
-    ttl_seconds: int = typer.Option(900, "--ttl-seconds", min=60, max=3600),
+    target_revision: str = typer.Argument("head", help="Approved head only."),
+    provider: str = typer.Option(..., "--provider", help="API-approved alias from configuration.yaml, for example ledger."),
+    timeout: float = typer.Option(300, "--timeout", min=1),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
 ) -> None:
-    """Unavailable pending API-mediated application migrations."""
+    """Apply an approved application's migrations through the API."""
+    if target_revision != "head" or not provider or ":" in provider:
+        raise typer.BadParameter("Use head and an API-approved provider alias; Python references and arbitrary revisions are not execution targets.")
+    from metatables.runtime import upgrade_application
 
-    raise typer.BadParameter(
-        "Application-table migrations are unavailable until API-mediated execution "
-        "is implemented. Direct migration connections are disabled in every runtime."
-    )
+    from .app import _client_transport
+    try:
+        with _client_transport():
+            result = upgrade_application(provider, timeout=timeout)
+        _emit(result, json_output=json_output)
+    except Exception as exc:
+        typer.echo(f"MetaTables: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 @migrations.command("downgrade")
@@ -901,6 +902,6 @@ def downgrade(
     """Unavailable pending API-mediated application migrations."""
 
     raise typer.BadParameter(
-        "Application-table migrations are unavailable until API-mediated execution "
-        "is implemented. Direct migration connections are disabled in every runtime."
+        "Direct migration connections and this Alembic operation are disabled. "
+        "Use migrations upgrade --provider ALIAS for API-approved head execution."
     )

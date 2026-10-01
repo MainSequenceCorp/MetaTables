@@ -115,7 +115,7 @@ Hosted runs retain an opaque JobRun reference and read its logs through
 The platform controls workload visibility, collection and retention. MetaTables
 neither opens cloud log stores directly nor stores hosted log bodies in its database.
 
-Use the local SDK `metatables_removal` development prerequisite with the generic
+Use the published SDK 9.0.1 or newer with the generic
 operation-filter change and the matching platform owner-log implementation.
 SDK/provider query tests pass; live hosted collector verification remains a
 separate deployment check. Existing runs without capture references, and laptop

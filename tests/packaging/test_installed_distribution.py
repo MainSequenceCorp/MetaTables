@@ -44,11 +44,15 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert payload["updated_count"] == 3
+    assert payload["updated_count"] == 4
     assert payload["pinned_version"] == version("mainsequence-metatable")
     if source_checkout_root() is None:
         assert payload["source"] == "metatables/_client_skills"
     installed = tmp_path / ".agents/skills/metatables"
+    local = installed / "metatables-local-development"
+    assert (local / "SKILL.md").is_file()
+    assert (local / "references/docs/operations/local-runtime.md").is_file()
+    assert (local / "references/examples/local_app/README.md").is_file()
     assert (installed / "metatables-meta-tables/SKILL.md").is_file()
     assert (installed / "metatables-meta-tables/references/examples/tables.py").is_file()
     assert (installed / "metatables-migrations/SKILL.md").is_file()
@@ -120,3 +124,19 @@ def test_clean_wheel_run_does_not_import_checkout_sources():
     if checkout:
         for module in (api, metatables):
             assert not Path(module.__file__).resolve().is_relative_to(Path(checkout).resolve())
+
+
+def test_managed_admin_and_local_example_resources_are_installed():
+    from alembic.script import ScriptDirectory
+
+    from metatables.cli.admin_install import source_spec
+    from metatables.migrations import (
+        alembic_config_for_provider,
+        load_alembic_metatable_migration_provider,
+    )
+
+    spec = source_spec()
+    assert len(spec['revision']) == 40 and len(spec['tree_sha256']) == 64
+    provider = load_alembic_metatable_migration_provider('examples.local_app.migrations:migration')
+    assert ScriptDirectory.from_config(alembic_config_for_provider(provider, sqlalchemy_url='sqlite://')).get_heads() == ['0001']
+    assert files('examples.local_app').joinpath('migrations/script.py.mako').is_file()

@@ -103,7 +103,7 @@ def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path,
             )
             monkeypatch.setattr(
                 models,
-                "make_request",
+                "data_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")
                 ),

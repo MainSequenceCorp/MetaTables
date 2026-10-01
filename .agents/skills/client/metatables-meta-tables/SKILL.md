@@ -17,6 +17,11 @@ this skill's `references/` directory. The client CLI bundles the matching versio
 guides and examples there, including their linked documents. In the MetaTables
 source checkout, read the same paths from the repository root.
 
+For application development and mutation tests, use the
+[local development skill](../metatables-local-development/SKILL.md) to select and
+verify local SQLite before writing, then return to the intended environment after
+verification within the requested scope.
+
 Use the installed `metatables` client. The API catalog resource, the client
 resource model, and a SQLAlchemy authoring class have different responsibilities.
 Read `docs/concepts/architecture.md` and
@@ -28,7 +33,8 @@ identity and Git source facts use SDK imports. Table operations use the client's
 `METATABLES_API_URL`; the API selects the effective DataSource. See
 `docs/client/installation-and-connection.md`. Local development runs the same API
 with SQLite behind it; ordinary clients never open local table files. Local
-workspaces use one SQLite database for system and user tables per checkout/branch.
+workspaces use one persistent SQLite database for system and user tables per
+checkout; Git branches share it.
 Settings explicitly initializes or selects the runtime DataSource in both modes;
 startup never runs Alembic. See `docs/operations/catalog-migrations.md`.
 
@@ -104,3 +110,19 @@ against the actual workflow. Run relevant behavior tests and the example tests.
 State whether validation used local contracts, a disposable database, or a
 configured service. Never claim an end-to-end deployment result from an import
 check. Preserve published contracts unless the task authorizes their evolution.
+
+## Bounded transfers and recovery
+
+Read `docs/client/bounded-transfers.md` for transfer contract v1. Prefer
+`MetaTable.iter_rows()` for structured relation batches and
+`TimeIndexTableRef.iter_batches()` for typed time-index frames. Existing complete
+DataFrame readers have row, serialized-byte, and elapsed-time budgets; increase
+client collection budgets deliberately or narrow the selection. Offset pages do
+not provide a snapshot, and iterators do not prefetch.
+
+Uploads remain sequential, with at most 10,000 rows and byte checks per chunk.
+Each chunk commits independently. Preserve an explicit operation UUID and input
+for restart recovery. On an uncertain outcome, inspect `upload_receipt()` before
+resubmitting; do not assign a fresh key to bypass uncertainty. Administrator
+reconciliation requires verified physical evidence. This workflow uses the Main
+Sequence API and has no Artifact or temporary-URL dependency.

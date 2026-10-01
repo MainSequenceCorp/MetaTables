@@ -14,6 +14,11 @@ Related decisions: [API ADR 0001: Unified API storage](0001-unified-api-storage-
 [API ADR 0002: Administration and table ownership](0002-application-administration-and-table-ownership.md)
 and [API ADR 0008: Database backend contract](0008-mysql-mssql-table-workflows.md).
 
+Accepted follow-up, 2026-09-30: [ADR 0012](0012-bounded-data-transfer-and-safe-retries.md)
+specifies concurrent admission, bounded fetching, and safe transfer retries while
+preserving database-enforced access and verbatim SQL. The follow-up is implemented with local verification; hosted engine verification
+of the new transfer behavior remains pending.
+
 ## Context
 
 MetaTables has two table access levels, Reader and Writer (ADR 0002). Before this

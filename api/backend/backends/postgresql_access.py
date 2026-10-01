@@ -284,6 +284,8 @@ class PostgreSQLAccess(DatabaseAccess):
             with psycopg.connect(**args) as connection:
                 connection.read_only = not write
                 yield connection
+                if connection.closed and not write:
+                    return
                 try:
                     connection.commit()
                 except psycopg.OperationalError:
@@ -294,6 +296,18 @@ class PostgreSQLAccess(DatabaseAccess):
     def submit(self, cursor, statement, parameters):
         # prepare=True forces extended protocol even when there are no parameters.
         cursor.execute(statement, parameters or None, prepare=True)
+
+    def result_cursor(self, connection):
+        from .streaming import StreamingCursor
+        return StreamingCursor(connection)
+
+    def close_result(self, connection, cursor, *, incomplete=False):
+        if incomplete:
+            try:
+                self.cancel(connection, cursor)
+            finally:
+                connection.close()
+        cursor.close()
 
     def cancel(self, connection, cursor):
         try:

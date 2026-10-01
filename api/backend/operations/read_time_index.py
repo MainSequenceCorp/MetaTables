@@ -58,18 +58,18 @@ def read_time_index_tail(
     )
     from api.backend.backends.operations import caller_table_source
     with session_factory() as session:
-        source = caller_table_source(source, session, actor)
-    return physical_fetch(
-        source=source,
-        physical_schema=schema or None,
-        physical_table_name=name,
-        time_index_name=time_column,
-        identity_dimensions=dimensions,
-        allowed_columns=known_columns,
-        dimension_filters=dimension_filters,
-        columns=columns,
-        limit=limit,
-        offset=offset,
-        column_types=column_types,
-        ascending=ascending,
-    )
+        source = caller_table_source(source, session, actor, table_uid=table_uid)
+        return physical_fetch(
+            source=source,
+            physical_schema=schema or None,
+            physical_table_name=name,
+            time_index_name=time_column,
+            identity_dimensions=dimensions,
+            allowed_columns=known_columns,
+            dimension_filters=dimension_filters,
+            columns=columns,
+            limit=limit,
+            offset=offset,
+            column_types=column_types,
+            ascending=ascending,
+        )

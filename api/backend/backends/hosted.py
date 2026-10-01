@@ -219,11 +219,22 @@ class MySQLCatalog(HostedCatalog):
 
     def create_engine(self, url, *, native_values=False):
         return sa.create_engine(
-            url, pool_pre_ping=True, execution_options={"schema_translate_map": {"public": None}}
+            url, pool_pre_ping=True, isolation_level="READ COMMITTED", execution_options={"schema_translate_map": {"public": None}}
         )
 
+    def _lock_timeout(self, session):
+        import math
+
+        from metatables.transfer_contract import remaining_seconds
+        session.execute(sa.text(f"SET SESSION innodb_lock_wait_timeout = {max(1, math.ceil(remaining_seconds()))}"))
+
     def lock(self, session):
+        self._lock_timeout(session)
         session.execute(sa.text("SELECT id FROM sql_security_state WHERE id=1 FOR UPDATE")).all()
+
+    def lock_shared(self, session, *, write=False):
+        self._lock_timeout(session)
+        session.execute(sa.text("SELECT id FROM sql_security_state WHERE id=1 LOCK IN SHARE MODE")).all()
 
     @contextmanager
     def bootstrap_lock(self, engine):
@@ -268,6 +279,8 @@ class MySQLCatalog(HostedCatalog):
             raise PhysicalTableError("physical_schema_outside_runtime")
 
     def configure_operation(self, connection, *, write, timeout=15000):
+        from metatables.transfer_contract import remaining_seconds
+        timeout = min(timeout, max(1, int(remaining_seconds() * 1000)))
         connection.exec_driver_sql(f"SET SESSION MAX_EXECUTION_TIME = {int(timeout)}")
 
     def lock_table(self, connection, table):
@@ -414,8 +427,17 @@ class MSSQLCatalog(HostedCatalog):
             execution_options={"schema_translate_map": {"public": "dbo"}},
         )
 
+    def _lock_timeout(self, session):
+        from metatables.transfer_contract import remaining_seconds
+        session.execute(sa.text(f"SET LOCK_TIMEOUT {max(1, int(remaining_seconds() * 1000))}"))
+
     def lock(self, session):
-        session.execute(sa.text("SELECT id FROM sql_security_state WITH (UPDLOCK, HOLDLOCK) WHERE id=1")).all()
+        self._lock_timeout(session)
+        session.execute(sa.text("SELECT id FROM sql_security_state WITH (XLOCK, HOLDLOCK) WHERE id=1")).all()
+
+    def lock_shared(self, session, *, write=False):
+        self._lock_timeout(session)
+        session.execute(sa.text("SELECT id FROM sql_security_state WITH (HOLDLOCK) WHERE id=1")).all()
 
     @contextmanager
     def bootstrap_lock(self, engine):
@@ -441,6 +463,8 @@ class MSSQLCatalog(HostedCatalog):
             connection.execute(CreateSchema(schema))
 
     def configure_operation(self, connection, *, write, timeout=15000):
+        from metatables.transfer_contract import remaining_seconds
+        timeout = min(timeout, max(1, int(remaining_seconds() * 1000)))
         connection.exec_driver_sql(f"SET LOCK_TIMEOUT {int(timeout)}")
         connection.connection.driver_connection.timeout = max(1, (timeout + 999) // 1000)
 

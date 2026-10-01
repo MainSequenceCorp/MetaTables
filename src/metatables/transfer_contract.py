@@ -1,0 +1,134 @@
+"""Versioned JSON transfer budgets, shared by the API and Python client."""
+
+import json
+import time
+from contextvars import ContextVar
+from threading import Lock
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class TransferLimits(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    version: int = 1
+    max_page_rows: int = Field(default=10_000, ge=1, le=10_000)
+    max_chunk_rows: int = Field(default=10_000, ge=1, le=10_000)
+    max_request_bytes: int = Field(default=12_100_000, ge=1024)
+    max_encoded_bytes: int = 12_000_000
+    max_compressed_bytes: int = 8_000_000
+    max_decoded_bytes: int = 24_000_000
+    max_response_bytes: int = 8 * 1024 * 1024
+    max_row_bytes: int = 1024 * 1024
+    envelope_reserve_bytes: int = 64 * 1024
+    collection_rows: int = 100_000
+    collection_bytes: int = 64 * 1024 * 1024
+    deadline_seconds: int = 60
+    concurrent_requests: int = 8
+    queue_seconds: int = 1
+    chunk_receipts: bool = True
+    receipt_retention: str = "indefinite"
+
+
+DEFAULT_LIMITS = TransferLimits()
+operation_deadline: ContextVar[float | None] = ContextVar("transfer_deadline", default=None)
+operation_cancellation: ContextVar[object | None] = ContextVar("transfer_cancellation", default=None)
+
+
+class OperationCancellation:
+    def __init__(self):
+        self.lock, self.callbacks, self.cancelled = Lock(), {}, False
+
+    def register(self, callback):
+        key = object()
+        with self.lock:
+            self.callbacks[key] = callback
+            cancelled = self.cancelled
+        if cancelled:
+            callback()
+        def unregister():
+            with self.lock:
+                self.callbacks.pop(key, None)
+        return unregister
+
+    def cancel(self):
+        with self.lock:
+            self.cancelled = True
+            callbacks = list(self.callbacks.values())
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:
+                pass  # The request's database operation reports its own outcome.
+
+
+def on_disconnect(callback):
+    scope = operation_cancellation.get()
+    return scope.register(callback) if scope else lambda: None
+
+
+class TransferError(RuntimeError):
+    """A bounded transfer could not finish; no partial DataFrame is returned."""
+
+
+class TransferLimitError(TransferError):
+    pass
+
+
+class TransferDeadlineError(TransferError):
+    pass
+
+
+class TransferRetryExhausted(TransferError):
+    pass
+
+
+class TransferConflictError(TransferError):
+    pass
+
+
+class TransferOutcomeUnknown(TransferError):
+    def __init__(self, message, *, operation_id=None, chunk_key=None, completed_chunks=0):
+        super().__init__(message)
+        self.operation_id = operation_id
+        self.chunk_key = chunk_key
+        self.completed_chunks = completed_chunks
+
+
+def remaining_seconds(default=60):
+    cancellation = operation_cancellation.get()
+    if cancellation is not None and cancellation.cancelled:
+        raise TransferDeadlineError("transfer_disconnected")
+    deadline = operation_deadline.get()
+    remaining = default if deadline is None else min(default, deadline - time.monotonic())
+    if remaining <= 0:
+        raise TransferDeadlineError("transfer_deadline_exceeded")
+    return remaining
+
+
+def wire_bytes(value):
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":"),
+                          allow_nan=False).encode("utf-8"))
+
+
+class PageBudget:
+    """Count JSON rows before retaining them; reserve space for the envelope."""
+
+    def __init__(self, limits=DEFAULT_LIMITS):
+        self.limits = limits
+        self.bytes = limits.envelope_reserve_bytes
+        self.count = 0
+
+    def add(self, row):
+        remaining_seconds()
+        size = wire_bytes(row) + 1
+        if size > self.limits.max_row_bytes:
+            raise TransferLimitError("transfer_row_too_large")
+        if self.bytes + size > self.limits.max_response_bytes:
+            if not self.count:
+                raise TransferLimitError("transfer_row_too_large")
+            return False
+        self.bytes += size
+        self.count += 1
+        return True
+

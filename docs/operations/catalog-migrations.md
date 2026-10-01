@@ -144,3 +144,7 @@ migration remains in the physical-operation journal for reconciliation.
 
 See [database contract testing](../contributing/database-backends.md) for the
 reproducible Compose matrix used locally and in CI.
+
+## Upload receipt revision
+
+Revision `0008_upload_receipts`, after `0007_external_relation_names`, adds durable keys, payload digests, actor/source/table/update identities, fenced attempt IDs, outcome status, timestamps, and operator evidence. It stores no uploaded rows. Receipts intentionally have no cascading table foreign key: deleting a table must not make its keys reusable. Downgrading this revision is irreversible; use a reviewed catalog backup. See [recovery and retention](recovery-and-observability.md#data-upload-receipts).

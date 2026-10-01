@@ -93,7 +93,7 @@ choice, not an authorization mechanism.
 ## Deployment and revocation
 
 The platform User response must supply `is_organization_admin` and
-`active_team_uids`; use the compatible local SDK prerequisite described in
+`active_team_uids`; use the compatible published SDK prerequisite described in
 [installation](../client/installation-and-connection.md). Hosted admission verifies
 the existing signed caller assertion, then obtains that User's facts through the
 SDK User detail operation. Local admission resolves facts for the running SDK user.

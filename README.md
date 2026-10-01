@@ -32,7 +32,7 @@ through Settings; startup never runs Alembic.
 
 ## Start here
 
-- [Install and connect](docs/client/installation-and-connection.md), including the current local SDK prerequisite.
+- [Install and connect](docs/client/installation-and-connection.md), including the complete local CLI workflow.
 - [Understand the concepts](docs/concepts/architecture.md) and [identity and scope](docs/concepts/identity-and-scope.md).
 - [Understand the security model](docs/security/index.md): administration, Reader/Writer table ownership, sharing, and implementation status.
 - [Follow the market-data tutorial](docs/client/tutorial.md) with its complete examples folder.
@@ -55,6 +55,10 @@ Copy the installed client's skills into a consuming application explicitly:
 metatables copy-metatables-skills --path /path/to/application
 ```
 
+The local development skill guides application work through local SQLite setup,
+verified test writes, and an explicit switch back to the intended environment.
+The other skills cover table contracts, application migrations and producers.
+
 The command uses the Main Sequence SDK helper, writes to
 `.agents/skills/metatables/`, and records the client version. It works without
 login or an API. Use `--dry-run` to preview the copy, or put global `--json` before
@@ -63,7 +67,7 @@ for refresh behavior and the bundled references.
 
 ## Development
 
-Python 3.13 or newer is required. After installing the compatible local SDK:
+Python 3.13 or newer is required. The package selects the published compatible SDK:
 
 ```bash
 python -m pip install -e '.[dev,docs]'

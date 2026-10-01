@@ -98,7 +98,7 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
             )
             monkeypatch.setattr(
                 models,
-                "make_request",
+                "data_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")
                 ),

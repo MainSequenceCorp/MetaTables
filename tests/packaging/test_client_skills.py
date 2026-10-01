@@ -16,6 +16,7 @@ from metatables.cli.app import app
 
 PROJECT = Path(__file__).resolve().parents[2]
 SKILLS = {
+    "metatables-local-development",
     "metatables-meta-tables",
     "metatables-migrations",
     "metatables-time-index-table-updates",

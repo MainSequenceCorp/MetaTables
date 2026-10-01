@@ -17,6 +17,11 @@ this skill's `references/` directory. The client CLI bundles the matching versio
 guides and examples there, including their linked documents. In the MetaTables
 source checkout, read the same paths from the repository root.
 
+For application development and mutation tests, use the
+[local development skill](../metatables-local-development/SKILL.md) to select and
+verify local SQLite before writing, then return to the intended environment after
+verification within the requested scope.
+
 Read `docs/client/build-an-updater.md`,
 `docs/concepts/time-index-tables-and-updates.md`, and the tested
 `examples/updater.py`. Use `docs/client/read-existing-time-index-tables.md` and
@@ -101,3 +106,19 @@ actually exercised: pure frame logic, disposable storage, or a configured API.
 Do not claim a scheduling/release workflow from producer tests. If a published
 contract decision remains unknown, resolve that decision while continuing any
 independent authorized work.
+
+## Bounded transfers and recovery
+
+Read `docs/client/bounded-transfers.md` for transfer contract v1. Prefer
+`MetaTable.iter_rows()` for structured relation batches and
+`TimeIndexTableRef.iter_batches()` for typed time-index frames. Existing complete
+DataFrame readers have row, serialized-byte, and elapsed-time budgets; increase
+client collection budgets deliberately or narrow the selection. Offset pages do
+not provide a snapshot, and iterators do not prefetch.
+
+Uploads remain sequential, with at most 10,000 rows and byte checks per chunk.
+Each chunk commits independently. Preserve an explicit operation UUID and input
+for restart recovery. On an uncertain outcome, inspect `upload_receipt()` before
+resubmitting; do not assign a fresh key to bypass uncertainty. Administrator
+reconciliation requires verified physical evidence. This workflow uses the Main
+Sequence API and has no Artifact or temporary-URL dependency.

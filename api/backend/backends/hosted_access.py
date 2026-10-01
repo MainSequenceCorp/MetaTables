@@ -82,6 +82,8 @@ class HostedAccess(DatabaseAccess):
                 try:
                     self.configure(raw, write=write, timeout=timeout)
                     yield raw
+                    if raw.is_valid is False and not write:
+                        return
                     try:
                         raw.commit()
                     except Exception:
@@ -91,7 +93,8 @@ class HostedAccess(DatabaseAccess):
                             else "compiled_sql_database_error"
                         ) from None
                 except BaseException:
-                    raw.rollback()
+                    if raw.is_valid:
+                        raw.rollback()
                     raise
                 finally:
                     raw.close()
@@ -100,6 +103,20 @@ class HostedAccess(DatabaseAccess):
 
 
 class MySQLAccess(HostedAccess):
+    def result_cursor(self, connection):
+        from pymysql.cursors import SSCursor
+        return connection.cursor(SSCursor)
+
+    def close_result(self, connection, cursor, *, incomplete=False):
+        if incomplete:
+            try:
+                self.cancel(connection, cursor)
+            finally:
+                # SSCursor.close() otherwise drains every remaining row.
+                connection.invalidate()
+                cursor._result = None
+        cursor.close()
+
     def secure_defaults(self, connection):
         # Mandatory roles are outside this application's graph and cannot be
         # disabled by a caller session. Refuse that configuration explicitly.

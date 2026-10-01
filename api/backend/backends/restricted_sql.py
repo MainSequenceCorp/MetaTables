@@ -96,8 +96,10 @@ class RestrictedSQL:
         statement_timeout_ms=15000,
         raw_query=False,
     ):
+        from metatables.transfer_contract import PageBudget, TransferError, remaining_seconds
+        statement_timeout_ms = min(statement_timeout_ms, max(1, int(remaining_seconds() * 1000)))
         if (
-            not 1 <= max_rows <= 14000
+            not 1 <= max_rows <= 10000
             or not 0 <= offset <= 1000000
             or not 1 <= statement_timeout_ms <= 60000
         ):
@@ -117,7 +119,8 @@ class RestrictedSQL:
             with self.backend.access.connection(
                 identity, write=write, timeout=statement_timeout_ms
             ) as connection:
-                cursor = connection.cursor()
+                cursor = self.backend.access.result_cursor(connection)
+                incomplete = True
 
                 def cancel():
                     nonlocal timed_out
@@ -128,41 +131,67 @@ class RestrictedSQL:
                         # Do not leak connection details from a timer thread.
                         connection.close()
 
-                timer = Timer(statement_timeout_ms / 1000, cancel)
+                timer = Timer(remaining_seconds(statement_timeout_ms / 1000), cancel)
                 timer.daemon = True
                 timer.start()
+                from metatables.transfer_contract import on_disconnect
+                unregister_cancel = on_disconnect(cancel)
                 try:
                     self.backend.access.submit(cursor, sql_text, values)
-                    # Discarding cursor rows bounds the response without interpreting SQL.
-                    remaining = offset
+                    rows, full, budget = [], False, PageBudget()
                     if cursor.description:
-                        while remaining:
-                            skipped = cursor.fetchmany(min(remaining, 1000))
-                            if not skipped:
-                                break
-                            remaining -= len(skipped)
                         names = [column[0] for column in cursor.description]
-                        rows = [
-                            json_value(dict(zip(names, row))) for row in cursor.fetchmany(max_rows)
-                        ]
+                        remaining = offset
+                        while remaining:
+                            if cursor.fetchone() is None:
+                                break
+                            remaining -= 1
+                        while len(rows) < max_rows:
+                            row = cursor.fetchone()
+                            if row is None:
+                                incomplete = False
+                                break
+                            row = json_value(dict(zip(names, row)))
+                            try:
+                                fits = budget.add(row)
+                            except TransferError:
+                                if not write:
+                                    raise
+                                fits = False
+                            if not fits:
+                                full = True
+                                break
+                            rows.append(row)
+                        full = full or len(rows) == max_rows
                     else:
-                        rows = []
+                        incomplete = False
+                    if write:
+                        # Finish effects even when their returned rows are truncated.
+                        # Never cancel a successful mutation merely to shorten its response.
+                        if cursor.description:
+                            while cursor.fetchone() is not None:
+                                remaining_seconds()
+                        self.backend.access.complete(cursor)
+                        incomplete = False
+                    elif not incomplete:
+                        self.backend.access.complete(cursor)
                     count = cursor.rowcount
-                    self.backend.access.complete(cursor)
                     if timed_out:
                         raise SQLExecutionError(code="sql_deadline_exceeded")
                 finally:
-                    timer.cancel()
-                    timer.join()
-                    cursor.close()
-        except SQLExecutionError:
+                    try:
+                        self.backend.access.close_result(connection, cursor, incomplete=incomplete)
+                    finally:
+                        unregister_cancel()
+                        timer.cancel()
+                        timer.join()
+        except (SQLExecutionError, TransferError):
             raise
         except Exception as exc:
             raise SQLExecutionError(
                 "" if timed_out else str(getattr(exc, "orig", exc)),
                 code="sql_deadline_exceeded" if timed_out else "compiled_sql_database_error"
             ) from exc
-        full = len(rows) == max_rows
         return dict(
             ok=True,
             operation=operation,
@@ -176,6 +205,6 @@ class RestrictedSQL:
                 offset=offset,
                 returned_count=len(rows),
                 has_more=full,
-                next_offset=offset + max_rows if full else None,
+                next_offset=offset + len(rows) if full else None,
             ),
         )

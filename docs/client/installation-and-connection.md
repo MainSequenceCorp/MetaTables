@@ -6,38 +6,74 @@ The distribution installs both the
 `metatables` Python client and the API's `api` package. Using a remote API does not
 require running another service locally.
 
-## Current SDK prerequisite
+## Install and start locally
 
-This development version needs platform Secrets, independent Git source context,
-and the SDK caller-assertion verifier. The API also requires User responses with
-`is_organization_admin` and `active_team_uids`, exposed as read-only fields by the
-compatible platform deployment. These are facts consumed by MetaTables grants;
-the SDK does not evaluate MetaTables permission policy. Automatic hosted discovery additionally
-requires the exact-name `ResourceRelease` filter and `resolve_runtime_access()`.
-These interfaces currently live in the
-local SDK checkout on `metatables_removal`; no compatible published release or immutable revision has
-been selected yet. A version number alone does not establish compatibility.
-
-Install that SDK first, with its `server` extra, then MetaTables:
+Install in your application's Python environment on macOS or Linux:
 
 ```bash
-# Set this to the compatible SDK checkout on your machine.
-export MAINSEQUENCE_SDK_PATH=/path/to/mainsequence-sdk
-python -m pip install -e "${MAINSEQUENCE_SDK_PATH}[server]"
-python -m pip install -e .
-python -m metatables.sdk_compat
+python -m pip install "mainsequence-metatable==0.1.4" "mainsequence[server]==9.0.1"
+mainsequence login
+metatables init --local
+metatables serve --local --admin
 ```
 
-The final command checks the actual required interfaces without making network
-requests. Keep the editable SDK installed while developing this checkout.
-Release packaging must select and verify a published artifact or immutable SDK
-revision before promising reproducible public installation.
+Run from an application Git checkout with a commit and an `origin` remote. Python
+3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. The package
+requires published `mainsequence[server]>=9.0.1,<10`; no SDK checkout is needed.
+The next stable release is MetaTables 0.1.4, paired with published SDK 9.0.1.
+The pinned command above applies after that stable release is published; before
+then, install the exact `0.1.4.devN` artifact produced by the development publishing
+workflow alongside `mainsequence[server]==9.0.1`. SDK 8 is outside this release's
+dependency range.
+`python -m metatables.sdk_compat` checks the required SDK interfaces without network
+requests. Local SQLite uses the standard library driver.
 
-Local SQLite storage uses the standard library driver and needs no optional storage extra.
+The CLI starts the installed API on `127.0.0.1:18473`, runs Admin's existing Vite
+development server on `127.0.0.1:19473`, and opens Admin after readiness. It installs
+the pinned Admin source only if absent and reuses completed Node dependencies.
+The source is shared across projects in the OS user-data directory. Source and npm
+completion are recorded separately, so retrying failed npm installation does not
+download the source again. Use `--no-open-browser` to keep the browser closed.
+
+Admin's GitHub repository currently requires access. The installer tries anonymous
+HTTPS first and can use an existing authenticated `gh` session. Alternatively,
+prepare an existing checkout with `npm ci` and pass `--admin-path /path/to/MetaTablesAdmin`.
+This option preserves its source and dependencies. The launcher does not change
+repository visibility. `metatables admin repair` explicitly reinstalls the pinned
+revision and refuses to replace an installation used by a running launcher.
+
+For API-only development, omit `--admin`. Set alternate ports with `--port` and
+`--admin-port`. `init` preserves existing configuration; startup never migrates a
+database. In another terminal in the same project:
+
+```bash
+metatables --local runtime status
+metatables --local runtime initialize
+metatables --local meta-table list
+```
+
+Global `--local` selects the project's private, live connection. A missing or
+stale connection fails locally. It never falls back to hosted discovery. The
+launcher generates the token and removes its connection file on exit. Python
+clients select it before using the public resources:
+
+```python
+from metatables import configure_local_client
+configure_local_client()
+
+from metatables import get_runtime_status
+print(get_runtime_status())
+```
+
+The API uses your SDK login for identity. Native local requests use the private
+launcher token and Git provenance; SDK platform credentials are not redirected to
+the local API. See the [complete write/read example](../examples/local_app/README.md)
+and [runtime guide](../operations/local-runtime.md) for explicit initialization,
+provider approval, persistence and credentials.
 
 ## Copy client skills into an application
 
-After installing MetaTables, explicitly copy its three client usage skills into a
+After installing MetaTables, explicitly copy its four client usage skills into a
 consuming project:
 
 ```bash
@@ -51,10 +87,16 @@ metatables --json copy-metatables-skills --path /path/to/application
 `metatables` does not copy skills.
 
 The destination is `<application>/.agents/skills/metatables/`. It contains the
-table, application migration and time-index updater skills, with matching
+local development, table, application migration and time-index updater skills, with matching
 guide/example snapshots in each skill's `references/` folder. The installed client
 version is recorded in `PINNED_FROM.txt`. Skills for API implementation or
 MetaTables project development are outside this bundle.
+
+Use `metatables-local-development` to guide application work from local setup
+through verification and an explicit return to the intended environment. It
+checks actual runtime mode and DataSource before test writes, keeps fixtures in
+local SQLite, and distinguishes passing local tests from verification of an
+engine-specific feature. Switching runtimes never promotes local data.
 
 Rerunning the command replaces matching skill folders, including local edits to
 those folders, and preserves unrelated skill folders and namespaces. Use
@@ -101,11 +143,9 @@ retain the existing SDK session behavior. The
 platform ingress supplies the caller proof consumed by the API. Direct callers
 cannot replace that proof with an unsigned user UID.
 
-For a [local API](../operations/local-runtime.md), use a loopback HTTP URL and the
-same `METATABLES_LOCAL_TOKEN` in the server and client processes. The client sends
-that token only to a loopback HTTP target. SDK authentication and
-Git source facts are required locally, while platform branch
-registration is unnecessary for local table operations.
+For a local API, use `metatables --local …` or `configure_local_client()` as shown
+above. The private token is sent only to the selected loopback HTTP target.
+Git source facts remain required; platform branch registration is unnecessary.
 
 ## Keep the scopes explicit
 
@@ -125,3 +165,7 @@ together with the API and client.
 table operations. Connection configuration references ordinary platform Secrets
 by UID; the API resolves their values through the SDK. See [DataSources](../concepts/data-sources.md).
 Earlier development databases require [recreation from the current baseline](../operations/catalog-migrations.md#development-schema-baseline).
+
+## Transfer contract upgrades
+
+Deploy catalog migration `0008_upload_receipts` and the matching API before updating writers. Receipt support is negotiated through transfer contract version 1; the development package version alone does not establish server support. See [compatibility and changed failure behavior](bounded-transfers.md#retries-and-compatibility).

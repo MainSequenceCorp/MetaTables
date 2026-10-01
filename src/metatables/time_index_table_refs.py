@@ -71,6 +71,9 @@ class TimeIndexTableReader:
             dimension_range_map=dimension_range_map,
         )
 
+    def iter_batches(self, **kwargs):
+        return self.output_table.iter_batches(**kwargs)
+
     def get_df_between_dates(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
         frame = self.output_table.get_data_between_dates_from_api(*args, **kwargs)
         if frame.empty:
@@ -123,6 +126,10 @@ class TimeIndexTableAccessMixin:
             dimension_range_map=dimension_range_map,
         )
 
+    def iter_batches(self, **kwargs):
+        """Yield typed, bounded pages from the existing output table."""
+        return self.table_accessor.iter_batches(**kwargs)
+
     def get_df_between_dates(
         self,
         start_date: datetime.datetime | None = None,
@@ -133,6 +140,8 @@ class TimeIndexTableAccessMixin:
         index_coordinates: list[dict[str, Any]] | None = None,
         dimension_range_map: list[dict[str, Any]] | None = None,
         columns: list[str] | None = None,
+        *, page_size: int = 500, max_rows: int | None = None,
+        max_bytes: int | None = None, deadline_seconds: float | None = None,
     ) -> pd.DataFrame:
         return self.table_accessor.get_df_between_dates(
             start_date=start_date,
@@ -142,7 +151,8 @@ class TimeIndexTableAccessMixin:
             dimension_filters=dimension_filters,
             index_coordinates=index_coordinates,
             dimension_range_map=dimension_range_map,
-            columns=columns,
+            columns=columns, page_size=page_size, max_rows=max_rows,
+            max_bytes=max_bytes, deadline_seconds=deadline_seconds,
         )
 
     def get_logger_context_variables(self) -> dict[str, Any]:

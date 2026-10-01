@@ -77,6 +77,25 @@ class SQLPrincipal(Base):
     credential_revision: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class UploadReceipt(Base):
+    """Permanent chunk-key tombstone and outcome; never stores uploaded rows."""
+
+    __tablename__ = "upload_receipt"
+    key: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    operation_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    actor_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    table_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    update_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    overwrite: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    attempt_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    reconciliation_note: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
 class SQLTablePolicy(Base):
     """Physical safeguards verified during registration/schema management."""
 
