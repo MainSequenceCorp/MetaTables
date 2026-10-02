@@ -169,3 +169,22 @@ def test_securable_fresh_database_still_requires_migrations(tmp_path):
         assert bootstrap.status == "migration_required" and bootstrap.error is None
     finally:
         bootstrap.close()
+
+
+def test_postgresql_prerequisites_name_only_what_metatables_needs():
+    from metatables.api.backend.backends.postgresql_access import PostgreSQLAccess
+
+    def check(row, schema="public"):
+        access = PostgreSQLAccess.__new__(PostgreSQLAccess)
+        access.source = SimpleNamespace(connection=SimpleNamespace(default_schema=schema))
+        connection = SimpleNamespace(execute=lambda *args: SimpleNamespace(one=lambda: row))
+        return access.prerequisite_problems(connection)
+
+    # A shared database qualifies: the login need not own it or anyone else's objects.
+    assert check(("metatables_dev", "development", True, True, None, True)) == []
+    assert check(("app", "shared", False, False, None, False), schema="tables") == [
+        "app lacks CREATEROLE",
+        'app cannot create schemas in database "shared"',
+        'app cannot create tables in schema "tables"',
+    ]
+    assert check(("app", "shared", True, False, "someone", True)) == ['schema "metatables" belongs to someone']

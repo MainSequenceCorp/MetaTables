@@ -174,12 +174,12 @@ never activates a partially initialized runtime. A database already initialized
 and compatible can be selected without running migrations.
 
 Amended 2026-10-02: before any runtime is registered, inspection also checks,
-read-only, that the login can secure the database under
-[ADR 0007](0007-database-enforced-table-access.md): it owns the database, has
-`CREATEROLE`, and owns every non-system object. Unmet prerequisites make the
-target incompatible, with each reason shown in Settings, so setup never leaves a
-database half-initialized. A registered runtime is not rechecked, because it may
-hold imported external objects.
+read-only, the login's prerequisites under
+[ADR 0007](0007-database-enforced-table-access.md): `CREATEROLE`, and permission to
+create the `metatables` schema and tables in the default schema. Unmet
+prerequisites make the target incompatible, with each reason shown in Settings,
+so setup never leaves a database half-initialized. A registered runtime is not
+rechecked.
 
 Settings, runtime context, mode selection and bootstrap actions do not depend on
 catalog sessions or catalog memberships. They retain the existing request admission.

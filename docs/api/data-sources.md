@@ -173,32 +173,25 @@ uses the selected database as its SQL schema. SQL Server 2022 uses `dbo` for the
 system schema; application providers may use approved schemas in that database.
 
 The API database login manages native caller identities as well as schema. PostgreSQL
-requires `CREATEROLE`, ownership of the runtime database and management rights on
-`mt_owner` if it already exists. It stores the catalog in the private `metatables`
+requires `CREATEROLE`, permission to create the `metatables` schema in the runtime
+database and tables in its default schema, and management rights on `mt_owner` if
+it already exists. It does not need to own the database. It stores the catalog in the private `metatables`
 schema. MySQL requires account/role administration, privilege disclosure and grant
 rights on the selected database, `TRIGGER` visibility, and permission to cancel
 other caller sessions. SQL Server requires login/user/role administration,
 `VIEW DEFINITION` and grant management. Managed database services must provide
 these capabilities; missing permissions leave caller SQL disabled.
 
-Settings checks the PostgreSQL requirements as soon as you select a database
-without a MetaTables runtime, before any migration runs. The login must own the
-database, have `CREATEROLE`, and own, directly or through role membership, every
-schema, table, view, sequence and routine outside the system catalogs, because
-setup revokes `PUBLIC` access on each of them. Otherwise Settings shows
-**Needs attention** with each reason, for example
-`metatables_dev does not own database "development"` or
-`291 object(s) are owned by postgres (extension timescaledb)`, and
-**Run MetaTables migrations** stays unavailable. Nothing is written to that database.
+Settings checks these PostgreSQL requirements as soon as you select a database
+without a MetaTables runtime, before any migration runs. A missing one shows
+**Needs attention** with the reason, for example `metatables_dev lacks CREATEROLE`;
+**Run MetaTables migrations** stays unavailable and nothing is written.
 
-A database operator prepares a qualifying database for the login, for example
-`CREATE DATABASE metatables OWNER metatables_dev TEMPLATE template0;`. On
-PostgreSQL 14 and earlier the `public` schema belongs to the bootstrap superuser,
-so also run `ALTER SCHEMA public OWNER TO metatables_dev;` in that database.
-Extensions such as TimescaleDB and pgvector install their objects as the
-bootstrap superuser, so a database with those extensions cannot currently be
-secured by a non-superuser login. Do not select a database other applications
-share: setup would change their objects' `PUBLIC` access.
+The database may be shared with other applications. Setup revokes `PUBLIC` access
+only on objects MetaTables owns: its `metatables` schema, the tables it manages and
+the roles it creates. Database-wide defaults and other owners' objects, including
+extensions such as TimescaleDB and pgvector, are the database administrator's
+responsibility.
 
 Hosted sources require a password Secret to derive per-User database credentials.
 MySQL global mandatory roles are unsupported. Registration admits ordinary tables
