@@ -83,3 +83,89 @@ def test_legacy_runtime_alias_is_reconciled_without_losing_other_sources(tmp_pat
     restarted = RuntimeBootstrap(bootstrap.config, None)
     assert restarted.initial_candidate() == bootstrap.candidate
     assert restarted.selected_source_uid == str(canonical)
+
+
+def test_setup_reports_the_database_privilege_error_without_sql_or_parameters(tmp_path, monkeypatch):
+    import pytest
+    from sqlalchemy.exc import ProgrammingError
+
+    from metatables.api.app.bootstrap import BootstrapError
+
+    bootstrap = RuntimeBootstrap(RuntimeConfig(local_mode=False,
+        configuration_path=tmp_path / "configuration.yaml"), None)
+    bootstrap.selected_source_uid = str(uuid4())
+    bootstrap.candidate = dict(display_name="Hosted", class_type="timescale_db", configuration={
+        "host": "db.example.invalid", "database_name": "tables", "database_user": "tables"})
+    engine = create_catalog_engine(f"sqlite:///{tmp_path / 'catalog.sqlite'}", allow_sqlite=True)
+    bootstrap.engine = engine
+    bootstrap.factory = sessionmaker(engine, expire_on_commit=False)
+
+    @dataclass
+    class Source:
+        uid: UUID | None = None
+
+    bootstrap.backend = SimpleNamespace(source=Source())
+    monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
+    monkeypatch.setattr(bootstrap, "inspect", lambda: setattr(bootstrap, "status", "registration_required"))
+    # A TimescaleDB runtime whose extension objects belong to the superuser.
+    denied = SimpleNamespace(pgcode="42501", diag=SimpleNamespace(message_primary="permission denied for table job_errors"))
+
+    def initialize(session):
+        raise ProgrammingError('REVOKE ALL ON ALL TABLES IN SCHEMA "_timescaledb_internal" FROM PUBLIC',
+                               {"password": "do-not-show"}, denied)
+
+    monkeypatch.setattr("metatables.api.backend.backends.registry.backend_for", lambda source:
+        SimpleNamespace(access=SimpleNamespace(initialize=initialize)))
+    try:
+        with pytest.raises(BootstrapError) as raised:
+            bootstrap.migrate(uuid4())
+    finally:
+        bootstrap.close()
+    message = str(raised.value)
+    assert "permission denied for table job_errors" in message
+    assert "must own the runtime database" in message
+    assert "REVOKE" not in message and "do-not-show" not in message
+    assert bootstrap.error == message
+
+
+def _fresh_hosted_bootstrap(tmp_path, problems):
+    bootstrap = RuntimeBootstrap(RuntimeConfig(local_mode=False,
+        configuration_path=tmp_path / "configuration.yaml"), None)
+    bootstrap.candidate = dict(display_name="Development", class_type="timescale_db", configuration={
+        "host": "db.example.invalid", "database_name": "development", "database_user": "metatables_dev"})
+    engine = create_catalog_engine(f"sqlite:///{tmp_path / 'catalog.sqlite'}", allow_sqlite=True)
+    bootstrap.engine = engine
+    bootstrap.factory = sessionmaker(engine, expire_on_commit=False)
+    bootstrap.backend = SimpleNamespace(access=SimpleNamespace(prerequisite_problems=lambda connection: problems))
+    return bootstrap
+
+
+def test_unsecurable_database_is_blocked_before_any_setup_ddl(tmp_path, monkeypatch):
+    import pytest
+
+    from metatables.api.app.bootstrap import BootstrapError
+
+    bootstrap = _fresh_hosted_bootstrap(tmp_path, [
+        'metatables_dev does not own database "development"',
+        "312 object(s) are owned by postgres (extension timescaledb), e.g. schema _timescaledb_internal",
+    ])
+    monkeypatch.setattr("metatables.api.app.bootstrap.upgrade_catalog",
+                        lambda engine: pytest.fail("Setup DDL ran on a database the login cannot secure"))
+    try:
+        bootstrap.inspect()
+        assert bootstrap.status == "incompatible"
+        assert 'metatables_dev does not own database "development"' in bootstrap.error
+        assert "extension timescaledb" in bootstrap.error
+        with pytest.raises(BootstrapError, match="cannot secure this database"):
+            bootstrap.migrate(uuid4())
+    finally:
+        bootstrap.close()
+
+
+def test_securable_fresh_database_still_requires_migrations(tmp_path):
+    bootstrap = _fresh_hosted_bootstrap(tmp_path, [])
+    try:
+        bootstrap.inspect()
+        assert bootstrap.status == "migration_required" and bootstrap.error is None
+    finally:
+        bootstrap.close()

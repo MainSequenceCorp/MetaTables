@@ -58,6 +58,14 @@ class BootstrapError(RuntimeError):
     pass
 
 
+def insufficient_privilege(exc):
+    """The database's own message for a missing privilege, never SQL text or parameters."""
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    message = getattr(getattr(orig, "diag", None), "message_primary", None)
+    return message if code == "42501" and message else None
+
+
 class DestroyLocalInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str
@@ -254,6 +262,8 @@ class RuntimeBootstrap:
                     return
                 if set(self.current) != set(self.expected):
                     self.status = "migration_required"
+                    if not self.current:
+                        self.require_prerequisites(connection)
                     return
                 from metatables.api.backend.operations.catalog_schema import validate_system_schema
                 validate_system_schema(connection, self.backend.catalog)
@@ -261,6 +271,8 @@ class RuntimeBootstrap:
                 row = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
                 if row is None:
                     self.status = "registration_required"
+                    with engine.connect() as connection:
+                        self.require_prerequisites(connection)
                 elif not self.matches(row):
                     self.status = "incompatible"
                     self.error = "The stored runtime DataSource does not match this connection."
@@ -285,6 +297,15 @@ class RuntimeBootstrap:
         except Exception:
             self.status = "unavailable"
             self.error = "Cannot verify the selected database or its Alembic history. Check configuration, Secret access and the API's migration version."
+
+    def require_prerequisites(self, connection):
+        # Before any setup DDL: a database the login cannot secure must never be
+        # half-initialized. A registered runtime may hold external objects.
+        problems = self.backend.access.prerequisite_problems(connection)
+        if problems:
+            self.status = "incompatible"
+            self.error = ("MetaTables cannot secure this database: " + "; ".join(problems) + ". Select a database "
+                          "owned by the DataSource login, as described in DataSource database privileges.")
 
     def matches(self, row):
         return (row.class_type == self.candidate["class_type"]
@@ -346,6 +367,10 @@ class RuntimeBootstrap:
             from metatables.api.backend.backends.contracts import SQLExecutionError
             if isinstance(exc, SQLExecutionError):
                 self.error = f"Database access setup failed ({exc.code}). Check the DataSource password Secret and database permissions, then retry setup."
+                raise BootstrapError(self.error) from None
+            if privilege_error := insufficient_privilege(exc):
+                self.error = (f"Database setup failed: {privilege_error}. The DataSource login must own the runtime "
+                              "database and every object in it; see the DataSource database privileges.")
                 raise BootstrapError(self.error) from None
             self.error = "MetaTables migration or registration failed. The runtime was not activated; inspect the database before retrying."
             raise BootstrapError(self.error) from None

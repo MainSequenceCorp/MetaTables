@@ -28,7 +28,8 @@ does not cache this API's runtime context or select its runtime mode or DataSour
 Updated 2026-09-28: application Environment policy and relationships are removed.
 Amended 2026-09-29: one enforced runtime binding and explicit bootstrap select one
 database for system and user tables.
-Amended 2026-10-02: each runtime mode lists and selects only its own DataSources.
+Amended 2026-10-02: each runtime mode lists and selects only its own DataSources,
+and inspection checks the login's prerequisites before setup.
 
 Companion decision: [Main Sequence SDK ADR 0035: Independent Git source and platform execution context](https://github.com/mainsequence-sdk/mainsequence-sdk/blob/metatables_removal/docs/adr/0035-independent-git-source-and-platform-context.md).
 The SDK prerequisite is implemented on `metatables_removal`; the current local
@@ -171,6 +172,14 @@ chooses **Run MetaTables migrations**. Only after migration succeeds is the prop
 configuration inserted as the runtime DataSource in that database. Failed work
 never activates a partially initialized runtime. A database already initialized
 and compatible can be selected without running migrations.
+
+Amended 2026-10-02: before any runtime is registered, inspection also checks,
+read-only, that the login can secure the database under
+[ADR 0007](0007-database-enforced-table-access.md): it owns the database, has
+`CREATEROLE`, and owns every non-system object. Unmet prerequisites make the
+target incompatible, with each reason shown in Settings, so setup never leaves a
+database half-initialized. A registered runtime is not rechecked, because it may
+hold imported external objects.
 
 Settings, runtime context, mode selection and bootstrap actions do not depend on
 catalog sessions or catalog memberships. They retain the existing request admission.

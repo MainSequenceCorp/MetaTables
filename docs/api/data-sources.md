@@ -181,6 +181,25 @@ other caller sessions. SQL Server requires login/user/role administration,
 `VIEW DEFINITION` and grant management. Managed database services must provide
 these capabilities; missing permissions leave caller SQL disabled.
 
+Settings checks the PostgreSQL requirements as soon as you select a database
+without a MetaTables runtime, before any migration runs. The login must own the
+database, have `CREATEROLE`, and own, directly or through role membership, every
+schema, table, view, sequence and routine outside the system catalogs, because
+setup revokes `PUBLIC` access on each of them. Otherwise Settings shows
+**Needs attention** with each reason, for example
+`metatables_dev does not own database "development"` or
+`291 object(s) are owned by postgres (extension timescaledb)`, and
+**Run MetaTables migrations** stays unavailable. Nothing is written to that database.
+
+A database operator prepares a qualifying database for the login, for example
+`CREATE DATABASE metatables OWNER metatables_dev TEMPLATE template0;`. On
+PostgreSQL 14 and earlier the `public` schema belongs to the bootstrap superuser,
+so also run `ALTER SCHEMA public OWNER TO metatables_dev;` in that database.
+Extensions such as TimescaleDB and pgvector install their objects as the
+bootstrap superuser, so a database with those extensions cannot currently be
+secured by a non-superuser login. Do not select a database other applications
+share: setup would change their objects' `PUBLIC` access.
+
 Hosted sources require a password Secret to derive per-User database credentials.
 MySQL global mandatory roles are unsupported. Registration admits ordinary tables
 only; it does not transfer external ownership. Privileged routines and triggers

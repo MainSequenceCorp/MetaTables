@@ -13,7 +13,53 @@ def quote(value):
     return '"' + str(value).replace('"', '""') + '"'
 
 
+# Objects outside the system catalogs that the login neither owns nor inherits.
+# Setup revokes PUBLIC access and changes default privileges on every one of
+# them, which PostgreSQL permits only to their owner.
+FOREIGN_OBJECTS = """
+WITH objects AS (
+    SELECT 'schema' AS kind, n.nspname AS name, n.nspowner AS owner,
+           'pg_namespace'::regclass AS classid, n.oid AS objid
+    FROM pg_namespace n
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+    UNION ALL
+    SELECT 'table', n.nspname || '.' || c.relname, c.relowner, 'pg_class'::regclass, c.oid
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+    UNION ALL
+    SELECT 'routine', n.nspname || '.' || p.proname, p.proowner, 'pg_proc'::regclass, p.oid
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+)
+SELECT pg_get_userbyid(o.owner) AS owner, e.extname AS extension, count(*) AS objects,
+       min(o.kind || ' ' || o.name) AS example
+FROM objects o
+LEFT JOIN pg_depend d ON d.classid = o.classid AND d.objid = o.objid AND d.deptype = 'e'
+LEFT JOIN pg_extension e ON e.oid = d.refobjid
+WHERE NOT pg_has_role(current_user, o.owner, 'MEMBER')
+GROUP BY 1, 2
+ORDER BY 3 DESC, 1
+"""
+
+
 class PostgreSQLAccess(DatabaseAccess):
+    def prerequisite_problems(self, connection):
+        login, database, owns_database, creates_roles = connection.execute(text(
+            "SELECT current_user, current_database(), pg_has_role(current_user, d.datdba, 'MEMBER'), "
+            "r.rolcreaterole OR r.rolsuper FROM pg_database d JOIN pg_roles r ON r.rolname = current_user "
+            "WHERE d.datname = current_database()"
+        )).one()
+        problems = []
+        if not owns_database:
+            problems.append(f'{login} does not own database "{database}"')
+        if not creates_roles:
+            problems.append(f"{login} lacks CREATEROLE")
+        for owner, extension, count, example in connection.execute(text(FOREIGN_OBJECTS)).all()[:3]:
+            source = f" (extension {extension})" if extension else ""
+            problems.append(f"{count} object(s) are owned by {owner}{source}, e.g. {example}")
+        return problems
+
     def initialize(self, session):
         self.identity_secret()
         connection = session.connection()

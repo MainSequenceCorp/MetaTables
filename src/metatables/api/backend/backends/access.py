@@ -60,6 +60,10 @@ class DatabaseAccess:
             ).hexdigest()
         )
 
+    def prerequisite_problems(self, connection):
+        """Read-only reasons this login cannot secure the database; checked before setup."""
+        return []
+
     def initialize(self, session):
         raise NotImplementedError
 
