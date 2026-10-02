@@ -40,7 +40,11 @@ The Job, `jobs/migrate_system.py`, runs `metatables runtime upgrade`:
    verification. A runtime already at the current revision is left untouched.
 
 The command acts only on an active runtime. With no API deployment or no active
-runtime yet, it succeeds without DDL. A non-admin identity or an unreadable
+runtime yet, it succeeds without DDL. The Environment's DataSource is set
+through the deployed API, so if it is set the command migrates when necessary;
+if it is not, it skips migrations and the API deploys. An API release that the
+workflow created but has never deployed counts as no API deployment, so the
+first run deploys the API. A non-admin identity or an unreadable
 context fails before DDL. When it registers the runtime DataSource, it records
 the Job identity's user UID as the creator.
 
