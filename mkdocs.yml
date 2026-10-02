@@ -80,3 +80,4 @@ nav:
           - "0012: Bounded data transfer and safe retries": adr/api/0012-bounded-data-transfer-and-safe-retries.md
           - "0013: Application-owned migrations": adr/api/0013-application-owned-migrations.md
           - "0014: System migrations in the deployment workflow": adr/api/0014-main-sequence-release-jobs-and-production-migrations.md
+          - "0015: TimescaleDB compression and retention policies": adr/api/0015-timescale-compression-and-retention-policies.md

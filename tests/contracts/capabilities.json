@@ -1467,6 +1467,38 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "get_timescale_policies",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with an isolated catalog and a fake TimescaleDB adapter; live Timescale checks run in the container suite.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{table_uid}/timescale-policies/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "set_timescale_policies",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with an isolated catalog and a fake TimescaleDB adapter; live Timescale checks run in the container suite.",
+      "routes": [
+        {
+          "method": "PUT",
+          "path": "/meta-tables/{table_uid}/timescale-policies/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "delete_table",
       "defined_by": "TimeIndexMetaTable",
       "status": "implemented",

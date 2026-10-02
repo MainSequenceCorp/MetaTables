@@ -878,7 +878,6 @@ class ManagedTimeIndexMetaTableCollectionCreateRow(ManagedMetaTableCollectionCre
 
     time_index_name: str = Field(..., min_length=1)
     cadence: str | None = Field(None, max_length=32)
-    partition_strategy: str = Field(..., min_length=1)
 
     @field_validator("cadence")
     @classmethod
@@ -2223,10 +2222,6 @@ class TimeIndexMetaTableRegistrationRequest(BasePydanticModel):
             "Optional time-indexed cadence token such as 1m, 5m, 1h, 1d, 1w, 1mo, 1q, or 1y."
         ),
     )
-    partition_strategy: str = Field(
-        default="backend_default",
-        description="Time-indexed MetaTable physical partitioning strategy",
-    )
     table_contract: dict[str, Any] = Field(
         ...,
         description="Inherited MetaTable contract; owns table and column identity.",
@@ -2436,7 +2431,6 @@ class TimeIndexedProfile(TimeIndexedProfileBase, BasePydanticModel):
         max_length=32,
         description="Optional declared cadence for the time-indexed table.",
     )
-    partition_strategy: str | None = None
     last_time_index_value: datetime.datetime | None = Field(
         None, description="Last time index value"
     )
@@ -3555,7 +3549,58 @@ class TimeIndexMetaTable(MetaTable):
         raise_for_response(r, payload=payload_body)
         return r.json()
 
+    @pin_api_endpoint
+    def get_timescale_policies(self, *, timeout: int | None = None) -> dict[str, Any]:
+        """
+        Read this table's TimescaleDB compression and retention policies.
 
+        The result contains `eligibility`, both policies, the derived compression
+        settings, compression stats and the status of the table's Timescale jobs.
+        Only tables on a TimescaleDB DataSource have policies.
+        """
+        url = f"{MetaTable.get_object_url()}/{self._public_uid()}/timescale-policies/"
+        cls = type(self)
+        r = data_request(
+            s=cls.build_session(), loaders=cls.LOADERS, r_type="GET", url=url, time_out=timeout,
+            retry_safe=True,
+        )
+        raise_for_response(r)
+        return r.json()
+
+    @pin_api_endpoint
+    def set_timescale_policies(
+        self,
+        *,
+        compression: Mapping[str, Any] | None = None,
+        retention: Mapping[str, Any] | None = None,
+        timeout: int | None = None,
+    ) -> dict[str, Any]:
+        """
+        Replace this table's TimescaleDB compression and retention policies.
+
+        Each policy is a mapping such as `{"after": "30 days"}` with optional
+        `schedule_interval`, `initial_start` and `timezone`. `None` removes the
+        policy. Retention permanently drops chunks older than its `after` on every
+        run. Requires Writer access; returns the same payload as
+        `get_timescale_policies()`. The request replaces the whole state, so it is
+        safe to retry.
+        """
+        def policy(value: Mapping[str, Any] | None) -> dict[str, Any]:
+            body = dict(value or {"after": None})
+            start = body.get("initial_start")
+            if isinstance(start, datetime.datetime):
+                body["initial_start"] = start.isoformat()
+            return body
+
+        payload_body = {"compression": policy(compression), "retention": policy(retention)}
+        url = f"{MetaTable.get_object_url()}/{self._public_uid()}/timescale-policies/"
+        cls = type(self)
+        r = data_request(
+            s=cls.build_session(), loaders=cls.LOADERS, r_type="PUT", url=url,
+            payload={"json": payload_body}, time_out=timeout, retry_safe=True,
+        )
+        raise_for_response(r, payload=payload_body)
+        return r.json()
 
     def delete_table(self):
 

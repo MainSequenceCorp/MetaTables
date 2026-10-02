@@ -347,7 +347,7 @@ def upgrade() -> None:
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
-            "operation_kind IN ('create_table', 'drop_table', 'clear_table', 'schema_migration')",
+            "operation_kind IN ('create_table', 'drop_table', 'clear_table', 'schema_migration', 'timescale_policy')",
             name="ck_physical_operation_kind",
         ),
         sa.CheckConstraint(
@@ -374,7 +374,6 @@ def upgrade() -> None:
         sa.Column("index_names", sa.JSON(), nullable=False),
         sa.Column("storage_layout", sa.JSON(), nullable=False),
         sa.Column("cadence", catalog_string(length=32), nullable=True),
-        sa.Column("partition_strategy", catalog_string(length=32), nullable=True),
         sa.Column("index_stats", sa.JSON(), nullable=False),
         sa.ForeignKeyConstraint(["meta_table_uid"], ["meta_table.uid"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("meta_table_uid"),

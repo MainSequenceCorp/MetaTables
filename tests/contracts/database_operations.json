@@ -90,12 +90,6 @@
   },
   "timescaledb": {
     "functions": [
-      "add_compression_policy",
-      "add_retention_policy",
-      "get_compression_details",
-      "get_compression_delta",
-      "decompress_table_in_range",
-      "get_next_scheduled_compression_job",
       "get_timescaledb_extension_status",
       "get_timescaledb_database_status",
       "convert_usage_snapshot_table_to_hypertable",
@@ -104,9 +98,6 @@
     "classes": {
       "TimeScaleDBOperations": [
         "get_database_status",
-        "hyper_exist",
-        "get_retention_details",
-        "verify_policies",
         "create_multi_index_table_for_metadata",
         "insert_into_multi_index_table"
       ]

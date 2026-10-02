@@ -207,4 +207,6 @@ Timescale extension operations check the installed extension in the selected
 PostgreSQL database at invocation. Registering `timescale_db` does not establish
 that the extension exists. User roles and grants authorize operations; database
 features are resolved by the bound backend. Responses contain no static
-`supports_*` list and the Admin detail view has no capability table.
+`supports_*` list and the Admin detail view has no capability table. Time-index
+tables on `timescale_db` are hypertables owned by the API's login and can carry
+[compression and retention policies](time-index-and-updates.md#timescaledb-policies).

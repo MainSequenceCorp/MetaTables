@@ -191,7 +191,14 @@ class PostgreSQLAccess(DatabaseAccess):
         if row.owned:
             connection.exec_driver_sql(f"REVOKE ALL ON TABLE {relation} FROM PUBLIC")
         if table.management_mode == "platform_managed":
-            connection.exec_driver_sql(f"ALTER TABLE {relation} OWNER TO mt_owner")
+            # Timescale runs policy jobs as the hypertable owner, which must log in (ADR 0015).
+            from metatables.api.backend.backends.timescale import is_hypertable
+
+            hypertable = self.source.class_type == "timescale_db" and is_hypertable(
+                connection, schema, table.physical_table_name
+            )
+            owner = "CURRENT_USER" if hypertable else "mt_owner"
+            connection.exec_driver_sql(f"ALTER TABLE {relation} OWNER TO {owner}")
         return trigger is None
 
     def reconcile(self, session, *, inspect_objects=False):

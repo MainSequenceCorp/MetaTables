@@ -141,7 +141,7 @@ def test_runtime_dispatch_binds_the_current_source_and_schema(monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["postgresql", "timescale_db"])
-def test_timescale_policies_use_current_database_extension(kind, monkeypatch):
+def test_timescale_operations_use_current_database_extension(kind, monkeypatch):
     from metatables.api.backend.backends.native import PostgreSQLBackend
 
     source = make_source(kind=kind)
@@ -154,21 +154,21 @@ def test_timescale_policies_use_current_database_extension(kind, monkeypatch):
         assert resolve_host is resolver
         return available
 
-    def policy(connection_uri, table_name, compress_after, schema_name=None):
-        seen.update(table=table_name, interval=compress_after, schema=schema_name)
-        return {"applied": True}
+    def convert(connection_uri, snapshot_table="db_usage"):
+        seen.update(table=snapshot_table)
+        return True
 
     monkeypatch.setattr(PostgreSQLBackend, "has_timescale", has_timescale)
-    monkeypatch.setattr(timescaledb, "add_compression_policy", policy)
+    monkeypatch.setattr(timescaledb, "convert_usage_snapshot_table_to_hypertable", convert)
     with database_operations(source, access="write", resolve_host=resolver) as bound:
         assert bound.call(
-            "add_compression_policy", table_name="events", compress_after="7 days"
-        ) == {"applied": True}
+            "convert_usage_snapshot_table_to_hypertable", snapshot_table="events"
+        ) is True
         # Changing the database extension is reflected without changing its registered engine.
         available = False
         with pytest.raises(DatabaseOperationError, match="timescaledb_extension_unavailable"):
-            bound.call("add_compression_policy", table_name="events", compress_after="7 days")
-    assert seen == {"table": "events", "interval": "7 days", "schema": "public"}
+            bound.call("convert_usage_snapshot_table_to_hypertable", snapshot_table="events")
+    assert seen == {"table": "events"}
 
 
 @pytest.mark.parametrize("kind", ["postgresql", "timescale_db"])

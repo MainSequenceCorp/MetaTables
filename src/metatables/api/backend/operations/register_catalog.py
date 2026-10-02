@@ -190,10 +190,6 @@ def register_catalog_entry(
         table.protect_from_deletion
         or bool(payload.get("protect_from_deletion", False))
     )
-    if time_indexed:
-        specialization = session.get(TimeIndexTable, table.uid)
-        if specialization is not None:
-            specialization.partition_strategy = payload.get("partition_strategy") or "backend_default"
     GrantRepository(session).set_table_grant(
         table_uid=table.uid,
         principal_kind="user",

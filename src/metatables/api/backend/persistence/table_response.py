@@ -191,6 +191,11 @@ def project_meta_tables(
                 storage_access_mode=source.storage_access_mode,
                 display_name=getattr(source, 'display_name', None),
             )
+            item["capabilities"] = {
+                "timescale_policies": source.class_type == "timescale_db"
+                and table.kind == "time_index"
+                and table.management_mode != "external_registered",
+            }
         time_table = time_tables.get(table.uid)
         if time_table is not None:
             item.update(
@@ -200,7 +205,6 @@ def project_meta_tables(
                     "time_index_name": time_table.time_index_name,
                     "index_names": time_table.index_names,
                     "cadence": time_table.cadence,
-                    "partition_strategy": time_table.partition_strategy,
                     "storage_layout": time_table.storage_layout,
                     "columns": columns[table.uid],
                 },
