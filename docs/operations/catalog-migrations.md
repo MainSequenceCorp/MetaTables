@@ -1,5 +1,10 @@
 # Initialize and upgrade the runtime database
 
+Hosted upgrades also run automatically: before each API rollout, the deployment
+workflow runs `metatables runtime upgrade` from the new image against the active
+runtime ([ADR 0014](../adr/api/0014-main-sequence-release-jobs-and-production-migrations.md)).
+The operation below initializes a newly selected DataSource.
+
 Settings selects the runtime mode and a DataSource. That database stores MetaTables'
 system tables, including `data_source`, alongside user tables. There is no separate
 catalog connection to configure. Local and hosted use the same initialization flow.

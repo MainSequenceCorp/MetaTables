@@ -455,6 +455,26 @@ class RuntimeBootstrap:
         request.app.state.runtime_control.instance_id = str(uuid4())
 
 
+def upgrade_selected_runtime(candidate, selected_source_uid, user_uid):
+    """Apply this package's system migrations to a hosted runtime selected in Settings.
+
+    A deployed API can only run the revisions it ships, so a new release upgrades
+    the active runtime from its own image before that API rolls out.
+    """
+    from metatables.api.app.runtime import RuntimeConfig
+    target = RuntimeBootstrap(RuntimeConfig(local_mode=False), None)
+    target.selected_source_uid = selected_source_uid
+    try:
+        target.configure(candidate, user_uid)
+        previous = sorted(target.current)
+        if target.status == "ready":
+            return dict(status="up_to_date", revisions=previous)
+        target.migrate(user_uid)
+        return dict(status="upgraded", previous_revisions=previous, revisions=sorted(target.current))
+    finally:
+        target.close()
+
+
 router = APIRouter(prefix="/runtime-bootstrap", tags=["Runtime bootstrap"])
 
 

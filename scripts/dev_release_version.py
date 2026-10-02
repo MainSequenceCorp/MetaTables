@@ -1,7 +1,8 @@
 """Read, validate, and update the release version declared in pyproject.toml.
 
-Development builds use X.Y.Z.devN; a merge into main releases X.Y.Z. PyPI is
-consulted only to reject used versions, never to choose a different base.
+Development builds use X.Y.Z.devN; a merge into main releases X.Y.Z. PyPI supplies
+the next development serial and rejects used versions; it never chooses a
+different base.
 """
 
 from __future__ import annotations
@@ -76,13 +77,27 @@ def latest_final_version(releases: Mapping[str, Any]) -> Version | None:
     return max(finals, default=None)
 
 
-def release_version(declared: Version, releases: Mapping[str, Any], run_number: int | None = None) -> str:
+def next_development_serial(declared: Version, releases: Mapping[str, Any]) -> int:
+    """One past the highest X.Y.Z.devN on PyPI, counting yanked or deleted files."""
+    serials = []
+    for raw in releases:
+        try:
+            version = Version(raw)
+        except InvalidVersion:
+            continue
+        if (version.dev is not None and version.release == declared.release and version.pre is None
+                and version.post is None and version.local is None and version.epoch == declared.epoch):
+            serials.append(version.dev)
+    return max(serials, default=0) + 1
+
+
+def release_version(declared: Version, releases: Mapping[str, Any], serial: int | None = None) -> str:
     latest = latest_final_version(releases)
     if latest is not None and declared <= latest:
         raise DevVersionError(f"{latest} is already released; pyproject.toml must declare the next release.")
-    if run_number is not None and run_number < 1:
-        raise DevVersionError("The development run number must be positive.")
-    target = str(declared) if run_number is None else f"{declared}.dev{run_number}"
+    if serial is not None and serial < 1:
+        raise DevVersionError("The development serial must be positive.")
+    target = str(declared) if serial is None else f"{declared}.dev{serial}"
     for raw in releases:
         try:
             existing = Version(raw)
@@ -100,13 +115,13 @@ def next_patch(version: Version) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--run-number", type=int, help="GitHub development publisher run number.")
+    mode.add_argument("--next-dev", action="store_true", help="Select the next development serial from PyPI.")
     mode.add_argument("--final", action="store_true", help="Validate and print the final release version.")
     mode.add_argument("--bump-patch", action="store_true", help="Write the next patch version after release.")
     parser.add_argument("--write", action="store_true", help="Write the development version for this build only.")
     args = parser.parse_args(argv)
-    if args.write and args.run_number is None:
-        parser.error("--write requires --run-number")
+    if args.write and not args.next_dev:
+        parser.error("--write requires --next-dev")
 
     text = PYPROJECT.read_text(encoding="utf-8")
     declared = declared_release(text)
@@ -116,7 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         package = tomllib.loads(text)["project"]["name"]
         releases = fetch_releases(package)
-        target = release_version(declared, releases, args.run_number)
+        serial = next_development_serial(declared, releases) if args.next_dev else None
+        target = release_version(declared, releases, serial)
         print(f"Declared release: {declared}; PyPI latest final: {latest_final_version(releases) or 'none'}", file=sys.stderr)
         if args.write:
             PYPROJECT.write_text(apply_version(text, target), encoding="utf-8")

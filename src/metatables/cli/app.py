@@ -231,6 +231,35 @@ def runtime_initialize() -> None:
     _execute(initialize_runtime)
 
 
+@runtime.command("upgrade")
+def runtime_upgrade() -> None:
+    """Apply this package's system migrations to the active hosted runtime before a rollout."""
+    _execute(_upgrade_runtime)
+
+
+def _upgrade_runtime() -> dict:
+    from uuid import UUID
+
+    from metatables.endpoint import ApiNotDeployedError
+    from metatables.runtime import get_runtime_status
+    try:
+        context = get_runtime_status()
+    except ApiNotDeployedError as exc:
+        return {"status": "skipped", "reason": str(exc)}
+    if context.get("local_mode"):
+        raise RuntimeError("Upgrade applies to a hosted runtime; use Settings or 'metatables --local runtime initialize'.")
+    if not context.get("is_admin"):
+        raise RuntimeError("Upgrading the runtime requires an admin caller.")
+    bootstrap = context.get("bootstrap") or {}
+    if not bootstrap.get("active"):
+        return {"status": "skipped", "reason": "The API has no active runtime; initialize it from Settings."}
+    if not bootstrap.get("candidate"):
+        raise RuntimeError("The API did not return its runtime DataSource configuration.")
+    from metatables.api.app.bootstrap import upgrade_selected_runtime
+    return upgrade_selected_runtime(bootstrap["candidate"], bootstrap.get("selected_source_uid"),
+                                    UUID(context["user_uid"]))
+
+
 @contextmanager
 def _client_transport():
     """Configure only MetaTables models; do not redirect SDK platform calls."""
@@ -239,6 +268,11 @@ def _client_transport():
     from metatables.endpoint import api_endpoint_scope
     target = urlsplit(os.environ.get("METATABLES_API_URL", ""))
     if os.environ.get("METATABLES_LOCAL_TOKEN") and target.scheme == "http" and target.hostname == "127.0.0.1":
+        with api_endpoint_scope():
+            yield
+        return
+    if os.environ.get("MAINSEQUENCE_AUTH_MODE") in {"runtime_credential", "session_jwt"}:
+        # Deployed runtimes and Main Sequence Jobs keep their platform-issued auth.
         with api_endpoint_scope():
             yield
         return

@@ -1,5 +1,11 @@
 # Operate a hosted API
 
+The deployment workflow upgrades the active runtime before each API rollout: its
+migration Job runs `metatables runtime upgrade` from the new image, and a failure
+stops the rollout ([ADR 0014](../adr/api/0014-main-sequence-release-jobs-and-production-migrations.md)).
+Settings and `metatables runtime initialize` still initialize a newly selected
+DataSource.
+
 The repository's `.mainsequence/workflows/metatables-api.yaml` declares the
 automatic FastAPI deployment at `api/metatables/main.py`. This file imports
 `metatables.api.metatables.main:app`; the server and its deployment-specific

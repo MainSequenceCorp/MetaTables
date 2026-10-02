@@ -23,6 +23,10 @@ class ApiResolutionError(RuntimeError):
     """The configured MetaTables API could not be selected unambiguously."""
 
 
+class ApiNotDeployedError(ApiResolutionError):
+    """No MetaTables API deployment exists yet in the caller's Environment."""
+
+
 @dataclass(frozen=True)
 class ApiEndpoint:
     url: str
@@ -181,7 +185,7 @@ def _discover(generation: int, environment_uid: str) -> ApiEndpoint:
     matches = [release for release in candidates
                if environments[release.code_repository_branch_uid] == environment_uid]
     if not matches:
-        raise ApiResolutionError(f"No visible FastAPI deployment named {name!r} in Environment {environment_uid!r}. Apply the API workflow in that Environment.")
+        raise ApiNotDeployedError(f"No visible FastAPI deployment named {name!r} in Environment {environment_uid!r}. Apply the API workflow in that Environment.")
     if len(matches) != 1:
         raise ApiResolutionError(f"More than one visible FastAPI deployment named {name!r} in Environment {environment_uid!r}; remove duplicate deployments in that Environment.")
     release = matches[0]

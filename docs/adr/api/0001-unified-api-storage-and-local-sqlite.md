@@ -99,6 +99,11 @@ by startup or migration. This supersedes the previous branch isolation policy.
 
 ### Explicit runtime bootstrap in the selected DataSource (amended 2026-09-29)
 
+Hosted upgrades: before each API rollout, the deployment workflow runs
+`metatables runtime upgrade` from the new image against the active runtime
+([ADR 0014](0014-main-sequence-release-jobs-and-production-migrations.md)). Initializing a selected DataSource and startup
+inspection follow the lifecycle below.
+
 This amendment supersedes the separate catalog connection, the two-file SQLite
 binding, automatic local catalog upgrades, and the requirement that switching to
 Hosted already have a migrated catalog. It corrects this ADR's runtime lifecycle;

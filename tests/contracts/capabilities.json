@@ -3336,6 +3336,18 @@
       ]
     },
     {
+      "command": "runtime upgrade",
+      "hidden": false,
+      "status": "tested",
+      "note": "Deploy-time upgrade of the active Settings runtime from this package's migrations; skips with no API or no active runtime.",
+      "tests": [
+        "tests/e2e/test_runtime_upgrade.py::test_upgrade_targets_the_active_settings_data_source",
+        "tests/e2e/test_runtime_upgrade.py::test_first_deployment_has_nothing_to_upgrade",
+        "tests/e2e/test_runtime_upgrade.py::test_runtime_without_activation_is_left_to_settings",
+        "tests/e2e/test_runtime_upgrade.py::test_refuses_before_any_ddl"
+      ]
+    },
+    {
       "command": "admin repair",
       "hidden": false,
       "status": "tested",

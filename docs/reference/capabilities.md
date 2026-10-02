@@ -304,4 +304,5 @@ This inventory records the support status of public resource methods and CLI com
 | `init` | tested | visible | Enable local development while preserving settings; no database initialization. |
 | `runtime status` | tested | visible | Read bootstrap and effective runtime state before or after initialization. |
 | `runtime initialize` | tested | visible | Explicit API system migrations under current admin admission. |
+| `runtime upgrade` | tested | visible | Deploy-time upgrade of the active Settings runtime from this package's migrations; skips with no API or no active runtime. |
 | `admin repair` | tested | visible | Explicitly stage pinned source/dependencies; refuse replacement while in use. |

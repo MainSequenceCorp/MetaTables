@@ -1,7 +1,9 @@
 name: Deploy MkDocs Documentation
 
 on:
-  workflow_call:
+  # The stable release Job publishes the GitHub release for the exact released commit.
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +17,7 @@ concurrency:
 
 jobs:
   deploy-docs:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

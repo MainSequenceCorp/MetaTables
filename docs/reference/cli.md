@@ -27,6 +27,7 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables migrations upgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic upgrade and finalize its catalog tables. |
 | `metatables runtime initialize` |  | Explicitly apply the selected API's system migrations. |
 | `metatables runtime status` |  | Read bootstrap state and effective runtime, including before initialization. |
+| `metatables runtime upgrade` |  | Apply this package's system migrations to the active hosted runtime before a rollout. |
 | `metatables serve` | --local, --port, --configuration, --admin, --admin-path, --admin-port, --open-browser, --sdk-session-source | Launch the installed API and optionally the reusable local Admin. |
 | `metatables time-index-table delete` | uid, --full-delete-selected, --full-delete-downstream-tables, --delete-with-no-table, --override-protection, --timeout |  |
 | `metatables time-index-table detail` | uid, --timeout |  |
