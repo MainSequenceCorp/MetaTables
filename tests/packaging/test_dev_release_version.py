@@ -29,14 +29,6 @@ def test_final_versions_cannot_be_reused_even_when_yanked_or_deleted(files, run)
         release.release_version(Version("0.1.0"), {"0.1.0": files}, run)
 
 
-def test_next_development_serial_follows_the_highest_serial_of_the_declared_release():
-    index = {"0.1.7.dev3": [], "0.1.7.dev12": [{"yanked": True}], "0.1.6.dev40": [], "0.1.7rc1.dev90": [],
-             "0.1.7.dev99+local": [], "invalid": []}
-    assert release.next_development_serial(Version("0.1.7"), index) == 13
-    assert release.next_development_serial(Version("0.1.8"), index) == 1
-    assert release.release_version(Version("0.1.7"), index, 13) == "0.1.7.dev13"
-
-
 def test_development_rerun_refuses_the_same_serial():
     with pytest.raises(release.DevVersionError, match="already exists"):
         release.release_version(Version("0.1.0"), {"0.1.0.dev7": []}, 7)
@@ -93,10 +85,10 @@ def test_cli_reads_project_name_and_only_modifies_build_copy(tmp_path, monkeypat
     project.write_text('[project]\nname = "mainsequence-metatable"\nversion = "0.1.0"\n')
     monkeypatch.setattr(release, "PYPROJECT", project)
     queried = []
-    monkeypatch.setattr(release, "fetch_releases", lambda package: queried.append(package) or {"0.1.0.dev8": []})
+    monkeypatch.setattr(release, "fetch_releases", lambda package: queried.append(package) or {})
     assert release.main(["--final"]) == 0
     assert capsys.readouterr().out == "0.1.0\n"
-    assert release.main(["--next-dev", "--write"]) == 0
+    assert release.main(["--run-number", "9", "--write"]) == 0
     assert capsys.readouterr().out == "0.1.0.dev9\n"
     assert queried == ["mainsequence-metatable", "mainsequence-metatable"]
     assert 'version = "0.1.0.dev9"' in project.read_text()

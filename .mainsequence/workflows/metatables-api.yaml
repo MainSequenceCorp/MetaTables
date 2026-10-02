@@ -24,18 +24,6 @@ resources:
         enabled: true
         tag_regex: null
 
-  - key: release-package
-    kind: job
-    spec:
-      name: Publish mainsequence-metatable
-      execution_path: jobs/release_package.py
-      cpu_request: "1"
-      memory_request: "2"
-      max_runtime_seconds: 1800
-      automatic_redeployment:
-        enabled: true
-        tag_regex: null
-
 execution:
   steps:
     image:
@@ -50,8 +38,3 @@ execution:
       deploy: metatables-api
       image_from: image
       needs: [migrate]
-
-    release:
-      run_job: release-package
-      image_from: image
-      needs: [deploy_api]
