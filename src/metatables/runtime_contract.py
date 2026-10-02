@@ -61,7 +61,6 @@ class RuntimeContext(BaseModel):
     data_source_selection: Literal["local_workspace", "catalog_default", "runtime_override", "runtime_binding"] = "catalog_default"
     data_source_error: str | None = None
     bootstrap: RuntimeBootstrapDescriptor | None = None
-    hosted_bootstrap: RuntimeBootstrapDescriptor | None = None
     dialect: Literal["sqlite", "postgresql", "mysql", "mssql"] | None
     paramstyle: Literal["named", "pyformat", "qmark"] | None
     data_source: dict | None

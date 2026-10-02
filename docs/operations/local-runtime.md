@@ -67,10 +67,18 @@ Apply application providers through the client with
 
 ## Switch modes in one Admin site
 
-Register a hosted connection under **MetaTables → Data Sources**, then choose Hosted under
-**Settings → Runtime mode** and select the registered DataSource. **Switch to Hosted**
-stops the old worker before starting the selected mode; it never copies data. A fresh
-Hosted runtime can start without a database, so Settings remains available.
+Each mode lists and selects only its own DataSources. Local shows the workspace
+catalog and keeps its passwords in the local CredentialStore; Hosted shows the
+Hosted registry and keeps passwords as managed Main Sequence Secrets. A DataSource
+registered in Local never appears in Hosted, and neither mode copies the other's
+registrations or credentials.
+
+To use a hosted database, choose Hosted under **Settings → Runtime mode** and click
+**Switch to Hosted**; no DataSource selection is needed first. The worker restarts in
+Hosted with its saved selection, or uninitialized with Settings available. Register
+the database under **MetaTables → Data Sources**, select it in **Settings → Runtime →
+DataSource**, then click **Run MetaTables migrations** or **Use this DataSource**.
+Switching stops the old worker before starting the selected mode; it never copies data.
 Failed worker startup restores the previous worker. Mode selection is recorded in
 `.local/runtime-selection.json`; successful DataSource selection is recorded separately
 in `.local/runtime-data-sources.json` using public settings and Secret references only.

@@ -42,8 +42,8 @@ The injected SDKCredentialStore saves the password as a managed platform Secret
 and stores its UID. Hosted never provisions a local key or applies MetaTables AES
 encryption to that Secret. Then select it
 from the registered DataSources list in **Settings → Runtime → DataSource**. In the
-developer launcher, this selection can be saved while Local mode remains active;
-**Switch to Hosted** is a separate action.
+developer launcher, switch to Hosted first: Local mode lists only its workspace
+DataSources and cannot register or select Hosted ones.
 If MetaTables is absent or outdated, explicitly click **Run MetaTables migrations**.
 If its schema is already compatible, choose **Use this DataSource**. The selected
 database stores both the system catalog and user tables; the source registration is
@@ -55,9 +55,10 @@ returns HTTP 200 with a null active DataSource; application routes remain unavai
 This lets the Vite site show Settings even on the first launch. Once active, the descriptor
 supplies the source UID, dialect, parameter style and schema to both clients.
 
-DataSources are registered through `/data-sources/` in either runtime mode. Private
+Each runtime mode registers through `/data-sources/` into its own registry. Hosted
 pre-initialization persistence retains the legacy `.local/runtime-source-candidates.json`
-filename for compatibility; it is not a second resource. Selection saves
+filename for compatibility; it is not a second resource, and Local mode never reads
+or writes it. Selection saves
 public connection settings and Secret references to `.local/runtime-data-sources.json`.
 Persist that directory across restarts. Startup verifies
 the existing schema and reopens the selected source; it never upgrades. An incompatible

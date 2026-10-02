@@ -83,53 +83,64 @@ def test_switch_drains_and_hands_off_without_changing_binding(runtime):
     assert runtime.client.get("/data-sources/").status_code == 503
 
 
-def test_hosted_source_can_be_saved_before_switch_without_changing_local_binding(runtime, monkeypatch):
-    from metatables.api.app.bootstrap import RuntimeBootstrap
-
-    inspect = RuntimeBootstrap.inspect
-    migrations = RuntimeBootstrap.migration_descriptor
-    def inspect_without_remote_connection(self):
-        if self.config.local_mode:
-            return inspect(self)
-        self.status, self.error, self.current = "migration_required", None, []
-    def migration_without_remote_connection(self):
-        if self.config.local_mode:
-            return migrations(self)
-        return dict(current_revisions=[], required_revisions=self.expected,
-                    pending_revisions=self.expected, migration_status="pending", migration_error=None)
-    monkeypatch.setattr(RuntimeBootstrap, "inspect", inspect_without_remote_connection)
-    monkeypatch.setattr(RuntimeBootstrap, "migration_descriptor", migration_without_remote_connection)
-
-    before = runtime.client.get("/runtime-context/").json()
-    candidate = {"display_name": "Hosted catalog", "class_type": "postgresql", "configuration": {
-        "host": "db.example.invalid", "port": 5432, "database_name": "metatables",
-        "database_user": "metatables", "ssl_mode": "disable"}}
-    registered = runtime.client.post("/data-sources/", json=candidate)
+def test_local_mode_lists_and_selects_only_its_own_sources(runtime):
+    registered = runtime.client.post("/data-sources/", json={"display_name": "Reporting", "class_type": "postgresql",
+        "configuration": {"host": "db.example.invalid", "database_name": "reports", "database_user": "reader"}})
     assert registered.status_code == 201, registered.text
     uid = registered.json()["uid"]
+    registry = runtime.root / ".local/runtime-source-candidates.json"
+    assert not registry.exists()
+    # A Hosted registration never appears in, or becomes selectable from, Local.
+    hosted_uid = str(uuid4())
+    registry.write_text(json.dumps({hosted_uid: {
+        "uid": hosted_uid, "display_name": "Hosted catalog", "class_type": "postgresql",
+        "storage_access_mode": "read_write", "status": "REGISTERED", "is_default": False,
+        "created_at": "2026-10-02T10:00:00+00:00", "configuration": {
+            "host": "db.example.invalid", "database_name": "metatables", "database_user": "metatables",
+            "password_secret_uid": str(uuid4())}}}))
     listed = runtime.client.get("/data-sources/").json()
     assert {row["uid"] for row in listed["results"]} == {uid, str(runtime.workspace.data_source.uid)}
-    assert next(row for row in listed["results"] if row["class_type"] == "sqlite")["can_manage"] is False
-    assert runtime.client.get(f"/data-sources/{uid}/summary/").status_code == 200
-    response = runtime.client.post("/runtime-bootstrap/hosted/select/", json={"source_uid": uid})
-    assert response.status_code == 200, response.text
-    after = runtime.client.get("/runtime-context/").json()
-    assert after["local_mode"] is True
-    assert after["runtime_instance_id"] == before["runtime_instance_id"]
-    assert after["bootstrap"]["active"] is True
-    assert after["data_source"] == before["data_source"]
-    assert after["hosted_bootstrap"]["candidate"]["display_name"] == "Hosted catalog"
-    assert after["hosted_bootstrap"]["selected_source_uid"] == uid
-    assert runtime.client.get(f"/data-sources/{uid}/").json()["can_manage"] is False
-    assert runtime.client.patch(f"/data-sources/{uid}/", json={"display_name": "Changed"}).status_code == 409
-    assert runtime.client.delete(f"/data-sources/{uid}/").status_code == 409
-    assert not runtime.events and not (runtime.root / "request.json").exists()
-    saved = json.loads((runtime.root / ".local/runtime-data-sources.json").read_text())
-    assert saved["hosted"]["display_name"] == "Hosted catalog"
-    assert saved["local"]["class_type"] == "sqlite"
-    rejected = runtime.client.post("/runtime-bootstrap/hosted/select/", json={"source_uid": str(uuid4())})
-    assert rejected.status_code == 404
-    assert runtime.client.get("/runtime-context/").json()["hosted_bootstrap"]["candidate"]["display_name"] == "Hosted catalog"
+    assert runtime.client.get(f"/data-sources/{hosted_uid}/").status_code == 404
+    for source_uid in (uid, hosted_uid):
+        response = runtime.client.post("/runtime-bootstrap/select/", json={"source_uid": source_uid})
+        assert response.status_code == 409, response.text
+    assert runtime.client.post("/runtime-bootstrap/hosted/select/", json={"source_uid": uid}).status_code == 404
+    assert "hosted_bootstrap" not in runtime.client.get("/runtime-context/").json()
+    assert runtime.client.patch(f"/data-sources/{uid}/", json={"display_name": "Reporting warehouse"}).status_code == 200
+    assert json.loads(registry.read_text()).keys() == {hosted_uid}
+
+
+def test_hosted_mode_registers_and_selects_with_sdk_secret_references(tmp_path, monkeypatch):
+    from mainsequence.client import Secret
+
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.api.app.bootstrap import RuntimeBootstrap
+    configuration = tmp_path / "configuration.yaml"
+    configuration.write_text("local_mode_available: false\n")
+    secret_uid = uuid4()
+    monkeypatch.setattr(Secret, "create", lambda **kwargs: SimpleNamespace(uid=str(secret_uid)))
+    def inspect_without_remote_connection(self):
+        self.status, self.error, self.current = "migration_required", None, []
+    monkeypatch.setattr(RuntimeBootstrap, "inspect", inspect_without_remote_connection)
+    monkeypatch.setattr(RuntimeBootstrap, "migration_descriptor", lambda self: dict(
+        current_revisions=[], required_revisions=self.expected, pending_revisions=self.expected,
+        migration_status="pending", migration_error=None))
+    app = create_app(RuntimeConfig(local_mode=False, configuration_path=configuration))
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4(), is_admin=True)
+    with TestClient(app) as client:
+        created = client.post("/data-sources/", json={"display_name": "Hosted catalog", "class_type": "timescale_db",
+            "password": "hosted-test-password", "configuration": {"host": "db.example.invalid",
+                "database_name": "metatables", "database_user": "metatables", "ssl_mode": "disable"}})
+        assert created.status_code == 201, created.text
+        uid = created.json()["uid"]
+        assert created.json()["configuration"]["password_secret_uid"] == str(secret_uid)
+        selected = client.post("/runtime-bootstrap/select/", json={"source_uid": uid})
+        assert selected.status_code == 200, selected.text
+        assert selected.json()["selected_source_uid"] == uid
+        assert selected.json()["candidate"]["configuration"]["password_secret_uid"] == str(secret_uid)
+        assert client.post("/runtime-bootstrap/select/", json={"source_uid": str(uuid4())}).status_code == 404
+    saved = json.loads((tmp_path / ".local/runtime-data-sources.json").read_text())
+    assert saved["hosted_source_uid"] == uid and "local" not in saved
 
 
 def test_registered_sources_can_be_managed_before_runtime_selection(runtime, monkeypatch):
@@ -151,10 +162,9 @@ def test_registered_sources_can_be_managed_before_runtime_selection(runtime, mon
     assert runtime.client.get("/runtime-source-candidates/").status_code == 404
 
 
-def test_password_registration_and_rotation_store_only_secret_uid_before_switch(runtime, monkeypatch):
+def test_local_password_registration_and_rotation_use_local_credentials(runtime, monkeypatch):
     from mainsequence.client import Secret
 
-    from metatables.api.app.source_registrations import registry_path
     created = []
     from metatables.api.backend.integrations.local_credentials import LocalCredentialStore
     original_create = LocalCredentialStore.create
@@ -173,10 +183,9 @@ def test_password_registration_and_rotation_store_only_secret_uid_before_switch(
     response = runtime.client.patch(f"/data-sources/{uid}/", json={"password": "second-password"})
     assert response.status_code == 200, response.text
     assert response.json()["configuration"]["password_secret_uid"] == str(created[1][0])
-    saved = registry_path(SimpleNamespace(app=runtime.app)).read_text()
-    assert "first-password" not in saved and "second-password" not in saved
+    # Local registrations stay in the local catalog; nothing reaches the Hosted registry.
+    assert not (runtime.root / ".local/runtime-source-candidates.json").exists()
     assert created[0][1] == "first-password" and created[1][1] == "second-password"
-    assert "password" not in json.loads(saved)[uid]
 
 
 def test_disabled_capability_and_unsupervised_process_cannot_switch(runtime):

@@ -211,7 +211,6 @@ class RuntimeState:
     credential_store: CredentialStore = field(default_factory=UnavailableCredentialStore, repr=False, compare=False)
     binding: RuntimeStorageBinding = field(default_factory=RuntimeStorageBinding)
     bootstrap: object | None = None
-    hosted_bootstrap: object | None = None
     actor_facts_cache: PlatformCache[tuple[bool, UUID], tuple[frozenset[UUID], bool]] = field(
         default_factory=PlatformCache, repr=False, compare=False)
     environment_cache: PlatformCache[UUID, HostedEnvironment] = field(
@@ -247,18 +246,7 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
         except Exception:
             bootstrap.status = "unavailable"
             bootstrap.error = "Saved runtime configuration is invalid. Configure the DataSource again in Settings."
-    hosted_bootstrap = None
-    if config.local_mode:
-        hosted_bootstrap = RuntimeBootstrap(replace(config, local_mode=False), replace(identity, workspace=None))
-        hosted_candidate = hosted_bootstrap.initial_candidate()
-        if hosted_candidate:
-            try:
-                hosted_bootstrap.configure(hosted_candidate, None)
-            except Exception:
-                hosted_bootstrap.status = "unavailable"
-                hosted_bootstrap.error = "Saved hosted DataSource is invalid. Configure it again in Settings."
-    state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, hosted_bootstrap=hosted_bootstrap,
-                         credential_store=credentials)
+    state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, credential_store=credentials)
     if identity is not None and identity.actor_facts is not None:
         state.actor_facts_cache.seed((True, identity.user_uid), identity.actor_facts,
                                     expires_at=identity.facts_expires_at)

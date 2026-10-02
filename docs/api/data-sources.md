@@ -30,10 +30,10 @@ These operations do not reconcile runtime table grants. If database permissions
 need repair in Security, caller queries remain blocked while external DataSource
 management remains available.
 
-Settings lists eligible PostgreSQL, TimescaleDB, MySQL and MSSQL DataSources from
-that same registry and selects one by UID through `/runtime-bootstrap/hosted/select/`
-while Local is active or `/runtime-bootstrap/select/` in Hosted mode. Selection does
-not itself switch runtime mode. Registration preserves the UID when its catalog is
+Each runtime mode lists only its own registrations: Local the workspace catalog,
+Hosted its registry. In Hosted mode, Settings lists eligible PostgreSQL, TimescaleDB,
+MySQL and MSSQL DataSources and selects one by UID through `/runtime-bootstrap/select/`.
+Local mode cannot select a Hosted DataSource; switch to Hosted first. Registration preserves the UID when its catalog is
 initialized. The API's private pre-initialization storage is an implementation detail.
 
 The active runtime DataSource hosts the system catalog and default application

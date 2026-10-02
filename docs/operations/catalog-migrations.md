@@ -31,7 +31,6 @@ The API owns these endpoints in both modes:
 | --- | --- |
 | `GET /runtime-context/` | Read runtime and bootstrap status, including before any catalog exists. |
 | `GET/POST /data-sources/` | List or register DataSources, including before hosted bootstrap. |
-| `POST /runtime-bootstrap/hosted/select/` | Select a registered hosted DataSource while Local remains active. |
 | `POST /runtime-bootstrap/select/` | Select a registered DataSource in Hosted mode. |
 | `POST /runtime-bootstrap/configure/` | Hold and inspect a proposed `{display_name, class_type, configuration}`. |
 | `POST /runtime-bootstrap/migrate/` | Explicitly migrate, register the runtime source, and activate. |

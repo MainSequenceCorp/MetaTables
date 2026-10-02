@@ -115,9 +115,6 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         finally:
             if bootstrap:
                 bootstrap.close()
-            hosted_bootstrap = _app.state.runtime.hosted_bootstrap
-            if hosted_bootstrap:
-                hosted_bootstrap.close()
 
     service = FastAPI(title="MetaTables API", version="0.1.0", lifespan=lifespan)
     from metatables.api.backend.backends.contracts import SQLExecutionError

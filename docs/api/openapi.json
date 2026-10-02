@@ -3127,16 +3127,6 @@
             ],
             "title": "Git Source"
           },
-          "hosted_bootstrap": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "hosted_environment": {
             "anyOf": [
               {
@@ -6505,48 +6495,6 @@
           }
         },
         "summary": "Destroy Local",
-        "tags": [
-          "Runtime bootstrap"
-        ]
-      }
-    },
-    "/runtime-bootstrap/hosted/select/": {
-      "post": {
-        "description": "Select a registered hosted DataSource without changing the active local runtime.",
-        "operationId": "select_hosted_before_switch_runtime_bootstrap_hosted_select__post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RuntimeSourceSelection"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Select Hosted Before Switch",
         "tags": [
           "Runtime bootstrap"
         ]

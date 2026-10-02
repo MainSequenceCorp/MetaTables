@@ -54,8 +54,14 @@ def registrations():
     return source_registrations
 
 
+def hosted_registry(request):
+    # The saved registry holds Hosted registrations only; Local lists its catalog.
+    runtime = request.app.state.runtime
+    return runtime.bootstrap is not None and not runtime.config.local_mode
+
+
 def saved_rows(request):
-    if request.app.state.runtime.bootstrap is None:
+    if not hosted_registry(request):
         return {}
     store = registrations()
     return store.read_registry(store.registry_path(request))
@@ -67,7 +73,7 @@ def saved_source(uid, request, session):
 
 
 def remember_source(row, request):
-    if request.app.state.runtime.bootstrap is not None:
+    if hosted_registry(request):
         registrations().remember(row, request)
 
 class SourceRoute(APIRoute):
@@ -179,7 +185,7 @@ def payload(row, actor, binding, request=None):
 
 
 def selected_source(uid, request):
-    if request is None or request.app.state.runtime.bootstrap is None:
+    if request is None or not hosted_registry(request):
         return False
     return registrations().selected_uid(request) == str(uid)
 
@@ -372,7 +378,7 @@ def delete_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depend
         raise HTTPException(409, "Default or referenced DataSources cannot be removed.")
     session.delete(row)
     session.commit()
-    if request.app.state.runtime.bootstrap is not None:
+    if hosted_registry(request):
         registrations().forget(uid, request)
     return Response(status_code=204)
 

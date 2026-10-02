@@ -544,46 +544,12 @@ def persist_registered_selection(candidate):
         candidate.persist_selection()
 
 
-@router.post("/hosted/select/", response_model=RuntimeBootstrapDescriptor)
-def select_hosted_before_switch(body: RuntimeSourceSelection, request: Request,
-                                   caller: AdmittedCaller = Depends(require_admin)):
-    """Select a registered hosted DataSource without changing the active local runtime."""
-    state = request.app.state.runtime
-    current = state.hosted_bootstrap
-    if not state.config.local_mode or current is None:
-        raise HTTPException(403, "Hosted DataSource preparation is available only in Local mode.")
-    if not current.lock.acquire(blocking=False):
-        raise HTTPException(409, "Hosted DataSource configuration is already in progress.")
-    try:
-        if request.app.state.runtime.hosted_bootstrap is not current:
-            raise HTTPException(409, "Hosted DataSource configuration changed. Refresh Settings.")
-        source = registered_hosted_source(request, body.source_uid)
-        candidate = RuntimeBootstrap(replace(state.config, local_mode=False),
-                                     replace(state.identity, workspace=None))
-        try:
-            candidate.selected_source_uid = str(body.source_uid)
-            candidate.configure(source, caller.user_uid)
-            if candidate.status == "unavailable":
-                raise BootstrapError(candidate.error or "Cannot verify the hosted DataSource connection.")
-            persist_registered_selection(candidate)
-            request.app.state.runtime = replace(request.app.state.runtime, hosted_bootstrap=candidate)
-            current.close()
-            return candidate.descriptor(caller.user_uid, is_admin=caller.is_admin)
-        except BootstrapError as exc:
-            candidate.close()
-            raise HTTPException(409, str(exc)) from None
-        except Exception:
-            candidate.close()
-            raise HTTPException(503, "Unable to save the hosted DataSource configuration.") from None
-    finally:
-        current.lock.release()
-
-
 @router.post("/select/", response_model=RuntimeBootstrapDescriptor)
 def select_hosted_runtime_source(body: RuntimeSourceSelection, request: Request,
                                  caller: AdmittedCaller = Depends(require_admin)):
+    # Each mode selects only its own registrations; Local never prepares Hosted.
     if request.app.state.runtime.config.local_mode:
-        raise HTTPException(409, "Use hosted selection while Local mode is active.")
+        raise HTTPException(409, "Switch to Hosted before selecting its DataSource.")
     source = registered_hosted_source(request, body.source_uid)
     with mutation(request, caller) as current:
         state = request.app.state.runtime

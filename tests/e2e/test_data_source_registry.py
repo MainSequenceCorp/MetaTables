@@ -225,8 +225,7 @@ def test_management_is_admin_only_and_no_plaintext_configuration(registry):
     listed = next(row for row in listing.json()['results'] if row['uid'] == uid)
     assert listed['configuration'] is None and not listed['can_manage']
     assert f.http.get(f'/data-sources/{uid}/summary/').status_code == 200
-    for path in ('/runtime-bootstrap/select/', '/runtime-bootstrap/hosted/select/'):
-        assert f.http.post(path, json={'source_uid': uid}).status_code == 403
+    assert f.http.post('/runtime-bootstrap/select/', json={'source_uid': uid}).status_code == 403
     assert f.http.patch(f'/data-sources/{uid}/', json={'display_name': 'stolen'}).status_code == 403
     assert f.http.delete(f'/data-sources/{uid}/').status_code == 403
     # Creator identity does not grant access after admin rights are removed.

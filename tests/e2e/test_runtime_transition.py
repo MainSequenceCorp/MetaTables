@@ -127,22 +127,23 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
                 local = client.get("/runtime-context/").json()
                 assert local["dialect"] == "sqlite"
                 original_pid = workers[-1].pid
+                # Hosted starts uninitialized; its DataSource is registered and
+                # selected there, never prepared from Local.
+                switched = post_when_idle("/runtime-mode/", json={"mode": "hosted"})
+                assert switched.status_code == 202, switched.text
+                hosted = ready(False, local["runtime_instance_id"])
+                assert hosted["bootstrap"]["candidate"] is None
+                assert workers[-1].pid != original_pid
+                assert client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": local["runtime_instance_id"]}).status_code == 409
                 from sqlalchemy.engine import make_url
                 parsed = make_url(catalog)
                 registered = post_when_idle("/data-sources/", json={"display_name": "Hosted runtime", "class_type": "postgresql", "configuration": {
                     "host": parsed.host, "port": parsed.port, "database_name": parsed.database, "database_user": parsed.username, "ssl_mode": "disable", "password_secret_uid": str(uuid4())}})
                 assert registered.status_code == 201, registered.text
-                response = post_when_idle("/runtime-bootstrap/hosted/select/", json={"source_uid": registered.json()["uid"]})
+                response = post_when_idle("/runtime-bootstrap/select/", json={"source_uid": registered.json()["uid"]})
                 assert response.status_code == 200, response.text
                 assert response.json()["status"] == "migration_required"
-                assert client.get("/runtime-context/").json()["data_source"] == local["data_source"]
-                assert workers[-1].pid == original_pid
-                switched = post_when_idle("/runtime-mode/", json={"mode": "hosted"})
-                assert switched.status_code == 202, switched.text
-                hosted = ready(False, local["runtime_instance_id"])
-                assert hosted["bootstrap"]["candidate"]["display_name"] == "Hosted runtime"
-                assert workers[-1].pid != original_pid
-                assert client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": local["runtime_instance_id"]}).status_code == 409
+                assert response.json()["candidate"]["display_name"] == "Hosted runtime"
                 response = post_when_idle("/runtime-bootstrap/migrate/", timeout=30)
                 assert response.status_code == 200, response.text
                 hosted = client.get("/runtime-context/").json()
@@ -154,18 +155,13 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
                 assert post_when_idle("/runtime-mode/", json={"mode": "local"}).status_code == 202
                 back = ready(True, hosted["runtime_instance_id"])
                 assert back["data_source"]["uid"] == local["data_source"]["uid"]
-                # Saved registrations remain selectable across runtime switches.
-                # Only the local SQLite source is the active default on return.
+                # Each mode lists only its own registrations.
                 sources = client.get("/data-sources/").json()["results"]
-                assert {row["uid"] for row in sources} == {
-                    local["data_source"]["uid"], registered.json()["uid"], hosted_uid,
-                }
-                assert [row["uid"] for row in sources if row["is_default"]] == [
-                    local["data_source"]["uid"]
-                ]
+                assert [row["uid"] for row in sources] == [local["data_source"]["uid"]]
                 assert post_when_idle("/runtime-mode/", json={"mode": "hosted"}).status_code == 202
                 ready(False, back["runtime_instance_id"])
                 assert client.get(f"/data-sources/{hosted_uid}/").status_code == 200
+                assert client.get(f"/data-sources/{registered.json()['uid']}/").status_code == 200
                 deadline = time.monotonic() + 2
                 while json.loads(supervisor.selection.read_text())["mode"] != "hosted" and time.monotonic() < deadline:
                     time.sleep(.02)
