@@ -161,7 +161,9 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
 def _failure(session, exc):
     session.rollback()
     if isinstance(exc, DataSourceAdmissionError):
-        raise HTTPException(exc.status_code, exc.code) from exc
+        # Contract rejections name the offending column or index, as contract validation does.
+        detail = exc.code if exc.field == "data_source" else {"code": exc.code, "field": exc.field, "message": str(exc)}
+        raise HTTPException(exc.status_code, detail) from exc
     if isinstance(exc, (DataSourceIntegrationError, PhysicalConnectionUnavailable, PhysicalTableOutcomeUnknown, SQLAlchemyError)):
         raise HTTPException(503, 'Catalog or DataSource is unavailable.') from exc
     raise HTTPException(409 if isinstance(exc, (PhysicalTableError, PhysicalIntrospectionError, TimescaleError)) else 422,

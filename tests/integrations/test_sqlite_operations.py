@@ -103,12 +103,61 @@ def test_serialized_writers_and_failed_replacement_preserve_existing_rows(sqlite
 def test_sqlite_rejects_unrepresentable_contracts_before_effects():
     for contract in (
         {"physical": {"schema": "analytics"}},
-        {"columns": [{"name": "exact", "data_type": "numeric"}]},
+        {"columns": [{"name": "unsigned", "data_type": "uint64"}]},
         {"columns": [{"name": "array", "backend_type": "INTEGER[]"}]},
         {"indexes": [{"name": "special", "method": "gin"}]},
     ):
         with pytest.raises(DataSourceAdmissionError):
             validate_sqlite_contract(contract)
+    with pytest.raises(DataSourceAdmissionError) as rejected:
+        validate_sqlite_contract({"physical": {"table_name": "positions"},
+                                  "columns": [{"name": "lots", "backend_type": "INTEGER[]"}]})
+    assert rejected.value.field == "table_contract.columns.lots"
+    assert "'lots'" in str(rejected.value) and "positions" in str(rejected.value)
+
+
+def test_sqlite_runs_postgresql_jsonb_as_json_and_numeric_as_numbers(sqlite_source):
+    source, engine = sqlite_source
+    from decimal import Decimal
+
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+    from sqlalchemy import Column, Integer, MetaData, Numeric, Table
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    import metatables.migrations.connection  # noqa: F401  Registers the SQLite JSONB rule.
+    from metatables.api.backend.backends.adapters.sqlite_introspection import (
+        introspect_sqlite_table,
+    )
+
+    columns = [{"name": "payload", "data_type": "jsonb", "backend_type": "JSONB"},
+               {"name": "amount", "data_type": "numeric", "backend_type": "NUMERIC(38, 18)"}]
+    validate_sqlite_contract({"columns": columns})
+    metadata = MetaData()
+    Table("typed_numbers", metadata, Column("id", Integer, primary_key=True),
+          Column("payload", JSONB()), Column("amount", Numeric(38, 18)))
+    with engine.begin() as connection:
+        metadata.create_all(connection)
+        context = MigrationContext.configure(connection, opts={
+            "compare_type": True,
+            "include_name": lambda name, kind, _parents: kind != "table" or name == "typed_numbers",
+        })
+        assert compare_metadata(context, metadata) == []
+    snapshot = introspect_sqlite_table(source=source, physical_schema="public",
+                                       physical_table_name="typed_numbers")
+    assert {c["name"]: (c["data_type"], c["backend_type"]) for c in snapshot["columns"]} == {
+        "id": ("int64", "INTEGER"), "payload": ("json", "JSON"), "amount": ("numeric", "NUMERIC(38, 18)")}
+    inserted = execute_fixture_sql(
+        source=source,
+        operation="insert",
+        sql_text="INSERT INTO typed_numbers (id, payload, amount) VALUES (1, :payload, :amount), (2, NULL, :whole) RETURNING *",
+        parameters={"payload": {"nodes": [0.5, 1]}, "amount": Decimal("1234.000125"), "whole": Decimal("100")},
+    )["rows"]
+    assert inserted[0]["payload"] == {"nodes": [0.5, 1]}
+    assert Decimal(str(inserted[0]["amount"])) == Decimal("1234.000125")
+    selected = execute_fixture_sql(source=source, sql_text="SELECT id FROM typed_numbers WHERE amount > :limit ORDER BY amount",
+                                   parameters={"limit": Decimal("99.5")})["rows"]
+    assert [row["id"] for row in selected] == [2, 1]
 
 
 def test_sub_microsecond_timestamps_fail_before_serialization():

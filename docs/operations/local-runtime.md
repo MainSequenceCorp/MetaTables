@@ -144,6 +144,14 @@ updates and governed SQL within its dialect. PostgreSQL-specific SQL, database r
 Timescale hypertables and policies are unavailable. Select expressions and writes must
 use the API-advertised dialect; SQL is not translated between engines.
 
+Application models keep their hosted column types. A PostgreSQL `JSONB` column is
+created and decoded as JSON. `Numeric` columns are SQLite numbers, exact to about 15
+significant digits; reads return `Decimal`, and the client's frames carry them as
+float64 on every engine. Unsigned 64-bit integers and arrays have no SQLite type:
+registration rejects them with `unsupported_sqlite_type`, naming the table and
+column. Revision code running PostgreSQL-only SQL, such as `ctid` or `jsonb_*`
+functions, must branch on `op.get_bind().dialect.name`.
+
 The SQLite adapter shares the request's transaction for catalog and physical work.
 Physical savepoints preserve rollback semantics and avoid two writers competing for
 the same file. Application migration connections are blocked; see the
