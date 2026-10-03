@@ -1,4 +1,4 @@
-"""One local runtime survives branch changes without falling back to platform sources."""
+"""One local runtime per laptop survives checkout and branch changes without platform sources."""
 from dataclasses import replace
 from uuid import uuid4
 
@@ -35,12 +35,14 @@ def test_workspace_survives_branch_and_commit_changes(scope):
         assert other.data_source.display_name == 'Local MetaTables'
 
 
-def test_separate_checkouts_have_independent_defaults(scope):
+def test_checkouts_share_the_laptop_runtime(scope, tmp_path):
     source, values = scope
     first = select_local_workspace(source=source, values=values)
-    other = select_local_workspace(source=replace(source, repository_root=source.repository_root / 'another'), values=values)
-    assert other.uid != first.uid
-    assert other.catalog_path != first.catalog_path
+    other = select_local_workspace(source=replace(source, repository_root=tmp_path / 'another',
+        canonical_repository_identity='https://example.test/org/other'), values=values)
+    assert other.uid == first.uid
+    assert other.data_source.uid == first.data_source.uid
+    assert other.catalog_path == first.catalog_path == tmp_path / 'stores' / 'metatables.sqlite'
 
 
 @pytest.mark.parametrize('setting,value', [

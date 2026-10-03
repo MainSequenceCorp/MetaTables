@@ -1,4 +1,4 @@
-"""One API-owned local runtime per checkout, independent of Git branches."""
+"""One API-owned local runtime per laptop, shared by every checkout and branch."""
 
 from __future__ import annotations
 
@@ -157,21 +157,15 @@ def select_local_workspace(
         raise RuntimeError(
             "LOCAL_DATA_SOURCES_FILE is retired; configure API-owned SQLite storage instead."
         )
-    identity = json.dumps(
-        [
-            str(source.repository_root.resolve()),
-            source.canonical_repository_identity,
-        ],
-        separators=(",", ":"),
-    )
-    uid = uuid5(NAMESPACE_URL, "metatables:workspace:" + identity)
+    if values.get("METATABLES_CATALOG_DATABASE_URL") or values.get("METATABLES_LOCAL_TABLES_FILE"):
+        raise RuntimeError("Separate catalog/table overrides are retired. Configure the runtime DataSource in Settings.")
     root = (
         Path(values.get("METATABLES_LOCAL_STORAGE_DIR") or Path.home() / ".local/share/metatables")
         .expanduser()
         .resolve()
     )
-    directory = root / str(uid)
-    if values.get("METATABLES_CATALOG_DATABASE_URL") or values.get("METATABLES_LOCAL_TABLES_FILE"):
-        raise RuntimeError("Separate catalog/table overrides are retired. Configure the runtime DataSource in Settings.")
-    path = directory / "metatables.sqlite"
+    # The local runtime belongs to the laptop, not to a checkout: every project
+    # shares this file, and its identity follows only the file location.
+    path = root / "metatables.sqlite"
+    uid = uuid5(NAMESPACE_URL, "metatables:local-runtime:" + str(path))
     return LocalWorkspace(uid, source, path)
