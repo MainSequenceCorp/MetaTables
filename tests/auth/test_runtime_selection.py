@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from metatables.api.app.configuration import DeploymentConfiguration
 from metatables.api.app.main import create_app
 from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
-from metatables.api.app.runtime_control import RuntimeControl, write_state
+from metatables.api.app.runtime_control import RuntimeControl, runtime_instance_id, write_state
 from metatables.api.backend.integrations.local_workspace import select_local_workspace
 from metatables.api.backend.persistence.database import create_catalog_engine
 from metatables.api.backend.persistence.models import (
@@ -69,10 +69,38 @@ def test_configuration_is_strict(tmp_path, content):
         DeploymentConfiguration.load(path)
 
 
+def test_runtime_instance_names_the_binding_not_the_process():
+    # MetaTables #14: processes and pods serving one binding report one ID.
+    def state(local_mode=False, **changes):
+        bootstrap = {"candidate": {"class_type": "timescale_db", "configuration": {
+            "host": "db.example.invalid", "database_name": "development"}},
+            "uid": "18ed2ff3-4f87-47b7-9160-ead1c942ed1f", "selected_source_uid": None,
+            "active": True, "current": ["0008_upload_receipts"]} | changes
+        return SimpleNamespace(config=SimpleNamespace(local_mode=local_mode), bootstrap=SimpleNamespace(**bootstrap))
+
+    binding = runtime_instance_id(state())
+    assert runtime_instance_id(state()) == binding
+    for changed in (state(local_mode=True), state(uid=str(uuid4())), state(active=False),
+                    state(current=["0009_next"]), state(candidate={"class_type": "timescale_db",
+                        "configuration": {"host": "db.example.invalid", "database_name": "other"}})):
+        assert runtime_instance_id(changed) != binding
+
+
+def test_restart_with_the_same_binding_keeps_open_pages_valid(runtime):
+    before = runtime.client.get("/runtime-context/").json()["runtime_instance_id"]
+    restarted = create_app(runtime.app.state.runtime.config)
+    with TestClient(restarted, base_url="http://127.0.0.1:18473", client=("127.0.0.1", 50000),
+                    headers={"X-MetaTables-Local-Token": "t" * 48}) as client:
+        assert client.get("/runtime-context/").json()["runtime_instance_id"] == before
+        assert client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": before}).status_code == 200
+        stale = client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": "previous-binding"})
+        assert stale.status_code == 409
+
+
 def test_switch_drains_and_hands_off_without_changing_binding(runtime):
     context = runtime.client.get("/runtime-context/").json()
     assert context["local_mode_available"] and context["runtime_switch_available"]
-    assert context["runtime_instance_id"] == runtime.control.instance_id
+    assert context["runtime_instance_id"] == runtime_instance_id(runtime.app.state.runtime)
     binding = runtime.app.state.runtime.binding
     result = runtime.client.post("/runtime-mode/", json={"mode": "hosted"})
     assert result.status_code == 202, result.text

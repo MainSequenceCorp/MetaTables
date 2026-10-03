@@ -426,7 +426,6 @@ class RuntimeBootstrap:
                 self.status = "migration_required"
                 request.app.state.runtime = replace(request.app.state.runtime,
                     data_sources=None, binding=RuntimeStorageBinding())
-                request.app.state.runtime_control.instance_id = str(uuid4())
                 from metatables.local_run_logs import destroy_store
                 destroy_store(target, str(self.workspace.uid))
                 for file in files:
@@ -477,7 +476,6 @@ class RuntimeBootstrap:
             data_sources=CatalogDataSourceProvider(sessionmaker(self.reader, expire_on_commit=False), self.credential_store, binding=binding),
             credential_store=self.credential_store)
         self.active = True
-        request.app.state.runtime_control.instance_id = str(uuid4())
 
 
 def upgrade_selected_runtime(candidate, selected_source_uid, user_uid):
@@ -587,7 +585,6 @@ def select_hosted_runtime_source(body: RuntimeSourceSelection, request: Request,
             persist_registered_selection(candidate)
             request.app.state.runtime = replace(state, bootstrap=candidate,
                                                 data_sources=None, binding=RuntimeStorageBinding())
-            request.app.state.runtime_control.instance_id = str(uuid4())
             current.close()
             return candidate.descriptor(caller.user_uid, is_admin=caller.is_admin)
         except BootstrapError as exc:
@@ -608,7 +605,6 @@ def configure(body: RuntimeSourceInput, request: Request, caller: AdmittedCaller
         except Exception:
             raise BootstrapError("Invalid runtime DataSource configuration.") from None
         request.app.state.runtime = replace(request.app.state.runtime, data_sources=None, binding=RuntimeStorageBinding())
-        request.app.state.runtime_control.instance_id = str(uuid4())
         return value.descriptor(caller.user_uid, is_admin=caller.is_admin)
 
 

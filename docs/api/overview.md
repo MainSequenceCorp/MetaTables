@@ -51,7 +51,10 @@ complete worker restart and returns 202. Disabled/unsupervised switching returns
 403; active work returns 409. After acceptance, application
 requests receive 503 while the worker drains. Clients reload `/runtime-context/`
 and clear their views after a new instance appears. Admin sends
-`X-MetaTables-Runtime-Instance`; an old value is rejected with 409.
+`X-MetaTables-Runtime-Instance`; a value from a previous runtime is rejected with
+409. The identity names the runtime binding (mode, runtime database, DataSource,
+activation and catalog revision), so it survives an API restart or deploy and is
+the same on every pod.
 
 `GET /runtime-context/` reports `is_admin` and the admitted `user_uid`.
 Application migration availability is independent of API provider configuration:

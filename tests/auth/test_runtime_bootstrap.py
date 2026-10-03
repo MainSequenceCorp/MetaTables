@@ -425,7 +425,7 @@ def test_configuration_change_waits_for_requests_and_migration_leases(bootstrap_
         assert not path.exists()
     finally:
         control.active = 0
-    control.hold_migration(uuid4())
+    control.hold_migration(uuid4(), client.app.state.runtime)
     assert client.post("/runtime-bootstrap/migrate/").status_code == 409
     assert not path.exists()
 
@@ -579,7 +579,7 @@ def test_destroy_local_waits_for_requests_and_migration_connections(bootstrap_cl
         assert client.post("/runtime-bootstrap/destroy-local/", json=destroy_body(path)).status_code == 409
     finally:
         control.active = 0
-    lease = control.hold_migration(client.app.state.runtime.identity.user_uid)
+    lease = control.hold_migration(client.app.state.runtime.identity.user_uid, client.app.state.runtime)
     assert client.post("/runtime-bootstrap/destroy-local/", json=destroy_body(path)).status_code == 409
     assert path.exists()
     from uuid import UUID

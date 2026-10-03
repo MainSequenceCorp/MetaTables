@@ -2,6 +2,7 @@
 
 import json
 import os
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -45,13 +46,33 @@ def unfinished_work(session) -> bool:
     return any(session.scalar(statement.limit(1)) is not None for statement in checks)
 
 
+def runtime_instance_id(runtime) -> str:
+    """Identify the runtime binding, never the process (MetaTables #14).
+
+    Every process and pod serving the same mode, database, runtime DataSource
+    and catalog revision reports the same ID, so a deploy or restart keeps open
+    pages valid. It changes only when that binding changes.
+    """
+    bootstrap = getattr(runtime, "bootstrap", None)
+    candidate = getattr(bootstrap, "candidate", None) or {}
+    source = getattr(bootstrap, "uid", None) or getattr(bootstrap, "selected_source_uid", None)
+    binding = {
+        "mode": "local" if runtime.config.local_mode else "hosted",
+        # Public configuration and Secret references only; never resolved credentials.
+        "database": [candidate.get("class_type"), candidate.get("configuration")],
+        "source": str(source) if source else None,
+        "active": bool(getattr(bootstrap, "active", False)),
+        "revisions": sorted(getattr(bootstrap, "current", None) or []),
+    }
+    return sha256(json.dumps(binding, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+
 class RuntimeControl:
     def __init__(self, directory: Path, configuration: Path, shutdown, *, error=None):
         self.directory = directory
         self.configuration = configuration
         self.shutdown = shutdown
         self.error = error
-        self.instance_id = str(uuid4())
         self.lock = Lock()
         self.active = 0
         self.draining = False
@@ -62,7 +83,7 @@ class RuntimeControl:
             if self.draining:
                 raise HTTPException(503, "Runtime is restarting; wait for the selected mode.")
             supplied = request.headers.get("X-MetaTables-Runtime-Instance")
-            if supplied and supplied != self.instance_id:
+            if supplied and supplied != runtime_instance_id(request.app.state.runtime):
                 raise HTTPException(409, "API runtime changed; reload its context before continuing.")
             self.active += 1
 
@@ -84,9 +105,9 @@ class RuntimeControl:
 
     def started(self, mode):
         if self.directory is not None:
-            write_state(self.directory / "ready.json", {"mode": mode, "instance_id": self.instance_id})
+            write_state(self.directory / "ready.json", {"mode": mode})
 
-    def hold_migration(self, user_uid):
+    def hold_migration(self, user_uid, runtime):
         # The credential outlives its HTTP request. Hold admission until the
         # client closes the connection, even for already-active catalog tables.
         with self.lock:
@@ -94,7 +115,7 @@ class RuntimeControl:
                 raise HTTPException(503, "Runtime is restarting.")
             uid = uuid4()
             self.migrations[uid] = user_uid
-            return {"runtime_lease_uid": str(uid), "runtime_instance_id": self.instance_id}
+            return {"runtime_lease_uid": str(uid), "runtime_instance_id": runtime_instance_id(runtime)}
 
     def release_migration(self, uid, user_uid):
         with self.lock:

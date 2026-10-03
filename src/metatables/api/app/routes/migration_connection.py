@@ -87,7 +87,7 @@ def migration_connection(
     result["meta_table_uids"] = [str(item.uid) for item in tables if item.uid != root_uid]
     control = getattr(request.app.state, "runtime_control", None)
     if control is not None:
-        result.update(control.hold_migration(actor.user_uid))
+        result.update(control.hold_migration(actor.user_uid, request.app.state.runtime))
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     return result
