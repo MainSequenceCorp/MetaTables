@@ -15,12 +15,16 @@ from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION, Deploymen
 from metatables.api.backend.integrations.catalog_data_sources import parse_configuration
 from metatables.api.backend.integrations.credential_store import CredentialStoreError
 
+# Every Environment's runtime database is opened by this one login. Database
+# roles are server-wide, so one `metatables` login per database server serves
+# every Environment's database on it; no Environment chooses its own.
+RUNTIME_LOGIN = "metatables"
 URI_SCHEMES = {"postgresql": {"postgresql", "postgres"}, "timescale_db": {"postgresql", "postgres"},
                "mysql": {"mysql"}, "mssql": {"mssql"}}
-URI_EXAMPLES = {"postgresql": "postgresql://login:password@host:5432/database",
-                "timescale_db": "postgresql://login:password@host:5432/database",
-                "mysql": "mysql://login:password@host:3306/database",
-                "mssql": "mssql://login:password@host:1433/database"}
+URI_EXAMPLES = {"postgresql": f"postgresql://{RUNTIME_LOGIN}:password@host:5432/database",
+                "timescale_db": f"postgresql://{RUNTIME_LOGIN}:password@host:5432/database",
+                "mysql": f"mysql://{RUNTIME_LOGIN}:password@host:3306/database",
+                "mssql": f"mssql://{RUNTIME_LOGIN}:password@host:1433/database"}
 DEPLOYMENT_MANAGED = ("The deployment manages the hosted runtime database. Change runtime_database in the API's "
                       "configuration.yaml or its Environment Secret, then deploy the API.")
 
@@ -96,6 +100,9 @@ def declared_database(config, store):
         raise RuntimeDatabaseError("incompatible", f"The Environment Secret {declared.uri_secret} must hold a URI "
                                    f"such as {URI_EXAMPLES[declared.engine]}, with no query options; TLS and the "
                                    "schema are set in configuration.yaml.")
+    if url.username != RUNTIME_LOGIN:
+        raise RuntimeDatabaseError("incompatible", f"The Environment Secret {declared.uri_secret} must log in as "
+                                   f"{RUNTIME_LOGIN}, the login every Environment's runtime database uses.")
     values = dict(host=url.host, database_name=url.database, database_user=url.username,
                   password_secret_uid=str(uri_uid))
     if url.port is not None:

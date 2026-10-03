@@ -135,7 +135,7 @@ def test_hosted_mode_uses_the_deployment_declared_database(tmp_path, monkeypatch
     reads = []
     def read_secret(name):
         reads.append(name)
-        return secret_uid, "postgresql://metatables_dev:s3cr%40t@tunnel.example.invalid:20989/development"
+        return secret_uid, "postgresql://metatables:s3cr%40t@tunnel.example.invalid:20989/development"
     monkeypatch.setattr("metatables.api.app.runtime_database.read_secret", read_secret)
     def inspect_without_remote_connection(self):
         self.status, self.error, self.current = "migration_required", None, []
@@ -157,7 +157,7 @@ def test_hosted_mode_uses_the_deployment_declared_database(tmp_path, monkeypatch
             assert {key: bootstrap["candidate"]["configuration"][key] for key in (
                 "host", "port", "database_name", "database_user", "password_secret_uid", "ssl_mode", "default_schema")} == {
                 "host": "tunnel.example.invalid", "port": 20989, "database_name": "development",
-                "database_user": "metatables_dev", "password_secret_uid": str(secret_uid), "ssl_mode": "require",
+                "database_user": "metatables", "password_secret_uid": str(secret_uid), "ssl_mode": "require",
                 "default_schema": "public"}
             credentials = app.state.runtime.credential_store
             assert credentials.resolve(secret_uid, "database_password") == "s3cr@t"
