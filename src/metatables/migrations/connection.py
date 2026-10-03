@@ -3,19 +3,11 @@
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine, event
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.pool import NullPool
 
+from . import sqlite as _sqlite  # noqa: F401  Registers SQLite DDL and batch rules.
 from .tls import migration_tls_arguments
-
-
-@compiles(JSONB, "sqlite")
-def _sqlite_jsonb(_type, _compiler, **_kw):
-    # Applications declare PostgreSQL JSONB; the local runtime stores and
-    # decodes it as JSON, so models and reflected columns compare equal.
-    return "JSON"
 
 
 def version_schema(config, dialect):
@@ -51,7 +43,9 @@ def migration_engine(config):
                 @event.listens_for(engine, "connect")
                 def sqlite_connect(connection, _record):
                     connection.isolation_level = None
-                    connection.execute("PRAGMA foreign_keys = ON")
+                    # Batch rebuilds drop and recreate referenced tables; the
+                    # environment runs PRAGMA foreign_key_check before commit.
+                    connection.execute("PRAGMA foreign_keys = OFF")
                     connection.execute("PRAGMA busy_timeout = 30000")
 
                 @event.listens_for(engine, "begin")

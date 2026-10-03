@@ -125,7 +125,7 @@ def test_sqlite_runs_postgresql_jsonb_as_json_and_numeric_as_numbers(sqlite_sour
     from sqlalchemy import Column, Integer, MetaData, Numeric, Table
     from sqlalchemy.dialects.postgresql import JSONB
 
-    import metatables.migrations.connection  # noqa: F401  Registers the SQLite JSONB rule.
+    import metatables.migrations.sqlite  # noqa: F401  Registers the SQLite JSONB rule.
     from metatables.api.backend.backends.adapters.sqlite_introspection import (
         introspect_sqlite_table,
     )
@@ -158,6 +158,52 @@ def test_sqlite_runs_postgresql_jsonb_as_json_and_numeric_as_numbers(sqlite_sour
     selected = execute_fixture_sql(source=source, sql_text="SELECT id FROM typed_numbers WHERE amount > :limit ORDER BY amount",
                                    parameters={"limit": Decimal("99.5")})["rows"]
     assert [row["id"] for row in selected] == [2, 1]
+
+
+def test_postgresql_style_alter_revisions_run_through_sqlite_batch_mode(tmp_path):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import Column, Integer, String, event, text
+
+    from metatables.migrations.sqlite import AUTO_BATCH_OPTION, check_foreign_keys
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'batch.sqlite'}")
+    event.listen(engine, "connect", lambda raw, _record: raw.execute("PRAGMA foreign_keys = OFF"))
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE parent (id INTEGER PRIMARY KEY, code TEXT)")
+        connection.exec_driver_sql("CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER, "
+                                   "CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent (id) ON DELETE CASCADE)")
+        connection.exec_driver_sql("INSERT INTO parent VALUES (1, 'a'), (2, 'b')")
+        connection.exec_driver_sql("INSERT INTO child VALUES (10, 1), (11, 2)")
+        op = Operations(MigrationContext.configure(connection, opts={AUTO_BATCH_OPTION: True}))
+        # The same calls a PostgreSQL revision makes; none of them is native SQLite DDL.
+        op.add_column("parent", Column("status", String(), nullable=True))
+        op.alter_column("parent", "code", existing_type=String(), nullable=False)
+        op.create_unique_constraint("uq_parent_code", "parent", ["code"])
+        op.drop_constraint("fk_child_parent", "child", type_="foreignkey")
+        op.create_foreign_key("fk_child_parent_restrict", "child", "parent", ["parent_id"], ["id"])
+        op.alter_column("child", "parent_id", existing_type=Integer(), nullable=False)
+        op.create_index("ix_parent_active", "parent", ["status"], unique=True,
+                        postgresql_where=text("status = 'active'"))
+        check_foreign_keys(connection)
+        inspector = inspect(connection)
+        assert [fk["name"] for fk in inspector.get_foreign_keys("child")] == ["fk_child_parent_restrict"]
+        assert [c["nullable"] for c in inspector.get_columns("child") if c["name"] == "parent_id"] == [False]
+        assert [u["name"] for u in inspector.get_unique_constraints("parent")] == ["uq_parent_code"]
+        index = next(i for i in inspector.get_indexes("parent") if i["name"] == "ix_parent_active")
+        assert str(index["dialect_options"]["sqlite_where"]) == "status = 'active'"
+        # Rebuilding the parent kept every child row instead of cascading.
+        assert connection.exec_driver_sql("SELECT id, parent_id FROM child ORDER BY id").all() == [(10, 1), (11, 2)]
+        connection.exec_driver_sql("INSERT INTO child VALUES (12, 99)")
+        with pytest.raises(RuntimeError, match="child"):
+            check_foreign_keys(connection)
+        connection.exec_driver_sql("DELETE FROM child WHERE id = 12")
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA foreign_keys = ON")
+        with pytest.raises(RuntimeError, match="foreign_keys=OFF"):
+            Operations(MigrationContext.configure(connection, opts={AUTO_BATCH_OPTION: True})).add_column(
+                "parent", Column("note", String()))
+    engine.dispose()
 
 
 def test_sub_microsecond_timestamps_fail_before_serialization():

@@ -149,7 +149,8 @@ requires those checks. Application models keep their hosted column types: a
 PostgreSQL `JSONB` column runs as JSON, and `Numeric` runs as a SQLite number exact
 to about 15 significant digits, the precision the client's float64 frames carry on
 every engine. Unsigned 64-bit integers and arrays are rejected, naming the column.
-Revision code that runs PostgreSQL-only SQL must check `op.get_bind().dialect.name`. Do not use the shared environment database as the default
+Revisions need no SQLite variants: column and constraint changes run through Alembic
+batch mode. Only raw PostgreSQL SQL must check `op.get_bind().dialect.name`. Do not use the shared environment database as the default
 integration-test fixture.
 
 ## Finish verification and switch back
