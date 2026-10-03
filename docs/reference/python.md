@@ -43,6 +43,10 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `MetaTableCompiledSQLVersion` | `typing` | constant |
 | `MetaTableContract` | `metatables.models` | class |
 | `MetaTableForeignKeyPayload` | `metatables.models` | class |
+| `MetaTableImpact` | `metatables.models` | class |
+| `MetaTableImpactBlocker` | `metatables.models` | class |
+| `MetaTableImpactEdge` | `metatables.models` | class |
+| `MetaTableImpactNode` | `metatables.models` | class |
 | `MetaTableIndexPayload` | `metatables.models` | class |
 | `MetaTableManagementMode` | `typing` | constant |
 | `MetaTableMigrationConnection` | `metatables.models` | class |

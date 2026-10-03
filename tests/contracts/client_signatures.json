@@ -60,6 +60,10 @@
       "parameters": "cls, request: ManagedMetaTableFinalizeRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, on_status: Callable[[str], Any] | None=None, **kwargs: Any",
       "returns": "ManagedMetaTableFinalizeResponse"
     },
+    "MetaTable.get_impact": {
+      "parameters": "self, *, action: MetaTableImpactAction, delete_referencing_meta_tables: bool=True, delete_referencing_time_index_meta_tables: bool=True, override_schema_management_protection: bool=False, timeout: int | float | tuple[float, float] | None=None",
+      "returns": "MetaTableImpact"
+    },
     "MetaTable.get_schema_graph": {
       "parameters": "self, *, depth: int=1, include_incoming: bool=False, timeout: int | float | tuple[float, float] | None=None",
       "returns": "dict[str, Any]"

@@ -38,6 +38,10 @@
     "MetaTableCompiledSQLVersion",
     "MetaTableContract",
     "MetaTableForeignKeyPayload",
+    "MetaTableImpact",
+    "MetaTableImpactBlocker",
+    "MetaTableImpactEdge",
+    "MetaTableImpactNode",
     "MetaTableIndexPayload",
     "MetaTableManagementMode",
     "MetaTableMigrationConnection",
@@ -720,6 +724,22 @@
         }
       ],
       "tests": []
+    },
+    {
+      "model": "MetaTable",
+      "method": "get_impact",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{table_uid}/impact/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_impact_preflight_matches_cascade_rules"
+      ]
     },
     {
       "model": "MetaTable",
@@ -1807,6 +1827,22 @@
         }
       ],
       "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_impact",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/{table_uid}/impact/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_remaining_client_routes.py::test_public_impact_preflight_matches_cascade_rules"
+      ]
     },
     {
       "model": "TimeIndexMetaTable",

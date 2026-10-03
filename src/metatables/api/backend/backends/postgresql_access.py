@@ -177,14 +177,6 @@ class PostgreSQLAccess(DatabaseAccess):
             return False
         if row is None or row.relkind not in {"r", "p"}:
             raise SQLExecutionError(code="ordinary_table_required")
-        cascade = connection.execute(
-            text(
-                "SELECT 1 FROM pg_constraint WHERE contype='f' AND (conrelid=:oid OR confrelid=:oid) AND (confdeltype NOT IN ('a','r') OR confupdtype NOT IN ('a','r')) LIMIT 1"
-            ),
-            {"oid": row.oid},
-        ).first()
-        if cascade:
-            raise SQLExecutionError(code="cascading_foreign_key_unsupported")
         trigger = connection.execute(
             text(
                 "SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE t.tgrelid=:oid AND NOT t.tgisinternal AND p.prosecdef LIMIT 1"
@@ -203,6 +195,39 @@ class PostgreSQLAccess(DatabaseAccess):
             owner = "CURRENT_USER" if hypertable else "mt_owner"
             connection.exec_driver_sql(f"ALTER TABLE {relation} OWNER TO {owner}")
         return trigger is None
+
+    def cascade_targets(self, connection, table):
+        relation = f"{quote(table.physical_schema or 'public')}.{quote(table.physical_table_name)}"
+        # Partition copies (conparentid) act on behalf of the top-level constraint.
+        rows = connection.execute(
+            text(
+                "SELECT n.nspname, c.relname, k.confdeltype, k.confupdtype "
+                "FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid "
+                "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE k.contype='f' AND k.conparentid=0 "
+                "AND k.confrelid=to_regclass(:relation) "
+                "AND (k.confdeltype NOT IN ('a','r') OR k.confupdtype NOT IN ('a','r'))"
+            ),
+            {"relation": relation},
+        ).all()
+        actions = {"a": "no action", "r": "restrict", "c": "cascade", "n": "set null", "d": "set default"}
+        targets = {(schema, name, actions[delete], actions[update]) for schema, name, delete, update in rows}
+        if targets and connection.execute(
+            text("SELECT to_regclass('_timescaledb_catalog.chunk') IS NOT NULL")
+        ).scalar():
+            # Chunk constraints modify their hypertable's rows.
+            for schema, name, delete, update in list(targets):
+                hypertable = connection.execute(
+                    text(
+                        "SELECT h.schema_name, h.table_name FROM _timescaledb_catalog.chunk c "
+                        "JOIN _timescaledb_catalog.hypertable h ON h.id=c.hypertable_id "
+                        "WHERE c.schema_name=:schema AND c.table_name=:name"
+                    ),
+                    {"schema": schema, "name": name},
+                ).first()
+                if hypertable:
+                    targets.discard((schema, name, delete, update))
+                    targets.add((*hypertable, delete, update))
+        return targets
 
     def reconcile(self, session, *, inspect_objects=False):
         if inspect_objects:
