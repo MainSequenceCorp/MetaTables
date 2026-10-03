@@ -1101,9 +1101,6 @@ def _collection_create_row_from_registration_request(
     cadence = getattr(request, "cadence", None)
     if cadence not in (None, ""):
         row["cadence"] = str(cadence)
-    partition_strategy = getattr(request, "partition_strategy", None)
-    if partition_strategy not in (None, ""):
-        row["partition_strategy"] = str(partition_strategy)
     return row
 def _validate_provider_runtime_data_source(
     *,

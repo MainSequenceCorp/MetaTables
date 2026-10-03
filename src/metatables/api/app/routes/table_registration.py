@@ -22,6 +22,7 @@ from metatables.api.backend.backends.operations import (
     PhysicalTableOutcomeUnknown,
     create_physical_table,
 )
+from metatables.api.backend.backends.timescale import TimescaleError, convert_time_index_table
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
@@ -29,7 +30,7 @@ from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.operations.register_catalog import register_catalog_entry
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.models import MetaTable
+from metatables.api.backend.persistence.models import MetaTable, TimeIndexTable
 from metatables.api.backend.persistence.physical_operations import PhysicalOperationRepository
 from metatables.api.backend.persistence.table_response import project_meta_tables
 
@@ -52,7 +53,6 @@ class RegistrationRequest(BaseModel):
     introspect: bool = False
     time_index_name: str | None = None
     cadence: str | None = None
-    partition_strategy: str = 'backend_default'
     code_repository_context: dict[str, Any] | None = None
 
 class ReservationRequest(RegistrationRequest):
@@ -129,12 +129,14 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
             creator(source=source, schema_name=table.physical_schema, table_name=table.physical_table_name,
                     contract=table.table_contract, management_mode=table.management_mode,
                     foreign_key_targets=targets, if_not_exists=bool(provision.get('if_not_exists', True)))
+            if indexed:
+                convert_time_index_table(source, table, session.get(TimeIndexTable, table.uid))
         except PhysicalTableOutcomeUnknown:
             session.rollback()
             repo.require_reconciliation(operation_uid=operation_uid)
             session.commit()
             raise
-        except (PhysicalTableError, DataSourceAdmissionError, PhysicalConnectionUnavailable) as exc:
+        except (PhysicalTableError, DataSourceAdmissionError, PhysicalConnectionUnavailable, TimescaleError) as exc:
             session.rollback()
             repo.record_failed(operation_uid=operation_uid, safe_error_code=getattr(exc, 'code', 'data_source_unavailable'))
             session.commit()
@@ -162,7 +164,7 @@ def _failure(session, exc):
         raise HTTPException(exc.status_code, exc.code) from exc
     if isinstance(exc, (DataSourceIntegrationError, PhysicalConnectionUnavailable, PhysicalTableOutcomeUnknown, SQLAlchemyError)):
         raise HTTPException(503, 'Catalog or DataSource is unavailable.') from exc
-    raise HTTPException(409 if isinstance(exc, (PhysicalTableError, PhysicalIntrospectionError)) else 422,
+    raise HTTPException(409 if isinstance(exc, (PhysicalTableError, PhysicalIntrospectionError, TimescaleError)) else 422,
                         getattr(exc, 'code', str(exc))) from exc
 
 

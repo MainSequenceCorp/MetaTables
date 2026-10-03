@@ -64,12 +64,6 @@ _WRITE_FUNCTIONS = {
     "snapshot_postgresql_database_usage",
 }
 _TIMESCALE_FUNCTIONS = {
-    "add_compression_policy": "write",
-    "add_retention_policy": "write",
-    "get_compression_details": "read",
-    "get_compression_delta": "read",
-    "decompress_table_in_range": "write",
-    "get_next_scheduled_compression_job": "read",
     "get_timescaledb_extension_status": "read",
     "get_timescaledb_database_status": "read",
     "convert_usage_snapshot_table_to_hypertable": "write",
@@ -86,9 +80,6 @@ _METHODS = {
     "get_metadata_table_latest_value": "read",
     "get_and_set_table_latest_value_by_indices": "read",
     "delete_after_date": "write",
-    "hyper_exist": "read",
-    "get_retention_details": "read",
-    "verify_policies": "read",
 }
 
 
@@ -125,8 +116,6 @@ class _BoundOperations:
             @wraps(method)
             def checked(*args, **kwargs):
                 self._admit(_METHODS[name])
-                if name in {"hyper_exist", "get_retention_details", "verify_policies"}:
-                    self._require_timescale()
                 return method(*args, **kwargs)
 
             return checked

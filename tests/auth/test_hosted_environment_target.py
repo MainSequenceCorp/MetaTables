@@ -53,7 +53,7 @@ def test_runtime_descriptor_distinguishes_switch_target_from_active_environment(
     uid = uuid4()
     environment = HostedEnvironment(uid=str(uid), name="Development", status="verified")
     state = SimpleNamespace(config=SimpleNamespace(local_mode=local, developer_mode=True,
-        configuration_path=None, expected_host="127.0.0.1:18473"), workspace=None, bootstrap=None, hosted_bootstrap=None,
+        configuration_path=None, expected_host="127.0.0.1:18473"), workspace=None, bootstrap=None,
         binding=SimpleNamespace(source_uid=None), environment_cache=PlatformCache(),
         credential_store=SimpleNamespace(descriptor=lambda: dict(provider="unconfigured", status="uninitialized", error=None)))
     control = SimpleNamespace(instance_id="worker", error=None, shutdown=lambda: None) if switch_available else None

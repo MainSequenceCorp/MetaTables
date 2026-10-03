@@ -1,1 +1,12 @@
 local_mode_available: false
+# The hosted runtime database (ADR 0001, MetaTables #13). Names and public
+# settings only: the Environment Secret holds the URI with login and password.
+runtime_database:
+  engine: timescale_db
+  uri_secret: METATABLES_RUNTIME_DATABASE
+  default_schema: public
+  tls:
+    mode: require
+    ca_secret: null
+    client_certificate_secret: null
+    client_key_secret: null

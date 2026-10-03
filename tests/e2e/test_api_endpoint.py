@@ -45,7 +45,7 @@ def platform(monkeypatch):
     branches = {"api-branch": "development"}
     access = SimpleNamespace(
         resource_release_uid=release.uid, release_kind="fastapi",
-        routing=SimpleNamespace(state="routable"),
+        routing=SimpleNamespace(state="routable", active_revision_uid="revision-uid"),
         runtime_access=SimpleNamespace(state="ready", can_request=True, retry_after_ms=None),
         access={"rpc_url": "https://release.test/api/", "mode": "token", "token": "release-credential"},
     )
@@ -300,6 +300,14 @@ def test_unavailable_and_mismatched_release_are_not_cached(platform):
     platform.access.runtime_access.state = "ready"
     platform.access.resource_release_uid = "wrong"
     with pytest.raises(endpoint.ApiResolutionError, match="different deployment"):
+        endpoint.get_api_url()
+
+
+def test_release_that_never_served_is_not_deployed(platform):
+    # The deployment workflow creates the release before its first rollout.
+    platform.access.runtime_access.state = "unavailable"
+    platform.access.routing = SimpleNamespace(state="unavailable", active_revision_uid=None)
+    with pytest.raises(endpoint.ApiNotDeployedError, match="not been deployed in this Environment"):
         endpoint.get_api_url()
 
 

@@ -60,13 +60,8 @@ class PostgreSQLStorageHints(StrictStorageLayoutModel):
     uniqueness_method: Literal["btree"] = "btree"
 
 
-class TimescaleStorageHints(StrictStorageLayoutModel):
-    partitioning: Literal["backend_default", "hypertable"] = "backend_default"
-
-
 class StorageLayoutBackendHints(StrictStorageLayoutModel):
     postgresql: PostgreSQLStorageHints = Field(default_factory=PostgreSQLStorageHints)
-    timescale: TimescaleStorageHints = Field(default_factory=TimescaleStorageHints)
 
 
 class DynamicTableStorageLayoutV1(StrictStorageLayoutModel):
@@ -183,7 +178,6 @@ def build_default_storage_layout(
                 "secondary_index_method": "btree",
                 "uniqueness_method": "btree",
             },
-            "timescale": {"partitioning": "backend_default"},
         },
     }
 

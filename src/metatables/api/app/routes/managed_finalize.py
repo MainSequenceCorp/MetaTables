@@ -20,6 +20,11 @@ from metatables.api.backend.backends.operations import (
     PhysicalIntrospectionError,
     introspect_physical_table,
 )
+from metatables.api.backend.backends.timescale import (
+    TimescaleError,
+    convert_time_index_table,
+    ensure_hypertable,
+)
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
@@ -55,6 +60,10 @@ class FinalizeManagedRequest(BaseModel):
     alembic_version_meta_table_uid: UUID | None = None
     alembic_revision: str | None = Field(default=None, max_length=255)
     code_repository_context: dict[str, Any] | None = None
+
+
+def physical_hypertable_converter() -> Callable[..., None]:
+    return ensure_hypertable
 
 
 def physical_finalization_introspector() -> Callable[..., dict]:
@@ -97,6 +106,7 @@ def finalize_managed(
     session: Session = Depends(catalog_session),
     sources: DataSourceProvider = Depends(data_source_provider),
     physical_introspect: Callable[..., dict] = Depends(physical_finalization_introspector),
+    make_hypertable: Callable[..., None] = Depends(physical_hypertable_converter),
 ) -> dict:
     """Reconcile each requested row and return a per-table result envelope."""
     requested = list(dict.fromkeys(payload.meta_table_uids))
@@ -192,14 +202,11 @@ def finalize_managed(
                         index_names=list(spec.index_names),
                         storage_layout=spec.normalized_layout(),
                         cadence=spec.cadence,
-                        partition_strategy=(
-                            (authoring.get("time_indexed") or {}).get("partition_strategy")
-                            if isinstance(authoring, dict) else None
-                        ) or "backend_default",
                     )
                     session.add(specialization)
                     table.kind = "time_index"
                 table.physical_schema = contract["physical"]["schema"] or table.physical_schema
+                convert_time_index_table(source, table, specialization, convert=make_hypertable)
                 table.introspection_snapshot = snapshot
                 table.provisioning_status = "active"
                 table.protect_from_deletion = True
@@ -218,6 +225,15 @@ def finalize_managed(
                 error={
                     "code": getattr(exc, "code", "physical_contract_reconciliation_failed"),
                     "detail": "Physical table contract could not be reconciled.",
+                },
+            ))
+            continue
+        except (TimescaleError, PhysicalConnectionUnavailable) as exc:
+            rows.append(_row(
+                table, uid, previous=previous, specialization=specialization, exists=True,
+                error={
+                    "code": getattr(exc, "code", "data_source_unavailable"),
+                    "detail": "The TimescaleDB hypertable could not be created.",
                 },
             ))
             continue

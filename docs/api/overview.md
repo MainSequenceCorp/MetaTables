@@ -36,10 +36,14 @@ readiness check. Configure and verify both dependencies before serving storage
 traffic.
 
 `GET /runtime-context/` initializes the application before any catalog tables exist.
-It reports mode, SDK display context, bootstrap state and the active source. Settings
-uses `/runtime-bootstrap/configure/`, `/migrate/` and `/activate/` to inspect, explicitly
-initialize, or select the runtime database. Both modes use the same flow; startup never
-runs Alembic. See [runtime bootstrap](../operations/catalog-migrations.md).
+It reports mode, SDK display context, bootstrap state and the active source. Its
+`bootstrap.managed_by` is `deployment` in Hosted, where the deployment's migration Job
+initializes the declared runtime database and Settings is read-only
+([hosted runtime](../operations/hosted-runtime.md#api-pods-and-settings)). It is
+`settings` in Local, where Settings uses `/runtime-bootstrap/configure/`, `/migrate/`
+and `/activate/` to inspect, explicitly initialize, or select the SQLite file; Hosted
+answers 409 to those three. Startup never runs Alembic. See
+[runtime bootstrap](../operations/catalog-migrations.md).
 Local mode also exposes `POST /runtime-bootstrap/destroy-local/` for an explicit,
 confirmed workspace reset. It removes the selected local database and returns to
 initialization without running migrations. Hosted runtimes reject this endpoint.
@@ -51,7 +55,10 @@ complete worker restart and returns 202. Disabled/unsupervised switching returns
 403; active work returns 409. After acceptance, application
 requests receive 503 while the worker drains. Clients reload `/runtime-context/`
 and clear their views after a new instance appears. Admin sends
-`X-MetaTables-Runtime-Instance`; an old value is rejected with 409.
+`X-MetaTables-Runtime-Instance`; a value from a previous runtime is rejected with
+409. The identity names the runtime binding (mode, runtime database, DataSource,
+activation and catalog revision), so it survives an API restart or deploy and is
+the same on every pod.
 
 `GET /runtime-context/` reports `is_admin` and the admitted `user_uid`.
 Application migration availability is independent of API provider configuration:

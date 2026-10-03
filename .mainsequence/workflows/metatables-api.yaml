@@ -6,5 +6,35 @@ resources:
     spec:
       source_path: api/metatables/main.py
       automatic_deployment: true
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
       min_scale: 1
       revision_retention_count: 3
+
+  - key: migrate-system
+    kind: job
+    spec:
+      name: MetaTables system migrations
+      execution_path: jobs/migrate_system.py
+      cpu_request: "1"
+      memory_request: "1"
+      max_runtime_seconds: 1800
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+
+execution:
+  steps:
+    image:
+      prepare_image: metatables-api
+
+    migrate:
+      run_job: migrate-system
+      image_from: image
+      needs: [image]
+
+    deploy_api:
+      deploy: metatables-api
+      image_from: image
+      needs: [migrate]

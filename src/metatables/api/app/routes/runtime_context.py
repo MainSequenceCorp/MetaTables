@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
 from metatables.api.app.platform_cache import PlatformCache
 from metatables.api.app.runtime import data_source_provider
+from metatables.api.app.runtime_control import runtime_instance_id
 from metatables.api.backend.integrations.local_workspace import source_descriptor
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.runtime_contract import HostedEnvironment, RuntimeContext
@@ -79,7 +80,7 @@ def runtime_context(
         "local_mode": state.config.local_mode,
         "local_mode_available": deployment.local_mode_available,
         "runtime_switch_available": deployment.local_mode_available and control is not None and control.shutdown is not None,
-        "runtime_instance_id": control.instance_id if control else None,
+        "runtime_instance_id": runtime_instance_id(state) if control else None,
         "runtime_switch_error": control.error if control else None,
         "api_endpoint": f"http://{state.config.expected_host}" if state.config.local_mode else str(request.base_url).rstrip("/"),
         "hosted_environment": environment,
@@ -87,7 +88,6 @@ def runtime_context(
         "git_source": source_descriptor(workspace.source) if workspace else None,
         "data_source_selection": selection,
         "bootstrap": state.bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.bootstrap else None,
-        "hosted_bootstrap": state.hosted_bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.hosted_bootstrap else None,
         "data_source_error": None,
         "data_source": None, "dialect": None, "paramstyle": None,
         "default_schema": None,

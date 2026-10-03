@@ -63,36 +63,22 @@ def test_settings_are_available_but_catalog_routes_wait_for_bootstrap(hosted):
     assert hosted.client.post('/runtime-bootstrap/activate/').status_code == 409
 
 
-def test_admin_can_register_runtime_datasource_before_hosted_catalog_exists(hosted):
+def test_undeclared_hosted_runtime_points_to_the_deployment(hosted):
+    bootstrap = hosted.client.get('/runtime-context/').json()['bootstrap']
+    assert bootstrap['status'] == 'unconfigured' and bootstrap['managed_by'] == 'deployment'
+    assert 'declares no runtime database' in bootstrap['error'] and not bootstrap['can_configure']
+    # Registrations live in the runtime catalog; nothing is kept before it exists.
     body = {'display_name': 'Primary hosted database', 'class_type': 'postgresql', 'configuration': {
         'host': 'db.example.invalid', 'port': 5432, 'database_name': 'metatables',
         'database_user': 'metatables', 'ssl_mode': 'disable'}}
     created = hosted.client.post('/data-sources/', json=body)
-    assert created.status_code == 201, created.text
-    source = created.json()
-    assert source['display_name'] == 'Primary hosted database'
-    assert source['status'] == 'REGISTERED'
-    listed = hosted.client.get('/data-sources/')
-    assert listed.status_code == 200
-    assert [row['uid'] for row in listed.json()['results']] == [source['uid']]
-    assert hosted.client.get(f"/data-sources/{source['uid']}/summary/").status_code == 200
-    assert hosted.client.get('/runtime-context/').json()['bootstrap']['status'] == 'unconfigured'
-
-
-def test_registered_runtime_datasource_can_be_edited_and_removed_before_selection(hosted):
-    body = {'display_name': 'First connection', 'class_type': 'postgresql', 'configuration': {
-        'host': 'db.example.invalid', 'port': 5432, 'database_name': 'metatables',
-        'database_user': 'metatables', 'ssl_mode': 'disable'}}
-    created = hosted.client.post('/data-sources/', json=body)
-    assert created.status_code == 201, created.text
-    uid = created.json()['uid']
-    updated = hosted.client.patch(f'/data-sources/{uid}/', json={'display_name': 'Renamed connection'})
-    assert updated.status_code == 200, updated.text
-    assert updated.json()['display_name'] == 'Renamed connection'
-    assert hosted.client.get(f'/data-sources/{uid}/').json()['display_name'] == 'Renamed connection'
-    removed = hosted.client.delete(f'/data-sources/{uid}/')
-    assert removed.status_code == 204, removed.text
+    assert created.status_code == 409 and 'deployment' in created.json()['detail']
     assert hosted.client.get('/data-sources/').json()['count'] == 0
+    configure = {'display_name': 'x', 'class_type': 'postgresql', 'configuration': body['configuration']}
+    for route, payload in (('configure', configure), ('migrate', None), ('activate', None)):
+        response = hosted.client.post(f'/runtime-bootstrap/{route}/', json=payload)
+        assert response.status_code == 409 and 'deployment manages' in response.json()['detail'], route
+    assert hosted.client.post('/runtime-bootstrap/select/', json={'source_uid': str(uuid4())}).status_code == 404
 
 
 @pytest.mark.parametrize('outcome', ['not_found', 'unavailable', 'wrong_uid'])

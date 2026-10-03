@@ -344,7 +344,7 @@ class PhysicalOperation(Base):
             name="uq_physical_operation_idempotency",
         ),
         CheckConstraint(
-            "operation_kind IN ('create_table', 'drop_table', 'clear_table', 'schema_migration')",
+            "operation_kind IN ('create_table', 'drop_table', 'clear_table', 'schema_migration', 'timescale_policy')",
             name="ck_physical_operation_kind",
         ),
         CheckConstraint(
@@ -385,7 +385,6 @@ class TimeIndexTable(Base):
     index_names: Mapped[list] = mapped_column(JSON, nullable=False)
     storage_layout: Mapped[dict] = mapped_column(JSON, nullable=False)
     cadence: Mapped[str | None] = mapped_column(String(32))
-    partition_strategy: Mapped[str | None] = mapped_column(String(32))
     index_stats: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
 

@@ -229,8 +229,8 @@ def test_migration_comparison_does_not_initialize_a_missing_database(bootstrap_c
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Reading migration status must not migrate"))
     descriptor = client.get("/runtime-context/").json()["bootstrap"]
     assert descriptor["current_revisions"] == []
-    assert descriptor["required_revisions"] == ["0008_upload_receipts"]
-    assert descriptor["pending_revisions"] == ["0001_initial", "0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access", "0006_local_credentials", "0007_external_relation_names", "0008_upload_receipts"]
+    assert descriptor["required_revisions"] == ["0009_timescale_policies"]
+    assert descriptor["pending_revisions"] == ["0001_initial", "0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access", "0006_local_credentials", "0007_external_relation_names", "0008_upload_receipts", "0009_timescale_policies"]
     assert descriptor["migration_status"] == "pending"
     assert not path.exists()
 
@@ -240,14 +240,14 @@ def test_migration_comparison_reads_database_changes_after_activation(bootstrap_
     client, _, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200
     manager = client.app.state.runtime.bootstrap
-    assert manager.current == ["0008_upload_receipts"]
+    assert manager.current == ["0009_timescale_policies"]
     with manager.engine.begin() as connection:
         connection.exec_driver_sql("UPDATE metatables_catalog_version SET version_num='0001_initial'")
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Refreshing must not migrate"))
     descriptor = client.get("/runtime-context/").json()["bootstrap"]
     assert descriptor["current_revisions"] == ["0001_initial"]
-    assert descriptor["required_revisions"] == ["0008_upload_receipts"]
-    assert descriptor["pending_revisions"] == ["0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access", "0006_local_credentials", "0007_external_relation_names", "0008_upload_receipts"]
+    assert descriptor["required_revisions"] == ["0009_timescale_policies"]
+    assert descriptor["pending_revisions"] == ["0002_security_model", "0003_run_log_capture", "0004_historical_run_graphs", "0005_database_access", "0006_local_credentials", "0007_external_relation_names", "0008_upload_receipts", "0009_timescale_policies"]
     assert descriptor["migration_status"] == "pending"
     assert descriptor["active"] is True
 
@@ -265,14 +265,14 @@ def test_migration_comparison_reads_new_files_without_restarting(bootstrap_clien
     original = Path(boot.migration_config().get_main_option("script_location"))
     shutil.copytree(original / "versions", root / "versions")
     (root / "versions/0007_pending.py").write_text(
-        "revision = '0007_pending'\ndown_revision = '0008_upload_receipts'\n"
+        "revision = '0007_pending'\ndown_revision = '0009_timescale_policies'\n"
         "branch_labels = None\ndepends_on = None\n")
     configuration = Config()
     configuration.set_main_option("script_location", str(root))
     monkeypatch.setattr(boot, "migration_config", lambda: configuration)
     monkeypatch.setattr(boot, "upgrade_catalog", lambda engine: pytest.fail("Reading files must not migrate"))
     descriptor = client.get("/runtime-context/").json()["bootstrap"]
-    assert descriptor["current_revisions"] == ["0008_upload_receipts"]
+    assert descriptor["current_revisions"] == ["0009_timescale_policies"]
     assert descriptor["required_revisions"] == ["0007_pending"]
     assert descriptor["pending_revisions"] == ["0007_pending"]
     assert descriptor["migration_status"] == "pending"
@@ -299,7 +299,7 @@ def test_migration_comparison_reports_unknown_revision_and_read_failures(bootstr
     assert response.status_code == 200
     descriptor = response.json()["bootstrap"]
     assert descriptor["migration_status"] == "unavailable"
-    assert descriptor["required_revisions"] == ["0008_upload_receipts"]
+    assert descriptor["required_revisions"] == ["0009_timescale_policies"]
     assert descriptor["migration_error"]
     assert "private password" not in response.text
 
@@ -425,7 +425,7 @@ def test_configuration_change_waits_for_requests_and_migration_leases(bootstrap_
         assert not path.exists()
     finally:
         control.active = 0
-    control.hold_migration(uuid4())
+    control.hold_migration(uuid4(), client.app.state.runtime)
     assert client.post("/runtime-bootstrap/migrate/").status_code == 409
     assert not path.exists()
 
@@ -579,7 +579,7 @@ def test_destroy_local_waits_for_requests_and_migration_connections(bootstrap_cl
         assert client.post("/runtime-bootstrap/destroy-local/", json=destroy_body(path)).status_code == 409
     finally:
         control.active = 0
-    lease = control.hold_migration(client.app.state.runtime.identity.user_uid)
+    lease = control.hold_migration(client.app.state.runtime.identity.user_uid, client.app.state.runtime)
     assert client.post("/runtime-bootstrap/destroy-local/", json=destroy_body(path)).status_code == 409
     assert path.exists()
     from uuid import UUID

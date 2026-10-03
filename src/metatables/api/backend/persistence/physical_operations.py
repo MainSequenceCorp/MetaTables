@@ -13,7 +13,7 @@ from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import MetaTable, PhysicalOperation, utc_now
 
-OperationKind = Literal["create_table", "drop_table", "clear_table", "schema_migration"]
+OperationKind = Literal["create_table", "drop_table", "clear_table", "schema_migration", "timescale_policy"]
 _SAFE_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,99}\Z")
 
 
@@ -31,7 +31,7 @@ class PhysicalOperationRepository:
         idempotency_key: str,
         requested_by_user_uid: UUID | None = None,
     ) -> tuple[PhysicalOperation, bool]:
-        if operation_kind not in ("create_table", "drop_table", "clear_table", "schema_migration"):
+        if operation_kind not in OperationKind.__args__:
             raise CatalogInvariantError("Unknown physical operation kind")
         if (
             not isinstance(idempotency_key, str)

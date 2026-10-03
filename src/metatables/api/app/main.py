@@ -34,6 +34,7 @@ from metatables.api.app.routes.table_update_pipeline import router as table_upda
 from metatables.api.app.routes.time_index_delete import router as time_index_delete_router
 from metatables.api.app.routes.time_index_reads import router as time_index_reads_router
 from metatables.api.app.routes.time_index_stats import router as time_index_stats_router
+from metatables.api.app.routes.timescale_policies import router as timescale_policies_router
 from metatables.api.app.routes.update_batch import router as update_batch_router
 from metatables.api.app.routes.update_chunk_insert import router as update_chunk_insert_router
 from metatables.api.app.routes.update_constants import router as update_constants_router
@@ -115,9 +116,6 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         finally:
             if bootstrap:
                 bootstrap.close()
-            hosted_bootstrap = _app.state.runtime.hosted_bootstrap
-            if hosted_bootstrap:
-                hosted_bootstrap.close()
 
     service = FastAPI(title="MetaTables API", version="0.1.0", lifespan=lifespan)
     from metatables.api.backend.backends.contracts import SQLExecutionError
@@ -176,6 +174,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(table_filter_router)
     service.include_router(table_patch_router)
     service.include_router(time_index_stats_router)
+    service.include_router(timescale_policies_router)
     service.include_router(update_constants_router)
     service.include_router(update_details_router)
     service.include_router(batch_update_details_router)

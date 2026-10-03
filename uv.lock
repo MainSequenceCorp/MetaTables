@@ -599,7 +599,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.1"
+version = "9.0.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -620,9 +620,9 @@ dependencies = [
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8a/73/612ace9e27a13bab3ef85bec4759da8c4b7098bc9fa7c358964925f74e45/mainsequence-9.0.1.tar.gz", hash = "sha256:8d29962d277564dc254038923e968ec586eee96a8496efbc66e39f51b1189305", size = 352217, upload-time = "2026-10-01T08:49:58.803Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7f/e4/22e6207f49aa3d770a7f8b9fbc5b2cbedeb5ad456226190dfa31360350b3/mainsequence-9.0.4.tar.gz", hash = "sha256:e79595f04984ccd59813474f0c42d6be78cd2c498569efa7bfffb5afe93f34de", size = 361627, upload-time = "2026-10-02T14:10:13.982Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/93/d9348e412adb4c9b6f1cf541b6a93bfa7d23e8af3892a56b0800f2a92ee9/mainsequence-9.0.1-py3-none-any.whl", hash = "sha256:8f584055df38083a953b6434b1f7fe34c31ff8db731c6146949dcc711e3d9ef1", size = 247586, upload-time = "2026-10-01T08:49:57.244Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/8f/53ebebe3549d1750cd9b29d73793080f7951ca152ce3ca71e8e61c8ac56d/mainsequence-9.0.4-py3-none-any.whl", hash = "sha256:405ae7ccd683a1e760bdad701b44a6da0a8f904f7a2f93fd57158a2336aaade4", size = 255273, upload-time = "2026-10-02T14:10:12.605Z" },
 ]
 
 [package.optional-dependencies]
@@ -632,7 +632,7 @@ server = [
 
 [[package]]
 name = "mainsequence-metatable"
-version = "0.1.6"
+version = "0.1.8"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -687,7 +687,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.110,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "keyring", specifier = ">=25,<26" },
-    { name = "mainsequence", extras = ["server"], specifier = ">=9.0.1,<10" },
+    { name = "mainsequence", extras = ["server"], specifier = ">=9.0.4,<10" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "numpy" },
     { name = "opentelemetry-api" },

@@ -161,5 +161,6 @@ After execution, the client closes its database connection and calls
 `finalize-managed` with actual revision IDs (or explicit null at base). Finalization
 reconciles physical contracts, dropped provider tables and SQL permission projections.
 The former `/application-migrations/upgrade/` endpoint and provider allowlist are
-removed. MetaTables system migrations continue through Settings. See
+removed. MetaTables system migrations run in the hosted deployment's migration Job,
+or through Settings in Local mode. See
 [ADR 0013](../adr/api/0013-application-owned-migrations.md).

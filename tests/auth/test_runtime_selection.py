@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from metatables.api.app.configuration import DeploymentConfiguration
 from metatables.api.app.main import create_app
 from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
-from metatables.api.app.runtime_control import RuntimeControl, write_state
+from metatables.api.app.runtime_control import RuntimeControl, runtime_instance_id, write_state
 from metatables.api.backend.integrations.local_workspace import select_local_workspace
 from metatables.api.backend.persistence.database import create_catalog_engine
 from metatables.api.backend.persistence.models import (
@@ -69,10 +69,38 @@ def test_configuration_is_strict(tmp_path, content):
         DeploymentConfiguration.load(path)
 
 
+def test_runtime_instance_names_the_binding_not_the_process():
+    # MetaTables #14: processes and pods serving one binding report one ID.
+    def state(local_mode=False, **changes):
+        bootstrap = {"candidate": {"class_type": "timescale_db", "configuration": {
+            "host": "db.example.invalid", "database_name": "development"}},
+            "uid": "18ed2ff3-4f87-47b7-9160-ead1c942ed1f", "selected_source_uid": None,
+            "active": True, "current": ["0008_upload_receipts"]} | changes
+        return SimpleNamespace(config=SimpleNamespace(local_mode=local_mode), bootstrap=SimpleNamespace(**bootstrap))
+
+    binding = runtime_instance_id(state())
+    assert runtime_instance_id(state()) == binding
+    for changed in (state(local_mode=True), state(uid=str(uuid4())), state(active=False),
+                    state(current=["0009_next"]), state(candidate={"class_type": "timescale_db",
+                        "configuration": {"host": "db.example.invalid", "database_name": "other"}})):
+        assert runtime_instance_id(changed) != binding
+
+
+def test_restart_with_the_same_binding_keeps_open_pages_valid(runtime):
+    before = runtime.client.get("/runtime-context/").json()["runtime_instance_id"]
+    restarted = create_app(runtime.app.state.runtime.config)
+    with TestClient(restarted, base_url="http://127.0.0.1:18473", client=("127.0.0.1", 50000),
+                    headers={"X-MetaTables-Local-Token": "t" * 48}) as client:
+        assert client.get("/runtime-context/").json()["runtime_instance_id"] == before
+        assert client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": before}).status_code == 200
+        stale = client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": "previous-binding"})
+        assert stale.status_code == 409
+
+
 def test_switch_drains_and_hands_off_without_changing_binding(runtime):
     context = runtime.client.get("/runtime-context/").json()
     assert context["local_mode_available"] and context["runtime_switch_available"]
-    assert context["runtime_instance_id"] == runtime.control.instance_id
+    assert context["runtime_instance_id"] == runtime_instance_id(runtime.app.state.runtime)
     binding = runtime.app.state.runtime.binding
     result = runtime.client.post("/runtime-mode/", json={"mode": "hosted"})
     assert result.status_code == 202, result.text
@@ -83,53 +111,63 @@ def test_switch_drains_and_hands_off_without_changing_binding(runtime):
     assert runtime.client.get("/data-sources/").status_code == 503
 
 
-def test_hosted_source_can_be_saved_before_switch_without_changing_local_binding(runtime, monkeypatch):
-    from metatables.api.app.bootstrap import RuntimeBootstrap
-
-    inspect = RuntimeBootstrap.inspect
-    migrations = RuntimeBootstrap.migration_descriptor
-    def inspect_without_remote_connection(self):
-        if self.config.local_mode:
-            return inspect(self)
-        self.status, self.error, self.current = "migration_required", None, []
-    def migration_without_remote_connection(self):
-        if self.config.local_mode:
-            return migrations(self)
-        return dict(current_revisions=[], required_revisions=self.expected,
-                    pending_revisions=self.expected, migration_status="pending", migration_error=None)
-    monkeypatch.setattr(RuntimeBootstrap, "inspect", inspect_without_remote_connection)
-    monkeypatch.setattr(RuntimeBootstrap, "migration_descriptor", migration_without_remote_connection)
-
-    before = runtime.client.get("/runtime-context/").json()
-    candidate = {"display_name": "Hosted catalog", "class_type": "postgresql", "configuration": {
-        "host": "db.example.invalid", "port": 5432, "database_name": "metatables",
-        "database_user": "metatables", "ssl_mode": "disable"}}
-    registered = runtime.client.post("/data-sources/", json=candidate)
+def test_local_mode_lists_its_catalog_and_has_no_hosted_selection(runtime):
+    registered = runtime.client.post("/data-sources/", json={"display_name": "Reporting", "class_type": "postgresql",
+        "configuration": {"host": "db.example.invalid", "database_name": "reports", "database_user": "reader"}})
     assert registered.status_code == 201, registered.text
     uid = registered.json()["uid"]
     listed = runtime.client.get("/data-sources/").json()
     assert {row["uid"] for row in listed["results"]} == {uid, str(runtime.workspace.data_source.uid)}
-    assert next(row for row in listed["results"] if row["class_type"] == "sqlite")["can_manage"] is False
-    assert runtime.client.get(f"/data-sources/{uid}/summary/").status_code == 200
-    response = runtime.client.post("/runtime-bootstrap/hosted/select/", json={"source_uid": uid})
-    assert response.status_code == 200, response.text
-    after = runtime.client.get("/runtime-context/").json()
-    assert after["local_mode"] is True
-    assert after["runtime_instance_id"] == before["runtime_instance_id"]
-    assert after["bootstrap"]["active"] is True
-    assert after["data_source"] == before["data_source"]
-    assert after["hosted_bootstrap"]["candidate"]["display_name"] == "Hosted catalog"
-    assert after["hosted_bootstrap"]["selected_source_uid"] == uid
-    assert runtime.client.get(f"/data-sources/{uid}/").json()["can_manage"] is False
-    assert runtime.client.patch(f"/data-sources/{uid}/", json={"display_name": "Changed"}).status_code == 409
-    assert runtime.client.delete(f"/data-sources/{uid}/").status_code == 409
-    assert not runtime.events and not (runtime.root / "request.json").exists()
-    saved = json.loads((runtime.root / ".local/runtime-data-sources.json").read_text())
-    assert saved["hosted"]["display_name"] == "Hosted catalog"
-    assert saved["local"]["class_type"] == "sqlite"
-    rejected = runtime.client.post("/runtime-bootstrap/hosted/select/", json={"source_uid": str(uuid4())})
-    assert rejected.status_code == 404
-    assert runtime.client.get("/runtime-context/").json()["hosted_bootstrap"]["candidate"]["display_name"] == "Hosted catalog"
+    assert runtime.client.post("/runtime-bootstrap/select/", json={"source_uid": uid}).status_code == 404
+    bootstrap = runtime.client.get("/runtime-context/").json()["bootstrap"]
+    assert bootstrap["managed_by"] == "settings" and bootstrap["can_configure"] and bootstrap["declaration"] is None
+    assert runtime.client.patch(f"/data-sources/{uid}/", json={"display_name": "Reporting warehouse"}).status_code == 200
+    assert json.loads((runtime.root / ".local/runtime-data-sources.json").read_text()).keys() == {"local"}
+
+
+def test_hosted_mode_uses_the_deployment_declared_database(tmp_path, monkeypatch):
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.api.app.bootstrap import RuntimeBootstrap
+    configuration = tmp_path / "configuration.yaml"
+    configuration.write_text("local_mode_available: false\nruntime_database:\n  engine: timescale_db\n"
+                             "  uri_secret: METATABLES_RUNTIME_DATABASE\n  default_schema: public\n")
+    secret_uid = uuid4()
+    reads = []
+    def read_secret(name):
+        reads.append(name)
+        return secret_uid, "postgresql://metatables_dev:s3cr%40t@tunnel.example.invalid:20989/development"
+    monkeypatch.setattr("metatables.api.app.runtime_database.read_secret", read_secret)
+    def inspect_without_remote_connection(self):
+        self.status, self.error, self.current = "migration_required", None, []
+    monkeypatch.setattr(RuntimeBootstrap, "inspect", inspect_without_remote_connection)
+    monkeypatch.setattr(RuntimeBootstrap, "migration_descriptor", lambda self: dict(
+        current_revisions=[], required_revisions=self.expected, pending_revisions=self.expected,
+        migration_status="pending", migration_error=None))
+    instances = []
+    for _ in range(2):  # Two pods, or one pod restarted, agree on everything.
+        app = create_app(RuntimeConfig(local_mode=False, configuration_path=configuration))
+        app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4(), is_admin=True)
+        with TestClient(app) as client:
+            context = client.get("/runtime-context/")
+            assert "s3cr" not in context.text
+            bootstrap = context.json()["bootstrap"]
+            assert bootstrap["managed_by"] == "deployment" and not bootstrap["can_configure"]
+            assert bootstrap["declaration"]["uri_secret"] == "METATABLES_RUNTIME_DATABASE"
+            assert bootstrap["candidate"]["class_type"] == "timescale_db"
+            assert {key: bootstrap["candidate"]["configuration"][key] for key in (
+                "host", "port", "database_name", "database_user", "password_secret_uid", "ssl_mode", "default_schema")} == {
+                "host": "tunnel.example.invalid", "port": 20989, "database_name": "development",
+                "database_user": "metatables_dev", "password_secret_uid": str(secret_uid), "ssl_mode": "require",
+                "default_schema": "public"}
+            credentials = app.state.runtime.credential_store
+            assert credentials.resolve(secret_uid, "database_password") == "s3cr@t"
+            for route in ("configure", "migrate", "activate"):
+                assert client.post(f"/runtime-bootstrap/{route}/", json={}).status_code in {409, 422}
+            assert client.post("/runtime-bootstrap/migrate/").json()["detail"].startswith("The deployment manages")
+            assert client.post("/runtime-bootstrap/select/", json={"source_uid": str(uuid4())}).status_code == 404
+            instances.append(context.json()["runtime_instance_id"])
+    assert instances[0] == instances[1] and reads == ["METATABLES_RUNTIME_DATABASE"] * 2
+    assert not (tmp_path / ".local").exists()
 
 
 def test_registered_sources_can_be_managed_before_runtime_selection(runtime, monkeypatch):
@@ -151,10 +189,9 @@ def test_registered_sources_can_be_managed_before_runtime_selection(runtime, mon
     assert runtime.client.get("/runtime-source-candidates/").status_code == 404
 
 
-def test_password_registration_and_rotation_store_only_secret_uid_before_switch(runtime, monkeypatch):
+def test_local_password_registration_and_rotation_use_local_credentials(runtime, monkeypatch):
     from mainsequence.client import Secret
 
-    from metatables.api.app.source_registrations import registry_path
     created = []
     from metatables.api.backend.integrations.local_credentials import LocalCredentialStore
     original_create = LocalCredentialStore.create
@@ -173,10 +210,9 @@ def test_password_registration_and_rotation_store_only_secret_uid_before_switch(
     response = runtime.client.patch(f"/data-sources/{uid}/", json={"password": "second-password"})
     assert response.status_code == 200, response.text
     assert response.json()["configuration"]["password_secret_uid"] == str(created[1][0])
-    saved = registry_path(SimpleNamespace(app=runtime.app)).read_text()
-    assert "first-password" not in saved and "second-password" not in saved
+    # Local registrations stay in the local catalog; nothing reaches the Hosted registry.
+    assert not (runtime.root / ".local/runtime-source-candidates.json").exists()
     assert created[0][1] == "first-password" and created[1][1] == "second-password"
-    assert "password" not in json.loads(saved)[uid]
 
 
 def test_disabled_capability_and_unsupervised_process_cannot_switch(runtime):

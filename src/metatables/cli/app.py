@@ -226,9 +226,23 @@ def runtime_status() -> None:
 
 @runtime.command("initialize")
 def runtime_initialize() -> None:
-    """Explicitly apply the selected API's system migrations."""
+    """Explicitly apply a Local API's system migrations; hosted deployments migrate their declared database."""
     from metatables.runtime import initialize_runtime
     _execute(initialize_runtime)
+
+
+@runtime.command("upgrade")
+def runtime_upgrade() -> None:
+    """Verify, migrate and register the runtime database this deployment declares, before a rollout."""
+    _execute(_upgrade_runtime)
+
+
+def _upgrade_runtime() -> dict:
+    # The deployment's migration Job: it reads configuration.yaml and the
+    # Environment Secret itself, so a first deployment initializes the runtime.
+    from metatables.api.app.bootstrap import deploy_runtime_database
+    from metatables.api.app.runtime import resolve_sdk_user_identity
+    return deploy_runtime_database(resolve_sdk_user_identity().user_uid)
 
 
 @contextmanager
@@ -239,6 +253,11 @@ def _client_transport():
     from metatables.endpoint import api_endpoint_scope
     target = urlsplit(os.environ.get("METATABLES_API_URL", ""))
     if os.environ.get("METATABLES_LOCAL_TOKEN") and target.scheme == "http" and target.hostname == "127.0.0.1":
+        with api_endpoint_scope():
+            yield
+        return
+    if os.environ.get("MAINSEQUENCE_AUTH_MODE") in {"runtime_credential", "session_jwt"}:
+        # Deployed runtimes and Main Sequence Jobs keep their platform-issued auth.
         with api_endpoint_scope():
             yield
         return

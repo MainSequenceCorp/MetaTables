@@ -23,6 +23,8 @@ class RuntimeBootstrapDescriptor(BaseModel):
     status: Literal["unconfigured", "migration_required", "registration_required", "migrating", "ready", "incompatible", "unavailable"]
     error: str | None = None
     candidate: dict | None = None
+    managed_by: Literal["settings", "deployment"] = "settings"
+    declaration: dict | None = None
     current_revisions: list[str]
     required_revisions: list[str]
     pending_revisions: list[str] = Field(default_factory=list)
@@ -61,7 +63,6 @@ class RuntimeContext(BaseModel):
     data_source_selection: Literal["local_workspace", "catalog_default", "runtime_override", "runtime_binding"] = "catalog_default"
     data_source_error: str | None = None
     bootstrap: RuntimeBootstrapDescriptor | None = None
-    hosted_bootstrap: RuntimeBootstrapDescriptor | None = None
     dialect: Literal["sqlite", "postgresql", "mysql", "mssql"] | None
     paramstyle: Literal["named", "pyformat", "qmark"] | None
     data_source: dict | None
@@ -72,7 +73,7 @@ class RuntimeContext(BaseModel):
         if self.data_source is None or self.data_source_error:
             raise DataSourceResolutionError(
                 "The MetaTables API has no usable runtime DataSource. "
-                "Configure and initialize it in the application's Settings page."
+                "Initialize it in Settings in Local mode; a hosted API's deployment initializes its declared runtime database."
             )
         uid = self.data_source.get("uid")
         if not isinstance(uid, str) or not uid.strip():
