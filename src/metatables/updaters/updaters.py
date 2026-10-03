@@ -308,7 +308,8 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
                         logger.warning(
                             f"Could not bind filtered arguments for "
                             f"{cls_to_inspect.__name__}.__init__; skipping for config. "
-                            f"Error: {exc}"
+                            f"Error: {exc}",
+                            exc_info=True,
                         )
                         continue
 

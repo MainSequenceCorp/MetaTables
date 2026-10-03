@@ -1,11 +1,14 @@
 """Versioned JSON transfer budgets, shared by the API and Python client."""
 
 import json
+import logging
 import time
 from contextvars import ContextVar
 from threading import Lock
 
 from pydantic import BaseModel, ConfigDict, Field
+
+logger = logging.getLogger(__name__)
 
 
 class TransferLimits(BaseModel):
@@ -59,6 +62,7 @@ class OperationCancellation:
             try:
                 callback()
             except Exception:
+                logger.warning("Disconnect callback failed", exc_info=True)
                 pass  # The request's database operation reports its own outcome.
 
 

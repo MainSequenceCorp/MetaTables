@@ -40,14 +40,14 @@ def download_source(spec: dict) -> bytes:
             return response.read(50 * 1024 * 1024 + 1)
     except urllib.error.HTTPError as exc:
         if exc.code not in (401, 403, 404) or not shutil.which('gh'):
-            raise RuntimeError('Admin source is unavailable. Check repository access or use --admin-path with an existing checkout.') from None
+            raise RuntimeError('Admin source is unavailable. Check repository access or use --admin-path with an existing checkout.') from exc
         # Use only an existing gh session. Never expose its token or stderr.
         result = subprocess.run(['gh', 'api', f"repos/{spec['repository']}/tarball/{spec['revision']}"], capture_output=True, timeout=60)
         if result.returncode:
             raise RuntimeError('Admin download requires repository access. Sign in with gh auth login or use --admin-path.')
         return result.stdout
-    except OSError:
-        raise RuntimeError('Could not download Admin. Check network access or use --admin-path.') from None
+    except OSError as error:
+        raise RuntimeError('Could not download Admin. Check network access or use --admin-path.') from error
 
 
 def _tree_digest(hashes: dict) -> str:
@@ -91,8 +91,8 @@ def _install_source(destination: Path, spec: dict) -> None:
         stage.mkdir()
         try:
             archive = tarfile.open(fileobj=io.BytesIO(payload), mode='r:gz')
-        except tarfile.TarError:
-            raise RuntimeError('Admin archive integrity check failed; no installation was published.') from None
+        except tarfile.TarError as exc:
+            raise RuntimeError('Admin archive integrity check failed; no installation was published.') from exc
         with archive:
             members = archive.getmembers()
             roots = {Path(member.name).parts[0] for member in members if member.name}

@@ -33,13 +33,13 @@ def drop_postgresql_table(
             with connection.cursor() as cursor:
                 configure_cursor(cursor, readonly=False, statement_timeout_ms=45000)
                 drop_relations(cursor, [sql.Identifier(schema, physical_table_name)])
-        except DATABASE_ERRORS:
+        except DATABASE_ERRORS as exc:
             try:
                 connection.rollback()
             except DATABASE_ERRORS:
                 pass
-            raise PhysicalTableDeleteError("physical_table_delete_failed") from None
+            raise PhysicalTableDeleteError("physical_table_delete_failed") from exc
         try:
             connection.commit()
-        except DATABASE_ERRORS:
-            raise PhysicalTableDeleteOutcomeUnknown() from None
+        except DATABASE_ERRORS as exc:
+            raise PhysicalTableDeleteOutcomeUnknown() from exc

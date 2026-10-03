@@ -114,12 +114,12 @@ def introspect_postgresql_table(
                 cursor.execute(_CONSTRAINTS_SQL, arguments)
                 constraints = [dict(row) for row in cursor.fetchall()]
             connection.rollback()
-        except DATABASE_ERRORS:
+        except DATABASE_ERRORS as exc:
             try:
                 connection.rollback()
             except DATABASE_ERRORS:
                 pass
-            raise PhysicalIntrospectionError("physical_table_introspection_failed") from None
+            raise PhysicalIntrospectionError("physical_table_introspection_failed") from exc
     return {
         "dialect": "postgresql",
         "schema_name": schema,

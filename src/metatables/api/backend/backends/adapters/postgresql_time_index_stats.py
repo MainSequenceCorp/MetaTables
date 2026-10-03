@@ -83,10 +83,10 @@ def fetch_postgresql_index_statistics(
                             branch = branch.setdefault(str(value), {})
                         branch[str(row[len(dimensions) - 1])] = _timestamp(row[-1])
             connection.rollback()
-        except DATABASE_ERRORS:
+        except DATABASE_ERRORS as exc:
             try:
                 connection.rollback()
             except DATABASE_ERRORS:
                 pass
-            raise PhysicalIndexStatisticsError("time_index_statistics_failed") from None
+            raise PhysicalIndexStatisticsError("time_index_statistics_failed") from exc
     return PhysicalIndexStatistics(global_max=global_max, coordinate_max=coordinate_max)

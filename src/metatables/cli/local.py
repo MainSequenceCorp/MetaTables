@@ -139,8 +139,8 @@ def check_ports(ports: list[int]) -> None:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(('127.0.0.1', port))
-            except OSError:
-                raise RuntimeError(f'Loopback port {port} is unavailable. Choose another --port or --admin-port.') from None
+            except OSError as exc:
+                raise RuntimeError(f'Loopback port {port} is unavailable. Choose another --port or --admin-port.') from exc
 
 
 def _stop(signum: int, frame: object) -> None:

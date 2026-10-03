@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import traceback
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import RLock
@@ -99,6 +100,7 @@ class RunFileHandler(logging.Handler):
         except Exception:
             self.failed = True
             print("MetaTables local log capture is unavailable for this run.", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
 
     def close(self):
         try:
@@ -106,6 +108,8 @@ class RunFileHandler(logging.Handler):
                 self.writer.close("failed" if self.failed else "complete")
         except Exception:
             self.failed = True
+            print("MetaTables local log capture could not be closed for this run.", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
         finally:
             super().close()
 
@@ -147,6 +151,7 @@ def run_log_context(run, *, update_uid, output_table_uid, update_hash, execution
                         "MetaTables local log directory is unavailable; this run cannot expose local logs.",
                         file=sys.stderr,
                     )
+                    traceback.print_exc(file=sys.stderr)
             if announce:
                 logger.info("metatables.update.started")
             try:

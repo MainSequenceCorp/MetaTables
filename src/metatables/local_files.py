@@ -34,9 +34,9 @@ def process_lock(path: Path, *, timeout: float = 0, shared: bool = False):
             try:
                 fcntl.flock(stream, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
                 break
-            except BlockingIOError:
+            except BlockingIOError as exc:
                 if time.monotonic() >= deadline:
-                    raise RuntimeError(f'Another MetaTables process is using {path.parent}. Stop it before changing this installation or launching this project again.') from None
+                    raise RuntimeError(f'Another MetaTables process is using {path.parent}. Stop it before changing this installation or launching this project again.') from exc
                 time.sleep(0.1)
         try:
             yield

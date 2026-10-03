@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import ipaddress
 import json
+import logging
 import os
 import socket
 from dataclasses import dataclass, field, replace
@@ -38,6 +39,8 @@ from metatables.api.backend.integrations.runtime_binding import (
     RuntimeStorageBinding,
 )
 from metatables.runtime_contract import HostedEnvironment
+
+logger = logging.getLogger(__name__)
 
 LOCAL_TOKEN_HEADER = "X-MetaTables-Local-Token"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -245,6 +248,7 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
         try:
             bootstrap.configure(candidate, None)
         except Exception:
+            logger.exception("Saved or declared runtime configuration is invalid")
             bootstrap.status = "unavailable"
             bootstrap.error = ("Saved runtime configuration is invalid. Configure the DataSource again in Settings."
                                if config.local_mode else "The declared runtime database configuration is invalid. "

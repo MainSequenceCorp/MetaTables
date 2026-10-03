@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,8 @@ from metatables.local_run_logs import (
 )
 from metatables.log_contract import MAX_ROWS, LogCapture, log_row, timestamp
 
+logger = logging.getLogger(__name__)
+
 MAX_RUNS = 20
 SNAPSHOT_TTL = 600
 MAX_SNAPSHOTS = 32
@@ -35,6 +38,7 @@ def capture_for_run(state, job_run_uid=None):
                 exclude_none=True
             )
         except (OSError, RuntimeError, ValueError):
+            logger.warning("Local run-log store is unavailable", exc_info=True)
             return {"mode": "unavailable", "status": "unavailable"}
     return (
         {"mode": "hosted", "job_run_uid": str(job_run_uid), "status": "pending"}
@@ -99,8 +103,8 @@ def _query(params):
             start, end = timestamp(start), timestamp(end)
             if end <= start or end - start > timedelta(days=7):
                 raise ValueError()
-    except (ValueError, TypeError):
-        raise HTTPException(422, "Invalid log bounds or filters.") from None
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid log bounds or filters.") from exc
     return {
         "limit": limit,
         "level": level,
@@ -148,6 +152,7 @@ def _hosted(run, capture, query, start, end, budget, jobs):
                 return rows, "available", bool(cursor)
         return rows, "available", True
     except Exception:
+        logger.exception("Hosted run-log read failed")
         return rows, "error", bool(rows)
 
 
@@ -161,8 +166,8 @@ def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
             offset = int(offset_text)
             if offset < 0:
                 raise ValueError()
-        except ValueError:
-            raise HTTPException(422, "Invalid log cursor.") from None
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid log cursor.") from exc
         snapshot = cache.get(token)
         if snapshot["signature"] != signature:
             raise HTTPException(422, "Log cursor belongs to a different query or runtime.")
@@ -175,8 +180,8 @@ def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
 
                 with store_lock(Path(capture.directory)):
                     _validate(capture)
-            except (OSError, RuntimeError, ValueError):
-                raise HTTPException(410, "The local log store changed. Refresh the logs.") from None
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise HTTPException(410, "The local log store changed. Refresh the logs.") from exc
         if not segments_exist(snapshot["segments"]):
             raise HTTPException(410, "Log segments expired. Refresh the logs.")
     else:
@@ -213,6 +218,7 @@ def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
                         segments.extend(files)
                         captures.append(capture)
                     except (OSError, RuntimeError, ValueError):
+                        logger.warning("Local run-log segment read failed", exc_info=True)
                         status = "error"
                 else:
                     status = "expired"

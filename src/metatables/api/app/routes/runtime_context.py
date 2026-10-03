@@ -1,5 +1,6 @@
 """Authenticated application initialization and effective storage settings."""
 
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -12,6 +13,8 @@ from metatables.api.app.runtime_control import runtime_instance_id
 from metatables.api.backend.integrations.local_workspace import source_descriptor
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.runtime_contract import HostedEnvironment, RuntimeContext
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Runtime"])
 
@@ -31,10 +34,12 @@ def verified_environment(uid: UUID | None) -> HostedEnvironment:
             is_production=environment.is_production,
             required_repository_branch=environment.required_repository_branch)
     except ApiError as exc:
+        logger.warning("Hosted environment lookup failed", exc_info=True)
         return HostedEnvironment(uid=str(uid), status="not_found" if exc.status_code == 404 else "unavailable")
     except DoesNotExist:
         return HostedEnvironment(uid=str(uid), status="not_found")
     except Exception:
+        logger.exception("Hosted environment lookup failed")
         return HostedEnvironment(uid=str(uid), status="unavailable")
 
 
@@ -52,6 +57,7 @@ def developer_hosted_environment(cache: PlatformCache[UUID, HostedEnvironment]) 
         uid = get_code_repository_context().organization_environment_uid
         return cached_environment(cache, UUID(uid) if uid else None)
     except Exception:
+        logger.exception("Hosted environment resolution failed")
         return HostedEnvironment(uid=None, status="unavailable")
 
 
@@ -103,9 +109,12 @@ def runtime_context(
         uid = state.binding.source_uid or provider.default_uid()
         metadata = provider.metadata(uid)
     except DataSourceIntegrationError as exc:
+        if exc.code != "default_data_source_not_configured":
+            logger.warning("Runtime DataSource metadata is unavailable", exc_info=True)
         result["data_source_error"] = "data_source_not_configured" if exc.code == "default_data_source_not_configured" else "data_source_unavailable"
         return result
     except (KeyError, ValueError, RuntimeError, SQLAlchemyError):
+        logger.warning("Runtime DataSource metadata is unavailable", exc_info=True)
         result["data_source_error"] = "data_source_unavailable"
         return result
     if metadata is None:

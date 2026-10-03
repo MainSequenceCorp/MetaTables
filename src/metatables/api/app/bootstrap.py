@@ -177,6 +177,7 @@ class RuntimeBootstrap:
                 raise ValueError("Database heads do not match the migration files")
             result["migration_status"] = "pending" if pending else "up_to_date"
         except Exception:
+            logger.warning("Database revision is not compatible with the migration files", exc_info=True)
             result.update(migration_status="incompatible",
                           migration_error="The database revision is not compatible with these migration files. Review the migration history before applying changes.")
         return result
@@ -201,6 +202,7 @@ class RuntimeBootstrap:
                         self.error = "Multiple legacy local databases are saved. Choose the existing local runtime file in Settings; no database has been replaced."
                         return None
             except (OSError, ValueError):
+                logger.warning("Saved runtime selection cannot be read", exc_info=True)
                 self.error = "Saved runtime selection cannot be read. Configure the DataSource again."
                 return None
         if self.workspace:
@@ -214,9 +216,11 @@ class RuntimeBootstrap:
         try:
             self.declaration, candidate, self.credential_store = declared_database(self.config, self.credential_store)
         except RuntimeDatabaseError as exc:
+            logger.warning("Declared runtime database is unavailable", exc_info=True)
             self.status, self.error = exc.status, str(exc)
             return None
         except RuntimeError as exc:
+            logger.warning("Declared runtime database is incompatible", exc_info=True)
             self.status, self.error = "incompatible", str(exc)
             return None
         return candidate
@@ -307,6 +311,7 @@ class RuntimeBootstrap:
                         if script.get_revision(revision) is None:
                             raise ValueError("Unknown revision")
                 except Exception:
+                    logger.warning("Database has an unsupported MetaTables migration revision", exc_info=True)
                     self.status, self.error = "incompatible", "The database has an unsupported MetaTables migration revision. Earlier development databases require recreation."
                     return
                 if set(self.current) != set(self.expected):
@@ -345,8 +350,10 @@ class RuntimeBootstrap:
                     self.uid = row.uid
                     self.status = "ready"
         except (BootstrapError, CatalogConfigurationError) as exc:
+            logger.warning("Runtime database is incompatible", exc_info=True)
             self.status, self.error = "incompatible", str(exc)
         except CredentialStoreError as exc:
+            logger.warning("Runtime credential store is unavailable", exc_info=True)
             self.status, self.error = "unavailable", exc.message
         except Exception as exc:
             cause = log_failure("Cannot verify the selected database or its Alembic history", exc)
@@ -422,15 +429,15 @@ class RuntimeBootstrap:
             self.inspect()
             if isinstance(exc, CredentialStoreError):
                 self.error = exc.message
-                raise BootstrapError(exc.message) from None
+                raise BootstrapError(exc.message) from exc
             from metatables.api.backend.backends.contracts import SQLExecutionError
             if isinstance(exc, SQLExecutionError):
                 self.error = f"Database access setup failed ({exc.code}). Check the DataSource password Secret and database permissions, then retry setup."
-                raise BootstrapError(self.error) from None
+                raise BootstrapError(self.error) from exc
             if privilege_error := insufficient_privilege(exc):
                 self.error = (f"Database setup failed: {privilege_error}. The DataSource login must own the runtime "
                               "database and every object in it; see the DataSource database privileges.")
-                raise BootstrapError(self.error) from None
+                raise BootstrapError(self.error) from exc
             cause = log_failure("MetaTables migration or registration failed", exc)
             self.error = (f"MetaTables migration or registration failed ({cause}). The runtime was not activated; "
                           "inspect the database before retrying. The log has the full error.")
@@ -460,8 +467,8 @@ class RuntimeBootstrap:
                     stream = stack.enter_context(os.fdopen(descriptor, "a"))
                     try:
                         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        raise BootstrapError("Another local initialization is in progress. Retry when it finishes.") from None
+                    except BlockingIOError as error:
+                        raise BootstrapError("Another local initialization is in progress. Retry when it finishes.") from error
                 files = local_store_files(self.workspace)
                 saved = json.loads(self.saved_path.read_text()) if self.saved_path.exists() else {}
                 if "local" in saved:
@@ -484,7 +491,7 @@ class RuntimeBootstrap:
         except BootstrapError:
             raise
         except RuntimeError as exc:
-            raise BootstrapError(str(exc)) from None
+            raise BootstrapError(str(exc)) from exc
         except Exception as exc:
             cause = log_failure("Unable to finish local database destruction", exc)
             message = f"Unable to finish local database destruction ({cause}). Check file access and retry."
@@ -580,7 +587,7 @@ def mutation(request, caller):
         finally:
             control.cancel()
     except BootstrapError as exc:
-        raise HTTPException(409, str(exc)) from None
+        raise HTTPException(409, str(exc)) from exc
     finally:
         value.lock.release()
 
@@ -599,8 +606,8 @@ def configure(body: RuntimeSourceInput, request: Request, caller: AdmittedCaller
             value.configure(body, caller.user_uid)
         except BootstrapError:
             raise
-        except Exception:
-            raise BootstrapError("Invalid runtime DataSource configuration.") from None
+        except Exception as exc:
+            raise BootstrapError("Invalid runtime DataSource configuration.") from exc
         request.app.state.runtime = replace(request.app.state.runtime, data_sources=None, binding=RuntimeStorageBinding())
         return value.descriptor(caller.user_uid, is_admin=caller.is_admin)
 

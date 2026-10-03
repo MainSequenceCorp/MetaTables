@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
@@ -46,6 +47,8 @@ from metatables.api.backend.persistence.projections import (
     materialize_contract_projection,
     resolved_foreign_key_targets,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
@@ -157,6 +160,7 @@ def finalize_managed(
                 physical_table_name=table.physical_table_name,
             )
         except PhysicalIntrospectionError as exc:
+            logger.warning("Physical table introspection failed during finalization", exc_info=True)
             if exc.code == "physical_table_not_found":
                 if uid == version_root:
                     rows.append(_row(table, uid, previous=previous, specialization=specialization,
@@ -220,6 +224,7 @@ def finalize_managed(
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              exists=True, finalized=previous != "active"))
         except (CatalogInvariantError, ContractValidationError, IntegrityError) as exc:
+            logger.warning("Physical table contract could not be reconciled", exc_info=True)
             rows.append(_row(
                 table, uid, previous=previous, specialization=specialization, exists=True,
                 error={
@@ -229,6 +234,7 @@ def finalize_managed(
             ))
             continue
         except (TimescaleError, PhysicalConnectionUnavailable) as exc:
+            logger.warning("TimescaleDB hypertable could not be created", exc_info=True)
             rows.append(_row(
                 table, uid, previous=previous, specialization=specialization, exists=True,
                 error={

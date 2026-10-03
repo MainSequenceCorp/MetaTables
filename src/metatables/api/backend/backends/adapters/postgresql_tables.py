@@ -230,16 +230,16 @@ def create_physical_table(
             with connection.cursor() as cursor:
                 for statement in statements:
                     cursor.execute(statement)
-        except DATABASE_ERRORS:
+        except DATABASE_ERRORS as exc:
             try:
                 connection.rollback()
             except DATABASE_ERRORS:
                 pass
-            raise PhysicalTableError("physical_table_creation_failed") from None
+            raise PhysicalTableError("physical_table_creation_failed") from exc
         try:
             connection.commit()
-        except DATABASE_ERRORS:
-            raise PhysicalTableOutcomeUnknown() from None
+        except DATABASE_ERRORS as exc:
+            raise PhysicalTableOutcomeUnknown() from exc
     return {
         "created_or_already_exists": True,
         "schema_name": resolved_schema,

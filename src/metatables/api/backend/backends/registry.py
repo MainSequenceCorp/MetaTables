@@ -72,8 +72,8 @@ ENGINES = {
 def engine_descriptor(class_type):
     try:
         return ENGINES[class_type]
-    except KeyError:
-        raise DataSourceIntegrationError("unsupported_data_source_engine") from None
+    except KeyError as exc:
+        raise DataSourceIntegrationError("unsupported_data_source_engine") from exc
 
 
 def backend_for(source) -> DatabaseBackend:

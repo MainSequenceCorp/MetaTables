@@ -33,10 +33,10 @@ def drop_postgresql_tables(*, source, tables):
                 # RESTRICT drops the complete authorized set together and refuses
                 # collateral changes to unregistered database dependents.
                 drop_relations(cursor, identities, cascade=False)
-        except DATABASE_ERRORS:
+        except DATABASE_ERRORS as exc:
             conn.rollback()
-            raise PhysicalTableDeleteError('physical_table_delete_failed') from None
+            raise PhysicalTableDeleteError('physical_table_delete_failed') from exc
         try:
             conn.commit()
-        except DATABASE_ERRORS:
-            raise PhysicalTableDeleteOutcomeUnknown() from None
+        except DATABASE_ERRORS as exc:
+            raise PhysicalTableDeleteOutcomeUnknown() from exc

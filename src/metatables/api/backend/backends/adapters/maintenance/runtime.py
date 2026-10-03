@@ -241,8 +241,8 @@ def database_operations(
         bound = cls(source, uri, access, resolve_host)
         try:
             yield bound
-        except psycopg2.Error:
-            raise DatabaseOperationError("database_operation_failed") from None
+        except psycopg2.Error as exc:
+            raise DatabaseOperationError("database_operation_failed") from exc
         finally:
             bound._active = False
             bound._uri = None

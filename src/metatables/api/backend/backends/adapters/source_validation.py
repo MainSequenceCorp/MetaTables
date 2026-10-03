@@ -29,8 +29,8 @@ def validate_connection(source):
         elif source.class_type == "mysql":
             try:
                 import pymysql
-            except ImportError:
-                raise DataSourceIntegrationError("mysql_driver_unavailable") from None
+            except ImportError as exc:
+                raise DataSourceIntegrationError("mysql_driver_unavailable") from exc
             tls = None
             if settings.ssl_mode != "disable":
                 tls = ssl.create_default_context(cadata=settings.tls_ca_certificate)
@@ -58,8 +58,8 @@ def validate_connection(source):
         elif source.class_type == "mssql":
             try:
                 import pyodbc
-            except (ImportError, OSError):
-                raise DataSourceIntegrationError("mssql_driver_unavailable") from None
+            except (ImportError, OSError) as exc:
+                raise DataSourceIntegrationError("mssql_driver_unavailable") from exc
             values = {
                 "DRIVER": "ODBC Driver 18 for SQL Server",
                 "SERVER": f"tcp:{settings.host},{settings.port}",

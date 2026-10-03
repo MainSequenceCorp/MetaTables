@@ -74,9 +74,9 @@ def reconcile_database_permissions(actor=Depends(require_admin_actor),
     try:
         backend.access.initialize(session)
         session.commit()
-    except Exception:
+    except Exception as exc:
         session.rollback()
-        raise HTTPException(503, "Database permission reconciliation failed; caller SQL remains disabled.") from None
+        raise HTTPException(503, "Database permission reconciliation failed; caller SQL remains disabled.") from exc
     return {"ok": True, "data_source_uid": str(backend.source.uid)}
 
 
@@ -162,7 +162,7 @@ def replace_grants(session, actor, kind, uid, body):
             try:
                 validate_principal(principal_kind, principal_uid)
             except PrincipalUnavailable as exc:
-                raise HTTPException(422, str(exc)) from None
+                raise HTTPException(422, str(exc)) from exc
     lock_catalog(session)
     session.expire_all()
     row = authorize(session, actor, kind, uid, edit=True)
@@ -256,7 +256,7 @@ def effective_access(uid: UUID, user_uid: UUID | None = None, without_grant_uid:
             identity = validate_principal("user", user_uid)
             teams, _ = platform_facts(identity)
         except PrincipalUnavailable as exc:
-            raise HTTPException(422, str(exc)) from None
+            raise HTTPException(422, str(exc)) from exc
         subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams)
     contributions = GrantRepository(session).contributions(table=table, actor=subject)
     remaining = [g for g in contributions if g['grant_uid'] != str(without_grant_uid)]

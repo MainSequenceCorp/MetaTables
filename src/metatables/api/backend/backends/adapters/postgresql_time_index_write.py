@@ -176,10 +176,10 @@ def write_postgresql_time_index_chunk(
             except DATABASE_ERRORS:
                 pass
             if isinstance(exc, DATABASE_ERRORS):
-                raise TimeIndexWriteError("physical_time_index_write_failed") from None
+                raise TimeIndexWriteError("physical_time_index_write_failed") from exc
             raise
         try:
             conn.commit()
-        except DATABASE_ERRORS:
-            raise TimeIndexWriteOutcomeUnknown() from None
+        except DATABASE_ERRORS as error:
+            raise TimeIndexWriteOutcomeUnknown() from error
     return TimeIndexWriteSnapshot(inserted_count=len(records), multi_index_stats=stats)

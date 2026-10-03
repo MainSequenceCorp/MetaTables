@@ -897,10 +897,10 @@ class UpdateRunner:
                 return error_on_last_update, update_result
 
         except DependencyUpdateError as de:
-            self.logger.error("A dependency failed to update, halting the run.", error=de)
+            self.logger.error("A dependency failed to update, halting the run.", error=de, exc_info=True)
             error_to_raise = de
         except TimeoutError as te:
-            self.logger.error("The update process timed out.", error=te)
+            self.logger.error("The update process timed out.", error=te, exc_info=True)
             error_to_raise = te
         except Exception as e:
             self.logger.exception("An unexpected error occurred during the update run.")

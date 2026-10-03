@@ -86,12 +86,12 @@ class HostedAccess(DatabaseAccess):
                         return
                     try:
                         raw.commit()
-                    except Exception:
+                    except Exception as exc:
                         raise SQLExecutionError(
                             code="sql_write_outcome_unknown"
                             if write
                             else "compiled_sql_database_error"
-                        ) from None
+                        ) from exc
                 except BaseException:
                     if raw.is_valid:
                         raw.rollback()

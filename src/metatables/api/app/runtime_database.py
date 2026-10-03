@@ -46,9 +46,9 @@ def read_secret(name: str) -> tuple[UUID, str]:
         if not secret.uid or not value:
             raise ValueError("Empty Secret")
         return UUID(str(secret.uid)), value
-    except Exception:
+    except Exception as exc:
         raise RuntimeDatabaseError("unavailable", f"Cannot read the Environment Secret {name}. Create it in this "
-                                   "Environment, then deploy the API.") from None
+                                   "Environment, then deploy the API.") from exc
 
 
 def declaration(config):

@@ -80,7 +80,7 @@ def introspect_meta_table(
     except DataSourceIntegrationError as exc:
         raise HTTPException(status_code=503, detail="DataSource service is unavailable.") from exc
     except RelationError as exc:
-        raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from None
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
     except PhysicalIntrospectionError as exc:
         raise HTTPException(status_code=409, detail=exc.code) from exc
     session.commit()

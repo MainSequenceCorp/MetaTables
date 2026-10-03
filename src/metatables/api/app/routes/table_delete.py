@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from uuid import UUID
 
@@ -29,6 +30,8 @@ from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import MetaTable, MetaTableForeignKey, MetaTableGrant
 from metatables.api.backend.persistence.physical_operations import PhysicalOperationRepository
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
 
@@ -41,6 +44,7 @@ def _journal_reconciliation(session: Session, operation_uid: UUID) -> None:
         PhysicalOperationRepository(session).require_reconciliation(operation_uid=operation_uid)
         session.commit()
     except SQLAlchemyError:
+        logger.exception("Failed to record that the physical delete requires reconciliation")
         session.rollback()
 
 
@@ -133,6 +137,7 @@ def destroy_meta_table(
             repository.record_failed(operation_uid=operation_uid, safe_error_code=safe_code)
             session.commit()
         except SQLAlchemyError:
+            logger.exception("Failed to record the failed physical delete")
             session.rollback()
         status = exc.status_code if isinstance(exc, DataSourceAdmissionError) else 409
         if isinstance(exc, (DataSourceIntegrationError, PhysicalConnectionUnavailable)):

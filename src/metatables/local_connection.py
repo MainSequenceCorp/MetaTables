@@ -55,10 +55,10 @@ def read_development_client(path: Path) -> dict:
             raise ValueError("Connection belongs to another project.")
         if psutil.Process(pid).create_time() != values["process_created"]:
             raise ValueError("Stale launcher identity.")
-    except (OSError, KeyError, TypeError, ValueError, psutil.Error):
+    except (OSError, KeyError, TypeError, ValueError, psutil.Error) as exc:
         raise RuntimeError(
             "No current developer API connection. Start or restart 'metatables serve --local' in this project first."
-        ) from None
+        ) from exc
     return values
 
 

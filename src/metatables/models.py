@@ -2659,7 +2659,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
                 try:
                     fut.result()  # This will re-raise any exception caught in _do_request.
                 except Exception as e:
-                    logger.error("set_end_of_execution: request failed: %s", e)
+                    logger.exception("set_end_of_execution: request failed: %s", e)
 
             future.add_done_callback(_handle_exception)
             return future

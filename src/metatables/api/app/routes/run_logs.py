@@ -102,8 +102,8 @@ def update_logs(
     if request.query_params.get("run_uid"):
         try:
             statement = statement.where(UpdateRun.uid == UUID(request.query_params["run_uid"]))
-        except ValueError:
-            raise HTTPException(422, "Invalid run UID.") from None
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid run UID.") from exc
     runs = list(
         session.scalars(statement.order_by(UpdateRun.started_at.desc(), UpdateRun.uid).limit(21))
     )

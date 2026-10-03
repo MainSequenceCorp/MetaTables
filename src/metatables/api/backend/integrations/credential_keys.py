@@ -19,8 +19,8 @@ def decode_key(value):
         if len(result) != 32:
             raise ValueError()
         return result
-    except (ValueError, TypeError):
-        raise CredentialStoreError("credential_key_invalid") from None
+    except (ValueError, TypeError) as exc:
+        raise CredentialStoreError("credential_key_invalid") from exc
 
 
 def key_name(catalog_uid, key_id):
@@ -59,8 +59,8 @@ class NativeKeyProvider:
                 raise ValueError()
             self._backend = backend
             return backend
-        except Exception:
-            raise CredentialStoreError("credential_key_provider_unavailable") from None
+        except Exception as exc:
+            raise CredentialStoreError("credential_key_provider_unavailable") from exc
 
     def load(self, catalog_uid, key_id):
         name = key_name(catalog_uid, key_id)
@@ -68,8 +68,8 @@ class NativeKeyProvider:
             value = self.backend().get_password("MetaTables credentials", name)
         except CredentialStoreError:
             raise
-        except Exception:
-            raise CredentialStoreError("credential_key_unavailable") from None
+        except Exception as exc:
+            raise CredentialStoreError("credential_key_unavailable") from exc
         if value is None:
             raise CredentialStoreError("credential_key_unavailable")
         return decode_key(value)
@@ -85,8 +85,8 @@ class NativeKeyProvider:
             return decode_key(value)
         except CredentialStoreError:
             raise
-        except Exception:
-            raise CredentialStoreError("credential_key_unavailable") from None
+        except Exception as exc:
+            raise CredentialStoreError("credential_key_unavailable") from exc
 
 
 def _windows_private(path, *, create=False):
@@ -104,8 +104,8 @@ def _windows_private(path, *, create=False):
             entries = [entries]
         if not entries or any(e["type"] == "Allow" and e["sid"] not in {sid, "S-1-5-18"} for e in entries):
             raise ValueError()
-    except Exception:
-        raise CredentialStoreError("credential_key_file_unprotected") from None
+    except Exception as exc:
+        raise CredentialStoreError("credential_key_file_unprotected") from exc
 
 
 class FileKeyProvider:
@@ -134,8 +134,8 @@ class FileKeyProvider:
                 return decode_key(stream.read(256).strip())
         except CredentialStoreError:
             raise
-        except OSError:
-            raise CredentialStoreError("credential_key_unavailable") from None
+        except OSError as exc:
+            raise CredentialStoreError("credential_key_unavailable") from exc
 
     def provision(self, catalog_uid, key_id):
         path = self.path(catalog_uid, key_id)
@@ -156,8 +156,8 @@ class FileKeyProvider:
             return self.load(catalog_uid, key_id)
         except CredentialStoreError:
             raise
-        except OSError:
-            raise CredentialStoreError("credential_key_unavailable") from None
+        except OSError as exc:
+            raise CredentialStoreError("credential_key_unavailable") from exc
 
 
 def key_provider(settings, base_directory):

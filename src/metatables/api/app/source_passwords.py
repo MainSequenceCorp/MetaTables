@@ -1,5 +1,6 @@
 """Persist write-only credential fields through the runtime's CredentialStore."""
 
+import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -10,6 +11,8 @@ from metatables.api.backend.integrations.credential_store import (
     REFERENCE_PURPOSES,
     CredentialStoreError,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -34,7 +37,7 @@ def password_configuration(configuration: dict, password: SecretStr | None, cred
                 prepared.values[field] = str(uid)
         yield prepared
     except CredentialStoreError as exc:
-        raise HTTPException(503, exc.message) from None
+        raise HTTPException(503, exc.message) from exc
     finally:
         if not prepared.saved:
             for uid in reversed(created):
@@ -43,4 +46,4 @@ def password_configuration(configuration: dict, password: SecretStr | None, cred
                 except Exception:
                     # Local rows roll back with the session. Hosted cleanup
                     # compensates only newly created Secrets, never old refs.
-                    pass
+                    logger.exception("Failed to delete a newly created credential during rollback")

@@ -378,8 +378,8 @@ def _after_transaction_end(session, transaction):
     if committed and access is not None:
         try:
             access.finish_pending(session.get_bind())
-        except Exception:
-            raise SQLExecutionError(code="sql_permission_reconciliation_pending") from None
+        except Exception as exc:
+            raise SQLExecutionError(code="sql_permission_reconciliation_pending") from exc
 
 
 event.listen(Session, "after_commit", _after_commit)

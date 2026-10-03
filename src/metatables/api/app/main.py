@@ -4,12 +4,15 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.error_logging import configure_logging, log_translated
 from metatables.api.app.routes.column_search import router as column_search_router
 from metatables.api.app.routes.contract_validation import router as contract_validation_router
 from metatables.api.app.routes.data_sources import router as data_sources_router
@@ -99,6 +102,7 @@ from metatables.api.app.routes.update_crud import router as update_crud_router
 
 
 def create_app(config: RuntimeConfig | None = None) -> FastAPI:
+    configure_logging()
     selected = config or RuntimeConfig.from_environment()
 
     @asynccontextmanager
@@ -120,12 +124,18 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service = FastAPI(title="MetaTables API", version="0.1.0", lifespan=lifespan)
     from metatables.api.backend.backends.contracts import SQLExecutionError
 
+    @service.exception_handler(StarletteHTTPException)
+    async def http_error(request, error):
+        log_translated(request, error, error.status_code)
+        return await http_exception_handler(request, error)
+
     @service.exception_handler(SQLExecutionError)
     async def database_access_error(request, error):
         unavailable = error.code in {
             "sql_security_not_initialized", "sql_identity_secret_required",
             "sql_permission_reconciliation_pending", "sql_principal_permission_drift",
         } or error.code.endswith("outcome_unknown")
+        log_translated(request, error, 503 if unavailable else 400)
         return JSONResponse(status_code=503 if unavailable else 400,
                             content={"detail": {"code": error.code, "detail": error.detail}})
     from metatables.api.app.transfer import TransferMiddleware
@@ -135,8 +145,9 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
 
     @service.exception_handler(TransferError)
     async def transfer_error(request, error):
-        return JSONResponse(status_code=408 if isinstance(error, TransferDeadlineError) else 413,
-                            content={"detail": {"code": str(error)}})
+        status_code = 408 if isinstance(error, TransferDeadlineError) else 413
+        log_translated(request, error, status_code)
+        return JSONResponse(status_code=status_code, content={"detail": {"code": str(error)}})
 
     service.state.runtime = RuntimeState(config=selected)
     from metatables.api.app.runtime_control import RuntimeControl
@@ -154,6 +165,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
             if control is not None:
                 control.enter(request)
         except HTTPException as exc:
+            log_translated(request, exc, exc.status_code)
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         try:
             return await call_next(request)

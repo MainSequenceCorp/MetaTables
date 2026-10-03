@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import secrets
 from contextlib import nullcontext
 from uuid import UUID, uuid4
@@ -18,6 +19,8 @@ from metatables.api.backend.integrations.credential_store import (
 )
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import Credential, CredentialVault, DataSource
+
+logger = logging.getLogger(__name__)
 
 
 def _encode(value):
@@ -44,8 +47,8 @@ class LocalCredentialStore:
             return nullcontext(self.session)
         try:
             return self.factory()()
-        except (TypeError, AttributeError):
-            raise CredentialStoreError("credential_catalog_uninitialized") from None
+        except (TypeError, AttributeError) as exc:
+            raise CredentialStoreError("credential_catalog_uninitialized") from exc
 
     def transaction(self):
         if self.session is None:
@@ -56,8 +59,8 @@ class LocalCredentialStore:
     def vault(self, session):
         try:
             vault = session.get(CredentialVault, 1)
-        except SQLAlchemyError:
-            raise CredentialStoreError("credential_catalog_uninitialized") from None
+        except SQLAlchemyError as exc:
+            raise CredentialStoreError("credential_catalog_uninitialized") from exc
         if vault is None:
             raise CredentialStoreError("credential_catalog_uninitialized")
         return vault
@@ -72,8 +75,8 @@ class LocalCredentialStore:
                 _aad(vault.catalog_uid, vault.catalog_uid, "key_check", key_id, 1))
             if plain != b"MetaTables credential key v1":
                 raise ValueError()
-        except (InvalidTag, ValueError, KeyError, TypeError):
-            raise CredentialStoreError("credential_key_invalid") from None
+        except (InvalidTag, ValueError, KeyError, TypeError) as exc:
+            raise CredentialStoreError("credential_key_invalid") from exc
         return key
 
     def initialize(self, key_id="primary"):
@@ -137,8 +140,8 @@ class LocalCredentialStore:
         try:
             return AESGCM(key).decrypt(_decode(row.nonce), _decode(row.ciphertext),
                 _aad(vault.catalog_uid, row.uid, row.purpose, row.key_id, row.format_version)).decode("utf-8")
-        except (InvalidTag, ValueError, TypeError, UnicodeError):
-            raise CredentialStoreError("credential_authentication_failed") from None
+        except (InvalidTag, ValueError, TypeError, UnicodeError) as exc:
+            raise CredentialStoreError("credential_authentication_failed") from exc
 
     def resolve(self, uid, purpose):
         with self.context() as session:
@@ -189,4 +192,5 @@ class LocalCredentialStore:
         except CredentialStoreError as exc:
             return dict(provider="local_encrypted", status="uninitialized" if exc.code == "credential_catalog_uninitialized" else "unavailable", error=exc.message)
         except SQLAlchemyError:
+            logger.warning("Local credential catalog cannot be read", exc_info=True)
             return dict(provider="local_encrypted", status="unavailable", error="The local credential catalog cannot be read.")
