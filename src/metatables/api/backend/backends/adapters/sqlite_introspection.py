@@ -41,7 +41,9 @@ def introspect_sqlite_table(*, source, physical_schema, physical_table_name):
                     "INTEGER": "int64",
                     "JSON": "json",
                     "DATE": "date",
-                }.get(backend, "string")
+                    "NUMERIC": "numeric",
+                    "DECIMAL": "numeric",
+                }.get(backend.split("(", 1)[0].strip(), "string")
                 columns.append(
                     {
                         "name": item["name"],
@@ -118,20 +120,27 @@ def validate_sqlite_contract(contract):
     """Reject unsupported DDL before reserving catalog state or opening a store."""
     from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 
-    normalize_schema((contract.get("physical") or {}).get("schema"))
+    physical = contract.get("physical") or {}
+    normalize_schema(physical.get("schema"))
+    table = physical.get("table_name") or "the table"
+    # JSONB is stored as JSON and NUMERIC as SQLite numbers (about 15 significant
+    # digits, the precision the client's float64 frames already carry).
     for column in contract.get("columns", []):
         kind = str(column.get("data_type", "")).lower()
         backend = str(column.get("backend_type") or "").lower()
-        if kind in {"numeric", "decimal", "uint64"} or any(
-            t in backend for t in ("numeric", "decimal", "[]", "jsonb")
-        ):
+        if kind == "uint64" or "[]" in backend:
             raise DataSourceAdmissionError(
                 "unsupported_sqlite_type",
-                "SQLite does not support exact decimal, unsigned 64-bit integers, arrays, or PostgreSQL JSONB contracts.",
+                f"Column {column.get('name')!r} of {table} is {column.get('backend_type') or kind}; "
+                "SQLite has no unsigned 64-bit integer or array type.",
                 status_code=409,
+                field=f"table_contract.columns.{column.get('name')}",
             )
     for index in contract.get("indexes", []):
         if index.get("method") not in (None, "", "btree") or index.get("expression"):
             raise DataSourceAdmissionError(
-                "unsupported_sqlite_index", "SQLite supports column indexes only.", status_code=409
+                "unsupported_sqlite_index",
+                f"Index {index.get('name')!r} of {table} is not a column index; SQLite supports column indexes only.",
+                status_code=409,
+                field=f"table_contract.indexes.{index.get('name')}",
             )

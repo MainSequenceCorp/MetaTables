@@ -12,6 +12,7 @@ import time
 from collections import namedtuple
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 
 from psycopg2 import sql
@@ -63,6 +64,11 @@ def bind_value(value):
         return json.dumps(value.adapted, separators=(",", ":"), allow_nan=False)
     if isinstance(value, (dict, list)):
         return json.dumps(value, separators=(",", ":"), allow_nan=False)
+    if isinstance(value, Decimal):
+        # SQLite stores NUMERIC as INTEGER or REAL; keep integral values exact.
+        if value == value.to_integral_value() and -(2**63) <= value < 2**63:
+            return int(value)
+        return float(value)
     return value
 
 
@@ -178,6 +184,8 @@ def register_converters():
     sqlite3.register_converter("BOOLEAN", lambda v: v == b"1")
     sqlite3.register_converter("JSON", lambda v: json.loads(v.decode()))
     sqlite3.register_converter("DATE", lambda v: date.fromisoformat(v.decode()))
+    sqlite3.register_converter("NUMERIC", lambda v: Decimal(v.decode()))
+    sqlite3.register_converter("DECIMAL", lambda v: Decimal(v.decode()))
 
 
 @contextmanager

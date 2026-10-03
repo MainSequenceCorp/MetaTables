@@ -15,6 +15,7 @@ def run_mainsequence_alembic_env(
 
     from metatables.migrations import apply_mainsequence_migration_role
     from metatables.migrations.connection import migration_engine
+    from metatables.migrations.sqlite import AUTO_BATCH_OPTION, check_foreign_keys
 
     def migration_provider() -> Any:
         provider = context.config.attributes.get("mainsequence_migration_provider")
@@ -78,7 +79,17 @@ def run_mainsequence_alembic_env(
             "include_object": include_object,
             "compare_type": True,
             "compare_server_default": True,
+            # Generated revisions alter tables in batch blocks: plain ALTERs on
+            # PostgreSQL, copy-and-swap on the local SQLite runtime.
+            "render_as_batch": True,
+            AUTO_BATCH_OPTION: connection is not None and connection.dialect.name == "sqlite",
         }
+
+    def run(connection) -> None:
+        with context.begin_transaction():
+            context.run_migrations()
+            if connection.dialect.name == "sqlite":
+                check_foreign_keys(connection)
 
     def run_migrations_offline() -> None:
         context.configure(
@@ -95,16 +106,14 @@ def run_mainsequence_alembic_env(
         if connection is not None:
             apply_mainsequence_migration_role(connection, config)
             context.configure(connection=connection, **configure_kwargs(connection))
-            with context.begin_transaction():
-                context.run_migrations()
+            run(connection)
             return
 
         config.attributes.setdefault("mainsequence_migration_provider", migration_provider())
         with migration_engine(config) as engine, engine.connect() as connection:
             apply_mainsequence_migration_role(connection, config)
             context.configure(connection=connection, **configure_kwargs(connection))
-            with context.begin_transaction():
-                context.run_migrations()
+            run(connection)
 
     if context.is_offline_mode():
         run_migrations_offline()
