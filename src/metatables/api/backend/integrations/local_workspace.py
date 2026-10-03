@@ -165,7 +165,12 @@ def select_local_workspace(
         .resolve()
     )
     # The local runtime belongs to the laptop, not to a checkout: every project
-    # shares this file, and its identity follows only the file location.
+    # shares this file. A new file's identity follows its location; an existing
+    # file keeps the identity in its scope marker, so a moved runtime stays itself.
     path = root / "metatables.sqlite"
-    uid = uuid5(NAMESPACE_URL, "metatables:local-runtime:" + str(path))
+    marker = _read_marker(path.with_name(path.name + ".metatables-scope.json"))
+    if marker and marker.get("purpose") == "runtime":
+        uid = UUID(marker["workspace_uid"])
+    else:
+        uid = uuid5(NAMESPACE_URL, "metatables:local-runtime:" + str(path))
     return LocalWorkspace(uid, source, path)

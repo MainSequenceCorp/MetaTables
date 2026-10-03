@@ -1,6 +1,7 @@
 """One local runtime per laptop survives checkout and branch changes without platform sources."""
+import json
 from dataclasses import replace
-from uuid import uuid4
+from uuid import uuid4, uuid5
 
 import pytest
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
@@ -43,6 +44,17 @@ def test_checkouts_share_the_laptop_runtime(scope, tmp_path):
     assert other.uid == first.uid
     assert other.data_source.uid == first.data_source.uid
     assert other.catalog_path == first.catalog_path == tmp_path / 'stores' / 'metatables.sqlite'
+
+
+def test_existing_laptop_runtime_keeps_its_marker_identity(scope, tmp_path):
+    source, values = scope
+    moved = uuid4()
+    marker = tmp_path / 'stores' / 'metatables.sqlite.metatables-scope.json'
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps({'workspace_uid': str(moved), 'purpose': 'runtime'}))
+    workspace = select_local_workspace(source=replace(source, repository_root=tmp_path / 'new-project'), values=values)
+    assert workspace.uid == moved
+    assert workspace.data_source.uid == uuid5(moved, 'tables')
 
 
 @pytest.mark.parametrize('setting,value', [

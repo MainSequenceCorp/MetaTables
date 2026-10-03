@@ -46,7 +46,7 @@ def test_dry_run_reports_version_and_destinations_without_creating_project(tmp_p
     assert not project.exists()
 
 
-def test_copy_and_refresh_preserve_other_namespaces_and_deliver_portable_references(tmp_path, monkeypatch):
+def test_copy_and_refresh_replace_only_the_metatables_namespace_with_portable_references(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     unrelated = tmp_path / ".agents/skills/mainsequence/custom/SKILL.md"
     unrelated.parent.mkdir(parents=True)
@@ -64,7 +64,8 @@ def test_copy_and_refresh_preserve_other_namespaces_and_deliver_portable_referen
     assert second.exit_code == 0, second.output
     assert not stale.exists()
     assert unrelated.read_text() == "consumer instructions"
-    assert custom.read_text() == "custom"
+    # The SDK owns the whole namespace: folders the client does not ship are removed.
+    assert not custom.parent.exists()
     pin = (bundle / "PINNED_FROM.txt").read_text()
     assert f"pinned_version={version('mainsequence-metatable')}" in pin
     assert "library_name=mainsequence-metatable" in pin
