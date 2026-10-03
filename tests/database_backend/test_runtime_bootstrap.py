@@ -75,6 +75,8 @@ def test_runtime_bootstrap_is_explicit_and_uses_one_source(
         uri_uid = uuid4()
         monkeypatch.setattr(declared, "read_secret",
                             lambda name: (uri_uid, uri.render_as_string(hide_password=False)))
+        # The disposable server's login stands in for the shared runtime login.
+        monkeypatch.setattr(declared, "RUNTIME_LOGIN", engine.url.username)
         configuration.write_text(
             "local_mode_available: false\nruntime_database:\n"
             f"  engine: {engine_kind}\n  uri_secret: METATABLES_RUNTIME_DATABASE\n"

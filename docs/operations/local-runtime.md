@@ -99,12 +99,13 @@ Shared hosted deployments disable local mode. Switching affects the whole API in
 The default file is:
 
 ```text
-~/.local/share/metatables/<workspace-uid>/metatables.sqlite
+~/.local/share/metatables/metatables.sqlite
 ```
 
-`METATABLES_LOCAL_STORAGE_DIR` changes the root before workspace selection. Settings
-can configure an absolute SQLite file. The default workspace identity uses the
-checkout and repository, excluding Git branch, ref and commit. The selected file is
+The local runtime is one per laptop: every checkout, repository and branch uses the
+same file. `METATABLES_LOCAL_STORAGE_DIR` changes its directory. Settings can
+configure another absolute SQLite file. The local DataSource UID derives only from
+the file location. The selected file is
 stored under the single `local` entry in `.local/runtime-data-sources.json`. Branch
 changes and restarts reuse it, its credentials and its DataSource UID. Git context
 still describes the running code; changing that context requires restarting the API.

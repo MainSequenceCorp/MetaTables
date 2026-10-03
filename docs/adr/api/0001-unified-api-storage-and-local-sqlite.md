@@ -103,8 +103,10 @@ hosted runtime database is now declared by the deployment:
   keeps its own file, so each Environment's deployment reads its own file and
   Secret.
 - **Secret.** The database administrator creates it in each Environment, for
-  example `postgresql://login:password@host:5432/database`. Host, port, database,
-  login and password come only from the URI, certificates only from the named
+  example `postgresql://metatables:password@host:5432/database`. The login is the
+  code constant `metatables`, one per database server and shared by every
+  Environment's database on it; a URI with another login is refused. Host, port,
+  database and password come only from the URI, certificates only from the named
   Secrets. The runtime DataSource's `password_secret_uid` is the URI Secret's UID
   ([ADR 0009](0009-shared-credential-store.md)).
 - **Deployment.** On every deployment the `migrate-system` Job reads the

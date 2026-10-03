@@ -42,7 +42,7 @@ BASE = SimpleNamespace(resolve=lambda uid, purpose: f"base:{purpose}", create=la
 def test_uri_supplies_the_connection_and_configuration_the_rest(declare):
     config, secrets = declare(POSTGRESQL + "  default_schema: tables\n  tls:\n    mode: verify-full\n"
                               "    ca_secret: DATABASE_CA\n",
-                              uri="postgres://metatables_dev:p%40ss%3Aword@db.example.invalid/development",
+                              uri="postgres://metatables:p%40ss%3Aword@db.example.invalid/development",
                               DATABASE_CA="-----BEGIN CERTIFICATE-----")
     declared, candidate, credentials = declared_database(config, BASE)
     uri_uid = secrets["METATABLES_RUNTIME_DATABASE"][0]
@@ -52,7 +52,7 @@ def test_uri_supplies_the_connection_and_configuration_the_rest(declare):
         "host", "port", "database_name", "database_user", "default_schema", "ssl_mode",
         "password_secret_uid", "tls_ca_secret_uid")} == {
         "host": "db.example.invalid", "port": 5432, "database_name": "development",
-        "database_user": "metatables_dev", "default_schema": "tables", "ssl_mode": "verify-full",
+        "database_user": "metatables", "default_schema": "tables", "ssl_mode": "verify-full",
         "password_secret_uid": str(uri_uid), "tls_ca_secret_uid": str(secrets["DATABASE_CA"][0])}
     assert "p@ss" not in repr(candidate)
     # The URI Secret supplies only the login password; other references use the base store.
@@ -65,8 +65,8 @@ def test_uri_supplies_the_connection_and_configuration_the_rest(declare):
 
 
 @pytest.mark.parametrize(("engine", "uri", "expected"), [
-    ("mysql", "mysql://app:pw@mysql.example.invalid/tables", {"port": 3306, "default_schema": "tables", "ssl_mode": "require"}),
-    ("mssql", "mssql://app:pw@sql.example.invalid:1444/tables", {"port": 1444, "encrypt": True, "trust_server_certificate": True}),
+    ("mysql", "mysql://metatables:pw@mysql.example.invalid/tables", {"port": 3306, "default_schema": "tables", "ssl_mode": "require"}),
+    ("mssql", "mssql://metatables:pw@sql.example.invalid:1444/tables", {"port": 1444, "encrypt": True, "trust_server_certificate": True}),
 ])
 def test_engines_take_their_own_defaults(declare, engine, uri, expected):
     config, _ = declare(f"runtime_database:\n  engine: {engine}\n  uri_secret: METATABLES_RUNTIME_DATABASE\n", uri=uri)
@@ -82,6 +82,13 @@ def test_invalid_uri_is_explained_without_its_value(declare, uri):
         declared_database(config, BASE)
     assert raised.value.status == "incompatible" and "METATABLES_RUNTIME_DATABASE" in str(raised.value)
     assert "hunter2" not in str(raised.value)
+
+
+def test_every_environment_logs_in_as_the_shared_runtime_login(declare):
+    config, _ = declare(POSTGRESQL, uri="postgresql://metatables_dev:hunter2@db/production")
+    with pytest.raises(RuntimeDatabaseError, match="must log in as metatables") as raised:
+        declared_database(config, BASE)
+    assert raised.value.status == "incompatible" and "hunter2" not in str(raised.value)
 
 
 def test_missing_declaration_and_missing_secret_name_the_fix(declare):
