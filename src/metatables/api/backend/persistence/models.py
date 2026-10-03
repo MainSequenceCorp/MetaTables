@@ -105,7 +105,7 @@ class SQLTablePolicy(Base):
     table_name: Mapped[str] = mapped_column(String(255), nullable=False)
     writable: Mapped[bool] = mapped_column(Boolean, nullable=False)
     # {schema, table, on_delete, on_update} per foreign key whose actions modify
-    # another table; see restrict_cascading_writes and the impact pre-flight.
+    # another table; read by the impact pre-flight (ADR 0016).
     cascade_targets: Mapped[list | None] = mapped_column(JSON, default=list)
 
 

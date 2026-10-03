@@ -75,10 +75,6 @@ class SQLiteAccess(DatabaseAccess):
                     )
         return targets
 
-    def relation_key(self, schema, table):
-        # One database; the authorizer matches table names only.
-        return table
-
     def apply(self, session, desired, previous):
         # The immutable grant snapshot is installed on each dedicated connection.
         return None

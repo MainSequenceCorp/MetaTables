@@ -237,21 +237,13 @@ def test_public_impact_preflight_matches_cascade_rules(closed_app):
 
     impact = parent.get_impact(action='delete_rows')
     nodes = {node.id: node for node in impact.nodes}
-    # The unregistered audit table makes every delete on the parent unavailable.
-    assert not impact.allowed
-    assert [b.code for b in impact.blockers] == ['cascade_target_unregistered']
-    assert impact.blockers[0].node == 'relation:public.audit_log'
-    assert nodes[parent.uid].can_write is False and nodes[child.uid].can_write is True
-    assert nodes[child.uid].effects == ['delete'] and nodes['relation:public.audit_log'].effects == ['update']
+    # Referencing tables never block the delete or change who may write the parent.
+    assert impact.allowed and not impact.blockers
+    assert nodes[parent.uid].can_write is True and nodes[child.uid].effects == ['delete']
+    assert nodes['relation:public.audit_log'].effects == ['update']
+    assert nodes['relation:public.audit_log'].can_write is False
     assert {(e.source, e.effect) for e in impact.edges} == {
         (child.uid, 'cascade_delete'), ('relation:public.audit_log', 'set_null')}
-
-    with Session(f.engine) as session:
-        session.get(SQLTablePolicy, UUID(parent.uid)).cascade_targets = [cascade]
-        session.commit()
-    impact = parent.get_impact(action='delete_rows')
-    assert impact.allowed and not impact.blockers
-    assert {node.id: node.can_write for node in impact.nodes} == {parent.uid: True, child.uid: True}
     assert parent.get_impact(action='update_keys').edges == []
 
     dropped = parent.get_impact(action='drop_table')

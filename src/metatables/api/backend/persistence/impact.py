@@ -13,7 +13,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from metatables.api.backend.backends.access import restrict_cascading_writes
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -178,29 +177,13 @@ class _Graph:
                 .where(MetaTable.data_source_uid == root.data_source_uid)
             )
         }
-        self.database_writable = self._database_writable()
-
-    def _database_writable(self):
-        """The caller's write after cascade narrowing; same rule as plan() (ADR 0007)."""
-        uids = {policy.table_uid for policy in self.policies.values()}
-        editable = self.planner._uids(uids, edit=True)
-        privileges = {
-            ("caller", key, None, True)
-            for key, policy in self.policies.items()
+        # A table's write is its own grant; foreign keys that reference it never change it.
+        editable = self.planner._uids({policy.table_uid for policy in self.policies.values()}, edit=True)
+        self.writable = {
+            policy.table_uid
+            for policy in self.policies.values()
             if self.read_write and policy.writable and policy.table_uid in editable
         }
-        cascades = {
-            key: {self.key(t["schema"], t["table"]) for t in policy.cascade_targets or ()}
-            for key, policy in self.policies.items()
-        }
-        kept = restrict_cascading_writes(
-            {"caller": {"login": "caller"}},
-            [],
-            privileges,
-            cascades,
-            key=lambda key, _: key,
-        )
-        return {self.policies[key].table_uid for _, key, _, allowed in kept if allowed}
 
     def load(self, uids) -> None:
         missing = set(uids) - set(self.tables)
@@ -238,7 +221,7 @@ class _Graph:
             "physical_schema": table.physical_schema,
             "physical_table_name": table.physical_table_name,
             "effects": [],
-            "can_write": table.uid in self.database_writable,
+            "can_write": table.uid in self.writable,
         }
 
     def relation(self, schema: str, table: str, effect: str) -> str:
@@ -310,16 +293,10 @@ class _Graph:
                     continue
                 child_key = self.key(target["schema"], target["table"])
                 row_effect = "delete" if effect == "cascade_delete" else "update"
+                # The referencing table's own foreign key authorizes these effects.
                 child = self.policies.get(child_key)
                 if child is None:
                     child_id = self.relation(target["schema"], target["table"], row_effect)
-                    self.blockers.append(
-                        Blocker(
-                            "cascade_target_unregistered",
-                            "A foreign-key action modifies a table MetaTables does not manage.",
-                            child_id,
-                        )
-                    )
                 else:
                     affected.add(child.table_uid)
                     child_id = self.table(child.table_uid, row_effect)
@@ -346,27 +323,13 @@ class _Graph:
                 edge = self._edge(key.source_table_uid, key.target_table_uid, "foreign_key", "restrict")
                 edge.update(name=key.name, on_delete=key.on_delete)
                 self.edges.append(edge)
-        editable = self.planner._uids(affected, edit=True)
-        for uid in sorted(affected, key=str):
-            node_id = self.table(uid)
-            policy = policies.get(uid)
-            if uid not in editable:
-                code, message = "table_not_writable", "You cannot write an affected table."
-            elif policy is None or not policy.writable:
-                code, message = "writes_unsupported", "An affected table does not accept writes."
-            elif uid not in self.database_writable and uid != self.root.uid:
-                code, message = "cascade_target_not_writable", "A cascade reaches a table you cannot write."
-            else:
-                continue
-            self.blockers.append(Blocker(code, message, node_id))
-        if self.root.uid not in self.database_writable and not self.blockers:
-            # Write is all-or-nothing: another action of this table's keys may reach further.
+        if not self.planner._uids({self.root.uid}, edit=True):
             self.blockers.append(
-                Blocker(
-                    "cascade_target_not_writable",
-                    "Another foreign-key action on this table reaches a table you cannot write.",
-                    root_id,
-                )
+                Blocker("table_not_writable", "You cannot write this table.", root_id)
+            )
+        elif root_policy is None or not root_policy.writable:
+            self.blockers.append(
+                Blocker("writes_unsupported", "This table does not accept writes.", root_id)
             )
 
     def readers(self) -> None:

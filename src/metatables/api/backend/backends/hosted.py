@@ -319,17 +319,6 @@ class MySQLCatalog(HostedCatalog):
                 ).scalar()
                 if trigger:
                     raise SQLExecutionError(code="triggered_sql_write_unsupported")
-                affected = connection.execute(
-                    sa.text(
-                        "SELECT CONSTRAINT_SCHEMA, TABLE_NAME "
-                        "FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE UNIQUE_CONSTRAINT_SCHEMA=:schema "
-                        "AND REFERENCED_TABLE_NAME=:table AND (DELETE_RULE IN ('CASCADE','SET NULL') "
-                        "OR UPDATE_RULE IN ('CASCADE','SET NULL'))"
-                    ),
-                    {"schema": schema, "table": table},
-                ).all()
-                if any((s, n) not in writable for s, n in affected):
-                    raise SQLExecutionError(code="unscoped_cascade_denied")
 
 
 class MSSQLCatalog(HostedCatalog):
@@ -492,15 +481,3 @@ class MSSQLCatalog(HostedCatalog):
                     {"uid": row.object_id},
                 ).scalar():
                     raise SQLExecutionError(code="triggered_sql_write_unsupported")
-                affected = connection.execute(
-                    sa.text(
-                        "SELECT s.name, t.name FROM sys.foreign_keys f "
-                        "JOIN sys.tables t ON t.object_id=f.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id "
-                        "WHERE f.referenced_object_id=:uid AND (f.delete_referential_action>0 OR f.update_referential_action>0)"
-                    ),
-                    {"uid": row.object_id},
-                ).all()
-                if any(
-                    (s, n) not in writable and ("public", n) not in writable for s, n in affected
-                ):
-                    raise SQLExecutionError(code="unscoped_cascade_denied")

@@ -1,4 +1,4 @@
-"""Record cascade targets so write grants follow foreign-key actions (ADR 0007)."""
+"""Record each table's cascade targets for the impact pre-flight (ADR 0016)."""
 
 import sqlalchemy as sa
 from alembic import op

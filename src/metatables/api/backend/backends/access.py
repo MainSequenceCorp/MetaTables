@@ -87,9 +87,6 @@ class DatabaseAccess:
         deleted or their keys updated, as (schema, table, on_delete, on_update)."""
         raise NotImplementedError
 
-    def relation_key(self, schema, table):
-        return schema, table
-
     def refresh_policies(self, session):
         tables = list(
             session.scalars(
@@ -191,15 +188,6 @@ class DatabaseAccess:
                 memberships.add((login, role("user", principal.user_uid, write)))
                 for team in principal.teams:
                     memberships.add((login, role("team", team, write)))
-        cascades = {
-            self.relation_key(p.schema_name or "main", p.table_name): {
-                self.relation_key(t["schema"], t["table"]) for t in p.cascade_targets or ()
-            }
-            for p in policies.values()
-        }
-        privileges = restrict_cascading_writes(
-            roles, memberships, privileges, cascades, key=self.relation_key
-        )
         return dict(roles=roles, memberships=sorted(memberships), privileges=sorted(privileges))
 
     def reconcile(self, session, *, inspect_objects=False):
@@ -308,51 +296,6 @@ class DatabaseAccess:
 def referential_action(value):
     """Normalize engine spellings such as ``SET_NULL`` or ``SET NULL`` to ``set null``."""
     return str(value).strip().lower().replace("_", " ")
-
-
-def restrict_cascading_writes(roles, memberships, privileges, cascades, key=lambda *r: r):
-    """Keep a write grant only while every login reaching it may write what its cascades modify.
-
-    Databases run foreign-key actions as the table owner, so a cascade into a
-    table the caller cannot write would bypass that table's grants (ADR 0007).
-    Unregistered targets are writable by nobody. Revocations repeat until stable
-    because a withdrawn grant can invalidate another table's cascade.
-    """
-    parents = {}
-    for member, parent in memberships:
-        parents.setdefault(member, set()).add(parent)
-    reach = {}
-    for login in (name for name, definition in roles.items() if definition["login"]):
-        reached, frontier = {login}, [login]
-        while frontier:
-            for parent in parents.get(frontier.pop(), ()):
-                if parent not in reached:
-                    reached.add(parent)
-                    frontier.append(parent)
-        reach[login] = reached
-    privileges = set(privileges)
-    while True:
-        writes = {}
-        for name, schema, table, allowed in privileges:
-            if allowed:
-                writes.setdefault(name, set()).add(key(schema, table))
-        effective = {
-            login: set().union(*(writes.get(name, ()) for name in reached))
-            for login, reached in reach.items()
-        }
-        denied = {
-            entry
-            for entry in privileges
-            if entry[3]
-            and any(
-                entry[0] in reached
-                and not cascades.get(key(*entry[1:3]), set()) <= effective[login]
-                for login, reached in reach.items()
-            )
-        }
-        if not denied:
-            return privileges
-        privileges = (privileges - denied) | {(*entry[:3], False) for entry in denied}
 
 
 def install_session_security(session, resolver):
