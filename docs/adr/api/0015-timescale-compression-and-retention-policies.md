@@ -102,8 +102,10 @@ uses a different login, existing jobs keep running as the old one until the
 tables are reassigned.
 
 Each policy change is recorded in the `physical_operation` journal as
-`timescale_policy`, with the requesting User. The `0001_initial` baseline gains
-that kind; development databases are recreated.
+`timescale_policy`, with the requesting User. System migration
+`0009_timescale_policies` adds that kind, drops `time_index_table.partition_strategy`
+and removes the Timescale hint from stored layouts; existing runtimes upgrade
+through Settings.
 
 ### API
 
