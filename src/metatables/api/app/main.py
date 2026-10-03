@@ -114,7 +114,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
             bootstrap.activate(SimpleNamespace(app=_app), persist=False)
         control = getattr(_app.state, "runtime_control", None)
         if control is not None:
-            control.started(selected.profile)
+            control.started()
         try:
             yield
         finally:
@@ -151,7 +151,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
 
     service.state.runtime = RuntimeState(config=selected)
     from metatables.api.app.runtime_control import RuntimeControl
-    service.state.runtime_control = RuntimeControl(None, selected.configuration_path, None)
+    service.state.runtime_control = RuntimeControl()
     from metatables.api.app.bootstrap import router as bootstrap_router
     from metatables.api.app.routes.security import router as security_router
     service.include_router(security_router)

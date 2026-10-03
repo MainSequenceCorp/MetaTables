@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import ipaddress
-import json
 import logging
 import os
 import socket
@@ -288,25 +287,6 @@ def check_local_request(request: Request, state: RuntimeState) -> None:
     tokens = request.headers.getlist(LOCAL_TOKEN_HEADER)
     if len(tokens) != 1 or not tokens[0].isascii() or not compare_digest(tokens[0], config.local_token):
         raise HTTPException(status_code=401, detail="Local API token is required.")
-    if state.workspace is not None:
-        from mainsequence.code_repository_context import validate_git_source_context
-
-        from metatables.api.backend.integrations.local_workspace import source_descriptor
-        try:
-            current = validate_git_source_context()
-            if current != state.workspace.source:
-                raise ValueError("API source changed")
-        except Exception as exc:
-            raise HTTPException(409, "Local API Git source changed; restart the API.") from exc
-        # The API owns the browser's workspace. Native Python clients supply
-        # their own Git facts to detect a client using another checkout.
-        sources = request.headers.getlist("X-MetaTables-Git-Source")
-        if sources:
-            try:
-                if len(sources) != 1 or json.loads(sources[0]) != source_descriptor(state.workspace.source):
-                    raise ValueError("client source mismatch")
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(409, "Local client Git source does not match the API workspace.") from exc
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(status_code=403, detail="Cross-site requests are rejected.")
     if request.method in UNSAFE_METHODS:

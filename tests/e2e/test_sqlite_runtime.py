@@ -539,15 +539,8 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
-def test_local_runtime_rejects_wrong_source_and_keeps_descriptor_secret_free(api_runtime):
-    import json
-
-    from metatables.runtime_context import local_source_descriptor, local_source_header
-
-    headers = {
-        "X-MetaTables-Local-Token": api_runtime.token,
-        "X-MetaTables-Git-Source": local_source_header(),
-    }
+def test_local_runtime_requires_token_and_keeps_descriptor_secret_free(api_runtime):
+    headers = {"X-MetaTables-Local-Token": api_runtime.token}
     response = requests.get(api_runtime.url + "/runtime-context/", headers=headers, timeout=3)
     assert response.status_code == 200
     payload = response.json()
@@ -555,14 +548,6 @@ def test_local_runtime_rejects_wrong_source_and_keeps_descriptor_secret_free(api
     assert payload["bootstrap"]["candidate"]["configuration"]["path"] == str(workspace.tables_path)
     assert "connection" not in payload["data_source"]
     assert not {"environment_uid", "environment_name", "scope_uid", "scope_kind"}.intersection(payload)
-    for changed in ("repository_branch", "commit_sha", "repository_root"):
-        wrong = {**local_source_descriptor(), changed: "wrong-source"}
-        result = requests.get(
-            api_runtime.url + "/runtime-context/",
-            headers={**headers, "X-MetaTables-Git-Source": json.dumps(wrong)},
-            timeout=3,
-        )
-        assert result.status_code == 409
     assert (
         requests.get(
             api_runtime.url + "/runtime-context/",

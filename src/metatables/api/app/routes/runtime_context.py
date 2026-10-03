@@ -49,18 +49,6 @@ def cached_environment(cache: PlatformCache[UUID, HostedEnvironment], uid: UUID 
     return cache.get(uid, lambda: verified_environment(uid))
 
 
-def developer_hosted_environment(cache: PlatformCache[UUID, HostedEnvironment]) -> HostedEnvironment:
-    """Read the Environment that the same developer API will use in hosted mode."""
-    from mainsequence.code_repository_context import get_code_repository_context
-
-    try:
-        uid = get_code_repository_context().organization_environment_uid
-        return cached_environment(cache, UUID(uid) if uid else None)
-    except Exception:
-        logger.exception("Hosted environment resolution failed")
-        return HostedEnvironment(uid=None, status="unavailable")
-
-
 @router.get("/runtime-context/", response_model=RuntimeContext, response_model_exclude_unset=True)
 def runtime_context(
     request: Request, response: Response,
@@ -74,9 +62,6 @@ def runtime_context(
     workspace = state.workspace
     selection = "runtime_binding"
     environment = None if state.config.local_mode else cached_environment(state.environment_cache, caller.environment_uid)
-    environment_target = environment
-    if state.config.local_mode and state.config.developer_mode and deployment.local_mode_available and control is not None and control.shutdown is not None:
-        environment_target = developer_hosted_environment(state.environment_cache)
     from metatables.transfer_contract import DEFAULT_LIMITS
 
     result = {
@@ -85,12 +70,9 @@ def runtime_context(
         "user_uid": str(caller.user_uid),
         "local_mode": state.config.local_mode,
         "local_mode_available": deployment.local_mode_available,
-        "runtime_switch_available": deployment.local_mode_available and control is not None and control.shutdown is not None,
         "runtime_instance_id": runtime_instance_id(state) if control else None,
-        "runtime_switch_error": control.error if control else None,
         "api_endpoint": f"http://{state.config.expected_host}" if state.config.local_mode else str(request.base_url).rstrip("/"),
         "hosted_environment": environment,
-        "hosted_environment_target": environment_target,
         "git_source": source_descriptor(workspace.source) if workspace else None,
         "data_source_selection": selection,
         "bootstrap": state.bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.bootstrap else None,

@@ -91,8 +91,6 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
             if target.scheme == "http" and loopback:
                 # Keep the local secret out of the SDK's shared platform session.
                 local_session = requests.Session()
-                from metatables.runtime_context import SOURCE_HEADER, local_source_header
-                local_session.headers[SOURCE_HEADER] = local_source_header()
                 local_session.headers["X-MetaTables-Local-Token"] = token
                 return local_session
         if resolve_api_endpoint().release_uid is not None:

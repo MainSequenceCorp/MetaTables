@@ -29,15 +29,14 @@ SHARED_MODULES = frozenset({'metatables.local_connection', 'metatables.local_fil
 # models, constraints and storage policy remain forbidden from owning them.
 DISPLAY_PROVENANCE = {
     "src/metatables/endpoint.py": {"environment_uid", "organization_environment_uid", "resolve_organization_environment_uid"},
-    "src/metatables/cli/local.py": {"sdk_session_environment", "vite_environment", "api_environment"},
+    "src/metatables/cli/local.py": {"sdk_session_environment", "vite_environment"},
     "src/metatables/sdk_compat.py": {"is_organization_admin"},
     'src/metatables/api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},
     'src/metatables/api/app/runtime.py': {'environment_cache'},
     'src/metatables/api/app/routes/runtime_context.py': {'environment', 'environment_uid', 'hosted_environment',
-                                         'verified_environment', 'OrganizationEnvironment', 'environment_target',
-                                         'developer_hosted_environment', 'hosted_environment_target', 'organization_environment_uid',
-                                         'cached_environment', 'environment_cache'},
-    'src/metatables/runtime_contract.py': {'hosted_environment', 'hosted_environment_target'},
+                                         'verified_environment', 'OrganizationEnvironment',
+                                         'organization_environment_uid', 'cached_environment', 'environment_cache'},
+    'src/metatables/runtime_contract.py': {'hosted_environment'},
 }
 PLATFORM_PATH = re.compile(r'/(?:orm/api|auth/jwt-token|api/v1/data[-_]sources)(?:/|$)')
 

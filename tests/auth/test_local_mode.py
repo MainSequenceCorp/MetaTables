@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 from types import SimpleNamespace
 from uuid import uuid4
@@ -151,23 +152,7 @@ def test_browser_uses_api_workspace_without_git_header(monkeypatch, make_local_i
         assert response.json()["git_source"]["repository_branch"] == identity.workspace.source.repository_branch
 
 
-def test_optional_native_client_source_still_rejects_other_checkouts(monkeypatch, make_local_identity):
-    import json
-
-    from metatables.api.backend.integrations.local_workspace import source_descriptor
-
-    identity = make_local_identity(uuid4(), uuid4())
-    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
-    descriptor = source_descriptor(identity.workspace.source)
-    with local_client(local_config()) as client:
-        assert client.get("/runtime-context/", headers={"X-MetaTables-Git-Source": json.dumps(descriptor)}).status_code == 200
-        for supplied in (json.dumps({**descriptor, "repository_branch": "another-branch"}), "invalid-json", "null"):
-            response = client.get("/runtime-context/", headers={"X-MetaTables-Git-Source": supplied})
-            assert response.status_code == 409
-            assert response.json()["detail"] == "Local client Git source does not match the API workspace."
-
-
-def test_api_git_drift_is_rejected_without_client_git_header(monkeypatch, make_local_identity):
+def test_shared_api_accepts_clients_from_any_checkout_and_api_commits(monkeypatch, make_local_identity):
     from dataclasses import replace
 
     from mainsequence import code_repository_context
@@ -178,9 +163,8 @@ def test_api_git_drift_is_rejected_without_client_git_header(monkeypatch, make_l
         assert client.get("/runtime-context/").status_code == 200
         monkeypatch.setattr(code_repository_context, "validate_git_source_context",
                             lambda: replace(identity.workspace.source, commit_sha="b" * 40))
-        response = client.get("/runtime-context/")
-        assert response.status_code == 409
-        assert response.json()["detail"] == "Local API Git source changed; restart the API."
+        other = {"repository_root": "/other/checkout", "repository_branch": "another-branch"}
+        assert client.get("/runtime-context/", headers={"X-MetaTables-Git-Source": json.dumps(other)}).status_code == 200
 
 
 def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(monkeypatch, make_local_identity):
@@ -382,7 +366,7 @@ def test_local_rejects_non_loopback_peer_even_with_token(monkeypatch, make_local
         create_app(local_config()),
         base_url=BASE_URL,
         client=("192.0.2.4", 52000),
-        headers={"X-MetaTables-Local-Token": TOKEN, "X-MetaTables-Git-Source": __import__("metatables.runtime_context", fromlist=["local_source_header"]).local_source_header()},
+        headers={"X-MetaTables-Local-Token": TOKEN},
     ) as client:
         assert client.get("/time-index-table-update-constants").status_code == 403
 

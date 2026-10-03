@@ -48,13 +48,11 @@ Local mode also exposes `POST /runtime-bootstrap/destroy-local/` for an explicit
 confirmed workspace reset. It removes the selected local database and returns to
 initialization without running migrations. Hosted runtimes reject this endpoint.
 
-The descriptor also reports `local_mode_available`, `runtime_switch_available`,
-`runtime_instance_id`, and `runtime_switch_error`. In a supervised developer API,
-`POST /runtime-mode/` with `{"mode": "local"}` or `{"mode": "hosted"}` requests a
-complete worker restart and returns 202. Disabled/unsupervised switching returns
-403; active work returns 409. After acceptance, application
-requests receive 503 while the worker drains. Clients reload `/runtime-context/`
-and clear their views after a new instance appears. Admin sends
+The descriptor also reports `local_mode_available` and `runtime_instance_id`. The
+local developer API always runs Local; there is no runtime-mode switch. Runtime
+reconfiguration in Settings returns 409 while other work is active, and application
+requests receive 503 while it runs. Clients reload `/runtime-context/` and clear
+their views after a new instance appears. Admin sends
 `X-MetaTables-Runtime-Instance`; a value from a previous runtime is rejected with
 409. The identity names the runtime binding (mode, runtime database, DataSource,
 activation and catalog revision), so it survives an API restart or deploy and is

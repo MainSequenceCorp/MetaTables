@@ -1,19 +1,16 @@
-"""Admission and durable handoff for a supervised developer runtime transition."""
+"""Request admission around runtime reconfiguration and migration connections."""
 
 import json
 import os
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
-from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 
-from metatables.api.app.auth.boundary import require_admin, trusted_actor_facts
-from metatables.api.app.configuration import DeploymentConfiguration
+from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.backend.persistence.models import (
     MetaTable,
     PhysicalOperation,
@@ -68,11 +65,9 @@ def runtime_instance_id(runtime) -> str:
 
 
 class RuntimeControl:
-    def __init__(self, directory: Path, configuration: Path, shutdown, *, error=None):
+    def __init__(self, directory: Path | None = None):
+        # The local launcher's private directory; readiness is published there.
         self.directory = directory
-        self.configuration = configuration
-        self.shutdown = shutdown
-        self.error = error
         self.lock = Lock()
         self.active = 0
         self.draining = False
@@ -81,7 +76,7 @@ class RuntimeControl:
     def enter(self, request):
         with self.lock:
             if self.draining:
-                raise HTTPException(503, "Runtime is restarting; wait for the selected mode.")
+                raise HTTPException(503, "Runtime configuration is changing; retry when it finishes.")
             supplied = request.headers.get("X-MetaTables-Runtime-Instance")
             if supplied and supplied != runtime_instance_id(request.app.state.runtime):
                 raise HTTPException(409, "API runtime changed; reload its context before continuing.")
@@ -94,7 +89,7 @@ class RuntimeControl:
     def begin(self):
         with self.lock:
             if self.migrations:
-                raise HTTPException(409, "Migration connections are still in use; close them before switching.")
+                raise HTTPException(409, "Migration connections are still in use; close them before reconfiguring the runtime.")
             if self.draining or self.active > 1:
                 raise HTTPException(409, "Other API requests are active; retry when they finish.")
             self.draining = True
@@ -103,16 +98,16 @@ class RuntimeControl:
         with self.lock:
             self.draining = False
 
-    def started(self, mode):
+    def started(self):
         if self.directory is not None:
-            write_state(self.directory / "ready.json", {"mode": mode})
+            write_state(self.directory / "ready.json", {})
 
     def hold_migration(self, user_uid, runtime):
         # The credential outlives its HTTP request. Hold admission until the
         # client closes the connection, even for already-active catalog tables.
         with self.lock:
             if self.draining:
-                raise HTTPException(503, "Runtime is restarting.")
+                raise HTTPException(503, "Runtime configuration is changing.")
             uid = uuid4()
             self.migrations[uid] = user_uid
             return {"runtime_lease_uid": str(uid), "runtime_instance_id": runtime_instance_id(runtime)}
@@ -128,53 +123,10 @@ class RuntimeControl:
 router = APIRouter(tags=["Runtime"])
 
 
-class RuntimeSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    mode: Literal["local", "hosted"]
-
-
 @router.post("/runtime-migrations/{lease_uid}/release/")
 def release_migration(lease_uid: UUID, request: Request, actor=Depends(trusted_actor_facts)):
     control = getattr(request.app.state, "runtime_control", None)
     if control is None:
-        raise HTTPException(403, "Runtime switching is available only in the developer launcher.")
+        raise HTTPException(403, "Runtime control is unavailable.")
     control.release_migration(lease_uid, actor.user_uid)
     return {"ok": True}
-
-
-@router.post("/runtime-mode/", status_code=202)
-def select_runtime(body: RuntimeSelection, request: Request, background: BackgroundTasks,
-                   caller=Depends(require_admin)):
-    # Only the loopback supervisor installs this controller. The existing private
-    # transport guard runs before routing, for both local and hosted development.
-    control = getattr(request.app.state, "runtime_control", None)
-    if control is None or control.shutdown is None:
-        raise HTTPException(403, "Runtime switching is available only in the developer launcher.")
-    try:
-        DeploymentConfiguration.load(control.configuration).require_development()
-    except RuntimeError as exc:
-        raise HTTPException(403, str(exc)) from exc
-    current = request.app.state.runtime.config.profile
-    if body.mode == current:
-        return {"mode": current, "restarting": False}
-    control.begin()
-    try:
-        bootstrap = request.app.state.runtime.bootstrap
-        if bootstrap is not None:
-            if bootstrap.active:
-                with bootstrap.factory() as session:
-                    if unfinished_work(session):
-                        raise HTTPException(409, "Finish updates, migrations and physical operations before switching.")
-    except HTTPException:
-        control.cancel()
-        raise
-    except Exception as error:
-        control.cancel()
-        raise HTTPException(409, "Unable to switch runtime mode. Check its current operations.") from error
-    try:
-        write_state(control.directory / "request.json", {"mode": body.mode})
-    except OSError as error:
-        control.cancel()
-        raise HTTPException(503, "Unable to record the runtime switch; the current mode remains active.") from error
-    background.add_task(control.shutdown)
-    return {"mode": body.mode, "restarting": True}

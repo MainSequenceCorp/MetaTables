@@ -68,7 +68,7 @@ def test_local_cli_bootstrap_migrate_write_read_restart(tmp_path, with_admin):
     cli('init', '--local')
     assert (project / 'configuration.yaml').read_bytes() == before
     assert not (tmp_path / 'storage').exists()
-    connection = project / '.local/development-client.json'
+    connection = tmp_path / 'storage/server.json'
     with ThreadingHTTPServer(('127.0.0.1', 0), Platform) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -88,8 +88,8 @@ def test_local_cli_bootstrap_migrate_write_read_restart(tmp_path, with_admin):
                             time.sleep(0.1)
                         assert ready in log.read_text(), log.read_text()
                         assert connection.exists()
-                        duplicate = cli('serve', '--local', '--sdk-session-source', 'vscode', '--port', str(free_port()), success=False)
-                        assert 'Another MetaTables process' in duplicate.stderr
+                        duplicate = cli('serve', '--local', '--sdk-session-source', 'vscode', '--port', str(free_port()), '--no-open-browser')
+                        assert f'MetaTables API already running: http://127.0.0.1:{api_port}' in duplicate.stdout
                         status = json.loads(cli('--local', 'runtime', 'status').stdout)
                         assert status['bootstrap']['status'] == ('migration_required' if iteration == 0 else 'ready')
                         if with_admin:

@@ -123,12 +123,6 @@ def vite_environment(source: Mapping[str, str], *, token: str, port: int) -> dic
     return values
 
 
-def api_environment(source: Mapping[str, str], *, runtime: str, **_transport) -> dict[str, str]:
-    """Mode is an explicit worker argument; environment carries private inputs only."""
-    from metatables.api.app.development import worker_process_env
-    return worker_process_env(source, runtime)
-
-
 def check_ports(ports: list[int]) -> None:
     if os.name != 'posix':
         raise RuntimeError('The local process launcher currently requires macOS or Linux.')
@@ -147,24 +141,36 @@ def _stop(signum: int, frame: object) -> None:
     raise KeyboardInterrupt
 
 
+def report_running(values: Mapping, *, admin: bool, open_browser: bool = False) -> None:
+    """Every project shares the laptop's one local API; never start a second one."""
+    print(f"MetaTables API already running: {values['api_url']}", flush=True)
+    if values.get("admin_port"):
+        admin_url = f"http://127.0.0.1:{values['admin_port']}"
+        print(f"Admin: {admin_url}", flush=True)
+        if admin and open_browser:
+            webbrowser.open(admin_url)
+    elif admin:
+        print("Admin is not running with it; restart that launcher with --admin.", flush=True)
+
+
 def main(*, admin_dir: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=int, default=18473)
     parser.add_argument("--admin-port", type=int, default=19473)
     parser.add_argument("--backend-dir", type=Path, required=True)
-    parser.add_argument("--runtime", choices=("local", "hosted"), default=None)
     parser.add_argument("--configuration", type=Path)
     parser.add_argument("--sdk-session-source", choices=("vscode", "cli"), default="cli")
     args = parser.parse_args()
     return launch(project_dir=args.backend_dir, admin_dir=admin_dir, api_port=args.api_port,
-                  admin_port=args.admin_port, mode=args.runtime, configuration=args.configuration,
+                  admin_port=args.admin_port, configuration=args.configuration,
                   sdk_session_source=args.sdk_session_source)
 
 
 def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 18473,
-           admin_port: int = 19473, mode: str | None = "local", configuration: Path | None = None,
+           admin_port: int = 19473, configuration: Path | None = None,
            sdk_session_source: str = "cli", open_browser: bool = False) -> int:
-    args = SimpleNamespace(api_port=api_port, admin_port=admin_port, runtime=mode,
+    """Run the laptop's local API; the launcher never selects a hosted runtime."""
+    args = SimpleNamespace(api_port=api_port, admin_port=admin_port,
                            configuration=configuration, sdk_session_source=sdk_session_source)
     if not 1 <= args.api_port <= 65535:
         raise RuntimeError("--api-port must be between 1 and 65535")
@@ -178,52 +184,46 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
         raise RuntimeError("Run npm ci in metatablesadmin before launching")
     from metatables.api.app.configuration import DeploymentConfiguration
     configuration = (args.configuration or project_dir / "configuration.yaml").resolve()
-    default_missing = args.configuration is None and not configuration.exists()
     try:
-        deployment = DeploymentConfiguration() if default_missing else DeploymentConfiguration.load(configuration)
-        if args.runtime == "local":
-            deployment.require_development()
+        DeploymentConfiguration.load(configuration).require_development()
     except RuntimeError as exc:
         print(f"MetaTables launch failed: {exc}", file=sys.stderr, flush=True)
         return 1
     print(
         "Launch configuration:\n"
-        f"  API runtime:   {args.runtime or ('saved selection / local' if deployment.local_mode_available else 'hosted')}\n"
+        "  API runtime:   local\n"
         f"  MetaTables API: http://127.0.0.1:{args.api_port} (port {args.api_port})\n"
         + (f"  Vite admin:    http://127.0.0.1:{args.admin_port} (port {args.admin_port})" if admin_dir else "  Admin: disabled"),
         flush=True,
     )
     source = os.environ.copy()
-    if deployment.local_mode_available:
-        try:
-            sdk_session = sdk_session_environment(args.sdk_session_source, project_dir=project_dir)
-        except RuntimeError as exc:
-            print(f"MetaTables launch failed: {exc}", file=sys.stderr, flush=True)
-            return 1
-        for name in SDK_TOKEN_VARIABLES:
-            source.pop(name, None)
-        source.update(sdk_session)
-        credentials = "exported tokens" if "MAINSEQUENCE_ACCESS_TOKEN" in sdk_session else "saved session"
-        print(f"SDK session source: {args.sdk_session_source}; platform: {sdk_session['MAINSEQUENCE_ENDPOINT']}; "
-              f"credentials: {credentials}", flush=True)
-    from metatables.local_connection import CLIENT_FILE, read_development_client
-    from metatables.local_files import process_lock
+    try:
+        sdk_session = sdk_session_environment(args.sdk_session_source, project_dir=project_dir)
+    except RuntimeError as exc:
+        print(f"MetaTables launch failed: {exc}", file=sys.stderr, flush=True)
+        return 1
+    for name in SDK_TOKEN_VARIABLES:
+        source.pop(name, None)
+    source.update(sdk_session)
+    credentials = "exported tokens" if "MAINSEQUENCE_ACCESS_TOKEN" in sdk_session else "saved session"
+    print(f"SDK session source: {args.sdk_session_source}; platform: {sdk_session['MAINSEQUENCE_ENDPOINT']}; "
+          f"credentials: {credentials}", flush=True)
+    from metatables.local_connection import running_server
+    from metatables.local_files import local_storage_root, process_lock
+    running = running_server()
+    if running is not None:
+        report_running(running, admin=admin_dir is not None, open_browser=open_browser)
+        return 0
     with ExitStack() as lifetime:
-        lifetime.enter_context(process_lock(project_dir / '.local/launcher.lock'))
-        connection = project_dir / CLIENT_FILE
-        try:
-            read_development_client(connection)
-        except RuntimeError:
-            pass
-        else:
-            raise RuntimeError('This project already has a running MetaTables launcher. Use metatables --local runtime status or stop that launcher first.')
+        lifetime.enter_context(process_lock(local_storage_root() / 'launcher.lock'))
         return _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
-                             default_missing, deployment, source, open_browser)
+                             source, open_browser)
 
 
-def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
-                  default_missing, deployment, source, open_browser):
+def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration, source, open_browser):
     from metatables.api.app.development import DevelopmentSupervisor
+    from metatables.local_connection import server_file
+    connection = server_file()
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -234,7 +234,7 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
         print(f"MetaTables launch failed: API port {args.api_port}: {exc.strerror}. "
               "Choose another API port (--port in the CLI).", file=sys.stderr, flush=True)
         return 1
-    token = secrets.token_urlsafe(48) if deployment.local_mode_available else ""
+    token = secrets.token_urlsafe(48)
     vite_env = vite_environment(os.environ, token=token, port=args.api_port)
     supervisor = None
     client_launch = None
@@ -242,18 +242,11 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
     failed = False
     previous_handler = signal.signal(signal.SIGTERM, _stop)
     try:
-        if deployment.local_mode_available:
-            from metatables.local_connection import publish_development_client
-            client_launch = publish_development_client(project_dir, port=args.api_port, token=token)
-            supervisor = DevelopmentSupervisor(project_dir=project_dir, configuration=configuration,
-                process_env=source, listener=listener, token=token, admin_port=args.admin_port,
-                mode=args.runtime)
-        else:
-            config_args = [] if default_missing else ["--configuration", str(configuration)]
-            children.append(subprocess.Popen(
-                [sys.executable, "-m", "metatables.api.app.development", "--hosted-listener-fd",
-                 str(listener.fileno()), *config_args], cwd=project_dir,
-                env=api_environment(source, runtime="hosted"), pass_fds=(listener.fileno(),)))
+        from metatables.local_connection import publish_development_client
+        client_launch = publish_development_client(connection, port=args.api_port, token=token,
+                                                   admin_port=args.admin_port if admin_dir else None)
+        supervisor = DevelopmentSupervisor(project_dir=project_dir, configuration=configuration,
+            process_env=source, listener=listener, token=token, admin_port=args.admin_port)
         if admin_dir:
             children.append(subprocess.Popen(
             ["node", str(vite_entrypoint), "--host", "127.0.0.1", "--port",
@@ -261,13 +254,11 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
         opened = False
         deadline = time.monotonic() + 60
         while all(child.poll() is None for child in children):
-            if supervisor is not None:
-                code = supervisor.poll()
-                if code is not None:
-                    failed = code != 0
-                    break
-            api_ready = supervisor is not None and supervisor.ready
-            if admin_dir and api_ready and not opened:
+            code = supervisor.poll()
+            if code is not None:
+                failed = code != 0
+                break
+            if admin_dir and supervisor.ready and not opened:
                 try:
                     with urlopen(f'http://127.0.0.1:{args.admin_port}/', timeout=0.5) as response:
                         ready = response.status == 200
@@ -303,7 +294,7 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
         listener.close()
         if client_launch is not None:
             from metatables.local_connection import clear_development_client
-            clear_development_client(project_dir, client_launch)
+            clear_development_client(connection, client_launch)
     return 1 if failed else 0
 
 

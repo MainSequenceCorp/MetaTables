@@ -44,7 +44,7 @@
         "--symbol",
         "SPY",
         "--development-client",
-        "${workspaceFolder}/.local/development-client.json"
+        "${userHome}/.local/share/metatables/server.json"
       ],
       "envFile": "${workspaceFolder}/.env",
       "env": {
@@ -100,7 +100,7 @@
         "--symbol",
         "SPY",
         "--development-client",
-        "${workspaceFolder}/.local/development-client.json"
+        "${userHome}/.local/share/metatables/server.json"
       ],
       "envFile": "${workspaceFolder}/.env",
       "env": {

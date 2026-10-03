@@ -17,6 +17,7 @@ from metatables.api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
     SQLiteConnectionSettings,
 )
+from metatables.local_files import local_storage_root
 
 
 @dataclass(frozen=True)
@@ -159,11 +160,7 @@ def select_local_workspace(
         )
     if values.get("METATABLES_CATALOG_DATABASE_URL") or values.get("METATABLES_LOCAL_TABLES_FILE"):
         raise RuntimeError("Separate catalog/table overrides are retired. Configure the runtime DataSource in Settings.")
-    root = (
-        Path(values.get("METATABLES_LOCAL_STORAGE_DIR") or Path.home() / ".local/share/metatables")
-        .expanduser()
-        .resolve()
-    )
+    root = local_storage_root(values)
     # The local runtime belongs to the laptop, not to a checkout: every project
     # shares this file. A new file's identity follows its location; an existing
     # file keeps the identity in its scope marker, so a moved runtime stays itself.
