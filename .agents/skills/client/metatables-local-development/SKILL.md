@@ -72,6 +72,8 @@ Do not retry against automatic hosted discovery when a local connection fails.
    Substitute the application's own module. Provider code and revisions are
    installed in the application process; the API requires no provider approval
    or installation. System initialization and application histories remain separate.
+   Running the provider yourself is for the local runtime only; hosted runtimes
+   receive the same revisions from the deployment workflow's migration Job.
 5. Build application contracts/queries with the
    [table skill](../metatables-meta-tables/SKILL.md), or producers/readers with the
    [updater skill](../metatables-time-index-table-updates/SKILL.md). Use small,
@@ -134,8 +136,12 @@ integration-test fixture.
 ## Finish verification and switch back
 
 Record what passed, the runtime/DataSource used, and any engine-specific work still
-unverified. Carry forward the reviewed application code and migration revisions;
+unverified. Commit the reviewed application code and its migration revisions together;
 local rows, catalog UIDs, credentials and fixture data are not promoted by a switch.
+The application's deployment workflow applies those revisions to the hosted runtime
+before the code rolls out; see the [migrations skill](../metatables-migrations/SKILL.md)
+and `docs/client/deploy-application-migrations.md`. Add the migration Job if the
+workflow lacks one.
 
 When returning to the environment is part of the requested workflow:
 
@@ -155,9 +161,11 @@ When returning to the environment is part of the requested workflow:
    report the actual mode instead of claiming the switch succeeded.
 3. Restart application/test client processes and resolve catalog bindings again.
    Do not reuse local table UIDs or already-bound updater instances against the
-   environment database. Apply reviewed revisions or perform environment writes
-   only within the user's requested scope; passing local tests is not itself a
-   request to seed fixtures, run backfills or migrate that database.
+   environment database. Do not apply application revisions from this session;
+   the deployment's migration Job does. `migrations current` can confirm the
+   deployed revision. Perform other environment writes only within the user's
+   requested scope; passing local tests is not itself a request to seed fixtures
+   or run backfills.
 
 If the user instead wants to connect to a separately deployed API, follow the
 installation guide's hosted endpoint selection. Restore prior connection settings
