@@ -54,12 +54,9 @@ class RuntimeContext(BaseModel):
     git_source: dict[str, str] | None
     local_mode: bool = False
     local_mode_available: bool = False
-    runtime_switch_available: bool = False
     runtime_instance_id: str | None = None
-    runtime_switch_error: str | None = None
     api_endpoint: str = ""
     hosted_environment: HostedEnvironment | None = None
-    hosted_environment_target: HostedEnvironment | None = None
     data_source_selection: Literal["local_workspace", "catalog_default", "runtime_override", "runtime_binding"] = "catalog_default"
     data_source_error: str | None = None
     bootstrap: RuntimeBootstrapDescriptor | None = None

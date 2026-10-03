@@ -1,4 +1,4 @@
-"""Mode selection changes a worker, never the current process's storage binding."""
+"""Runtime reconfiguration is admitted only between requests; the launcher is always Local."""
 
 import json
 from types import SimpleNamespace
@@ -36,15 +36,13 @@ def runtime(monkeypatch, tmp_path, stub_git_source):
     config = RuntimeConfig(local_mode=True, developer_mode=True, configuration_path=configuration,
         bind_host="127.0.0.1", bind_port=18473, listener_fd=9, local_token="t" * 48)
     app = create_app(config)
-    events = []
-    control = RuntimeControl(tmp_path, configuration, lambda: events.append("shutdown"))
+    control = RuntimeControl(tmp_path)
     app.state.runtime_control = control
-    app.state.validate_hosted_target = lambda: events.append("validated")
     with TestClient(app, base_url="http://127.0.0.1:18473", client=("127.0.0.1", 50000),
                     headers={"X-MetaTables-Local-Token": "t" * 48}) as client:
         response = client.post("/runtime-bootstrap/migrate/")
         assert response.status_code == 200, response.text
-        yield SimpleNamespace(client=client, app=app, control=control, events=events,
+        yield SimpleNamespace(client=client, app=app, control=control,
                               workspace=workspace, configuration=configuration, root=tmp_path)
 
 
@@ -95,20 +93,6 @@ def test_restart_with_the_same_binding_keeps_open_pages_valid(runtime):
         assert client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": before}).status_code == 200
         stale = client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": "previous-binding"})
         assert stale.status_code == 409
-
-
-def test_switch_drains_and_hands_off_without_changing_binding(runtime):
-    context = runtime.client.get("/runtime-context/").json()
-    assert context["local_mode_available"] and context["runtime_switch_available"]
-    assert context["runtime_instance_id"] == runtime_instance_id(runtime.app.state.runtime)
-    binding = runtime.app.state.runtime.binding
-    result = runtime.client.post("/runtime-mode/", json={"mode": "hosted"})
-    assert result.status_code == 202, result.text
-    assert runtime.events == ["shutdown"]
-    assert json.loads((runtime.root / "request.json").read_text()) == {"mode": "hosted"}
-    assert runtime.app.state.runtime.binding is binding
-    assert runtime.app.state.runtime.config.local_mode
-    assert runtime.client.get("/data-sources/").status_code == 503
 
 
 def test_local_mode_lists_its_catalog_and_has_no_hosted_selection(runtime):
@@ -215,15 +199,6 @@ def test_local_password_registration_and_rotation_use_local_credentials(runtime,
     assert created[0][1] == "first-password" and created[1][1] == "second-password"
 
 
-def test_disabled_capability_and_unsupervised_process_cannot_switch(runtime):
-    runtime.configuration.write_text("local_mode_available: false\n")
-    assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 403
-    assert not runtime.client.get("/runtime-context/").json()["runtime_switch_available"]
-    del runtime.app.state.runtime_control
-    assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 403
-    assert not runtime.events
-
-
 @pytest.mark.parametrize("operation", ["discovery", "import"])
 def test_missing_source_credential_reports_recovery_and_can_be_replaced(runtime, operation):
     from metatables.api.backend.integrations.credential_store import CredentialStoreError
@@ -274,31 +249,20 @@ def test_migrations_do_not_copy_registrations_from_another_catalog(runtime):
         assert session.get(DataSource, UUID(uid)) is None
 
 
-def test_switch_failure_restores_admission_and_stale_instance_is_rejected(runtime):
+def test_reconfiguration_failure_restores_admission_and_stale_instance_is_rejected(runtime):
     runtime.control.migrations[uuid4()] = runtime.app.state.runtime.identity.user_uid
-    response = runtime.client.post("/runtime-mode/", json={"mode": "hosted"})
+    response = runtime.client.post("/runtime-bootstrap/activate/")
     assert response.status_code == 409 and "private" not in response.text
     assert not runtime.control.draining
     assert runtime.client.get("/data-sources/").status_code == 200
     assert runtime.client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": "old"}).status_code == 409
-    assert not runtime.events and not (runtime.root / "request.json").exists()
 
 
-def test_switch_rejects_an_inflight_request(runtime):
+def test_reconfiguration_rejects_an_inflight_request(runtime):
     runtime.control.active = 1
-    assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 409
+    assert runtime.client.post("/runtime-bootstrap/activate/").status_code == 409
     runtime.control.active = 0
-    assert not runtime.control.draining and not runtime.events
-
-
-def test_switch_record_failure_keeps_current_worker_admitting_requests(runtime, monkeypatch):
-    def cannot_write(*args):
-        raise OSError("full disk")
-    monkeypatch.setattr("metatables.api.app.runtime_control.write_state", cannot_write)
-    response = runtime.client.post("/runtime-mode/", json={"mode": "hosted"})
-    assert response.status_code == 503 and "current mode remains active" in response.text
-    assert not runtime.control.draining and runtime.events == []
-    assert runtime.client.get("/data-sources/").status_code == 200
+    assert not runtime.control.draining
 
 
 def test_migration_connection_holds_runtime_until_released(runtime, monkeypatch):
@@ -320,17 +284,17 @@ def test_migration_connection_holds_runtime_until_released(runtime, monkeypatch)
         assert result.status_code == 200, result.text
         lease = result.json()['runtime_lease_uid']
         assert runtime.control.migrations
-        assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 409
+        assert runtime.client.post("/runtime-bootstrap/activate/").status_code == 409
         assert runtime.client.post(f"/runtime-migrations/{lease}/release/", json={}).status_code == 200
         assert not runtime.control.migrations
         assert "application_migrations_available" not in runtime.client.get("/runtime-context/").json()
-        assert runtime.client.post("/runtime-mode/", json={"mode": "hosted"}).status_code == 202
+        assert runtime.client.post("/runtime-bootstrap/activate/").status_code == 200
     finally:
         engine.dispose()
 
 
 @pytest.mark.parametrize("pending", ["planned", "running", "reconciliation_required", "migration", "update", "run"])
-def test_switch_rejects_unfinished_work(runtime, pending):
+def test_reconfiguration_rejects_unfinished_work(runtime, pending):
     engine = create_catalog_engine(runtime.workspace.catalog_url, allow_sqlite=True)
     try:
         with Session(engine) as session:
@@ -350,14 +314,14 @@ def test_switch_rejects_unfinished_work(runtime, pending):
                 session.add(PhysicalOperation(data_source_uid=table.data_source_uid, meta_table_uid=table.uid,
                     operation_kind="schema_migration", idempotency_key="fixture", status=pending))
             session.commit()
-        response = runtime.client.post("/runtime-mode/", json={"mode": "hosted"})
+        response = runtime.client.post("/runtime-bootstrap/activate/")
         assert response.status_code == 409, response.text
-        assert not runtime.events and not runtime.control.draining
+        assert not runtime.control.draining
     finally:
         engine.dispose()
 
 
-def test_supervisor_persists_only_ready_workers_and_rolls_back(monkeypatch, tmp_path):
+def test_supervisor_runs_one_local_worker_and_reports_its_exit(monkeypatch, tmp_path):
     import os
 
     from metatables.api.app.development import DevelopmentSupervisor
@@ -371,7 +335,6 @@ def test_supervisor_persists_only_ready_workers_and_rolls_back(monkeypatch, tmp_
         def terminate(self): self.code = 0
         def wait(self, **kwargs): return self.code
     def start(command, **kwargs):
-        assert not children or children[-1].poll() is not None, "Workers overlapped"
         with os.fdopen(os.dup(int(command[-1]))) as stream:
             boots.append(json.load(stream))
         child = Child(); children.append(child)
@@ -381,20 +344,12 @@ def test_supervisor_persists_only_ready_workers_and_rolls_back(monkeypatch, tmp_
         process_env={},
         listener=SimpleNamespace(fileno=lambda: 999), token="t" * 48, admin_port=19473)
     try:
-        assert not supervisor.selection.exists()
-        write_state(supervisor.directory / "ready.json", {"mode": "local"})
-        assert supervisor.poll() is None
-        write_state(supervisor.directory / "request.json", {"mode": "hosted"})
+        assert "mode" not in boots[-1] and not supervisor.ready
+        write_state(supervisor.directory / "ready.json", {})
+        assert supervisor.poll() is None and supervisor.ready
         children[-1].code = 0
-        assert supervisor.poll() is None
-        assert boots[-1]["mode"] == "hosted"
-        assert json.loads(supervisor.selection.read_text())["mode"] == "local"
-        children[-1].code = 1
-        assert supervisor.poll() is None
-        assert boots[-1]["mode"] == "local" and boots[-1]["error"]
-        write_state(supervisor.directory / "ready.json", {"mode": "local"})
-        assert supervisor.poll() is None
-        assert json.loads(supervisor.selection.read_text())["mode"] == "local"
+        assert supervisor.poll() == 0
+        assert len(children) == 1
     finally:
         supervisor.close()
 

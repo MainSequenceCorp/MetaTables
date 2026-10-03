@@ -108,7 +108,7 @@ Use `metatables-local-development` to guide application work from local setup
 through verification and an explicit return to the intended environment. It
 checks actual runtime mode and DataSource before test writes, keeps fixtures in
 local SQLite, and distinguishes passing local tests from verification of an
-engine-specific feature. Switching runtimes never promotes local data.
+engine-specific feature. Local data is never promoted to a hosted runtime.
 
 Rerunning the command replaces matching skill folders, including local edits to
 those folders, and preserves unrelated skill folders and namespaces. Use

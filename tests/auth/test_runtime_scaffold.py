@@ -51,9 +51,7 @@ def test_empty_hosted_scaffold_returns_null_setting_and_verified_environment(hos
     assert data['hosted_environment']['status'] == 'verified'
     assert data['hosted_environment']['name'] == 'Development'
     assert hosted.calls == [str(hosted.environment)]
-    hosted.client.app.state.runtime_control.error = "A current runtime error"
-    refreshed = hosted.client.get('/runtime-context/').json()
-    assert refreshed['runtime_switch_error'] == "A current runtime error"
+    assert hosted.client.get('/runtime-context/').status_code == 200
     assert hosted.calls == [str(hosted.environment)]  # Metadata is cached; runtime state is live.
 
 

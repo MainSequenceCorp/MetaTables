@@ -126,7 +126,6 @@ def test_reader_sees_assigned_names_without_unrelated_directory_candidates(secur
     ('POST', '/runtime-bootstrap/configure/', {'class_type': 'sqlite', 'display_name': 'No'}),
     ('POST', '/runtime-bootstrap/migrate/', {}), ('POST', '/runtime-bootstrap/activate/', {}),
     ('POST', '/runtime-bootstrap/destroy-local/', {'path':'/tmp/no'}),
-    ('POST', '/runtime-mode/', {'mode': 'local'}),
     ('POST', '/data-sources/', {'class_type':'postgresql', 'display_name':'No', 'configuration':{}}),
     ('PATCH', '/data-sources/{uid}/', {'configuration': {'host': 'replacement.invalid'}}),
     ('PATCH', '/data-sources/{uid}/', {'is_default': True}),

@@ -32,7 +32,7 @@ so the API can execute the reviewed tutorial on a hosted deployment too.
 
 Open the MetaTables Python project and start **MetaTables: API (18473) + Admin
 (19473)**. This launcher reads `configuration.yaml`, where
-`local_mode_available: true` enables switching storage modes in Admin Settings.
+`local_mode_available: true` enables the Local runtime.
 
 Select an example launch:
 
@@ -57,8 +57,7 @@ and prints the API target without reading tables. There are no input prompts.
 The API/Admin launcher writes its current endpoint and private process token to
 `~/.local/share/metatables/server.json` with permissions `0600`, and removes
 it on shutdown. The local example reads it before importing the SDK. The connection
-works with either Local or Hosted storage selected in Settings, including custom
-API ports. Restart an older API/Admin launch once to create this connection file.
+works with custom API ports. Restart an older API/Admin launch once to create this connection file.
 
 The configuration runs `python -m metatables.examples.tutorial` using the project's `.venv`,
 and prints its selected step and API endpoint in the Debug Console.
