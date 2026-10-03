@@ -1,6 +1,8 @@
 """Explicit, mode-independent initialization of the selected runtime database."""
 import json
+import logging
 import os
+import traceback
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -42,9 +44,11 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     PhysicalOperation,
 )
+from metatables.log_contract import redact
 from metatables.runtime_contract import RuntimeBootstrapDescriptor
 
 VERSION_TABLE = "metatables_catalog_version"
+logger = logging.getLogger("metatables.bootstrap")
 
 
 class RuntimeSourceInput(BaseModel):
@@ -58,12 +62,40 @@ class BootstrapError(RuntimeError):
     pass
 
 
-def insufficient_privilege(exc):
-    """The database's own message for a missing privilege, never SQL text or parameters."""
+def server_diagnostic(exc):
+    """The database server's SQLSTATE and primary message, never SQL text, parameters or driver text."""
     orig = getattr(exc, "orig", None)
     code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
-    message = getattr(getattr(orig, "diag", None), "message_primary", None)
+    return code, getattr(getattr(orig, "diag", None), "message_primary", None)
+
+
+def insufficient_privilege(exc):
+    """The database's own message for a missing privilege, never SQL text or parameters."""
+    code, message = server_diagnostic(exc)
     return message if code == "42501" and message else None
+
+
+def failure_cause(exc):
+    """The part of an unexpected failure that callers may see.
+
+    Its type and, when the database server answered, the SQLSTATE and primary
+    message. Driver text can carry hosts, connection strings or secrets, so it
+    reaches only the redacted log written by `log_failure`.
+    """
+    code, message = server_diagnostic(exc)
+    cause = type(exc).__name__ + (f" {code}" if code else "")
+    return f"{cause}: {redact(' '.join(str(message).split()))}" if message else cause
+
+
+def log_failure(event, exc):
+    """Log an unexpected failure with its traceback, redacted like run log records.
+
+    Returns the failure's caller-visible cause for the error message.
+    """
+    cause = failure_cause(exc)
+    lines = "".join(traceback.format_exception(exc)).rstrip().splitlines()
+    logger.error("%s (%s).\n%s", event, cause, "\n".join(redact(line) for line in lines))
+    return cause
 
 
 class DestroyLocalInput(BaseModel):
@@ -114,8 +146,9 @@ class RuntimeBootstrap:
             result["required_revisions"] = sorted(script.get_heads())
             if not result["required_revisions"]:
                 raise ValueError("Migration files have no head revision")
-        except Exception:
-            result["migration_error"] = "Cannot read the API's migration files. Check the migration directory and refresh."
+        except Exception as exc:
+            cause = log_failure("Cannot read the API's migration files", exc)
+            result["migration_error"] = f"Cannot read the API's migration files ({cause}). Check the migration directory and refresh."
             return result
         if not self.candidate:
             result["migration_status"] = "unconfigured"
@@ -129,8 +162,9 @@ class RuntimeBootstrap:
                 with engine.connect() as connection:
                     result["current_revisions"] = sorted(MigrationContext.configure(
                         connection, opts={"version_table": VERSION_TABLE}).get_current_heads())
-        except Exception:
-            result["migration_error"] = "Cannot read the database's applied migrations. Check its connection and refresh."
+        except Exception as exc:
+            cause = log_failure("Cannot read the database's applied migrations", exc)
+            result["migration_error"] = f"Cannot read the database's applied migrations ({cause}). Check its connection and refresh."
             return result
         try:
             current = result["current_revisions"]
@@ -314,9 +348,11 @@ class RuntimeBootstrap:
             self.status, self.error = "incompatible", str(exc)
         except CredentialStoreError as exc:
             self.status, self.error = "unavailable", exc.message
-        except Exception:
+        except Exception as exc:
+            cause = log_failure("Cannot verify the selected database or its Alembic history", exc)
             self.status = "unavailable"
-            self.error = "Cannot verify the selected database or its Alembic history. Check configuration, Secret access and the API's migration version."
+            self.error = (f"Cannot verify the selected database or its Alembic history ({cause}). Check configuration, "
+                          "Secret access and the API's migration version. The log has the full error.")
 
     def require_prerequisites(self, connection):
         # Before any setup DDL: a database the login cannot secure must never be
@@ -395,7 +431,9 @@ class RuntimeBootstrap:
                 self.error = (f"Database setup failed: {privilege_error}. The DataSource login must own the runtime "
                               "database and every object in it; see the DataSource database privileges.")
                 raise BootstrapError(self.error) from None
-            self.error = "MetaTables migration or registration failed. The runtime was not activated; inspect the database before retrying."
+            cause = log_failure("MetaTables migration or registration failed", exc)
+            self.error = (f"MetaTables migration or registration failed ({cause}). The runtime was not activated; "
+                          "inspect the database before retrying. The log has the full error.")
             raise BootstrapError(self.error) from None
 
     def persist_selection(self):
@@ -447,11 +485,13 @@ class RuntimeBootstrap:
             raise
         except RuntimeError as exc:
             raise BootstrapError(str(exc)) from None
-        except Exception:
+        except Exception as exc:
+            cause = log_failure("Unable to finish local database destruction", exc)
+            message = f"Unable to finish local database destruction ({cause}). Check file access and retry."
             if not self.active:
                 self.status = "unavailable"
-                self.error = "Unable to finish local database destruction. Check file access and retry."
-            raise BootstrapError("Unable to finish local database destruction. Check file access and retry.") from None
+                self.error = message
+            raise BootstrapError(message) from None
 
     def activate(self, request, user_uid=None, *, persist=True):
         self.inspect()
@@ -466,8 +506,10 @@ class RuntimeBootstrap:
             try:
                 self.persist_selection()
                 self.save_local_selection = False
-            except Exception:
-                raise BootstrapError("Unable to save runtime selection. The database is initialized but was not activated.") from None
+            except Exception as exc:
+                cause = log_failure("Unable to save runtime selection", exc)
+                raise BootstrapError(f"Unable to save runtime selection ({cause}). The database is initialized "
+                                     "but was not activated.") from None
         binding = RuntimeStorageBinding(catalog_url=str(self.engine.url), workspace=self.workspace,
                                         source_uid=self.uid, source_configuration=self.candidate["configuration"])
         from sqlalchemy import create_engine
