@@ -1138,7 +1138,7 @@ class MetaTableImpactNode(BasePydanticModel):
     )
     can_write: bool | None = Field(
         default=None,
-        description="The caller's effective write, after cascade narrowing; None for updates.",
+        description="Whether the caller may write this table; None for updates.",
     )
 
 

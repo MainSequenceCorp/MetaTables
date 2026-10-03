@@ -301,7 +301,8 @@ def test_triggered_writes_are_withheld(engine, backend, secured, source):
         secured.execute("UPDATE allowed SET value=0", user=secured.writer, write=True)
 
 
-def test_cascade_requires_write_on_every_target(engine, backend, secured, source):
+def test_tables_referencing_a_table_never_change_who_may_write_it(engine, backend, secured, source):
+    # Each referencing table's own foreign key decides what happens to its rows (ADR 0007).
     schema = None if source.class_type == "sqlite" else source.connection.default_schema
     metadata = sa.MetaData(schema=schema)
     sa.Table("allowed", metadata, sa.Column("id", sa.Integer, primary_key=True))
@@ -311,12 +312,20 @@ def test_cascade_requires_write_on_every_target(engine, backend, secured, source
         sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),
         sa.Column("parent_id", sa.Integer, sa.ForeignKey("allowed.id", ondelete="CASCADE")),
     )
+    grandchild = sa.Table(
+        "cascade_grandchild",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),
+        sa.Column("child_id", sa.Integer, sa.ForeignKey("cascade_child.id", ondelete="CASCADE")),
+    )
     with engine.begin() as connection:
-        child.create(connection)
+        metadata.create_all(connection, tables=[child, grandchild])
         connection.execute(child.insert(), dict(id=1, parent_id=1))
+        connection.execute(grandchild.insert(), dict(id=1, child_id=1))
     with Session(engine) as session:
         backend.access.reconcile(session, inspect_objects=True)
         session.commit()
+
     def writable(user, teams=()):
         with Session(engine) as session:
             identity = backend.access.admit(
@@ -325,35 +334,18 @@ def test_cascade_requires_write_on_every_target(engine, backend, secured, source
             session.commit()
         return {table for _, table in identity.writable}
 
-    # The cascade would modify an unregistered table, so nobody may write the parent.
-    assert "allowed" not in writable(secured.writer)
-    child_uid = uuid4()
-    with Session(engine) as session:
-        session.add(
-            MetaTable(
-                uid=child_uid,
-                data_source_uid=source.uid,
-                physical_schema=schema or "public",
-                physical_table_name="cascade_child",
-                kind="relational",
-                management_mode="external_registered",
-                schema_management_mode="external_registered",
-                provisioning_status="active",
-                table_contract={},
-            )
-        )
-        session.flush()
-        GrantRepository(session).set_table_grant(
-            table_uid=child_uid, principal_kind="user", principal_uid=secured.writer, can_edit=True
-        )
-        backend.access.reconcile(session, inspect_objects=True)
-        session.commit()
-    # The team writes the parent through its namespace but not the child.
-    assert "allowed" not in writable(secured.outsider, {secured.team})
-    assert {"allowed", "cascade_child"} <= writable(secured.writer)
+    # Neither caller can access the unregistered referencing tables.
+    assert writable(secured.writer) == {"allowed"}
+    assert writable(secured.outsider, {secured.team}) == {"allowed"}
+    if source.class_type == "sqlite":
+        # The local authorizer also checks the reads and writes of foreign-key actions.
+        with pytest.raises(SQLExecutionError):
+            secured.execute("DELETE FROM allowed WHERE id=1", user=secured.writer, write=True)
+        return
     secured.execute("DELETE FROM allowed WHERE id=1", user=secured.writer, write=True)
     with engine.connect() as connection:
-        assert connection.execute(sa.select(sa.func.count()).select_from(child)).scalar() == 0
+        for table in (child, grandchild):
+            assert connection.execute(sa.select(sa.func.count()).select_from(table)).scalar() == 0
 
 
 def test_provider_version_and_reserved_tables_cannot_be_written(engine, backend, secured):

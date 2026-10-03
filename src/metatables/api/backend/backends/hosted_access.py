@@ -57,13 +57,11 @@ class HostedAccess(DatabaseAccess):
             self.backend.tables.relations.validate_runtime_view(connection, schema, table.physical_table_name)
             return False
         # Existing adapter inspection runs once here, never during caller SQL.
-        # Cascade targets are in scope: plan() narrows write to callers who can write them.
-        relation = (schema, table.physical_table_name)
         try:
             self.backend.catalog.validate_relations(
                 connection,
-                {relation},
-                {relation} | {target[:2] for target in self.cascade_targets(connection, table)},
+                {(schema, table.physical_table_name)},
+                {(schema, table.physical_table_name)},
             )
         except SQLExecutionError as exc:
             if exc.code == "triggered_sql_write_unsupported":
