@@ -1,9 +1,14 @@
-import re
 from typing import Any, Literal, Mapping, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-POSTGRESQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+from metatables.storage_layout_contract import (
+    POSTGRESQL_IDENTIFIER_MAX_LENGTH,
+    POSTGRESQL_IDENTIFIER_RE,
+    SECONDARY_INDEX_PHYSICAL_SUFFIX,
+    default_secondary_index_name,
+    derived_secondary_index_name_error,
+)
 
 
 class StorageLayoutValidationError(ValueError):
@@ -48,7 +53,11 @@ class StorageLayoutSecondaryIndex(StrictStorageLayoutModel):
         if not self.name:
             raise ValueError("secondary index name is required")
         if not POSTGRESQL_IDENTIFIER_RE.match(self.name):
-            raise ValueError("secondary index name must be a valid PostgreSQL identifier")
+            raise ValueError(
+                f"secondary index name {self.name!r} ({len(self.name)} characters) must be "
+                "a valid PostgreSQL identifier: letters, digits and underscores, not "
+                f"starting with a digit, at most {POSTGRESQL_IDENTIFIER_MAX_LENGTH} characters"
+            )
         if not self.columns:
             raise ValueError("secondary index columns are required")
         return self
@@ -157,7 +166,7 @@ def build_default_storage_layout(
     if identity_dimensions:
         secondary_indexes.append(
             {
-                "name": "_".join(identity_dimensions),
+                "name": default_secondary_index_name(identity_dimensions),
                 "columns": identity_dimensions,
                 "kind": "lookup",
             }
@@ -190,6 +199,9 @@ def parse_storage_layout(
     columns_by_name: Mapping[str, Any],
 ) -> DynamicTableStorageLayoutV1:
     if not storage_layout:
+        derived_name_error = derived_secondary_index_name_error(list(index_names or [])[1:])
+        if derived_name_error:
+            raise StorageLayoutValidationError({"secondary_indexes": [derived_name_error]})
         storage_layout = build_default_storage_layout(
             time_index_name=time_index_name,
             index_names=index_names,
@@ -225,7 +237,22 @@ def render_postgresql_physical_index_plan(
     }
 
     for secondary_index in storage_layout.secondary_indexes:
-        plan[f"{secondary_index.name}_idx"] = {
+        physical_name = f"{secondary_index.name}{SECONDARY_INDEX_PHYSICAL_SUFFIX}"
+        if len(physical_name) > POSTGRESQL_IDENTIFIER_MAX_LENGTH:
+            # PostgreSQL would silently truncate the name; raise instead.
+            raise StorageLayoutValidationError(
+                {
+                    "secondary_indexes": [
+                        f"Physical index name {physical_name!r} ({len(physical_name)} "
+                        "characters) exceeds the PostgreSQL limit of "
+                        f"{POSTGRESQL_IDENTIFIER_MAX_LENGTH} characters. Use a secondary "
+                        "index name of at most "
+                        f"{POSTGRESQL_IDENTIFIER_MAX_LENGTH - len(SECONDARY_INDEX_PHYSICAL_SUFFIX)} "
+                        "characters."
+                    ]
+                }
+            )
+        plan[physical_name] = {
             "type": "INDEX",
             "query": (
                 f"USING {postgresql_hints.secondary_index_method.upper()} "

@@ -29,6 +29,7 @@ from metatables.models import (
     SchemaManagementRequest,
     TimeIndexMetaTable,
 )
+from metatables.storage_layout_contract import derived_secondary_index_name_error
 
 from .hashing import build_meta_table_configured_storage_hash
 from .schema_names import schema_index_name
@@ -524,6 +525,11 @@ def time_indexed_registration_request_from_sqlalchemy_model(
     _validate_time_index_contract(
         columns=columns,
         time_index_name=resolved_time_index_name,
+        index_names=resolved_index_names,
+    )
+    _validate_default_storage_layout(
+        model_or_table,
+        storage_layout=resolved_storage_layout,
         index_names=resolved_index_names,
     )
 
@@ -1460,6 +1466,28 @@ def _validate_time_index_contract(
         raise ValueError(
             "PlatformTimeIndexMetaTable index columns must be non-nullable. "
             f"Nullable index columns: {nullable_index_columns!r}."
+        )
+
+
+def _validate_default_storage_layout(
+    model_or_table: Any,
+    *,
+    storage_layout: Mapping[str, Any] | None,
+    index_names: Sequence[str],
+) -> None:
+    # The API applies the same rule; checking here names the model before any request.
+    if storage_layout:
+        return
+    error = derived_secondary_index_name_error([str(name) for name in index_names][1:])
+    if error:
+        module, qualname = _resolve_model_path(
+            model_or_table,
+            table_model_module=None,
+            table_model_qualname=None,
+        )
+        raise ValueError(
+            f"PlatformTimeIndexMetaTable {module}.{qualname} cannot use the default "
+            f"storage layout. {error}"
         )
 
 
