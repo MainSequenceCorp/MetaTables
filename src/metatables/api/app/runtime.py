@@ -239,14 +239,17 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
     else:
         credentials = SDKCredentialStore()
     bootstrap.credential_store = credentials
+    # Hosted: the deployment's declared database, whose URI Secret wraps the store.
     candidate = bootstrap.initial_candidate()
     if candidate:
         try:
             bootstrap.configure(candidate, None)
         except Exception:
             bootstrap.status = "unavailable"
-            bootstrap.error = "Saved runtime configuration is invalid. Configure the DataSource again in Settings."
-    state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, credential_store=credentials)
+            bootstrap.error = ("Saved runtime configuration is invalid. Configure the DataSource again in Settings."
+                               if config.local_mode else "The declared runtime database configuration is invalid. "
+                               "Fix runtime_database in the API's configuration.yaml, then deploy the API.")
+    state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, credential_store=bootstrap.credential_store)
     if identity is not None and identity.actor_facts is not None:
         state.actor_facts_cache.seed((True, identity.user_uid), identity.actor_facts,
                                     expires_at=identity.facts_expires_at)

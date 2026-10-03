@@ -307,21 +307,8 @@ def test_release_that_never_served_is_not_deployed(platform):
     # The deployment workflow creates the release before its first rollout.
     platform.access.runtime_access.state = "unavailable"
     platform.access.routing = SimpleNamespace(state="unavailable", active_revision_uid=None)
-    with pytest.raises(endpoint.ApiNotDeployedError, match="no runtime DataSource has been set"):
+    with pytest.raises(endpoint.ApiNotDeployedError, match="not been deployed in this Environment"):
         endpoint.get_api_url()
-
-
-def test_upgrade_skips_without_ddl_before_the_first_rollout(platform, monkeypatch):
-    import metatables.api.app.bootstrap as bootstrap
-    from metatables.cli import app as cli
-
-    platform.access.runtime_access.state = "unavailable"
-    platform.access.routing = SimpleNamespace(state="unavailable", active_revision_uid=None)
-    monkeypatch.setattr(bootstrap, "upgrade_selected_runtime",
-                        lambda *_: pytest.fail("the upgrade must not touch the database"))
-    result = cli._upgrade_runtime()
-    assert result["status"] == "skipped"
-    assert "no runtime DataSource has been set" in result["reason"]
 
 
 def test_waking_respects_retry_hint_and_does_not_repeat_name_lookup(platform, monkeypatch):

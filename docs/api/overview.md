@@ -36,10 +36,14 @@ readiness check. Configure and verify both dependencies before serving storage
 traffic.
 
 `GET /runtime-context/` initializes the application before any catalog tables exist.
-It reports mode, SDK display context, bootstrap state and the active source. Settings
-uses `/runtime-bootstrap/configure/`, `/migrate/` and `/activate/` to inspect, explicitly
-initialize, or select the runtime database. Both modes use the same flow; startup never
-runs Alembic. See [runtime bootstrap](../operations/catalog-migrations.md).
+It reports mode, SDK display context, bootstrap state and the active source. Its
+`bootstrap.managed_by` is `deployment` in Hosted, where the deployment's migration Job
+initializes the declared runtime database and Settings is read-only
+([hosted runtime](../operations/hosted-runtime.md#api-pods-and-settings)). It is
+`settings` in Local, where Settings uses `/runtime-bootstrap/configure/`, `/migrate/`
+and `/activate/` to inspect, explicitly initialize, or select the SQLite file; Hosted
+answers 409 to those three. Startup never runs Alembic. See
+[runtime bootstrap](../operations/catalog-migrations.md).
 Local mode also exposes `POST /runtime-bootstrap/destroy-local/` for an explicit,
 confirmed workspace reset. It removes the selected local database and returns to
 initialization without running migrations. Hosted runtimes reject this endpoint.

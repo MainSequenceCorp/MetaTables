@@ -140,6 +140,7 @@ Oversized plans fail before calculation rather than returning truncated history.
 Snapshot and state metadata use the selected catalog; log bodies remain in the
 stores defined by the logging contract.
 
-Existing stores require system revision `0004_historical_run_graphs`. Restart the
-API with the updated code, then apply pending migrations explicitly in Settings.
-Local and hosted runtimes use the same migration and run lifecycle.
+Existing stores require system revision `0004_historical_run_graphs`. A hosted
+deployment applies it before the API rolls out. Locally, restart the API with the
+updated code, then apply pending migrations explicitly in Settings. Local and hosted
+runtimes use the same migrations and run lifecycle.

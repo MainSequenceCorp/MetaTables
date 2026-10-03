@@ -34,9 +34,10 @@ finalize catalog bindings through the API. Use the
 [table skill](../metatables-meta-tables/SKILL.md) for contract design.
 
 Check `docs/reference/capabilities.md` and `metatables migrations --help` before
-promising a command. The API's own catalog migrations are a separate history that
-an admin runs from Settings; see `docs/operations/catalog-migrations.md`. They
-are not application-provider revisions.
+promising a command. The API's own catalog migrations are a separate history: a
+hosted API's deployment applies them before it rolls out, and Local mode runs them
+from Settings; see `docs/operations/catalog-migrations.md`. They are not
+application-provider revisions.
 
 ## Source and runtime context
 

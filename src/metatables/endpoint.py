@@ -155,11 +155,9 @@ def _release_access(release, *, timeout: float = 30.0):
         if admission.state != "waking":
             if result.routing.active_revision_uid is None:
                 # The deployment workflow creates the release before its first
-                # rollout. The runtime DataSource is set through a deployed
-                # API's Settings, so a release that never served has none yet.
+                # rollout; a release that never served has no API to call yet.
                 raise ApiNotDeployedError(
-                    "The MetaTables API has not been deployed in this Environment yet, "
-                    "so no runtime DataSource has been set.")
+                    "The MetaTables API has not been deployed in this Environment yet.")
             raise ApiResolutionError("MetaTables deployment is unavailable; check its deployment status.")
         delay = max(0.05, (admission.retry_after_ms or 250) / 1000)
         time.sleep(min(delay, max(0, deadline - time.monotonic())))

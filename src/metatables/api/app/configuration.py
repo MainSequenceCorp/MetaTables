@@ -4,7 +4,10 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+
+# The deployed API's own file. Every hosted process reads its runtime database here.
+DEPLOYMENT_CONFIGURATION = Path(__file__).resolve().parents[1] / "metatables" / "configuration.yaml"
 
 
 class LocalCredentialConfiguration(BaseModel):
@@ -13,10 +16,44 @@ class LocalCredentialConfiguration(BaseModel):
     key_directory: Path | None = None
 
 
+class RuntimeDatabaseTLS(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    mode: Literal["disable", "require", "verify-ca", "verify-full"] = "require"
+    ca_secret: str | None = Field(default=None, min_length=1)
+    client_certificate_secret: str | None = Field(default=None, min_length=1)
+    client_key_secret: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def paired_client_certificate(self):
+        if bool(self.client_certificate_secret) != bool(self.client_key_secret):
+            raise ValueError("client_certificate_secret and client_key_secret must be set together.")
+        return self
+
+
+class RuntimeDatabaseConfiguration(BaseModel):
+    """The hosted runtime database (MetaTables #13): Secret names and public settings only.
+
+    Host, port, database, login and password come only from the URI in the
+    Environment Secret named by uri_secret; certificates only from the named Secrets.
+    """
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    engine: Literal["postgresql", "timescale_db", "mysql", "mssql"]
+    uri_secret: str = Field(min_length=1)
+    default_schema: str | None = Field(default=None, min_length=1)
+    tls: RuntimeDatabaseTLS = Field(default_factory=RuntimeDatabaseTLS)
+
+    @model_validator(mode="after")
+    def engine_supports_tls_files(self):
+        if self.engine == "mssql" and (self.tls.ca_secret or self.tls.client_certificate_secret):
+            raise ValueError("SQL Server uses its configured driver certificate validation; remove the TLS Secrets.")
+        return self
+
+
 class DeploymentConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     local_mode_available: StrictBool = False
     local_credentials: LocalCredentialConfiguration = Field(default_factory=LocalCredentialConfiguration)
+    runtime_database: RuntimeDatabaseConfiguration | None = None
 
     @classmethod
     def load(cls, path: Path | None = None):

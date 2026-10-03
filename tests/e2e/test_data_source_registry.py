@@ -161,17 +161,10 @@ def test_password_validation_and_admin_admission_precede_secret_creation(registr
     assert registry.http.post("/data-sources/", json=registration(password="must-not-echo")).status_code == 403
 
 
-def test_catalog_datasource_is_selectable_and_listed_once(registry):
-    from metatables.api.app.bootstrap import registered_hosted_source
+def test_catalog_datasource_is_listed_once(registry):
     f = registry
     created = f.http.post('/data-sources/', json=registration())
     uid = created.json()['uid']
-    # The actual catalog is already active; Settings must resolve this source
-    # without requiring another registration in private bootstrap storage.
-    bootstrap = f.app.state.runtime.bootstrap
-    bootstrap.active, bootstrap.factory = True, f.factory
-    request = SimpleNamespace(app=f.app)
-    assert registered_hosted_source(request, UUID(uid))['display_name'] == 'Analytics'
     assert f.http.get('/data-sources/').json()['count'] == 1
     assert f.http.get(f'/data-sources/{uid}/').json()['uid'] == uid
 
@@ -225,7 +218,7 @@ def test_management_is_admin_only_and_no_plaintext_configuration(registry):
     listed = next(row for row in listing.json()['results'] if row['uid'] == uid)
     assert listed['configuration'] is None and not listed['can_manage']
     assert f.http.get(f'/data-sources/{uid}/summary/').status_code == 200
-    assert f.http.post('/runtime-bootstrap/select/', json={'source_uid': uid}).status_code == 403
+    assert f.http.post('/runtime-bootstrap/migrate/').status_code == 403
     assert f.http.patch(f'/data-sources/{uid}/', json={'display_name': 'stolen'}).status_code == 403
     assert f.http.delete(f'/data-sources/{uid}/').status_code == 403
     # Creator identity does not grant access after admin rights are removed.

@@ -91,15 +91,17 @@ class RuntimeBootstrap:
         self.workspace = identity.workspace if identity else None
         self.active = False
         self.uid = None
-        self.selected_source_uid = None
+        self.declaration = None
+        # Local mode only: the developer's SQLite selection. Hosted reads its deployment.
         self.saved_path = (config.configuration_path or Path.cwd() / "configuration.yaml").resolve().parent / ".local/runtime-data-sources.json"
-        self.selection_key = "local" if self.workspace else "hosted"
         self.save_local_selection = False
 
     def descriptor(self, user_uid, *, is_admin=False):
-        can_configure = is_admin
-        return dict(status=self.status, error=self.error, candidate=self.candidate if can_configure else None,
-                    can_configure=can_configure, selected_source_uid=str(self.uid) if self.uid else self.selected_source_uid,
+        return dict(status=self.status, error=self.error, candidate=self.candidate if is_admin else None,
+                    managed_by="settings" if self.config.local_mode else "deployment",
+                    declaration=self.declaration.model_dump(mode="json") if is_admin and self.declaration else None,
+                    can_configure=is_admin and self.config.local_mode,
+                    selected_source_uid=str(self.uid) if self.uid else None,
                     **self.migration_descriptor(),
                     active=self.active)
 
@@ -146,13 +148,13 @@ class RuntimeBootstrap:
         return result
 
     def initial_candidate(self):
+        if not self.config.local_mode:
+            return self.declared_candidate()
         if self.saved_path.exists():
             try:
                 saved = json.loads(self.saved_path.read_text())
-                if self.selection_key in saved:
-                    if self.selection_key == "hosted":
-                        self.selected_source_uid = saved.get("hosted_source_uid")
-                    return saved[self.selection_key]
+                if "local" in saved:
+                    return saved["local"]
                 if self.workspace:
                     # Adopt an unambiguous old file intact, never copy catalog rows.
                     legacy = {value["configuration"]["path"]: value for value in saved.values()
@@ -171,6 +173,19 @@ class RuntimeBootstrap:
             return dict(display_name=self.workspace.data_source.display_name, class_type="sqlite",
                         configuration={"path": str(self.workspace.tables_path)})
         return None
+
+    def declared_candidate(self):
+        """Resolve the deployment's runtime database; its URI Secret supplies the login's password."""
+        from metatables.api.app.runtime_database import RuntimeDatabaseError, declared_database
+        try:
+            self.declaration, candidate, self.credential_store = declared_database(self.config, self.credential_store)
+        except RuntimeDatabaseError as exc:
+            self.status, self.error = exc.status, str(exc)
+            return None
+        except RuntimeError as exc:
+            self.status, self.error = "incompatible", str(exc)
+            return None
+        return candidate
 
     def close(self):
         if self.engine is not None:
@@ -251,7 +266,7 @@ class RuntimeBootstrap:
                 progress = validate_progress(connection, engine)
                 if VERSION_TABLE not in tables and tables.intersection(Base.metadata.tables) and progress is None:
                     self.status = "incompatible"
-                    self.error = "Existing system tables have no current MetaTables migration history. Select a fresh development database in Settings."
+                    self.error = "Existing system tables have no current MetaTables migration history. Use a fresh database for the runtime."
                     return
                 try:
                     for revision in self.current:
@@ -274,8 +289,13 @@ class RuntimeBootstrap:
                     with engine.connect() as connection:
                         self.require_prerequisites(connection)
                 elif not self.matches(row):
-                    self.status = "incompatible"
-                    self.error = "The stored runtime DataSource does not match this connection."
+                    if self.config.local_mode:
+                        self.status = "incompatible"
+                        self.error = "The stored runtime DataSource does not match this connection."
+                    else:
+                        # The declaration is authoritative; the deployment updates the record.
+                        self.status = "registration_required"
+                        self.error = "The runtime database declaration changed. The next deployment updates its registration."
                 else:
                     binding = RuntimeStorageBinding(str(engine.url), self.workspace, row.uid, self.candidate["configuration"])
                     for registered in session.scalars(select(DataSource)):
@@ -304,7 +324,7 @@ class RuntimeBootstrap:
         problems = self.backend.access.prerequisite_problems(connection)
         if problems:
             self.status = "incompatible"
-            self.error = ("MetaTables cannot secure this database: " + "; ".join(problems) + ". Select a database "
+            self.error = ("MetaTables cannot secure this database: " + "; ".join(problems) + ". Use a database "
                           "owned by the DataSource login, as described in DataSource database privileges.")
 
     def matches(self, row):
@@ -339,13 +359,16 @@ class RuntimeBootstrap:
                     if row is None:
                         if session.scalar(select(DataSource.uid).where(DataSource.is_default.__eq__(True))):
                             raise BootstrapError("An existing default requires explicit reconciliation before runtime registration.")
-                        row = DataSource(uid=self.workspace.data_source.uid if self.workspace else
-                            UUID(self.selected_source_uid) if self.selected_source_uid else uuid4(),
+                        row = DataSource(uid=self.workspace.data_source.uid if self.workspace else uuid4(),
                             created_by_user_uid=user_uid, **self.candidate, is_runtime=True,
                             is_default=True, status="AVAILABLE", storage_access_mode="read_write")
                         session.add(row)
                     elif not self.matches(row):
-                        raise BootstrapError("The existing runtime registration cannot be replaced by this configuration or caller.")
+                        if self.config.local_mode:
+                            raise BootstrapError("The existing runtime registration cannot be replaced by this configuration or caller.")
+                        # Same database, new declared connection (host, login Secret, TLS).
+                        row.class_type, row.configuration = self.candidate["class_type"], self.candidate["configuration"]
+                        row.is_default, row.status, row.storage_access_mode = True, "AVAILABLE", "read_write"
                     from metatables.api.backend.backends.registry import backend_for
                     session.flush()
                     backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(session)
@@ -378,18 +401,7 @@ class RuntimeBootstrap:
     def persist_selection(self):
         from metatables.api.app.runtime_control import write_state
         self.saved_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # Public configuration only: password and TLS material remain Secret references.
-        saved = json.loads(self.saved_path.read_text()) if self.saved_path.exists() else {}
-        if self.workspace:
-            saved = {key: value for key, value in saved.items()
-                     if not (isinstance(value, dict) and value.get("class_type") == "sqlite")}
-        saved[self.selection_key] = self.candidate
-        if self.selection_key == "hosted":
-            if self.selected_source_uid:
-                saved["hosted_source_uid"] = self.selected_source_uid
-            else:
-                saved.pop("hosted_source_uid", None)
-        write_state(self.saved_path, saved)
+        write_state(self.saved_path, {"local": self.candidate})
 
     def destroy_local(self, request, path, user_uid):
         import fcntl
@@ -414,8 +426,8 @@ class RuntimeBootstrap:
                         raise BootstrapError("Another local initialization is in progress. Retry when it finishes.") from None
                 files = local_store_files(self.workspace)
                 saved = json.loads(self.saved_path.read_text()) if self.saved_path.exists() else {}
-                if self.selection_key in saved:
-                    del saved[self.selection_key]
+                if "local" in saved:
+                    del saved["local"]
                     write_state(self.saved_path, saved)
                 # Admission is drained before closing pools or deleting files.
                 self.close()
@@ -446,15 +458,11 @@ class RuntimeBootstrap:
         if self.status != "ready":
             raise BootstrapError(self.error or "Run MetaTables migrations before selecting this DataSource.")
         with self.factory() as session:
-            row = session.get(DataSource, self.uid)
-            self.owner = row.created_by_user_uid
-            if not self.workspace:
-                from metatables.api.app.source_registrations import reconcile_runtime
-                reconcile_runtime(self, row, persist=persist)
+            self.owner = session.get(DataSource, self.uid).created_by_user_uid
         if self.workspace:
             _bind_file(Path(self.candidate["configuration"]["path"]),
                        workspace_uid=self.workspace.uid, purpose="runtime")
-        if persist or self.save_local_selection:
+        if self.config.local_mode and (persist or self.save_local_selection):
             try:
                 self.persist_selection()
                 self.save_local_selection = False
@@ -478,22 +486,26 @@ class RuntimeBootstrap:
         self.active = True
 
 
-def upgrade_selected_runtime(candidate, selected_source_uid, user_uid):
-    """Apply this package's system migrations to a hosted runtime selected in Settings.
+def deploy_runtime_database(user_uid):
+    """The deployment gate: verify, migrate and register the declared runtime database.
 
-    A deployed API can only run the revisions it ships, so a new release upgrades
-    the active runtime from its own image before that API rolls out.
+    The workflow's migration Job runs this from the candidate image before the
+    API rolls out, every time; any failure blocks the rollout. Access setup is
+    reapplied too, so a rotated login password reaches the per-User roles.
     """
+    from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
     from metatables.api.app.runtime import RuntimeConfig
-    target = RuntimeBootstrap(RuntimeConfig(local_mode=False), None)
-    target.selected_source_uid = selected_source_uid
+    target = RuntimeBootstrap(RuntimeConfig(local_mode=False, configuration_path=DEPLOYMENT_CONFIGURATION), None)
     try:
+        candidate = target.initial_candidate()
+        if candidate is None:
+            raise BootstrapError(target.error)
         target.configure(candidate, user_uid)
         previous = sorted(target.current)
-        if target.status == "ready":
-            return dict(status="up_to_date", revisions=previous)
         target.migrate(user_uid)
-        return dict(status="upgraded", previous_revisions=previous, revisions=sorted(target.current))
+        revisions = sorted(target.current)
+        status = "initialized" if not previous else "upgraded" if previous != revisions else "up_to_date"
+        return dict(status=status, previous_revisions=previous, revisions=revisions, data_source_uid=str(target.uid))
     finally:
         target.close()
 
@@ -531,72 +543,15 @@ def mutation(request, caller):
         value.lock.release()
 
 
-class RuntimeSourceSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    source_uid: UUID
-
-
-def registered_hosted_source(request, uid):
-    from metatables.api.app.source_registrations import get_row, registry_path, remember
-    state = request.app.state.runtime
-    row = None
-    if state.bootstrap.active:
-        with state.bootstrap.factory() as session:
-            registered = session.get(DataSource, uid)
-            if registered is not None:
-                if registered.class_type == "sqlite":
-                    raise HTTPException(409, "Select an enabled hosted database DataSource.")
-                remember(registered, request)
-                row = dict(display_name=registered.display_name, class_type=registered.class_type,
-                    configuration=registered.configuration, storage_access_mode=registered.storage_access_mode)
-    if row is None:
-        row = get_row(registry_path(request), uid)
-    from metatables.api.backend.backends.registry import engine_descriptor
-    engine_descriptor(row["class_type"])
-    if row["class_type"] == "sqlite" or row["storage_access_mode"] != "read_write":
-        raise HTTPException(409, "Select an enabled hosted database DataSource.")
-    return {key: row[key] for key in ("display_name", "class_type", "configuration")}
-
-
-def persist_registered_selection(candidate):
-    if candidate.uid:
-        from metatables.api.app.source_registrations import reconcile_runtime
-        with candidate.factory() as session:
-            reconcile_runtime(candidate, session.get(DataSource, candidate.uid))
-    else:
-        candidate.persist_selection()
-
-
-@router.post("/select/", response_model=RuntimeBootstrapDescriptor)
-def select_hosted_runtime_source(body: RuntimeSourceSelection, request: Request,
-                                 caller: AdmittedCaller = Depends(require_admin)):
-    # Each mode selects only its own registrations; Local never prepares Hosted.
-    if request.app.state.runtime.config.local_mode:
-        raise HTTPException(409, "Switch to Hosted before selecting its DataSource.")
-    source = registered_hosted_source(request, body.source_uid)
-    with mutation(request, caller) as current:
-        state = request.app.state.runtime
-        candidate = RuntimeBootstrap(state.config, state.identity)
-        try:
-            candidate.selected_source_uid = str(body.source_uid)
-            candidate.configure(source, caller.user_uid)
-            if candidate.status == "unavailable":
-                raise BootstrapError(candidate.error or "Cannot verify the DataSource connection.")
-            persist_registered_selection(candidate)
-            request.app.state.runtime = replace(state, bootstrap=candidate,
-                                                data_sources=None, binding=RuntimeStorageBinding())
-            current.close()
-            return candidate.descriptor(caller.user_uid, is_admin=caller.is_admin)
-        except BootstrapError as exc:
-            candidate.close()
-            raise HTTPException(409, str(exc)) from None
-        except Exception:
-            candidate.close()
-            raise HTTPException(503, "Unable to select the runtime DataSource.") from None
+def settings_managed(request):
+    if not request.app.state.runtime.config.local_mode:
+        from metatables.api.app.runtime_database import DEPLOYMENT_MANAGED
+        raise HTTPException(409, DEPLOYMENT_MANAGED)
 
 
 @router.post("/configure/", response_model=RuntimeBootstrapDescriptor)
 def configure(body: RuntimeSourceInput, request: Request, caller: AdmittedCaller = Depends(require_admin)):
+    settings_managed(request)
     with mutation(request, caller) as value:
         try:
             value.configure(body, caller.user_uid)
@@ -610,6 +565,7 @@ def configure(body: RuntimeSourceInput, request: Request, caller: AdmittedCaller
 
 @router.post("/migrate/", response_model=RuntimeBootstrapDescriptor)
 def migrate(request: Request, caller: AdmittedCaller = Depends(require_admin)):
+    settings_managed(request)
     with mutation(request, caller) as value:
         value.active = False
         request.app.state.runtime = replace(request.app.state.runtime, data_sources=None, binding=RuntimeStorageBinding())
@@ -620,6 +576,7 @@ def migrate(request: Request, caller: AdmittedCaller = Depends(require_admin)):
 
 @router.post("/activate/", response_model=RuntimeBootstrapDescriptor)
 def activate(request: Request, caller: AdmittedCaller = Depends(require_admin)):
+    settings_managed(request)
     with mutation(request, caller) as value:
         value.activate(request, caller.user_uid)
         return value.descriptor(caller.user_uid, is_admin=caller.is_admin)

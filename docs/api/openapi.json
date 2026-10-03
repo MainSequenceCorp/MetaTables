@@ -2923,6 +2923,18 @@
             "title": "Current Revisions",
             "type": "array"
           },
+          "declaration": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declaration"
+          },
           "error": {
             "anyOf": [
               {
@@ -2933,6 +2945,15 @@
               }
             ],
             "title": "Error"
+          },
+          "managed_by": {
+            "default": "settings",
+            "enum": [
+              "settings",
+              "deployment"
+            ],
+            "title": "Managed By",
+            "type": "string"
           },
           "migration_error": {
             "anyOf": [
@@ -3270,21 +3291,6 @@
           "configuration"
         ],
         "title": "RuntimeSourceInput",
-        "type": "object"
-      },
-      "RuntimeSourceSelection": {
-        "additionalProperties": false,
-        "properties": {
-          "source_uid": {
-            "format": "uuid",
-            "title": "Source Uid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source_uid"
-        ],
-        "title": "RuntimeSourceSelection",
         "type": "object"
       },
       "SharingUpdate": {
@@ -7180,47 +7186,6 @@
           }
         },
         "summary": "Migrate",
-        "tags": [
-          "Runtime bootstrap"
-        ]
-      }
-    },
-    "/runtime-bootstrap/select/": {
-      "post": {
-        "operationId": "select_hosted_runtime_source_runtime_bootstrap_select__post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RuntimeSourceSelection"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuntimeBootstrapDescriptor"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Select Hosted Runtime Source",
         "tags": [
           "Runtime bootstrap"
         ]

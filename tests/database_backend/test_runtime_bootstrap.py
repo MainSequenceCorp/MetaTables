@@ -1,9 +1,10 @@
-"""Settings configures, explicitly migrates, registers and activates one database."""
+"""One runtime database: Local configures it in Settings, Hosted's deployment declares it."""
 
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import event, inspect
@@ -16,7 +17,7 @@ from metatables.api.backend.integrations.local_workspace import LocalWorkspace
 from metatables.api.backend.persistence.models import DataSource
 
 
-def test_settings_bootstrap_is_explicit_and_uses_one_source(
+def test_runtime_bootstrap_is_explicit_and_uses_one_source(
     engine, engine_kind, source, tmp_path, monkeypatch
 ):
     import mainsequence.code_repository_context as sdk
@@ -61,49 +62,76 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
     app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
         user, True, frozenset(), True
     )
-    if local:
-        settings = {"path": engine.url.database}
-    else:
-        settings = dict(
-            host=engine.url.host,
-            port=source.connection.port,
-            database_name=engine.url.database,
-            database_user=engine.url.username,
-            password_secret_uid=str(uuid4()),
-            default_schema=source.connection.default_schema,
-        )
-        settings.update(
-            dict(encrypt=True, trust_server_certificate=True)
-            if engine_kind == "mssql"
-            else dict(ssl_mode="disable")
-        )
-    candidate = dict(display_name="Runtime test", class_type=engine_kind, configuration=settings)
-    with TestClient(
-        app,
-        base_url="http://127.0.0.1:18793",
-        client=("127.0.0.1", 51234),
-        headers={"X-MetaTables-Local-Token": "t" * 48} if local else {},
-    ) as http:
-        response = http.post("/runtime-bootstrap/configure/", json=candidate)
-        assert response.status_code == 200 and response.json()["status"] == "migration_required", (
-            response.text
-        )
+    if not local:
+        # The deployment declares the database; the URI Secret holds the login.
+        from sqlalchemy.engine import URL
+
+        import metatables.api.app.configuration as deployment
+        import metatables.api.app.runtime_database as declared
+
+        uri = URL.create("postgresql" if engine_kind == "timescale_db" else engine_kind,
+                         username=engine.url.username, password=source.connection.password,
+                         host=engine.url.host, port=source.connection.port, database=engine.url.database)
+        uri_uid = uuid4()
+        monkeypatch.setattr(declared, "read_secret",
+                            lambda name: (uri_uid, uri.render_as_string(hide_password=False)))
+        configuration.write_text(
+            "local_mode_available: false\nruntime_database:\n"
+            f"  engine: {engine_kind}\n  uri_secret: METATABLES_RUNTIME_DATABASE\n"
+            f"  default_schema: {source.connection.default_schema}\n"
+            f"  tls:\n    mode: {'require' if engine_kind == 'mssql' else 'disable'}\n")
+        monkeypatch.setattr(deployment, "DEPLOYMENT_CONFIGURATION", configuration)
+    client = dict(base_url="http://127.0.0.1:18793", client=("127.0.0.1", 51234),
+                  headers={"X-MetaTables-Local-Token": "t" * 48} if local else {})
+
+    def fail_registration(*args):
+        raise RuntimeError("interrupted after schema creation")
+
+    with TestClient(app, **client) as http:
+        if local:
+            response = http.post("/runtime-bootstrap/configure/", json=dict(
+                display_name="Runtime test", class_type="sqlite", configuration={"path": engine.url.database}))
+            assert response.status_code == 200, response.text
+        status = http.get("/runtime-context/").json()["bootstrap"]
+        assert status["status"] == "migration_required" and not status["active"], status
         assert not inspect(engine).get_table_names()
-        assert http.post("/runtime-bootstrap/activate/").status_code == 409
+        if not local:
+            # Settings is read-only: only the deployment migrates and registers.
+            for route in ("migrate", "activate"):
+                assert http.post(f"/runtime-bootstrap/{route}/").status_code == 409
+            from metatables.api.app.bootstrap import BootstrapError, deploy_runtime_database
 
-        def fail_registration(*args):
-            raise RuntimeError("interrupted after schema creation")
-
-        event.listen(DataSource, "before_insert", fail_registration)
-        try:
-            assert http.post("/runtime-bootstrap/migrate/").status_code == 409
+            event.listen(DataSource, "before_insert", fail_registration)
+            try:
+                with pytest.raises(BootstrapError):
+                    deploy_runtime_database(user)
+            finally:
+                event.remove(DataSource, "before_insert", fail_registration)
             status = http.get("/runtime-context/").json()["bootstrap"]
             assert status["status"] == "registration_required" and not status["active"]
-        finally:
-            event.remove(DataSource, "before_insert", fail_registration)
-        response = http.post("/runtime-bootstrap/migrate/")
-        assert response.status_code == 200 and response.json()["active"], response.text
+            # The retry finds the applied migrations and only registers.
+            registered = deploy_runtime_database(user)
+            assert registered["status"] == "up_to_date" and registered["data_source_uid"]
+            assert deploy_runtime_database(user) == registered
+        else:
+            assert http.post("/runtime-bootstrap/activate/").status_code == 409
+            event.listen(DataSource, "before_insert", fail_registration)
+            try:
+                assert http.post("/runtime-bootstrap/migrate/").status_code == 409
+                status = http.get("/runtime-context/").json()["bootstrap"]
+                assert status["status"] == "registration_required" and not status["active"]
+            finally:
+                event.remove(DataSource, "before_insert", fail_registration)
+            response = http.post("/runtime-bootstrap/migrate/")
+            assert response.status_code == 200 and response.json()["active"], response.text
+    if not local:
+        # The API rolls out after the deployment's migration Job.
+        app = create_app(config)
+        app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, is_admin=True)
+        app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(user, True, frozenset(), True)
+    with TestClient(app, **client) as http:
         context = http.get("/runtime-context/").json()
+        assert context["bootstrap"]["active"], context
         assert context["data_source"]["class_type"] == engine_kind
         assert context["bootstrap"]["migration_status"] == "up_to_date"
         sources = http.get("/data-sources/").json()
@@ -125,8 +153,6 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
         provider = CatalogDataSourceProvider(
             state.bootstrap.factory, SimpleNamespace(resolve=forbidden_secret), binding=state.binding
         )
-        import pytest
-
         with pytest.raises(RuntimeBindingError, match="not_selected_runtime"):
             provider.get(uuid4())
     import metatables.api.app.bootstrap as bootstrap
@@ -137,12 +163,7 @@ def test_settings_bootstrap_is_explicit_and_uses_one_source(
     monkeypatch.setattr(bootstrap, "upgrade_catalog", unexpected_ddl)
     restarted = create_app(config)
     restarted.dependency_overrides.update(app.dependency_overrides)
-    with TestClient(
-        restarted,
-        base_url="http://127.0.0.1:18793",
-        client=("127.0.0.1", 51234),
-        headers={"X-MetaTables-Local-Token": "t" * 48} if local else {},
-    ) as http:
+    with TestClient(restarted, **client) as http:
         value = http.get("/runtime-context/").json()
         assert value["bootstrap"]["active"]
         assert value["data_source"]["uid"] == context["data_source"]["uid"]

@@ -41,40 +41,12 @@ def runtime_binding(request: Request) -> RuntimeStorageBinding:
 
 
 def registration_session(request: Request):
-    """Metadata registration remains available before runtime initialization."""
+    """Before the runtime is active the registry is empty: registrations live in its catalog."""
     bootstrap = request.app.state.runtime.bootstrap
     if bootstrap is not None and not bootstrap.active:
         yield None
     else:
         yield from catalog_session(request)
-
-
-def registrations():
-    from metatables.api.app import source_registrations
-    return source_registrations
-
-
-def hosted_registry(request):
-    # The saved registry holds Hosted registrations only; Local lists its catalog.
-    runtime = request.app.state.runtime
-    return runtime.bootstrap is not None and not runtime.config.local_mode
-
-
-def saved_rows(request):
-    if not hosted_registry(request):
-        return {}
-    store = registrations()
-    return store.read_registry(store.registry_path(request))
-
-
-def saved_source(uid, request, session):
-    # Catalog records are authoritative once a DataSource has been materialized.
-    return (session is None or session.get(DataSource, uid) is None) and str(uid) in saved_rows(request)
-
-
-def remember_source(row, request):
-    if hosted_registry(request):
-        registrations().remember(row, request)
 
 class SourceRoute(APIRoute):
     def get_route_handler(self):
@@ -175,24 +147,13 @@ class SourcePage(BaseModel):
     results: list[SourceRecord]
 
 
-def payload(row, actor, binding, request=None):
+def payload(row, actor, binding):
     binding.validate_source(row)
     owner = actor.is_admin
     return dict(uid=row.uid, display_name=row.display_name, class_type=row.class_type,
                 storage_access_mode=row.storage_access_mode, status=row.status,
-                is_default=row.is_default, can_import=actor.is_admin, can_manage=owner and row.class_type != "sqlite" and row.uid != binding.source_uid and not selected_source(row.uid, request), created_at=row.created_at,
+                is_default=row.is_default, can_import=actor.is_admin, can_manage=owner and row.class_type != "sqlite" and row.uid != binding.source_uid, created_at=row.created_at,
                 configuration=row.configuration if owner and row.class_type != "sqlite" else None)
-
-
-def selected_source(uid, request):
-    if request is None or not hosted_registry(request):
-        return False
-    return registrations().selected_uid(request) == str(uid)
-
-
-def protect_selection(uid, request):
-    if selected_source(uid, request):
-        raise HTTPException(409, "Select another runtime DataSource before editing or removing this one.")
 
 
 def find_source(session, uid, actor, *, edit=False):
@@ -207,7 +168,7 @@ def find_source(session, uid, actor, *, edit=False):
 def change_default(session, row, actor):
     current = session.scalar(select(DataSource).where(DataSource.is_default.__eq__(True)))
     if current and getattr(current, "is_runtime", False) and current.uid != row.uid:
-        raise HTTPException(409, "Select a different runtime DataSource in Settings; its catalog and storage must change together.")
+        raise HTTPException(409, "The runtime DataSource stays the default; its catalog and storage change together.")
     if current and current.uid != row.uid:
         current.is_default = False
         session.flush()
@@ -260,12 +221,8 @@ def list_sources(request: Request, actor: TrustedActorFacts = Depends(trusted_ac
                  session: Session | None = Depends(registration_session), search: str = "",
                  limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
                  binding: RuntimeStorageBinding = Depends(runtime_binding)):
-    store = registrations()
-    records = {uid: store.view(row, actor, request) for uid, row in saved_rows(request).items()}
-    if session is not None:
-        for row in session.scalars(select(DataSource)):
-            records[str(row.uid)] = payload(row, actor, binding, request)
-    rows = sorted(records.values(), key=lambda row: (row["display_name"].lower(), str(row["uid"])))
+    records = [] if session is None else [payload(row, actor, binding) for row in session.scalars(select(DataSource))]
+    rows = sorted(records, key=lambda row: (row["display_name"].lower(), str(row["uid"])))
     if search.strip():
         rows = [row for row in rows if search.strip().lower() in row["display_name"].lower()]
     count = len(rows)
@@ -283,7 +240,8 @@ def create_source(body: SourceCreate, request: Request, actor: TrustedActorFacts
     if session is None:
         if request.app.state.runtime.config.local_mode:
             raise CredentialStoreError("credential_catalog_uninitialized")
-        return registrations().create_candidate(body, request, actor)
+        raise HTTPException(409, "The runtime database is not ready. DataSources are registered in its catalog "
+                            "once the API's deployment has initialized it.")
     binding.require_source_management()
     lock_catalog(session)
     values = body.model_dump(mode="json", exclude={"is_default"})
@@ -296,28 +254,22 @@ def create_source(body: SourceCreate, request: Request, actor: TrustedActorFacts
             change_default(session, row, actor)
         session.commit()
         prepared.mark_saved()
-    remember_source(row, request)
-    return payload(row, actor, binding, request)
+    return payload(row, actor, binding)
 
 
 @router.get("/{uid}/", response_model=SourceRecord)
 def retrieve_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts),
                     session: Session | None = Depends(registration_session),
                     binding: RuntimeStorageBinding = Depends(runtime_binding)):
-    if saved_source(uid, request, session):
-        return registrations().retrieve_candidate(uid, request, actor)
     if session is None:
         raise HTTPException(404, "DataSource not found.")
-    return payload(find_source(session, uid, actor), actor, binding, request)
+    return payload(find_source(session, uid, actor), actor, binding)
 
 
 @router.patch("/{uid}/", response_model=SourceRecord)
 def update_source(uid: UUID, body: SourcePatch, request: Request, actor: TrustedActorFacts = Depends(require_admin_actor),
                   session: Session | None = Depends(registration_session),
                   binding: RuntimeStorageBinding = Depends(runtime_binding)):
-    protect_selection(uid, request)
-    if saved_source(uid, request, session):
-        return registrations().update_candidate(uid, body, request, actor)
     if session is None:
         raise HTTPException(404, "DataSource not found.")
     lock_catalog(session)
@@ -325,7 +277,7 @@ def update_source(uid: UUID, body: SourcePatch, request: Request, actor: Trusted
     binding.require_source_management(row)
     binding.validate_source(row)
     if row.uid == binding.source_uid:
-        raise HTTPException(409, "Configure the runtime DataSource through Settings.")
+        raise HTTPException(409, "The runtime DataSource changes through Settings in Local mode and through the deployment in Hosted mode.")
     values = body.model_dump(mode="json", exclude_unset=True)
     if any(value is None for value in values.values()):
         raise HTTPException(422, "Source fields cannot be null.")
@@ -357,17 +309,13 @@ def update_source(uid: UUID, body: SourcePatch, request: Request, actor: Trusted
             setattr(row, name, value)
         session.commit()
         prepared.mark_saved()
-    remember_source(row, request)
-    return payload(row, actor, binding, request)
+    return payload(row, actor, binding)
 
 
 @router.delete("/{uid}/", status_code=204)
 def delete_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depends(require_admin_actor),
                   session: Session | None = Depends(registration_session),
                   binding: RuntimeStorageBinding = Depends(runtime_binding)):
-    protect_selection(uid, request)
-    if saved_source(uid, request, session):
-        return registrations().delete_candidate(uid, request, actor)
     if session is None:
         raise HTTPException(404, "DataSource not found.")
     lock_catalog(session)
@@ -378,8 +326,6 @@ def delete_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depend
         raise HTTPException(409, "Default or referenced DataSources cannot be removed.")
     session.delete(row)
     session.commit()
-    if hosted_registry(request):
-        registrations().forget(uid, request)
     return Response(status_code=204)
 
 
@@ -387,8 +333,6 @@ def delete_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depend
 def validate_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depends(require_admin_actor),
                     session: Session | None = Depends(registration_session),
                     binding: RuntimeStorageBinding = Depends(runtime_binding)):
-    if saved_source(uid, request, session):
-        return registrations().validate_candidate(uid, request, actor)
     if session is None:
         raise HTTPException(404, "DataSource not found.")
     lock_catalog(session)
@@ -407,19 +351,16 @@ def validate_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depe
     except DataSourceIntegrationError as exc:
         row.status = "FAILED"
         session.commit()
-        remember_source(row, request)
         if exc.code in {"mysql_driver_unavailable", "mssql_driver_unavailable"}:
             raise HTTPException(503, f"Install the {row.class_type} driver dependencies on the MetaTables API server.") from None
         raise HTTPException(503, "DataSource validation failed; check connection configuration and Secret access.") from None
     except Exception:
         row.status = "FAILED"
         session.commit()
-        remember_source(row, request)
         raise HTTPException(503, "DataSource validation failed; check connection configuration and Secret access.") from None
     row.status = "AVAILABLE"
     session.commit()
-    remember_source(row, request)
-    return payload(row, actor, binding, request)
+    return payload(row, actor, binding)
 
 
 # The summary has the same presentation contract as the shared EntitySummary view.
@@ -433,8 +374,6 @@ from metatables.api.backend.presentation.data_source_summary import (
 def source_summary(uid: UUID, request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts),
                    session: Session | None = Depends(registration_session),
                    binding: RuntimeStorageBinding = Depends(runtime_binding)):
-    if saved_source(uid, request, session):
-        return registrations().candidate_summary(uid, request, actor)
     if session is None:
         raise HTTPException(404, "DataSource not found.")
     return data_source_summary(find_source(session, uid, actor), actor, binding)

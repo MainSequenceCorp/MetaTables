@@ -29,6 +29,11 @@ from mainsequence.client.models_user import User
 from mainsequence.client import Secret
 from pydantic import SecretStr
 Secret.get_by_uid=classmethod(lambda cls, uid, **kwargs: SimpleNamespace(value=SecretStr('test-transition-caller-seed')))
+# Hosted mode reads the API deployment's declared database and its URI Secret.
+Secret.get=classmethod(lambda cls, name=None, **kwargs: SimpleNamespace(uid=os.environ['FIXTURE_SECRET_UID'],
+    value=SecretStr(os.environ['FIXTURE_RUNTIME_DATABASE_URI'])))
+from metatables.api.app import runtime_database
+runtime_database.DEPLOYMENT_CONFIGURATION=Path(os.environ['FIXTURE_DEPLOYMENT_CONFIGURATION'])
 User.get_authenticated_user_details=classmethod(lambda cls: SimpleNamespace(
     uid=os.environ['FIXTURE_USER_UID'], is_active=True, is_organization_admin=True, active_team_uids=[]))
 runpy.run_module('metatables.api.app.development', run_name='__main__')
@@ -60,11 +65,20 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
     catalog = transition_catalog
     configuration = tmp_path / "configuration.yaml"
     configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
+    deployed = tmp_path / "deployed.yaml"
+    deployed.write_text("local_mode_available: false\nruntime_database:\n  engine: postgresql\n"
+                        "  uri_secret: METATABLES_RUNTIME_DATABASE\n  tls:\n    mode: disable\n")
+    user, secret_uid = uuid4(), uuid4()
     project = Path(__file__).resolve().parents[2]
     environment = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR") if name in os.environ}
     environment.update(METATABLES_LOCAL_STORAGE_DIR=str(tmp_path / "storage"),
-        PYTHONPATH=f"{project}:{project / 'src'}", FIXTURE_USER_UID=str(uuid4()),
+        PYTHONPATH=f"{project}:{project / 'src'}", FIXTURE_USER_UID=str(user),
+        FIXTURE_SECRET_UID=str(secret_uid), FIXTURE_RUNTIME_DATABASE_URI=catalog,
+        FIXTURE_DEPLOYMENT_CONFIGURATION=str(deployed),
         METATABLES_LOCAL_RUNTIME="true")  # Cannot override explicit hosted selection.
+    # The deployment gate below runs in this process against the same declaration.
+    monkeypatch.setattr("metatables.api.app.configuration.DEPLOYMENT_CONFIGURATION", deployed)
+    monkeypatch.setattr("metatables.api.app.runtime_database.read_secret", lambda name: (secret_uid, catalog))
     real_popen = subprocess.Popen
     workers = []
     log = (tmp_path / "workers.log").open("wb")
@@ -127,26 +141,30 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
                 local = client.get("/runtime-context/").json()
                 assert local["dialect"] == "sqlite"
                 original_pid = workers[-1].pid
-                # Hosted starts uninitialized; its DataSource is registered and
-                # selected there, never prepared from Local.
+                # Hosted uses the deployment's declared database and never
+                # migrates it; Settings cannot prepare it from either mode.
                 switched = post_when_idle("/runtime-mode/", json={"mode": "hosted"})
                 assert switched.status_code == 202, switched.text
                 hosted = ready(False, local["runtime_instance_id"])
-                assert hosted["bootstrap"]["candidate"] is None
+                from sqlalchemy.engine import make_url
+                assert hosted["bootstrap"]["managed_by"] == "deployment"
+                assert hosted["bootstrap"]["status"] == "migration_required"
+                assert hosted["bootstrap"]["candidate"]["configuration"]["database_name"] == make_url(catalog).database
                 assert workers[-1].pid != original_pid
                 assert client.get("/data-sources/", headers={"X-MetaTables-Runtime-Instance": local["runtime_instance_id"]}).status_code == 409
-                from sqlalchemy.engine import make_url
-                parsed = make_url(catalog)
-                registered = post_when_idle("/data-sources/", json={"display_name": "Hosted runtime", "class_type": "postgresql", "configuration": {
-                    "host": parsed.host, "port": parsed.port, "database_name": parsed.database, "database_user": parsed.username, "ssl_mode": "disable", "password_secret_uid": str(uuid4())}})
-                assert registered.status_code == 201, registered.text
-                response = post_when_idle("/runtime-bootstrap/select/", json={"source_uid": registered.json()["uid"]})
-                assert response.status_code == 200, response.text
-                assert response.json()["status"] == "migration_required"
-                assert response.json()["candidate"]["display_name"] == "Hosted runtime"
-                response = post_when_idle("/runtime-bootstrap/migrate/", timeout=30)
-                assert response.status_code == 200, response.text
-                hosted = client.get("/runtime-context/").json()
+                assert post_when_idle("/runtime-bootstrap/migrate/").status_code == 409
+                assert post_when_idle("/data-sources/", json={"display_name": "Too early", "class_type": "postgresql",
+                    "configuration": {"host": "never-connect.invalid", "database_name": "fixture",
+                                      "database_user": "fixture"}}).status_code == 409
+                from metatables.api.app.bootstrap import deploy_runtime_database
+                assert deploy_runtime_database(user)["status"] == "initialized"
+                # A deployment takes effect when the API restarts.
+                assert post_when_idle("/runtime-mode/", json={"mode": "local"}).status_code == 202
+                local = ready(True, hosted["runtime_instance_id"])
+                assert post_when_idle("/runtime-mode/", json={"mode": "hosted"}).status_code == 202
+                hosted = ready(False, local["runtime_instance_id"])
+                assert hosted["bootstrap"]["active"], hosted["bootstrap"]
+                runtime_uid = hosted["data_source"]["uid"]
                 created = post_when_idle("/data-sources/", json={"class_type": "postgresql",
                     "display_name": "Transition fixture", "configuration": {
                         "host": "never-connect.invalid", "database_name": "fixture", "database_user": "fixture"}})
@@ -161,12 +179,12 @@ def test_switch_local_hosted_and_back_restarts_worker_and_preserves_stores(tmp_p
                 assert post_when_idle("/runtime-mode/", json={"mode": "hosted"}).status_code == 202
                 ready(False, back["runtime_instance_id"])
                 assert client.get(f"/data-sources/{hosted_uid}/").status_code == 200
-                assert client.get(f"/data-sources/{registered.json()['uid']}/").status_code == 200
+                assert client.get(f"/data-sources/{runtime_uid}/").status_code == 200
                 deadline = time.monotonic() + 2
                 while json.loads(supervisor.selection.read_text())["mode"] != "hosted" and time.monotonic() < deadline:
                     time.sleep(.02)
                 assert json.loads(supervisor.selection.read_text())["mode"] == "hosted"
-                assert len(workers) == 4
+                assert len(workers) == 6
             finally:
                 stop.set(); thread.join(timeout=2)
                 supervisor.close()

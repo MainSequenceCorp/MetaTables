@@ -3362,7 +3362,7 @@
       "command": "runtime initialize",
       "hidden": false,
       "status": "tested",
-      "note": "Explicit API system migrations under current admin admission.",
+      "note": "Explicit Local API system migrations under current admin admission; Hosted answers 409 (the deployment migrates).",
       "tests": [
         "tests/e2e/test_local_cli_workflow.py::test_local_cli_bootstrap_migrate_write_read_restart"
       ]
@@ -3371,12 +3371,12 @@
       "command": "runtime upgrade",
       "hidden": false,
       "status": "tested",
-      "note": "Deploy-time upgrade of the active Settings runtime from this package's migrations; skips with no API or no active runtime.",
+      "note": "Deployment gate: verify, migrate and register the runtime database declared in configuration.yaml and its Environment Secret.",
       "tests": [
-        "tests/e2e/test_runtime_upgrade.py::test_upgrade_targets_the_active_settings_data_source",
-        "tests/e2e/test_runtime_upgrade.py::test_first_deployment_has_nothing_to_upgrade",
-        "tests/e2e/test_runtime_upgrade.py::test_runtime_without_activation_is_left_to_settings",
-        "tests/e2e/test_runtime_upgrade.py::test_refuses_before_any_ddl"
+        "tests/e2e/test_runtime_upgrade.py::test_every_deployment_verifies_migrates_and_registers",
+        "tests/e2e/test_runtime_upgrade.py::test_first_deployment_initializes_and_later_ones_upgrade",
+        "tests/e2e/test_runtime_upgrade.py::test_missing_declaration_fails_the_deployment_before_any_ddl",
+        "tests/e2e/test_runtime_upgrade.py::test_job_registers_the_runtime_as_its_sdk_user"
       ]
     },
     {

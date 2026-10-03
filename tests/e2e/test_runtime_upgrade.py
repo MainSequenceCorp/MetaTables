@@ -1,55 +1,71 @@
-"""`metatables runtime upgrade`: the deploy-time upgrade of the Settings runtime."""
+"""`metatables runtime upgrade`: the deployment gate for the declared runtime database."""
 
-from uuid import UUID
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 import metatables.api.app.bootstrap as bootstrap
-import metatables.runtime as runtime
+from metatables.api.app.bootstrap import BootstrapError, RuntimeBootstrap, deploy_runtime_database
+from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
 from metatables.cli import app as cli
-from metatables.endpoint import ApiNotDeployedError
 
-USER = "6f0c6c4e-8a52-4a8e-9f62-4f2b5a7f0e11"
-CANDIDATE = {"display_name": "Runtime", "class_type": "postgresql", "configuration": {"host": "db"}}
-
-
-def context(**changes):
-    value = {"local_mode": False, "is_admin": True, "user_uid": USER,
-             "bootstrap": {"active": True, "candidate": CANDIDATE, "selected_source_uid": "source"}}
-    return value | changes
+USER = uuid4()
+SOURCE = uuid4()
+CANDIDATE = {"display_name": "development", "class_type": "timescale_db", "configuration": {"host": "db"}}
 
 
-def no_ddl(*_):
-    pytest.fail("the upgrade must not touch the database")
-
-
-def test_upgrade_targets_the_active_settings_data_source(monkeypatch):
+@pytest.fixture
+def gate(monkeypatch):
     calls = []
-    monkeypatch.setattr(runtime, "get_runtime_status", context)
-    monkeypatch.setattr(bootstrap, "upgrade_selected_runtime", lambda *args: calls.append(args) or {"status": "upgraded"})
-    assert cli._upgrade_runtime() == {"status": "upgraded"}
-    assert calls == [(CANDIDATE, "source", UUID(USER))]
+
+    def declared(self):
+        calls.append(("declared", self.config.configuration_path, self.config.local_mode))
+        return CANDIDATE
+
+    def configure(self, candidate, owner):
+        calls.append(("configure", candidate, owner))
+        self.current, self.status = list(revisions["before"]), "ready" if revisions["before"] else "migration_required"
+
+    def migrate(self, user_uid):
+        calls.append(("migrate", user_uid))
+        self.current, self.uid, self.status = list(revisions["after"]), SOURCE, "ready"
+
+    revisions = {"before": ["0009"], "after": ["0009"]}
+    monkeypatch.setattr(RuntimeBootstrap, "initial_candidate", declared)
+    monkeypatch.setattr(RuntimeBootstrap, "configure", configure)
+    monkeypatch.setattr(RuntimeBootstrap, "migrate", migrate)
+    monkeypatch.setattr(RuntimeBootstrap, "close", lambda self: calls.append(("close",)))
+    return SimpleNamespace(calls=calls, revisions=revisions)
 
 
-def test_first_deployment_has_nothing_to_upgrade(monkeypatch):
-    def not_deployed():
-        raise ApiNotDeployedError("No visible FastAPI deployment named 'metatables'.")
-
-    monkeypatch.setattr(runtime, "get_runtime_status", not_deployed)
-    monkeypatch.setattr(bootstrap, "upgrade_selected_runtime", no_ddl)
-    assert cli._upgrade_runtime()["status"] == "skipped"
-
-
-def test_runtime_without_activation_is_left_to_settings(monkeypatch):
-    monkeypatch.setattr(runtime, "get_runtime_status", lambda: context(bootstrap={"active": False, "candidate": CANDIDATE}))
-    monkeypatch.setattr(bootstrap, "upgrade_selected_runtime", no_ddl)
-    assert cli._upgrade_runtime()["status"] == "skipped"
+def test_every_deployment_verifies_migrates_and_registers(gate):
+    # Even an up-to-date database is migrated and registered again, so a
+    # changed declaration or a rotated password is applied by this deployment.
+    assert deploy_runtime_database(USER) == {"status": "up_to_date", "previous_revisions": ["0009"],
+                                             "revisions": ["0009"], "data_source_uid": str(SOURCE)}
+    assert gate.calls == [("declared", DEPLOYMENT_CONFIGURATION, False), ("configure", CANDIDATE, USER),
+                          ("migrate", USER), ("close",)]
 
 
-@pytest.mark.parametrize(("changes", "message"), [({"is_admin": False}, "admin"), ({"local_mode": True}, "hosted"),
-                                                  ({"bootstrap": {"active": True}}, "configuration")])
-def test_refuses_before_any_ddl(monkeypatch, changes, message):
-    monkeypatch.setattr(runtime, "get_runtime_status", lambda: context(**changes))
-    monkeypatch.setattr(bootstrap, "upgrade_selected_runtime", no_ddl)
-    with pytest.raises(RuntimeError, match=message):
-        cli._upgrade_runtime()
+@pytest.mark.parametrize(("before", "after", "status"), [([], ["0009"], "initialized"),
+                                                          (["0008"], ["0009"], "upgraded")])
+def test_first_deployment_initializes_and_later_ones_upgrade(gate, before, after, status):
+    gate.revisions.update(before=before, after=after)
+    result = deploy_runtime_database(USER)
+    assert result["status"] == status and result["previous_revisions"] == before and result["revisions"] == after
+
+
+def test_missing_declaration_fails_the_deployment_before_any_ddl(monkeypatch):
+    def undeclared(self):
+        self.error = "This deployment declares no runtime database."
+    monkeypatch.setattr(RuntimeBootstrap, "initial_candidate", undeclared)
+    monkeypatch.setattr(RuntimeBootstrap, "migrate", lambda *_: pytest.fail("the gate must not touch the database"))
+    with pytest.raises(BootstrapError, match="declares no runtime database"):
+        deploy_runtime_database(USER)
+
+
+def test_job_registers_the_runtime_as_its_sdk_user(monkeypatch):
+    monkeypatch.setattr("metatables.api.app.runtime.resolve_sdk_user_identity", lambda: SimpleNamespace(user_uid=USER))
+    monkeypatch.setattr(bootstrap, "deploy_runtime_database", lambda user_uid: {"status": "up_to_date", "user": user_uid})
+    assert cli._upgrade_runtime() == {"status": "up_to_date", "user": USER}

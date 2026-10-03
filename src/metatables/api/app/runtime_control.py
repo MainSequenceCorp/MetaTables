@@ -55,7 +55,7 @@ def runtime_instance_id(runtime) -> str:
     """
     bootstrap = getattr(runtime, "bootstrap", None)
     candidate = getattr(bootstrap, "candidate", None) or {}
-    source = getattr(bootstrap, "uid", None) or getattr(bootstrap, "selected_source_uid", None)
+    source = getattr(bootstrap, "uid", None)
     binding = {
         "mode": "local" if runtime.config.local_mode else "hosted",
         # Public configuration and Secret references only; never resolved credentials.

@@ -25,9 +25,9 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables migrations revision` | --message/-m, --autogenerate, --provider, --rev-id, --head, --timeout, --ttl-seconds, --sqlalchemy-url, --json | Create a normal Alembic revision for the selected provider. |
 | `metatables migrations scaffold` | --package, --namespace, --metadata, --module, --code-repository-root, --source-root, --base, --models, --alembic-version-name, --alembic-version-identifier, --alembic-version-schema, --alembic-version-table-name, --force, --json | Create a MetaTables migration package skeleton. |
 | `metatables migrations upgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic upgrade and finalize its catalog tables. |
-| `metatables runtime initialize` |  | Explicitly apply the selected API's system migrations. |
+| `metatables runtime initialize` |  | Explicitly apply a Local API's system migrations; hosted deployments migrate their declared database. |
 | `metatables runtime status` |  | Read bootstrap state and effective runtime, including before initialization. |
-| `metatables runtime upgrade` |  | Apply this package's system migrations to the active hosted runtime before a rollout. |
+| `metatables runtime upgrade` |  | Verify, migrate and register the runtime database this deployment declares, before a rollout. |
 | `metatables serve` | --local, --port, --configuration, --admin, --admin-path, --admin-port, --open-browser, --sdk-session-source | Launch the installed API and optionally the reusable local Admin. |
 | `metatables time-index-table delete` | uid, --full-delete-selected, --full-delete-downstream-tables, --delete-with-no-table, --override-protection, --timeout |  |
 | `metatables time-index-table detail` | uid, --timeout |  |

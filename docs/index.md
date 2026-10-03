@@ -5,9 +5,10 @@ for application data. Start with the concepts, then choose the client or API
 journey that matches your role.
 
 Local and hosted deployments use the same Python client, HTTP API and table
-workflows. One runtime selection binds the API's catalog and table storage
-together in one selected DataSource: workspace SQLite locally or PostgreSQL/TimescaleDB
-when hosted. Both initialize through explicit Alembic in Settings. The [architecture diagram](concepts/architecture.md) shows
+workflows. One runtime binding keeps the API's catalog and table storage together
+in one DataSource: workspace SQLite locally, or the PostgreSQL, TimescaleDB, MySQL or
+SQL Server database a hosted deployment declares. Local initializes through explicit
+Alembic in Settings; a hosted deployment's migration Job does so before each rollout. The [architecture diagram](concepts/architecture.md) shows
 this shared path and the two complete runtime configurations.
 
 ## Concepts

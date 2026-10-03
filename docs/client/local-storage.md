@@ -3,7 +3,7 @@
 Local mode uses one workspace SQLite DataSource for system metadata and user rows.
 Configure it in Settings and explicitly run MetaTables migrations, or select an
 already initialized file. Startup never runs migrations. Local and hosted use the
-same API initialization and table workflows.
+same API and table workflows; a hosted deployment initializes its own runtime database.
 
 The Python client discovers the active source through `/runtime-context/`; it does
 not open a database during normal reads or writes. User-table migrations use the
