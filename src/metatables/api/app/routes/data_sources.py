@@ -56,9 +56,9 @@ class SourceRoute(APIRoute):
             try:
                 return await handler(request)
             except RuntimeBindingError as exc:
-                raise HTTPException(409, exc.code) from None
+                raise HTTPException(409, exc.code) from exc
             except CredentialStoreError as exc:
-                raise HTTPException(503, exc.message) from None
+                raise HTTPException(503, exc.message) from exc
             except RequestValidationError as exc:
                 # Keep field diagnostics without echoing submitted credentials.
                 detail = [{key: error[key] for key in ("loc", "msg", "type")}
@@ -206,13 +206,13 @@ def test_source_connection(body: SourceCreate, request: Request, actor: TrustedA
             source = replace(source, connection=replace(source.connection, **connection_tls))
         validate_connection(source)
     except CredentialStoreError as exc:
-        raise HTTPException(503, exc.message) from None
+        raise HTTPException(503, exc.message) from exc
     except DataSourceIntegrationError as exc:
         if exc.code in {"mysql_driver_unavailable", "mssql_driver_unavailable"}:
-            raise HTTPException(503, f"Install the {body.class_type} driver dependencies on the MetaTables API server.") from None
-        raise HTTPException(503, "Connection failed. Check the host, port, database name, credentials and TLS settings.") from None
-    except Exception:
-        raise HTTPException(503, "Connection failed. Check the host, port, database name, credentials and TLS settings.") from None
+            raise HTTPException(503, f"Install the {body.class_type} driver dependencies on the MetaTables API server.") from exc
+        raise HTTPException(503, "Connection failed. Check the host, port, database name, credentials and TLS settings.") from exc
+    except Exception as error:
+        raise HTTPException(503, "Connection failed. Check the host, port, database name, credentials and TLS settings.") from error
     return {"ok": True, "message": "Connection succeeded."}
 
 
@@ -347,17 +347,17 @@ def validate_source(uid: UUID, request: Request, actor: TrustedActorFacts = Depe
         source = resolve_source(row, request_credentials(request, session, actor), binding=binding)
         validate_connection(source)
     except CredentialStoreError as exc:
-        raise HTTPException(503, exc.message) from None
+        raise HTTPException(503, exc.message) from exc
     except DataSourceIntegrationError as exc:
         row.status = "FAILED"
         session.commit()
         if exc.code in {"mysql_driver_unavailable", "mssql_driver_unavailable"}:
-            raise HTTPException(503, f"Install the {row.class_type} driver dependencies on the MetaTables API server.") from None
-        raise HTTPException(503, "DataSource validation failed; check connection configuration and Secret access.") from None
-    except Exception:
+            raise HTTPException(503, f"Install the {row.class_type} driver dependencies on the MetaTables API server.") from exc
+        raise HTTPException(503, "DataSource validation failed; check connection configuration and Secret access.") from exc
+    except Exception as error:
         row.status = "FAILED"
         session.commit()
-        raise HTTPException(503, "DataSource validation failed; check connection configuration and Secret access.") from None
+        raise HTTPException(503, "DataSource validation failed; check connection configuration and Secret access.") from error
     row.status = "AVAILABLE"
     session.commit()
     return payload(row, actor, binding)

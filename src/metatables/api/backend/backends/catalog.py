@@ -245,9 +245,9 @@ class SQLiteCatalog(PostgreSQLCatalog):
                 try:
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
-                except BlockingIOError:
+                except BlockingIOError as exc:
                     if time.monotonic() >= deadline:
-                        raise CatalogConfigurationError("bootstrap_lock_unavailable") from None
+                        raise CatalogConfigurationError("bootstrap_lock_unavailable") from exc
                     time.sleep(0.05)
             yield
 

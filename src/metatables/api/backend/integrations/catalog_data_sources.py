@@ -82,8 +82,8 @@ CONFIGURATION_MODELS = {
 def parse_configuration(engine, values):
     try:
         model = CONFIGURATION_MODELS[engine]
-    except KeyError:
-        raise DataSourceIntegrationError("unsupported_data_source_engine") from None
+    except KeyError as exc:
+        raise DataSourceIntegrationError("unsupported_data_source_engine") from exc
     return model.model_validate(values)
 
 

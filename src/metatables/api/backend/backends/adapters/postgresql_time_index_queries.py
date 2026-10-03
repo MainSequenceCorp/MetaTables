@@ -269,7 +269,7 @@ def fetch_postgresql_time_index_query(
             except DATABASE_ERRORS:
                 pass
             if isinstance(exc, DATABASE_ERRORS):
-                raise TimeIndexQueryError("physical_time_index_query_failed") from None
+                raise TimeIndexQueryError("physical_time_index_query_failed") from exc
             raise
     if latest:
         if len(fetched) > 10_000:

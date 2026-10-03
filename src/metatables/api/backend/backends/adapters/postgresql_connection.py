@@ -99,7 +99,7 @@ def open_postgresql_connection(
             connection = psycopg2.connect(**params)
             from psycopg2.extras import register_uuid
             register_uuid(conn_or_curs=connection)
-        except Exception:
-            raise PhysicalConnectionUnavailable() from None
+        except Exception as exc:
+            raise PhysicalConnectionUnavailable() from exc
         stack.callback(connection.close)
         yield connection

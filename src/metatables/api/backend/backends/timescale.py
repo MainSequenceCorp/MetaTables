@@ -8,6 +8,7 @@ Timescale starts each policy job as the hypertable owner and requires LOGIN.
 from __future__ import annotations
 
 import datetime
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from psycopg2.extensions import quote_ident
 from metatables.api.backend.backends.adapters.postgresql_connection import (
     open_postgresql_connection,
 )
+
+logger = logging.getLogger(__name__)
 
 MINIMUM_VERSION = (2, 11)
 POLICY_KINDS = ("compression", "retention")
@@ -170,6 +173,7 @@ def _jobs(cursor, schema: str | None = None, table: str | None = None) -> list[t
             )
             errors = dict(cursor.fetchall())
         except psycopg2.Error:
+            logger.warning("TimescaleDB job errors are unavailable", exc_info=True)
             errors = {}
     return [(job, job_payload(job, stats, errors.get(job["job_id"]))) for job, stats in rows]
 
@@ -182,6 +186,7 @@ def _compression_stats(cursor, schema: str, table: str) -> dict | None:
         )
         rows = [row[0] for row in cursor.fetchall()]
     except psycopg2.Error:
+        logger.warning("TimescaleDB compression statistics are unavailable", exc_info=True)
         return None
     if not rows:
         return None
@@ -241,8 +246,8 @@ def _validate(cursor, compression: Policy, retention: Policy) -> None:
         if policy.timezone is not None:
             try:
                 cursor.execute("SELECT now() AT TIME ZONE %s", [policy.timezone])
-            except psycopg2.Error:
-                raise TimescaleError("timescale_invalid_timezone", status_code=422) from None
+            except psycopg2.Error as exc:
+                raise TimescaleError("timescale_invalid_timezone", status_code=422) from exc
     if compression.after is not None and retention.after is not None:
         cursor.execute("SELECT %s::interval > %s::interval", [retention.after, compression.after])
         if not cursor.fetchone()[0]:
@@ -314,7 +319,7 @@ def apply_table_policies(
             raise TimescaleError(
                 "timescale_invalid_policy" if invalid else "timescale_policy_failed",
                 status_code=422 if invalid else 409,
-            ) from None
+            ) from exc
 
 
 def ensure_hypertable(source, *, schema: str, table: str, time_index_name: str) -> None:
@@ -335,9 +340,9 @@ def ensure_hypertable(source, *, schema: str, table: str, time_index_name: str) 
         except TimescaleError:
             connection.rollback()
             raise
-        except psycopg2.Error:
+        except psycopg2.Error as exc:
             connection.rollback()
-            raise TimescaleError("timescale_hypertable_failed") from None
+            raise TimescaleError("timescale_hypertable_failed") from exc
 
 
 def read_jobs(source) -> dict:

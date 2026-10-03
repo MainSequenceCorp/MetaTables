@@ -34,6 +34,12 @@ class LogCapture(BaseModel):
     status: str = "pending"
 
 
+def redact_text(value: str) -> str:
+    return SECRET_TEXT.sub(
+        lambda m: (m[1] or m[2] or m[3] or "") + "[redacted]" + ("@" if m[3] else ""), value
+    )
+
+
 def redact(value: Any, depth: int = 0) -> Any:
     if depth > 8:
         return "[depth limit]"
@@ -45,10 +51,7 @@ def redact(value: Any, depth: int = 0) -> Any:
     if isinstance(value, (tuple, list)):
         return [redact(v, depth + 1) for v in value[:100]]
     if isinstance(value, str):
-        return SECRET_TEXT.sub(
-            lambda m: (m[1] or m[2] or m[3] or "") + "[redacted]" + ("@" if m[3] else ""),
-            value[:16000],
-        )
+        return redact_text(value[:16000])
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     if value is None or isinstance(value, (bool, int, float)):

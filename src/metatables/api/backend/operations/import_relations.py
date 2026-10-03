@@ -1,5 +1,6 @@
 """One import plan and catalog reconciliation for every database backend."""
 
+import logging
 from copy import deepcopy
 
 from sqlalchemy import delete, select
@@ -30,6 +31,8 @@ from metatables.api.backend.persistence.projections import (
     materialize_contract_projection,
     resolved_foreign_key_targets,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def external_source(session, uid):
@@ -110,6 +113,7 @@ def import_relations(session, sources, actor, command):
                 try:
                     contract(snapshot)
                 except ContractValidationError:
+                    logger.warning("Relation contract is unsupported", exc_info=True)
                     failures[name] = "unsupported_relation_contract"
                     continue
                 snapshots[name] = snapshot
@@ -306,6 +310,7 @@ def import_relations(session, sources, actor, command):
         except (SQLExecutionError, RelationError) as exc:
             # Metadata is already committed: preserve its identity and report
             # admission failures without suggesting an atomic rollback occurred.
+            logger.warning("Imported relation is not readable", exc_info=True)
             outcome["read_status"] = "unavailable"
             warnings.append(dict(code=exc.code, name=outcome["name"]))
             result["ok"] = False
@@ -366,8 +371,8 @@ def validate_incoming_projections(session, rows):
                 data_source_uid=dependent.data_source_uid,
                 contract=dependent.table_contract,
             )
-        except ValueError:
-            raise RelationError("dependent_relation_refresh_required") from None
+        except ValueError as exc:
+            raise RelationError("dependent_relation_refresh_required") from exc
 
 
 def refresh_snapshot(session, row, snapshot, actor):

@@ -78,8 +78,8 @@ class SDKCredentialStore:
             if secret.uid is None:
                 secret = Secret.get(name=name, timeout=15)
             return UUID(str(secret.uid))
-        except Exception:
-            raise CredentialStoreError("credential_sdk_unavailable") from None
+        except Exception as exc:
+            raise CredentialStoreError("credential_sdk_unavailable") from exc
 
     def resolve(self, uid, purpose):
         from mainsequence.client import Secret
@@ -90,15 +90,15 @@ class SDKCredentialStore:
             value = secret.value.get_secret_value()
             validate_value(value, purpose)
             return value
-        except Exception:
-            raise CredentialStoreError("credential_sdk_unavailable") from None
+        except Exception as exc:
+            raise CredentialStoreError("credential_sdk_unavailable") from exc
 
     def delete(self, uid):
         from mainsequence.client import Secret
         try:
             Secret.destroy_by_uid(str(uid), timeout=15)
-        except Exception:
-            raise CredentialStoreError("credential_sdk_unavailable") from None
+        except Exception as exc:
+            raise CredentialStoreError("credential_sdk_unavailable") from exc
 
     def descriptor(self):
         # Readiness is delegated to SDK admission, not a probe for every page load.

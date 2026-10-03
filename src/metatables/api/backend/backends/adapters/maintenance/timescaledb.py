@@ -4,6 +4,7 @@ These helpers are internal. HTTP callers must authorize catalog scope and resolv
 the selected DataSource and its storage access mode before calling them.
 """
 
+import logging
 from contextlib import closing
 from typing import Any, Optional
 
@@ -52,6 +53,8 @@ from .postgresql import (
     snapshot_postgresql_database_usage,
     str_to_datetime,
 )
+
+logger = logging.getLogger(__name__)
 
 _normalize_timescaledb_status_value = _normalize_database_status_value
 
@@ -236,6 +239,7 @@ def convert_usage_snapshot_table_to_hypertable(
         conn.commit()
         return True
     except psycopg2.Error:
+        logger.warning("TimescaleDB snapshot failed", exc_info=True)
         if conn is not None:
             conn.rollback()
         return False

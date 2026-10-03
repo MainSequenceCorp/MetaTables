@@ -226,24 +226,24 @@ def open_sqlite_connection(source, *, access, operation):
             isolation_level=None,
             detect_types=sqlite3.PARSE_DECLTYPES,
         )
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
         from metatables.api.backend.backends.adapters.postgresql_connection import (
             PhysicalConnectionUnavailable,
         )
 
-        raise PhysicalConnectionUnavailable() from None
+        raise PhysicalConnectionUnavailable() from exc
     try:
         try:
             raw.execute("PRAGMA foreign_keys = ON")
             raw.execute("PRAGMA busy_timeout = 5000")
             raw.execute("PRAGMA query_only = " + ("ON" if access == "read" else "OFF"))
             raw.execute("BEGIN" if access == "read" else "BEGIN IMMEDIATE")
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
             from metatables.api.backend.backends.adapters.postgresql_connection import (
                 PhysicalConnectionUnavailable,
             )
 
-            raise PhysicalConnectionUnavailable() from None
+            raise PhysicalConnectionUnavailable() from exc
         yield SQLiteConnection(raw)
     finally:
         raw.close()

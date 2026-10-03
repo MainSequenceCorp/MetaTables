@@ -308,8 +308,8 @@ def direct_table_update(
                     try:
                         conn.rollback()
                     except Exception as rollback_err:
-                        logger.warning("database_rollback_failed", error_type=type(rollback_err).__name__)
-                logger.error("database_operation_failed", error_type=type(exc).__name__)
+                        logger.warning("database_rollback_failed", error_type=type(rollback_err).__name__, exc_info=True)
+                logger.error("database_operation_failed", error_type=type(exc).__name__, exc_info=exc)
                 raise
 
     if use_chunks:
@@ -371,7 +371,7 @@ def direct_table_update(
                                 pbar.update(len(batch))
                     conn.commit()
             except Exception as exc:
-                logger.error("database_operation_failed", error_type=type(exc).__name__)
+                logger.error("database_operation_failed", error_type=type(exc).__name__, exc_info=exc)
                 raise
 
         with ThreadPoolExecutor(max_workers=num_threads) as executor:
@@ -421,7 +421,7 @@ def direct_table_update(
                             pbar.update(len(batch))
                 conn.commit()
         except Exception as exc:
-            logger.error("database_operation_failed", error_type=type(exc).__name__)
+            logger.error("database_operation_failed", error_type=type(exc).__name__, exc_info=exc)
             raise
 
     logger.info(
@@ -441,7 +441,7 @@ def execute_query(connection_uri, query):
                 conn.commit()
         return rows
     except Exception as exc:
-        logger.error("database_operation_failed", error_type=type(exc).__name__)
+        logger.error("database_operation_failed", error_type=type(exc).__name__, exc_info=exc)
         raise
 
 
@@ -988,7 +988,7 @@ class PostgreSQLOperations:
                     conn.commit()
             return rows
         except Exception as exc:
-            logger.error("database_operation_failed", error_type=type(exc).__name__)
+            logger.error("database_operation_failed", error_type=type(exc).__name__, exc_info=exc)
             raise
 
     def get_all_table_names(self, *, schema_name: Optional[str] = None):
@@ -1722,7 +1722,7 @@ def fetch_time_scale_data(
             df_cleaned = df.replace({np.nan: None})
             results = df_cleaned.to_dict(orient="records")
     except Exception as exc:
-        logger.error("Failed to connect to database.")
+        logger.error("Failed to connect to database.", exc_info=True)
         return {"error": f"Error retrieving data: {str(exc)}"}
     finally:
         if "cursor" in locals():
@@ -1881,7 +1881,7 @@ def fetch_time_scale_tail_data(
             df_cleaned = df.replace({np.nan: None})
             results = df_cleaned.to_dict(orient="records")
     except Exception as exc:
-        logger.error("Failed to connect to database.")
+        logger.error("Failed to connect to database.", exc_info=True)
         return {"error": f"Error retrieving data: {str(exc)}"}
     finally:
         if "cursor" in locals():
@@ -2017,6 +2017,7 @@ def fetch_time_scale_raw_query(
     except psycopg2.Error as exc:
         sqlstate = getattr(exc, "pgcode", None)
         retryable = bool(sqlstate in _RETRYABLE_SQLSTATES)
+        logger.warning("sql_execution_failed", sqlstate=sqlstate, exc_info=True)
         return {
             "ok": False,
             "results": [],
@@ -2032,6 +2033,7 @@ def fetch_time_scale_raw_query(
         }
 
     except Exception as exc:
+        logger.exception("sql_execution_failed")
         return {
             "ok": False,
             "results": [],
@@ -2051,7 +2053,7 @@ def fetch_time_scale_raw_query(
             if conn:
                 conn.close()
         except Exception:
-            pass
+            logger.warning("database_close_failed", exc_info=True)
 
 
 def fetch_time_scale_data_multi(
@@ -2133,7 +2135,7 @@ def fetch_time_scale_data_multi(
         }
 
     except Exception as exc:
-        logger.error("Error retrieving data.")
+        logger.error("Error retrieving data.", exc_info=True)
         return {"error": f"Error retrieving data: {str(exc)}"}
 
 

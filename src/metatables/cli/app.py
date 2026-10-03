@@ -62,10 +62,14 @@ def _credential_command(operation, database, configuration, **options):
         typer.echo("Credential operation completed." if result is None else f"Credentials processed: {result}")
     except CredentialStoreError as exc:
         typer.echo(exc.message, err=True)
-        raise typer.Exit(1) from None
-    except Exception:
+        raise typer.Exit(1) from exc
+    except Exception as error:
+        import traceback
+
+        from metatables.log_contract import redact_text
+        typer.echo(redact_text(traceback.format_exc()), err=True)
         typer.echo("Credential operation failed. Check admin admission, catalog migrations, key access and database connectivity.", err=True)
-        raise typer.Exit(1) from None
+        raise typer.Exit(1) from error
 
 
 @credentials.command("initialize")
@@ -107,7 +111,7 @@ def main(
         try:
             url = configure_local_client()
         except RuntimeError as exc:
-            raise typer.BadParameter(str(exc)) from None
+            raise typer.BadParameter(str(exc)) from exc
         def restore():
             for key, value in previous.items():
                 if value is None:
@@ -156,7 +160,7 @@ def init_project(
     try:
         path = init_local(configuration)
     except (RuntimeError, OSError, ValueError) as exc:
-        raise typer.BadParameter(str(exc)) from None
+        raise typer.BadParameter(str(exc)) from exc
     typer.echo(f"Local configuration: {path}\nNext: mainsequence login, then metatables serve --local --admin.\nDatabase initialization remains explicit.")
 
 
@@ -202,7 +206,7 @@ def serve(
                             sdk_session_source=sdk_session_source, open_browser=open_browser)
     except (RuntimeError, OSError, ValueError) as exc:
         typer.echo(f"MetaTables: {exc}", err=True)
-        raise typer.Exit(1) from None
+        raise typer.Exit(1) from exc
     if result:
         raise typer.Exit(result)
 
@@ -214,7 +218,7 @@ def repair_admin_command() -> None:
     try:
         typer.echo(f"Admin repaired: {repair_admin()}")
     except (RuntimeError, OSError, ValueError) as exc:
-        raise typer.BadParameter(str(exc)) from None
+        raise typer.BadParameter(str(exc)) from exc
 
 
 @runtime.command("status")

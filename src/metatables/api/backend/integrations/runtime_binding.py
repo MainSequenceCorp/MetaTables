@@ -44,8 +44,8 @@ class RuntimeStorageBinding:
             from metatables.api.backend.integrations.catalog_data_sources import parse_configuration
             try:
                 parse_configuration(row.class_type, row.configuration)
-            except ValueError:
-                raise RuntimeBindingError() from None
+            except ValueError as exc:
+                raise RuntimeBindingError() from exc
             return
         path = row.configuration.get("path") if isinstance(row.configuration, dict) else None
         if (

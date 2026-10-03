@@ -110,8 +110,8 @@ def introspect_sqlite_table(*, source, physical_schema, physical_table_name):
                 "indexes": indexes,
                 "constraints": constraints,
             }
-    except (SQLAlchemyError, sqlite3.Error):
-        raise PhysicalIntrospectionError("physical_table_introspection_failed") from None
+    except (SQLAlchemyError, sqlite3.Error) as exc:
+        raise PhysicalIntrospectionError("physical_table_introspection_failed") from exc
     finally:
         engine.dispose()
 

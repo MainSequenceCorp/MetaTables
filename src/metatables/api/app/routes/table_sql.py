@@ -124,7 +124,7 @@ def execute_operation(
     try:
         backend.sql.check_wire_contract(payload.dialect, payload.statement.paramstyle)
     except SQLExecutionError as exc:
-        raise HTTPException(422, exc.code) from None
+        raise HTTPException(422, exc.code) from exc
     result = _execute(
         executor,
         backend,

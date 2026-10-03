@@ -40,22 +40,22 @@ def invoke(session, operation):
         return operation()
     except RelationError as exc:
         session.rollback()
-        raise HTTPException(exc.status, {"code": exc.code}) from None
+        raise HTTPException(exc.status, {"code": exc.code}) from exc
     except CredentialStoreError as exc:
         session.rollback()
-        raise HTTPException(503, {"code": exc.code, "detail": exc.message}) from None
+        raise HTTPException(503, {"code": exc.code, "detail": exc.message}) from exc
     except (DataSourceIntegrationError, DataSourceAdmissionError, SQLExecutionError) as exc:
         session.rollback()
-        raise HTTPException(getattr(exc, "status_code", 409), {"code": exc.code}) from None
-    except PhysicalConnectionUnavailable:
+        raise HTTPException(getattr(exc, "status_code", 409), {"code": exc.code}) from exc
+    except PhysicalConnectionUnavailable as error:
         session.rollback()
-        raise HTTPException(503, {"code": "relation_access_failed"}) from None
-    except SQLAlchemyError:
+        raise HTTPException(503, {"code": "relation_access_failed"}) from error
+    except SQLAlchemyError as error:
         session.rollback()
-        raise HTTPException(503, {"code": "relation_catalog_unavailable"}) from None
-    except ValueError:
+        raise HTTPException(503, {"code": "relation_catalog_unavailable"}) from error
+    except ValueError as error:
         session.rollback()
-        raise HTTPException(422, {"code": "invalid_relation_contract"}) from None
+        raise HTTPException(422, {"code": "invalid_relation_contract"}) from error
 
 
 @source_router.get("/{source_uid}/relations/", response_model=RelationDiscovery)

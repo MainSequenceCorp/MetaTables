@@ -129,12 +129,12 @@ def fetch_postgresql_time_index_tail(
                 fetched, has_more = collect_page(cursor.fetchone, limit)
                 rows = tuple(fetched)
             connection.rollback()
-        except DATABASE_ERRORS:
+        except DATABASE_ERRORS as exc:
             try:
                 connection.rollback()
             except DATABASE_ERRORS:
                 pass
-            raise TimeIndexReadError("time_index_tail_failed") from None
+            raise TimeIndexReadError("time_index_tail_failed") from exc
     return PhysicalSnapshotPage(
         rows=rows,
         limit=limit,

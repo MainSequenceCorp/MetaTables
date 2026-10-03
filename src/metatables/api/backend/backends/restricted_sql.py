@@ -4,6 +4,7 @@ No parser, table scope, SQL rewriting or object inspection belongs here.
 """
 
 import json
+import logging
 import math
 from datetime import date, datetime
 from decimal import Decimal
@@ -16,6 +17,8 @@ from metatables.api.backend.backends.contracts import (
 )
 from metatables.api.backend.contracts.values import utc_timestamp
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
+
+logger = logging.getLogger(__name__)
 
 
 def json_value(value):
@@ -115,8 +118,8 @@ class RestrictedSQL:
             raise PhysicalConnectionUnavailable()
         try:
             values = parameters_for(parameters, parameter_types, self.descriptor.dialect)
-        except (ValueError, TypeError, KeyError, IndexError):
-            raise SQLExecutionError(code="invalid_sql_parameters") from None
+        except (ValueError, TypeError, KeyError, IndexError) as error:
+            raise SQLExecutionError(code="invalid_sql_parameters") from error
         timed_out = False
         try:
             with self.backend.access.connection(
@@ -132,6 +135,7 @@ class RestrictedSQL:
                         self.backend.access.cancel(connection, cursor)
                     except Exception:
                         # Do not leak connection details from a timer thread.
+                        logger.warning("SQL cancellation failed; closing the connection", exc_info=True)
                         connection.close()
 
                 timer = Timer(remaining_seconds(statement_timeout_ms / 1000), cancel)

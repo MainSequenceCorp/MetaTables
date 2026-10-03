@@ -16,8 +16,8 @@ def init_local(configuration: Path | None) -> Path:
     path = (configuration or root / 'configuration.yaml').resolve()
     try:
         values = yaml.safe_load(path.read_text()) if path.exists() else {}
-    except yaml.YAMLError:
-        raise RuntimeError(f'Invalid deployment configuration: {path}') from None
+    except yaml.YAMLError as exc:
+        raise RuntimeError(f'Invalid deployment configuration: {path}') from exc
     if not isinstance(values, dict):
         raise RuntimeError('configuration.yaml must contain a mapping.')
     DeploymentConfiguration.model_validate(values)

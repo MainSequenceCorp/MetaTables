@@ -127,12 +127,12 @@ def delete_postgresql_time_index_tail(
             except DATABASE_ERRORS:
                 pass
             if isinstance(exc, DATABASE_ERRORS):
-                raise TimeIndexDeleteError("physical_time_index_delete_failed") from None
+                raise TimeIndexDeleteError("physical_time_index_delete_failed") from exc
             raise
         try:
             conn.commit()
-        except DATABASE_ERRORS:
-            raise TimeIndexDeleteOutcomeUnknown() from None
+        except DATABASE_ERRORS as error:
+            raise TimeIndexDeleteOutcomeUnknown() from error
     return TimeIndexDeleteSnapshot(
         deleted_count=deleted_count,
         table_empty=high is None,

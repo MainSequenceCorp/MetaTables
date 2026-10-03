@@ -153,7 +153,7 @@ def select_runtime(body: RuntimeSelection, request: Request, background: Backgro
     try:
         DeploymentConfiguration.load(control.configuration).require_development()
     except RuntimeError as exc:
-        raise HTTPException(403, str(exc)) from None
+        raise HTTPException(403, str(exc)) from exc
     current = request.app.state.runtime.config.profile
     if body.mode == current:
         return {"mode": current, "restarting": False}
@@ -168,13 +168,13 @@ def select_runtime(body: RuntimeSelection, request: Request, background: Backgro
     except HTTPException:
         control.cancel()
         raise
-    except Exception:
+    except Exception as error:
         control.cancel()
-        raise HTTPException(409, "Unable to switch runtime mode. Check its current operations.") from None
+        raise HTTPException(409, "Unable to switch runtime mode. Check its current operations.") from error
     try:
         write_state(control.directory / "request.json", {"mode": body.mode})
-    except OSError:
+    except OSError as error:
         control.cancel()
-        raise HTTPException(503, "Unable to record the runtime switch; the current mode remains active.") from None
+        raise HTTPException(503, "Unable to record the runtime switch; the current mode remains active.") from error
     background.add_task(control.shutdown)
     return {"mode": body.mode, "restarting": True}

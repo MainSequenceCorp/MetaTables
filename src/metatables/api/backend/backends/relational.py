@@ -7,6 +7,7 @@ records or decide grants, registration ownership, or journal transitions.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timezone
@@ -38,6 +39,8 @@ from metatables.api.backend.backends.contracts import (
 )
 from metatables.api.backend.backends.restricted_sql import RestrictedSQL
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
+
+logger = logging.getLogger(__name__)
 
 
 def identifier(value):
@@ -125,7 +128,7 @@ class RelationalTables(RelationTables):
                 try:
                     self.backend.access.cancel(connection.connection, active_cursor)
                 except Exception:
-                    pass
+                    logger.warning("Physical operation cancellation failed", exc_info=True)
             timer = Timer(remaining_seconds(), cancel)
             timer.daemon = True
             timer.start()
@@ -138,8 +141,8 @@ class RelationalTables(RelationTables):
                 transaction.rollback()
                 if error is SQLExecutionError:
                     raise
-                raise error(exc.code) from None
-            except SQLAlchemyError:
+                raise error(exc.code) from exc
+            except SQLAlchemyError as cause:
                 transaction.rollback()
                 code = {
                     PhysicalIndexStatisticsError: "time_index_statistics_failed",
@@ -152,7 +155,7 @@ class RelationalTables(RelationTables):
                     TimeIndexWriteError: "physical_time_index_write_failed",
                     SQLExecutionError: "compiled_sql_database_error",
                 }[error]
-                raise (error(code=code) if error is SQLExecutionError else error(code)) from None
+                raise (error(code=code) if error is SQLExecutionError else error(code)) from cause
             except BaseException:
                 transaction.rollback()
                 raise
@@ -160,14 +163,14 @@ class RelationalTables(RelationTables):
                 if write:
                     try:
                         transaction.commit()
-                    except SQLAlchemyError:
+                    except SQLAlchemyError as cause:
                         if unknown:
-                            raise unknown() from None
+                            raise unknown() from cause
                         raise (
                             error(code="physical_commit_outcome_unknown")
                             if error is SQLExecutionError
                             else error("physical_commit_outcome_unknown")
-                        ) from None
+                        ) from cause
                 else:
                     transaction.rollback()
             finally:
@@ -343,9 +346,9 @@ class RelationalTables(RelationTables):
                 )
             try:
                 table.create(connection, checkfirst=if_not_exists)
-            except SQLAlchemyError:
+            except SQLAlchemyError as exc:
                 # DDL can have committed before a later index/FK failed.
-                raise PhysicalTableOutcomeUnknown() from None
+                raise PhysicalTableOutcomeUnknown() from exc
         return dict(
             created_or_already_exists=True,
             schema_name=schema,
@@ -380,8 +383,8 @@ class RelationalTables(RelationTables):
                 for key in leaves:
                     try:
                         pending.pop(key).drop(connection)
-                    except SQLAlchemyError:
-                        raise PhysicalTableDeleteOutcomeUnknown() from None
+                    except SQLAlchemyError as exc:
+                        raise PhysicalTableDeleteOutcomeUnknown() from exc
 
     def selection(
         self,
@@ -804,19 +807,19 @@ class RelationalBackend:
                     source = replace(source, connection=replace(source.connection,
                         database_user=identity.role, password=identity.password))
                 engine = self.catalog.open_engine(source, resources)
-            except ImportError:
+            except ImportError as exc:
                 from metatables.api.backend.integrations.runtime_data_sources import (
                     DataSourceIntegrationError,
                 )
 
                 raise DataSourceIntegrationError(
                     f"{self.source.class_type}_driver_unavailable"
-                ) from None
+                ) from exc
             try:
                 with engine.connect() as connection:
                     yield connection
-            except SQLAlchemyError:
-                raise PhysicalConnectionUnavailable() from None
+            except SQLAlchemyError as exc:
+                raise PhysicalConnectionUnavailable() from exc
             finally:
                 engine.dispose()
 

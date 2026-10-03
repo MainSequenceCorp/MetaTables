@@ -1,5 +1,6 @@
 """PostgreSQL roles, owner isolation, and extended-protocol caller sessions."""
 
+import logging
 from contextlib import ExitStack, contextmanager
 
 from sqlalchemy import text
@@ -7,6 +8,8 @@ from sqlalchemy import text
 from metatables.api.backend.backends.access import DatabaseAccess
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import SQLSecurityState
+
+logger = logging.getLogger(__name__)
 
 
 def quote(value):
@@ -324,10 +327,10 @@ class PostgreSQLAccess(DatabaseAccess):
                     return
                 try:
                     connection.commit()
-                except psycopg.OperationalError:
+                except psycopg.OperationalError as exc:
                     raise SQLExecutionError(
                         code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"
-                    ) from None
+                    ) from exc
 
     def submit(self, cursor, statement, parameters):
         # prepare=True forces extended protocol even when there are no parameters.
@@ -349,4 +352,5 @@ class PostgreSQLAccess(DatabaseAccess):
         try:
             connection.cancel_safe(timeout=5)
         except Exception:
+            logger.warning("Query cancellation failed; closing the connection", exc_info=True)
             connection.close()

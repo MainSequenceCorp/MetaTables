@@ -5,6 +5,7 @@ and SELECT use dedicated read connections; catalog writes belong to the service.
 """
 
 import json
+import logging
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -19,6 +20,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from metatables.api.backend.backends.restricted_sql import json_value
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
+
+logger = logging.getLogger(__name__)
 
 
 class RelationError(ValueError):
@@ -74,8 +77,8 @@ def logical_type(value):
         return "time"
     try:
         return scalar_type(value)
-    except Exception:
-        raise RelationError("unsupported_physical_type") from None
+    except Exception as exc:
+        raise RelationError("unsupported_physical_type") from exc
 
 
 def wire_value(value):
@@ -137,8 +140,8 @@ def filter_value(value, kind):
         if kind == "uuid":
             return str(UUID(value))
         return value
-    except (ValueError, TypeError, ArithmeticError):
-        raise RelationError("invalid_relation_filter", 422) from None
+    except (ValueError, TypeError, ArithmeticError) as exc:
+        raise RelationError("invalid_relation_filter", 422) from exc
 
 
 class RelationAdapter:
@@ -175,8 +178,8 @@ class RelationAdapter:
             resources.callback(engine.dispose)
             try:
                 connection = engine.connect()
-            except SQLAlchemyError:
-                raise RelationError("relation_access_failed", 503) from None
+            except SQLAlchemyError as exc:
+                raise RelationError("relation_access_failed", 503) from exc
             with connection:
                 cursor = None
                 timed_out = False
@@ -194,7 +197,7 @@ class RelationAdapter:
                     try:
                         self.cancel(connection, cursor)
                     except Exception:
-                        pass
+                        logger.warning("Relation read cancellation failed", exc_info=True)
 
                 timer = Timer(context.remaining() / 1000, cancel)
                 timer.daemon = True
@@ -205,11 +208,11 @@ class RelationAdapter:
                     self.configure(connection, context)
                     yield connection
                     context.remaining()
-                except SQLAlchemyError:
+                except SQLAlchemyError as exc:
                     raise RelationError(
                         "relation_deadline_exceeded" if timed_out else "relation_access_failed",
                         504 if timed_out else 503,
-                    ) from None
+                    ) from exc
                 finally:
                     unregister_cancel()
                     timer.cancel()
@@ -484,8 +487,8 @@ class SQLiteRelations(RelationAdapter):
         raw.set_authorizer(authorize)
         try:
             raw.execute('SELECT * FROM "' + name.replace('"', '""') + '" LIMIT 0').fetchall()
-        except sqlite3.DatabaseError:
-            raise RelationError("unsafe_view_dependency") from None
+        except sqlite3.DatabaseError as exc:
+            raise RelationError("unsafe_view_dependency") from exc
         finally:
             raw.set_authorizer(None)
 
@@ -638,10 +641,11 @@ class RelationInspection:
                 if exc.status == 504:
                     raise
                 result.failures[name] = exc
-            except SQLAlchemyError:
+            except SQLAlchemyError as error:
+                logger.warning("Relation snapshot failed", exc_info=True)
                 self.context.remaining()
                 if self.connection.invalidated:
-                    raise RelationError("relation_access_failed", 503) from None
+                    raise RelationError("relation_access_failed", 503) from error
                 self.reset_transaction()
                 result.failures[name] = RelationError("relation_access_failed", 503)
             else:
@@ -664,10 +668,11 @@ class RelationInspection:
         self.context.remaining()
         try:
             self.adapter.validate_reads(self.connection, snapshots)
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
+            logger.warning("Relation read validation failed", exc_info=True)
             self.context.remaining()
             if self.connection.invalidated:
-                raise RelationError("relation_access_failed", 503) from None
+                raise RelationError("relation_access_failed", 503) from exc
             self.reset_transaction()
             if len(snapshots) == 1:
                 return {snapshots[0]["table_name"]: RelationError("relation_access_failed", 503)}

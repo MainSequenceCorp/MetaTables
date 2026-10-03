@@ -13,7 +13,7 @@ from metatables.api.app.runtime import RuntimeConfig
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 
 
-def test_authorized_table_query_returns_secret_safe_503_on_catalog_outage(monkeypatch):
+def test_authorized_table_query_returns_secret_safe_503_on_catalog_outage(monkeypatch, caplog):
     app = create_app(RuntimeConfig(local_mode=False))
     actor = TrustedActorFacts(
         user_uid=uuid4(),
@@ -52,3 +52,7 @@ def test_authorized_table_query_returns_secret_safe_503_on_catalog_outage(monkey
     assert response.status_code == 503
     assert response.json() == {"detail": "MetaTables catalog is unavailable."}
     assert "secret_password" not in response.text
+    # The client sees a safe message; the server log keeps the original traceback.
+    logged = [record for record in caplog.records if record.name == "metatables.api"]
+    assert logged and logged[-1].levelname == "ERROR"
+    assert isinstance(logged[-1].exc_info[1].__cause__, OperationalError)
