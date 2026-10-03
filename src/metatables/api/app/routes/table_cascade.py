@@ -1,9 +1,9 @@
-"""Confirmed dependency deletion; every affected object needs a local edit grant."""
+"""Confirmed dependency deletion and its impact pre-flight; every affected object needs a local edit grant."""
 from collections import defaultdict
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -18,10 +18,12 @@ from metatables.api.backend.backends.operations import (
     PhysicalTableDeleteOutcomeUnknown,
     drop_tables,
 )
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.impact import DropOptions, ImpactPlanner
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import (
     MetaTable,
@@ -41,31 +43,36 @@ def cascade_deleter():
     return drop_tables
 
 def _plan(session, actor, root_uid, payload):
-    planned = {root_uid}
-    while True:
-        related = set(session.scalars(select(MetaTableForeignKey.source_table_uid).where(
-            MetaTableForeignKey.target_table_uid.in_(planned))))
-        related.update(session.scalars(select(MetaTable.uid).where(
-            MetaTable.alembic_version_meta_table_uid.in_(planned))))
-        remaining = related - planned
-        if not remaining:
-            break
-        planned.update(remaining)
-    rows = tuple(session.scalars(select(MetaTable).where(MetaTable.uid.in_(planned)).with_for_update()))
-    if len(rows) != len(planned):
-        raise HTTPException(404, 'MetaTable not found.')
-    for row in rows:
-        if (not GrantRepository(session).may_access_table(table_uid=row.uid, actor=actor, edit=True)):
-            raise HTTPException(404, 'An affected MetaTable was not found.')
-        if row.uid != root_uid and not (payload.delete_referencing_time_index_meta_tables if row.kind == 'time_index'
-                                       else payload.delete_referencing_meta_tables):
-            raise HTTPException(409, 'Deletion is blocked by a retained referencing table.')
-        alembic = row.schema_management_mode == 'alembic_managed'
-        if alembic and not payload.override_schema_management_protection:
-            raise HTTPException(409, 'Alembic protection requires explicit override.')
-        if (row.protect_from_deletion and not alembic):
-            raise HTTPException(409, 'An affected MetaTable is protected from deletion.')
+    rows, blockers = ImpactPlanner(session, actor).drop_closure(root_uid, _options(payload), lock=True)
+    if blockers:
+        raise HTTPException(blockers[0].status, blockers[0].message)
     return rows
+
+
+def _options(payload):
+    return DropOptions(
+        delete_referencing_meta_tables=payload.delete_referencing_meta_tables,
+        delete_referencing_time_index_meta_tables=payload.delete_referencing_time_index_meta_tables,
+        override_schema_management_protection=payload.override_schema_management_protection,
+    )
+
+
+@router.get('/{table_uid}/impact/')
+def get_impact(table_uid: UUID, action: Literal['delete_rows', 'update_keys', 'drop_table'] = Query(...),
+               delete_referencing_meta_tables: bool = True,
+               delete_referencing_time_index_meta_tables: bool = True,
+               override_schema_management_protection: bool = False,
+               actor: TrustedActorFacts = Depends(trusted_actor_facts),
+               session: Session = Depends(catalog_session)) -> dict:
+    """Read-only pre-flight; the confirmed delete runs the same planner (ADR 0016)."""
+    options = DropOptions(delete_referencing_meta_tables, delete_referencing_time_index_meta_tables,
+                          override_schema_management_protection)
+    try:
+        return ImpactPlanner(session, actor).plan(table_uid, action, options)
+    except CatalogInvariantError as exc:
+        if 'does not exist' in str(exc):
+            raise HTTPException(404, 'MetaTable not found.') from exc
+        raise HTTPException(422, str(exc)) from exc
 
 @router.post('/{table_uid}/delete-with-cascade/')
 def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,

@@ -1117,6 +1117,66 @@ class MetaTableCascadeDeleteResponse(BasePydanticModel):
     blocking_edges: list[dict[str, Any]]
 
 
+MetaTableImpactAction = Literal["delete_rows", "update_keys", "drop_table"]
+
+
+class MetaTableImpactNode(BasePydanticModel):
+    """A table, unregistered relation, update or opaque hidden table in an impact graph."""
+
+    id: str
+    type: OpenValueSet[Literal["meta_table", "relation", "update", "hidden"]]
+    uid: str | None = None
+    identifier: str | None = None
+    namespace: str | None = None
+    table_kind: str | None = None
+    physical_schema: str | None = None
+    physical_table_name: str | None = None
+    output_table_uid: str | None = None
+    effects: list[str] = Field(
+        default_factory=list,
+        description="What the action does here: drop, delete, update or input_changed.",
+    )
+    can_write: bool | None = Field(
+        default=None,
+        description="The caller's effective write, after cascade narrowing; None for updates.",
+    )
+
+
+class MetaTableImpactEdge(BasePydanticModel):
+    """Points from the dependent (referencing table or reading update) to what it depends on."""
+
+    source: str
+    target: str
+    kind: OpenValueSet[Literal["foreign_key", "alembic_version", "reads"]]
+    effect: str = Field(
+        ...,
+        description=(
+            "cascade_delete, cascade_update, set_null, set_default, restrict "
+            "(fails while referencing rows exist), drop or reads."
+        ),
+    )
+    name: str | None = None
+    on_delete: str | None = None
+    on_update: str | None = None
+
+
+class MetaTableImpactBlocker(BasePydanticModel):
+    code: str
+    message: str
+    node: str | None = None
+
+
+class MetaTableImpact(BasePydanticModel):
+    """The API's answer to what an action reaches and whether the caller may run it."""
+
+    root_uid: str
+    action: MetaTableImpactAction
+    allowed: bool
+    nodes: list[MetaTableImpactNode]
+    edges: list[MetaTableImpactEdge]
+    blockers: list[MetaTableImpactBlocker]
+
+
 class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
     """API-owned effective storage descriptor with MetaTables operations."""
     uid: str
@@ -1895,6 +1955,55 @@ class MetaTable(
         if isinstance(snapshot, dict):
             self.introspection_snapshot = snapshot
         return response_json
+
+    @pin_api_endpoint
+    def get_impact(
+        self,
+        *,
+        action: MetaTableImpactAction,
+        delete_referencing_meta_tables: bool = True,
+        delete_referencing_time_index_meta_tables: bool = True,
+        override_schema_management_protection: bool = False,
+        timeout: int | float | tuple[float, float] | None = None,
+    ) -> MetaTableImpact:
+        """
+        Preview what an action on this table reaches and whether you may run it.
+
+        The API computes the graph from the catalog, foreign-key actions and your
+        effective database privileges; nothing changes. ``delete_rows`` and
+        ``update_keys`` follow ``CASCADE``, ``SET NULL`` and ``SET DEFAULT`` actions.
+        ``drop_table`` previews ``delete_with_cascade`` with the same options, using
+        the planner that the confirmed delete runs.
+
+        Returns:
+            ``MetaTableImpact`` with ``allowed``, every blocker, and the nodes and
+            edges a UI can render. Tables you cannot view appear as opaque
+            ``hidden`` nodes.
+        """
+        url = f"{type(self).get_object_url().rstrip('/')}/{self._public_uid()}/impact/"
+        payload = {
+            "params": serialize_to_json(
+                {
+                    "action": action,
+                    "delete_referencing_meta_tables": delete_referencing_meta_tables,
+                    "delete_referencing_time_index_meta_tables": (
+                        delete_referencing_time_index_meta_tables
+                    ),
+                    "override_schema_management_protection": override_schema_management_protection,
+                }
+            )
+        }
+        response = make_request(
+            s=type(self).build_session(),
+            loaders=type(self).LOADERS,
+            r_type="GET",
+            url=url,
+            payload=payload,
+            time_out=timeout,
+        )
+        if response.status_code != 200:
+            raise_for_response(response, payload=payload)
+        return MetaTableImpact.model_validate(response.json())
 
     @pin_api_endpoint
     def get_schema_graph(
@@ -4783,6 +4892,10 @@ __all__ = [
     "MetaTableCascadeDeleteResponse",
     "MetaTableCascadeDeletedTimeIndexMetaTable",
     "MetaTableCascadeDeletedMetaTable",
+    "MetaTableImpact",
+    "MetaTableImpactBlocker",
+    "MetaTableImpactEdge",
+    "MetaTableImpactNode",
     "MetaTableMigrationConnection",
     "MetaTableMigrationConnectionRequest",
     "MetaTableColumnContract",

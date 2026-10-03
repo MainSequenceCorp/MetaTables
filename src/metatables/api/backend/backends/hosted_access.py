@@ -6,7 +6,7 @@ from dataclasses import replace
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from metatables.api.backend.backends.access import DatabaseAccess
+from metatables.api.backend.backends.access import DatabaseAccess, referential_action
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
 
@@ -57,11 +57,13 @@ class HostedAccess(DatabaseAccess):
             self.backend.tables.relations.validate_runtime_view(connection, schema, table.physical_table_name)
             return False
         # Existing adapter inspection runs once here, never during caller SQL.
+        # Cascade targets are in scope: plan() narrows write to callers who can write them.
+        relation = (schema, table.physical_table_name)
         try:
             self.backend.catalog.validate_relations(
                 connection,
-                {(schema, table.physical_table_name)},
-                {(schema, table.physical_table_name)},
+                {relation},
+                {relation} | {target[:2] for target in self.cascade_targets(connection, table)},
             )
         except SQLExecutionError as exc:
             if exc.code == "triggered_sql_write_unsupported":
@@ -123,16 +125,15 @@ class MySQLAccess(HostedAccess):
         if connection.exec_driver_sql("SELECT @@mandatory_roles").scalar():
             raise SQLExecutionError(code="mysql_mandatory_roles_unsupported")
 
-    def validate_table(self, connection, table):
-        cascade = connection.execute(
+    def cascade_targets(self, connection, table):
+        schema = self.backend.catalog.registration_schema(self.source, table.physical_schema)
+        rows = connection.execute(
             text(
-                "SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND (TABLE_NAME=:name OR REFERENCED_TABLE_NAME=:name) AND (DELETE_RULE NOT IN ('RESTRICT','NO ACTION') OR UPDATE_RULE NOT IN ('RESTRICT','NO ACTION')) LIMIT 1"
+                "SELECT CONSTRAINT_SCHEMA, TABLE_NAME, DELETE_RULE, UPDATE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE UNIQUE_CONSTRAINT_SCHEMA=:schema AND REFERENCED_TABLE_NAME=:name AND (DELETE_RULE NOT IN ('RESTRICT','NO ACTION') OR UPDATE_RULE NOT IN ('RESTRICT','NO ACTION'))"
             ),
-            {"name": table.physical_table_name},
-        ).first()
-        if cascade:
-            raise SQLExecutionError(code="cascading_foreign_key_unsupported")
-        return super().validate_table(connection, table)
+            {"schema": schema, "name": table.physical_table_name},
+        )
+        return {(schema, name, referential_action(delete), referential_action(update)) for schema, name, delete, update in rows}
 
     def reconcile(self, session, *, inspect_objects=False):
         state = session.get(SQLSecurityState, 1)
@@ -278,17 +279,16 @@ class MSSQLAccess(HostedAccess):
             columns = f" ({q(column)})" if column else ""
             connection.exec_driver_sql(f"REVOKE {permission}{target}{columns} FROM public CASCADE")
 
-    def validate_table(self, connection, table):
+    def cascade_targets(self, connection, table):
         schema = self.backend.catalog.registration_schema(self.source, table.physical_schema)
         target = ms_identifier(schema) + "." + ms_identifier(table.physical_table_name)
-        if connection.execute(
+        rows = connection.execute(
             text(
-                "SELECT TOP 1 1 FROM sys.foreign_keys WHERE (parent_object_id=OBJECT_ID(:target) OR referenced_object_id=OBJECT_ID(:target)) AND (delete_referential_action<>0 OR update_referential_action<>0)"
+                "SELECT OBJECT_SCHEMA_NAME(parent_object_id), OBJECT_NAME(parent_object_id), delete_referential_action_desc, update_referential_action_desc FROM sys.foreign_keys WHERE referenced_object_id=OBJECT_ID(:target) AND (delete_referential_action<>0 OR update_referential_action<>0)"
             ),
             {"target": target},
-        ).first():
-            raise SQLExecutionError(code="cascading_foreign_key_unsupported")
-        return super().validate_table(connection, table)
+        )
+        return {(schema, name, referential_action(delete), referential_action(update)) for schema, name, delete, update in rows}
 
     def apply(self, session, desired, previous):
         connection = session.connection()

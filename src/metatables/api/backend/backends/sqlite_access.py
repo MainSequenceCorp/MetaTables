@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import contextmanager
 from time import monotonic
 
-from metatables.api.backend.backends.access import DatabaseAccess
+from metatables.api.backend.backends.access import DatabaseAccess, referential_action
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
 
@@ -42,25 +42,42 @@ class SQLiteAccess(DatabaseAccess):
             return False
         if kind != "table":
             raise SQLExecutionError(code="ordinary_table_required")
+        # Fetch every row: an unfinished statement pins a stale WAL snapshot on the
+        # pooled connection, and its next BEGIN IMMEDIATE fails with BUSY_SNAPSHOT.
         if not any(
             row[1] == name and row[2] == "table"
-            for row in connection.exec_driver_sql("PRAGMA table_list")
+            for row in connection.exec_driver_sql("PRAGMA table_list").all()
         ):
             raise SQLExecutionError(code="ordinary_table_required")
+        triggers = connection.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=?", (name,)
+        ).first()
+        return triggers is None
+
+    def cascade_targets(self, connection, table):
+        targets = set()
         for (candidate,) in connection.exec_driver_sql(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ):
             identifier = '"' + candidate.replace('"', '""') + '"'
             for foreign_key in connection.exec_driver_sql(f"PRAGMA foreign_key_list({identifier})"):
-                if (candidate == name or foreign_key[2] == name) and (
+                if foreign_key[2] == table.physical_table_name and (
                     foreign_key[5] not in {"RESTRICT", "NO ACTION"}
                     or foreign_key[6] not in {"RESTRICT", "NO ACTION"}
                 ):
-                    raise SQLExecutionError(code="cascading_foreign_key_unsupported")
-        triggers = connection.exec_driver_sql(
-            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=?", (name,)
-        ).first()
-        return triggers is None
+                    targets.add(
+                        (
+                            "main",
+                            candidate,
+                            referential_action(foreign_key[6]),
+                            referential_action(foreign_key[5]),
+                        )
+                    )
+        return targets
+
+    def relation_key(self, schema, table):
+        # One database; the authorizer matches table names only.
+        return table
 
     def apply(self, session, desired, previous):
         # The immutable grant snapshot is installed on each dedicated connection.

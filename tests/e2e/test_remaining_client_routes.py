@@ -214,6 +214,61 @@ def test_public_cascade_and_inherited_crud(closed_app):
         assert session.scalar(select(PhysicalOperation.status).where(PhysicalOperation.operation_kind == 'drop_table')) == 'applied'
 
 
+def test_public_impact_preflight_matches_cascade_rules(closed_app):
+    from metatables.api.backend.persistence.models import MetaTableForeignKey, SQLTablePolicy
+    f = closed_app
+    parent = MetaTable.register(data_source_uid=str(f.source.uid), management_mode='platform_managed',
+                                identifier='impact_parent', table_contract=CONTRACT)
+    child = MetaTable.register(data_source_uid=str(f.source.uid), management_mode='platform_managed',
+                               identifier='impact_child', table_contract=CONTRACT)
+    cascade = {'schema': 'public', 'table': child.physical_table_name, 'on_delete': 'cascade',
+               'on_update': 'no action'}
+    audit = {'schema': 'public', 'table': 'audit_log', 'on_delete': 'set null', 'on_update': 'no action'}
+    with Session(f.engine) as session:
+        session.add(MetaTableForeignKey(source_table_uid=UUID(child.uid), target_table_uid=UUID(parent.uid),
+                                        name='fk_child_parent', source_columns=['value'],
+                                        target_columns=['value'], on_delete='cascade'))
+        session.add(SQLTablePolicy(table_uid=UUID(parent.uid), schema_name='public',
+                                   table_name=parent.physical_table_name, writable=True,
+                                   cascade_targets=[cascade, audit]))
+        session.add(SQLTablePolicy(table_uid=UUID(child.uid), schema_name='public',
+                                   table_name=child.physical_table_name, writable=True, cascade_targets=[]))
+        session.commit()
+
+    impact = parent.get_impact(action='delete_rows')
+    nodes = {node.id: node for node in impact.nodes}
+    # The unregistered audit table makes every delete on the parent unavailable.
+    assert not impact.allowed
+    assert [b.code for b in impact.blockers] == ['cascade_target_unregistered']
+    assert impact.blockers[0].node == 'relation:public.audit_log'
+    assert nodes[parent.uid].can_write is False and nodes[child.uid].can_write is True
+    assert nodes[child.uid].effects == ['delete'] and nodes['relation:public.audit_log'].effects == ['update']
+    assert {(e.source, e.effect) for e in impact.edges} == {
+        (child.uid, 'cascade_delete'), ('relation:public.audit_log', 'set_null')}
+
+    with Session(f.engine) as session:
+        session.get(SQLTablePolicy, UUID(parent.uid)).cascade_targets = [cascade]
+        session.commit()
+    impact = parent.get_impact(action='delete_rows')
+    assert impact.allowed and not impact.blockers
+    assert {node.id: node.can_write for node in impact.nodes} == {parent.uid: True, child.uid: True}
+    assert parent.get_impact(action='update_keys').edges == []
+
+    dropped = parent.get_impact(action='drop_table')
+    assert dropped.allowed and {n.id: n.effects for n in dropped.nodes} == {
+        parent.uid: ['drop'], child.uid: ['drop']}
+    retained = parent.get_impact(action='drop_table', delete_referencing_meta_tables=False)
+    assert [(b.code, b.node) for b in retained.blockers] == [('retained_referencing_table', child.uid)]
+    # The confirmed delete runs the same planner and refuses for the same reason.
+    response = f.http.post(f'/meta-tables/{parent.uid}/delete-with-cascade/', json={
+        'confirm_cascade_delete': True, 'delete_referencing_meta_tables': False})
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'Deletion is blocked by a retained referencing table.'
+    alias = f.http.get(f'/time-index-meta-tables/{parent.uid}/impact/', params={'action': 'drop_table'})
+    assert alias.status_code == 404  # The time-index alias serves time-index tables only.
+    assert f.http.get(f'/meta-tables/{uuid4()}/impact/', params={'action': 'drop_table'}).status_code == 404
+
+
 def test_inherited_collection_create_and_pagination_keep_all_results(closed_app):
     f = closed_app
     one = MetaTable.create(**reservation(f.source.uid, 'created_one'))
