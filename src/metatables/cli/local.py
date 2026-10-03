@@ -147,6 +147,18 @@ def _stop(signum: int, frame: object) -> None:
     raise KeyboardInterrupt
 
 
+def report_running(values: Mapping, *, admin: bool, open_browser: bool = False) -> None:
+    """Every project shares the laptop's one local API; never start a second one."""
+    print(f"MetaTables API already running: {values['api_url']}", flush=True)
+    if values.get("admin_port"):
+        admin_url = f"http://127.0.0.1:{values['admin_port']}"
+        print(f"Admin: {admin_url}", flush=True)
+        if admin and open_browser:
+            webbrowser.open(admin_url)
+    elif admin:
+        print("Admin is not running with it; restart that launcher with --admin.", flush=True)
+
+
 def main(*, admin_dir: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=int, default=18473)
@@ -206,17 +218,14 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
         credentials = "exported tokens" if "MAINSEQUENCE_ACCESS_TOKEN" in sdk_session else "saved session"
         print(f"SDK session source: {args.sdk_session_source}; platform: {sdk_session['MAINSEQUENCE_ENDPOINT']}; "
               f"credentials: {credentials}", flush=True)
-    from metatables.local_connection import CLIENT_FILE, read_development_client
-    from metatables.local_files import process_lock
+    from metatables.local_connection import running_server
+    from metatables.local_files import local_storage_root, process_lock
+    running = running_server()
+    if running is not None:
+        report_running(running, admin=admin_dir is not None, open_browser=open_browser)
+        return 0
     with ExitStack() as lifetime:
-        lifetime.enter_context(process_lock(project_dir / '.local/launcher.lock'))
-        connection = project_dir / CLIENT_FILE
-        try:
-            read_development_client(connection)
-        except RuntimeError:
-            pass
-        else:
-            raise RuntimeError('This project already has a running MetaTables launcher. Use metatables --local runtime status or stop that launcher first.')
+        lifetime.enter_context(process_lock(local_storage_root() / 'launcher.lock'))
         return _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
                              default_missing, deployment, source, open_browser)
 
@@ -224,6 +233,8 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
 def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
                   default_missing, deployment, source, open_browser):
     from metatables.api.app.development import DevelopmentSupervisor
+    from metatables.local_connection import server_file
+    connection = server_file()
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -244,7 +255,8 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
     try:
         if deployment.local_mode_available:
             from metatables.local_connection import publish_development_client
-            client_launch = publish_development_client(project_dir, port=args.api_port, token=token)
+            client_launch = publish_development_client(connection, port=args.api_port, token=token,
+                                                       admin_port=args.admin_port if admin_dir else None)
             supervisor = DevelopmentSupervisor(project_dir=project_dir, configuration=configuration,
                 process_env=source, listener=listener, token=token, admin_port=args.admin_port,
                 mode=args.runtime)
@@ -303,7 +315,7 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration,
         listener.close()
         if client_launch is not None:
             from metatables.local_connection import clear_development_client
-            clear_development_client(project_dir, client_launch)
+            clear_development_client(connection, client_launch)
     return 1 if failed else 0
 
 

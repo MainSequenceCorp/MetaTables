@@ -100,7 +100,7 @@ def remove_unused_credential(uid: UUID = typer.Argument(...), database: Path = t
 def main(
     ctx: typer.Context,
     json_output: bool = typer.Option(False, "--json", help="Emit JSON output."),
-    local: bool = typer.Option(False, "--local", help="Connect to this project’s running local API."),
+    local: bool = typer.Option(False, "--local", help="Connect to the laptop’s running local API."),
 ) -> None:
     global _json_output
     _json_output = json_output
@@ -178,6 +178,13 @@ def serve(
     """Launch the installed API and optionally the reusable local Admin."""
     if not local:
         raise typer.BadParameter("Select --local to run the local runtime.")
+    from metatables.local_connection import running_server
+
+    from .local import report_running
+    running = running_server()
+    if running is not None:
+        report_running(running, admin=admin or admin_path is not None, open_browser=open_browser)
+        return
     from contextlib import ExitStack
 
     from metatables.api.app.configuration import DeploymentConfiguration
@@ -190,12 +197,13 @@ def serve(
         root = project_root()
         selected = (configuration or root / "configuration.yaml").resolve()
         DeploymentConfiguration.load(selected).require_development()
-        from metatables.runtime_context import local_source_descriptor
+        from mainsequence.code_repository_context import validate_git_source_context
+
         from metatables.sdk_compat import require_sdk_capabilities
 
         from .local import check_ports
         require_sdk_capabilities(server=True)
-        local_source_descriptor()  # Validate commit, origin and independent Git context.
+        validate_git_source_context()  # Validate commit, origin and independent Git context.
         check_ports([port, admin_port] if admin or admin_path else [port])
         # Fail before installing Admin if the selected SDK session is unavailable.
         sdk_session_env(sdk_session_source, project_dir=root)

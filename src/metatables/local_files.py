@@ -6,6 +6,13 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Mapping
+
+
+def local_storage_root(values: Mapping[str, str] | None = None) -> Path:
+    """The laptop's local runtime directory, shared by every checkout."""
+    values = os.environ if values is None else values
+    return Path(values.get("METATABLES_LOCAL_STORAGE_DIR") or Path.home() / ".local/share/metatables").expanduser().resolve()
 
 
 def write_private_json(path: Path, values: dict) -> None:

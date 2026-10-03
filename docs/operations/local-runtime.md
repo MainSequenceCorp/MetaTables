@@ -35,16 +35,18 @@ credentials already set in the environment. The launch prints which one it used
 (`credentials: saved session` or `credentials: exported tokens`).
 
 In another terminal, use `metatables --local runtime status`. Python applications
-call `metatables.configure_local_client()` before client operations. The private
-`.local/development-client.json` binds the project, token and live launcher process;
-`init` adds `.local/` to `.gitignore`. Stop the launcher with Ctrl-C to stop its
-owned services and remove its connection file. A second launcher for the same
-project fails without replacing that connection.
+call `metatables.configure_local_client()` before client operations. The laptop
+runs one local API, like its one local runtime: the launcher publishes its address,
+private token and live process in `server.json` in the local storage directory, and
+every checkout connects through it. `metatables serve --local` in another project
+prints `MetaTables API already running: http://127.0.0.1:18473` and exits; it never
+starts a second API. Stop the launcher with Ctrl-C to stop its owned services and
+remove its connection file. `init` adds `.local/` to `.gitignore`.
 
 The launcher validates a private loopback listener and uses the ordinary SDK login
 for user identity and independent Git discovery. Browser writes require the configured
-exact loopback origin. Native clients use the private token and their Git descriptor.
-A client from another branch or checkout is rejected. The SDK provides developer identity. Local DataSource credentials use the API
+exact loopback origin. Native clients from any checkout or branch use the private
+token; commits and branch changes never require an API restart. The SDK provides developer identity. Local DataSource credentials use the API
 CredentialStore without a hosted Secret requirement.
 
 ## Initialize explicitly
@@ -108,9 +110,7 @@ configure another absolute SQLite file. A new file's identity derives from its
 location; an existing file keeps the identity recorded in its scope marker, so a file
 moved together with its marker keeps its DataSource UID and run logs. The selected
 file is stored under the single `local` entry in `.local/runtime-data-sources.json`.
-Branch changes and restarts reuse it, its credentials and its DataSource UID. Git
-context still describes the running code; changing that context requires restarting
-the API.
+Branch changes and restarts reuse it, its credentials and its DataSource UID.
 
 Existing files retain their paths, storage markers and IDs. A checkout that saved a
 per-checkout file under an earlier release keeps using it after an upgrade; select
