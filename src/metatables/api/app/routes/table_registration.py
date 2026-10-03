@@ -23,6 +23,7 @@ from metatables.api.backend.backends.operations import (
     create_physical_table,
 )
 from metatables.api.backend.backends.timescale import TimescaleError, convert_time_index_table
+from metatables.api.backend.contracts.storage_layouts import StorageLayoutValidationError
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
@@ -158,16 +159,28 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
     return result, source
 
 
-def _failure(session, exc):
+def _failure(session, exc, *, item=None):
     session.rollback()
-    if isinstance(exc, DataSourceAdmissionError):
+    cause = exc
+    if isinstance(exc, HTTPException):
+        status, detail, cause = exc.status_code, exc.detail, exc.__cause__
+    elif isinstance(exc, DataSourceAdmissionError):
         # Contract rejections name the offending column or index, as contract validation does.
+        status = exc.status_code
         detail = exc.code if exc.field == "data_source" else {"code": exc.code, "field": exc.field, "message": str(exc)}
-        raise HTTPException(exc.status_code, detail) from exc
-    if isinstance(exc, (DataSourceIntegrationError, PhysicalConnectionUnavailable, PhysicalTableOutcomeUnknown, SQLAlchemyError)):
+    elif isinstance(exc, (DataSourceIntegrationError, PhysicalConnectionUnavailable, PhysicalTableOutcomeUnknown, SQLAlchemyError)):
         raise HTTPException(503, 'Catalog or DataSource is unavailable.') from exc
-    raise HTTPException(409 if isinstance(exc, (PhysicalTableError, PhysicalIntrospectionError, TimescaleError)) else 422,
-                        getattr(exc, 'code', str(exc))) from exc
+    else:
+        status = 409 if isinstance(exc, (PhysicalTableError, PhysicalIntrospectionError, TimescaleError)) else 422
+        detail = exc.errors if isinstance(exc, StorageLayoutValidationError) else getattr(exc, 'code', str(exc))
+    if item is not None:
+        # A bulk rejection names the table it rejects; nothing in the request is reserved.
+        position, request = item
+        detail = {'item': position, 'identifier': request.identifier,
+                  'physical_table_name': request.physical_table_name
+                  or (request.table_contract.get('physical') or {}).get('table_name'),
+                  'detail': detail}
+    raise HTTPException(status, detail) from cause
 
 
 def _register(payload, response, actor, session, sources, creator, introspector, *, indexed=False):
@@ -206,18 +219,25 @@ def reserve_tables(payload: list[ReservationRequest] | ReservationRequest, actor
     payload = [payload] if single else payload
     if not 1 <= len(payload) <= 200:
         raise HTTPException(422, 'Reserve between 1 and 200 tables.')
+    current = None
     try:
         results = []
         resolved_sources = {}
-        for item in payload:
+        for position, item in enumerate(payload):
+            current = (position, item)
             indexed = bool(item.time_index_name or item.table_contract.get('table_kind') == 'time_indexed')
             result, _source = _registration(item, indexed=indexed, actor=actor, session=session,
                 sources=sources, creator=None, introspector=None, reserve=True)
             results.append(result.table)
             resolved_sources[_source.uid] = _source
+        current = None
         output = project_meta_tables(session, rows=tuple(results), actor=actor, sources=resolved_sources)
         session.commit()
         return output[0] if single else output
+    except HTTPException as exc:
+        if single or current is None:
+            raise
+        _failure(session, exc, item=current)
     except (CatalogInvariantError, ContractValidationError, DataSourceAdmissionError,
             DataSourceIntegrationError, PhysicalConnectionUnavailable, SQLAlchemyError, ValueError) as exc:
-        _failure(session, exc)
+        _failure(session, exc, item=None if single else current)

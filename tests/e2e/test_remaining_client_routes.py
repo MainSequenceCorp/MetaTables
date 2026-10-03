@@ -138,6 +138,33 @@ def test_public_registration_bulk_and_time_index_get_or_create(closed_app):
     assert not [call for call in f.calls[before:] if call[0] in {'create', 'introspect'}]
 
 
+
+def time_index_reservation(source_uid, name, dimensions):
+    columns = [{'name': 'time_index', 'data_type': 'datetime'}, *({'name': d, 'data_type': 'int64'} for d in dimensions)]
+    contract = {**CONTRACT, 'columns': columns, 'physical': {'schema': 'public', 'table_name': name},
+                'table_kind': 'time_indexed', 'authoring': {'time_indexed': {
+                    'time_index_name': 'time_index', 'index_names': ['time_index', *dimensions]}}}
+    return {**reservation(source_uid, name), 'identifier': f'example.{name}', 'time_index_name': 'time_index',
+            'table_contract': contract}
+
+
+def test_bulk_reservation_rejection_names_the_failing_table(closed_app):
+    f = closed_app
+    ledger = time_index_reservation(f.source.uid, 'ledger',
+        ['portfolio_identifier', 'event_identifier', 'event_revision', 'record_identifier'])
+    response = f.http.post('/time-index-meta-tables/', json=[
+        time_index_reservation(f.source.uid, 'prices', ['asset_uid']), ledger])
+    assert response.status_code == 422
+    detail = response.json()['detail']
+    assert {key: detail[key] for key in ('item', 'identifier', 'physical_table_name')} == {
+        'item': 1, 'identifier': 'example.ledger', 'physical_table_name': 'ledger'}
+    [message] = detail['detail']['secondary_indexes']
+    assert "'portfolio_identifier_event_identifier_event_revision_record_identifier' (70 characters)" in message
+    with Session(f.engine) as session:
+        assert session.scalars(select(StoredTable)).all() == []
+    single = f.http.post('/time-index-meta-tables/', json=ledger)
+    assert single.status_code == 422 and single.json()['detail'] == detail['detail']
+
 def test_public_sql_and_migration_connection_check_local_scope(closed_app):
     f = closed_app
     table = MetaTable.register(data_source_uid=str(f.source.uid), management_mode='platform_managed', table_contract=CONTRACT)
