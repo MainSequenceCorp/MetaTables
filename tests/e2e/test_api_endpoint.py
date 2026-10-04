@@ -331,6 +331,29 @@ def test_starting_runtime_has_bounded_timeout(platform, monkeypatch):
     monkeypatch.setattr(endpoint.time, 'sleep', lambda _: None)
     with pytest.raises(endpoint.ApiResolutionError, match='timeout'):
         endpoint.get_api_url()
+    # Nothing is sent once the budget is spent.
+    assert [kw for name, kw in platform.calls if name == 'access'] == [
+        {'timeout': endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT}]
+
+
+def test_slow_wake_never_shrinks_the_request_timeout(platform, monkeypatch):
+    # The platform answers in 3 s and the API wakes at 25 s of the 30 s budget.
+    now = [0.0]
+    def resolve(self, **kwargs):
+        platform.calls.append(('access', kwargs))
+        now[0] += 3
+        platform.access.runtime_access.state = 'ready' if now[0] >= 25 else 'waking'
+        return platform.access
+    def sleep(delay):
+        now[0] += delay
+    platform.access.runtime_access.retry_after_ms = 1000
+    monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
+    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
+    assert endpoint.get_api_url() == 'https://release.test/api'
+    timeouts = [kw['timeout'] for name, kw in platform.calls if name == 'access']
+    assert len(timeouts) > 1
+    assert set(timeouts) == {endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT}
 
 
 def test_runtime_descriptor_remains_fresh_at_cached_endpoint(platform, monkeypatch):
