@@ -1,5 +1,6 @@
 """MetaTables API application and route composition."""
 
+import os
 from contextlib import asynccontextmanager
 from uuid import UUID
 
@@ -7,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from mainsequence.server.fastapi import install_request_identity
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -99,6 +101,38 @@ def time_index_aliases(router):
 
 
 from metatables.api.app.routes.update_crud import router as update_crud_router
+
+# The platform projects caller-assertion trust configuration into every hosted
+# FastAPI deployment. The SDK request identity and the platform launcher select
+# their caller-authentication mode from these variables (ADR 0017).
+PLATFORM_CALLER_AUTHENTICATION = (
+    "MAINSEQUENCE_CALLER_AUTH_MODE",
+    "APP_NAME",
+    "FASTAPI_PUBLIC_BASE_URL",
+    "MAINSEQUENCE_CALLER_ASSERTION_ISSUER",
+    "MAINSEQUENCE_CALLER_ASSERTION_JWKS_URL",
+)
+
+
+def install_hosted_request_identity(service: FastAPI, config: RuntimeConfig) -> None:
+    """Install the SDK request identity once on the platform-served hosted API.
+
+    Local and developer runtimes admit requests through their loopback listener and
+    private launcher token, with the SDK user resolved at startup; they never install
+    it. The hosted API installs it when the platform's caller-authentication
+    configuration is present and accepts only signed caller assertions. Without that
+    configuration no caller is ever bound, so admission rejects every caller.
+    """
+    if config.local_mode or config.developer_mode:
+        return
+    if not any(os.environ.get(name) for name in PLATFORM_CALLER_AUTHENTICATION):
+        return
+    install_request_identity(service)
+    if service.state.mainsequence_request_identity["mode"] != "assertion":
+        raise RuntimeError(
+            "The hosted MetaTables API accepts only platform caller assertions. "
+            "Use 'metatables serve --local' for local development."
+        )
 
 
 def create_app(config: RuntimeConfig | None = None) -> FastAPI:
@@ -223,7 +257,21 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     async def hello() -> dict[str, str]:
         return {"message": "Hello, world!"}
 
+    # Installed last, its middleware is the outermost application middleware:
+    # callers are verified before local admission, transfer limits or any route.
+    install_hosted_request_identity(service, selected)
     return service
 
 
-app = create_app()
+def __getattr__(name: str) -> FastAPI:
+    """Create the default app served as ``metatables.api.app.main:app`` on first use.
+
+    Importing the factory, as the local worker, the hosted entrypoint and the
+    reference scripts do, therefore builds no unused app and installs no request
+    identity in processes that never serve it.
+    """
+    if name != "app":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    service = create_app()
+    globals()["app"] = service
+    return service

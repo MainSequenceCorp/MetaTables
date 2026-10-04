@@ -144,6 +144,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     port = listener.getsockname()[1]
     configuration_file = tmp_path / "configuration.yaml"
     configuration_file.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
+    platform = None
     if request.param.startswith("sqlite"):
         config = RuntimeConfig(
             configuration_path=configuration_file,
@@ -162,7 +163,6 @@ def api_runtime(request, tmp_path, monkeypatch):
         from sqlalchemy import create_engine
         from sqlalchemy.engine import make_url
 
-        from metatables.api.app.auth import boundary
         parsed = make_url(url)
         assert parsed.host == "127.0.0.1" and parsed.database == "metatables_test_physical"
         monkeypatch.setattr("mainsequence.client.Secret.get_by_uid", lambda uid, **kwargs: SimpleNamespace(value=__import__('pydantic').SecretStr('test-caller-password-seed')))
@@ -172,22 +172,16 @@ def api_runtime(request, tmp_path, monkeypatch):
             connection.exec_driver_sql("DROP SCHEMA public CASCADE")
             connection.exec_driver_sql("CREATE SCHEMA public")
         cleanup_engine.dispose()
-        monkeypatch.setattr(
-            boundary,
-            "configured_verifier",
-            lambda: SimpleNamespace(
-                verify=lambda assertion: SimpleNamespace(
-                    user_uid=str(user),
-                    release_uid=str(uuid4()),
-                    issued_at=1,
-                    expires_at=2,
-                )
-            ),
-        )
+        # Hosted ingress: the SDK request identity verifies real signed assertions.
+        platform = request.getfixturevalue("platform_caller_assertions")
+        from mainsequence.client.models_user import OrganizationEnvironment
+        monkeypatch.setattr(OrganizationEnvironment, "get_by_uid", classmethod(
+            lambda cls, uid, timeout=None: SimpleNamespace(
+                uid=uid, name="Test", is_production=False, required_repository_branch="test")))
 
         def hosted_session(cls):
             session = requests.Session()
-            session.headers["X-MainSequence-Caller-Assertion"] = "verified-test-ingress"
+            session.headers[platform.header] = platform.sign(user)
             return session
 
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
@@ -216,9 +210,13 @@ def api_runtime(request, tmp_path, monkeypatch):
         monkeypatch.setenv("METATABLES_LOCAL_TOKEN", token)
     else:
         monkeypatch.delenv("METATABLES_LOCAL_TOKEN", raising=False)
-    headers = {"X-MetaTables-Local-Token": token} if config.local_mode else {"X-MainSequence-Caller-Assertion": "verified-test-ingress"}
+    def request_headers():
+        if config.local_mode:
+            return {"X-MetaTables-Local-Token": token}
+        return {platform.header: platform.sign(user)}  # An assertion lives two minutes.
+
     def initialize():
-        context = requests.get(url + "/runtime-context/", headers=headers, timeout=5).json()
+        context = requests.get(url + "/runtime-context/", headers=request_headers(), timeout=5).json()
         if not context["bootstrap"]["active"]:
             if request.param == "sqlite_override":
                 candidate = dict(display_name="Custom SQLite", class_type="sqlite", configuration={"path": str(tmp_path / "custom-tables.sqlite")})
@@ -228,13 +226,13 @@ def api_runtime(request, tmp_path, monkeypatch):
                     "database_user": parsed.username, "ssl_mode": "disable", "password_secret_uid": str(uuid4())})
             else:
                 candidate = context["bootstrap"]["candidate"]
-            response = requests.post(url + "/runtime-bootstrap/configure/", headers=headers, json=candidate, timeout=5)
+            response = requests.post(url + "/runtime-bootstrap/configure/", headers=request_headers(), json=candidate, timeout=5)
             assert response.status_code == 200, response.text
-            response = requests.post(url + "/runtime-bootstrap/migrate/", headers=headers, timeout=30)
+            response = requests.post(url + "/runtime-bootstrap/migrate/", headers=request_headers(), timeout=30)
             assert response.status_code == 200, response.text
     initialize()
     result = SimpleNamespace(
-        app=app, url=url, token=token, source=source, kind=request.param
+        app=app, url=url, token=token, source=source, kind=request.param, headers=request_headers
     )
 
     def restart(*, branch=None):
@@ -454,7 +452,7 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     assert second['data_source_uid'] == first['data_source_uid']
     assert {table['meta_table_uid'] for table in second['tables']} == {table['meta_table_uid'] for table in first['tables']}
     assert len(read_returns('SPY')) == 22
-    headers = {'X-MetaTables-Local-Token': api_runtime.token} if api_runtime.kind.startswith('sqlite') else {'X-MainSequence-Caller-Assertion': 'verified-test-ingress'}
+    headers = api_runtime.headers()
     response = requests.post(api_runtime.url + '/application-migrations/upgrade/', headers=headers,
                              json={'provider': 'unapproved.module:execute'}, timeout=5)
     assert response.status_code == 404

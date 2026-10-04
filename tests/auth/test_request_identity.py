@@ -1,0 +1,240 @@
+"""The platform-served hosted API installs the SDK request identity; Local never does.
+
+The platform's FastAPI launcher serves an app only when it declares the installed
+integration with the deployment's caller mode and public ingress (MetaTables #34).
+Assertions are real EdDSA proofs verified by the SDK (see platform_caller_assertions).
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from metatables.api.app.main import create_app
+from metatables.api.app.runtime import RuntimeConfig
+
+PROJECT = Path(__file__).resolve().parents[2]
+# The platform derives the launcher's module path from the workflow's source_path.
+ENTRYPOINT = "api/metatables/main.py".replace("/", ".")
+ENTRYPOINT_MODULES = ("api.metatables.main", "metatables.api.metatables.main")
+PURE_ROUTE = "/time-index-table-update-constants"
+
+
+@pytest.fixture
+def admitted(monkeypatch):
+    """Record admitted callers; production reads their facts from the platform."""
+    users = []
+
+    def facts(user_uid, *, local):
+        assert local is False
+        users.append(user_uid)
+        return frozenset(), False
+
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", facts)
+    return users
+
+
+@pytest.fixture
+def hosted_entrypoint(monkeypatch):
+    """Import the module the platform launcher loads, under this test's environment."""
+    import metatables.api.metatables as package
+
+    monkeypatch.setattr(package, "main", getattr(package, "main", None), raising=False)
+    for name in ENTRYPOINT_MODULES:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    yield lambda: importlib.import_module("api.metatables.main").app
+    for name in ENTRYPOINT_MODULES:
+        sys.modules.pop(name, None)
+
+
+def sdk_middleware(app):
+    return [entry for entry in app.user_middleware if entry.cls.__module__.startswith("mainsequence")]
+
+
+def test_hosted_entrypoint_declares_the_launcher_contract(platform_caller_assertions, hosted_entrypoint):
+    app = hosted_entrypoint()
+    # Exactly what the launcher's require_request_identity compares before serving.
+    assert app.state.mainsequence_request_identity == {
+        "installed": True, "mode": "assertion", "public_ingress": (),
+    }
+    installed = sdk_middleware(app)
+    assert len(installed) == 1 and app.user_middleware[0] is installed[0]  # Once, outermost.
+
+
+@pytest.mark.parametrize(("local_mode", "developer_mode"), [(True, False), (False, True), (True, True)])
+def test_local_and_developer_runtimes_never_install_request_identity(platform_caller_assertions,
+                                                                     local_mode, developer_mode):
+    app = create_app(RuntimeConfig(local_mode=local_mode, developer_mode=developer_mode))
+    assert getattr(app.state, "mainsequence_request_identity", None) is None
+    assert sdk_middleware(app) == []
+
+
+def test_hosted_caller_resolves_through_get_logged_user_and_is_verified_once(
+        monkeypatch, tmp_path, platform_caller_assertions, admitted):
+    from mainsequence.client.models_user import OrganizationEnvironment, User
+
+    user, other = uuid4(), uuid4()
+    resolved, get_logged_user = [], User.get_logged_user.__func__
+
+    def logged_user(cls):
+        identity = get_logged_user(cls)
+        resolved.append(identity.uid)
+        return identity
+
+    monkeypatch.setattr(User, "get_logged_user", classmethod(logged_user))
+    monkeypatch.setattr(OrganizationEnvironment, "get_by_uid", classmethod(
+        lambda cls, uid, timeout=None: SimpleNamespace(
+            uid=uid, name="Development", is_production=False, required_repository_branch="main")))
+    configuration = tmp_path / "configuration.yaml"
+    configuration.write_text("local_mode_available: false\n")
+    app = create_app(RuntimeConfig(local_mode=False, configuration_path=configuration))
+    assertion = platform_caller_assertions.sign(user)
+    with TestClient(app, base_url="https://metatables.example.test") as client:
+        response = client.get("/runtime-context/", headers={
+            platform_caller_assertions.header: assertion, "X-User-UID": str(other)})
+    assert response.status_code == 200, response.text
+    assert response.json()["user_uid"] == str(user)  # Never the unsigned header.
+    assert response.json()["hosted_environment"]["uid"] == platform_caller_assertions.environment
+    assert resolved == [str(user)] and admitted == [user]
+    assert platform_caller_assertions.verified == [assertion]  # Verified once, by the SDK.
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "missing", "garbage", "expired", "other_release", "other_environment",
+    "unsigned_uid_only", "bearer_only", "duplicate", "numeric_user_id",
+])
+def test_hosted_rejects_anonymous_and_invalid_callers_before_admission(platform_caller_assertions,
+                                                                       admitted, case):
+    proofs, user = platform_caller_assertions, uuid4()
+    headers = {
+        "valid": lambda: proofs.headers(user),
+        "missing": dict,
+        "garbage": lambda: {proofs.header: "not-a-caller-assertion"},
+        "expired": lambda: proofs.headers(user, iat=1, nbf=1, exp=2),
+        "other_release": lambda: proofs.headers(user, aud=f"urn:mainsequence:fapi:{uuid4()}",
+                                                resource_release_uid=str(uuid4())),
+        "other_environment": lambda: proofs.headers(user, organization_environment_uid=str(uuid4())),
+        "unsigned_uid_only": lambda: {"X-User-UID": str(user)},
+        "bearer_only": lambda: {"Authorization": "Bearer platform-session-token"},
+        "duplicate": lambda: [(proofs.header, proofs.sign(user))] * 2,
+        "numeric_user_id": lambda: {**proofs.headers(user), "X-User-Id": "7"},
+    }[case]()
+    response = TestClient(create_app(RuntimeConfig(local_mode=False))).get(PURE_ROUTE, headers=headers)
+    if case == "valid":
+        assert response.status_code == 200 and admitted == [user]
+    else:
+        assert response.status_code == 401
+        assert admitted == []
+
+
+def test_hosted_key_discovery_outage_is_503_without_admission(platform_caller_assertions, admitted):
+    platform_caller_assertions.available[0] = False
+    response = TestClient(create_app(RuntimeConfig(local_mode=False))).get(
+        PURE_ROUTE, headers=platform_caller_assertions.headers(uuid4()))
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Caller authentication is unavailable."}
+    assert admitted == []
+
+
+def test_hosted_api_without_platform_trust_configuration_admits_no_caller(admitted):
+    app = create_app(RuntimeConfig(local_mode=False))
+    assert getattr(app.state, "mainsequence_request_identity", None) is None
+    client = TestClient(app)
+    assert client.get(PURE_ROUTE, headers={"X-User-UID": str(uuid4())}).status_code == 401
+    assert client.get(PURE_ROUTE, headers={"Authorization": "Bearer platform-session-token"}).status_code == 401
+    assert client.get("/").status_code == 200  # Routes without admission are unchanged.
+    assert admitted == []
+
+
+@pytest.mark.parametrize(("variables", "error"), [
+    ({"MAINSEQUENCE_CALLER_AUTH_MODE": "local"}, "accepts only platform caller assertions"),
+    ({"MAINSEQUENCE_CALLER_AUTH_MODE": "local", "APP_NAME": "release"}, "Invalid caller authentication mode"),
+    ({"APP_NAME": "release"}, "Trusted runtime target configuration is invalid"),
+])
+def test_hosted_api_refuses_every_caller_mode_but_platform_assertions(monkeypatch, variables, error):
+    for name, value in variables.items():
+        monkeypatch.setenv(name, str(uuid4()) if value == "release" else value)
+    with pytest.raises(RuntimeError, match=error):
+        create_app(RuntimeConfig(local_mode=False))
+
+
+def test_importing_the_factory_builds_no_app_or_request_identity():
+    """The local worker imports the factory; a stray platform variable cannot break it."""
+    code = "\n".join((
+        "import metatables.api.app.development",
+        "import metatables.api.app.main as main",
+        "from mainsequence.server.caller_assertions import CallerAssertionUnavailable",
+        "assert 'app' not in vars(main)",
+        "try:",
+        "    main.app",
+        "except CallerAssertionUnavailable:",
+        "    print('default hosted app refused')",
+    ))
+    result = subprocess.run([sys.executable, "-c", code], cwd=PROJECT, capture_output=True, text=True,
+                            env={**os.environ, "APP_NAME": str(uuid4())}, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("default hosted app refused")
+
+
+def test_platform_launcher_identity_check_accepts_the_hosted_entrypoint(platform_caller_assertions,
+                                                                        hosted_entrypoint):
+    """Run with PYTHONPATH=/path/to/PodDeploymentOrchestrator/src; skipped otherwise."""
+    launcher_auth = pytest.importorskip("pod_orchestrator.fastapi_auth")
+    launcher_auth.require_request_identity(hosted_entrypoint(), public_ingress=())
+
+
+# The launcher configures process-wide logging when imported, so it runs in a child.
+LAUNCHER_RUN = """
+import json, os
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from mainsequence.server.caller_assertions import ASSERTION_HEADER, CallerAssertionVerifier
+from metatables.api.app.auth import boundary
+
+CallerAssertionVerifier._fetch_public_keys = lambda verifier: json.loads(os.environ["TEST_CALLER_KEYS"])
+admitted = []
+boundary.sdk_actor_facts = lambda user_uid, *, local: admitted.append(str(user_uid)) or (frozenset(), False)
+from pod_orchestrator import fastapi_launcher
+with patch.object(fastapi_launcher.uvicorn, "run") as run:
+    fastapi_launcher.serve_fastapi()
+client = TestClient(run.call_args.args[0])
+statuses = [client.get(os.environ["TEST_ROUTE"], headers=headers).status_code
+            for headers in ({}, {ASSERTION_HEADER: os.environ["TEST_CALLER_ASSERTION"]})]
+print("RESULT " + json.dumps({"statuses": statuses, "admitted": admitted}))
+"""
+
+
+def test_platform_launcher_serves_the_hosted_entrypoint(platform_caller_assertions):
+    """Run with PYTHONPATH=/path/to/PodDeploymentOrchestrator/src; skipped otherwise."""
+    import json
+    from importlib.util import find_spec
+
+    if find_spec("pod_orchestrator") is None:
+        pytest.skip("PodDeploymentOrchestrator's launcher is not importable.")
+    user = uuid4()
+    env = {
+        **os.environ,
+        "FASTAPI_FACTORY_PATH": ENTRYPOINT,
+        "FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS": "20",
+        "FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS": "20",
+        "FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES": "16777216",
+        "FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE": "false",
+        "FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX": "mainsequence.ws-ticket.",
+        "FASTAPI_CORS_ALLOW_ORIGINS": "",
+        "TEST_CALLER_KEYS": json.dumps(platform_caller_assertions.keys),
+        "TEST_CALLER_ASSERTION": platform_caller_assertions.sign(user),
+        "TEST_ROUTE": PURE_ROUTE,
+    }
+    result = subprocess.run([sys.executable, "-c", LAUNCHER_RUN], cwd=PROJECT, env=env,
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    lines = [line for line in result.stdout.splitlines() if line.startswith("RESULT ")]
+    assert json.loads(lines[-1].removeprefix("RESULT ")) == {"statuses": [401, 200], "admitted": [str(user)]}
