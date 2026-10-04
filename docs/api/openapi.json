@@ -281,7 +281,6 @@
         "type": "object"
       },
       "CredentialStoreDescriptor": {
-        "additionalProperties": false,
         "properties": {
           "error": {
             "anyOf": [
@@ -765,7 +764,6 @@
         "type": "object"
       },
       "HostedEnvironment": {
-        "additionalProperties": false,
         "properties": {
           "is_production": {
             "anyOf": [
@@ -2894,7 +2892,6 @@
         "type": "object"
       },
       "RuntimeBootstrapDescriptor": {
-        "additionalProperties": false,
         "properties": {
           "active": {
             "title": "Active",
@@ -3035,7 +3032,6 @@
         "type": "object"
       },
       "RuntimeContext": {
-        "additionalProperties": false,
         "properties": {
           "api_endpoint": {
             "default": "",
@@ -4355,7 +4351,6 @@
         "type": "object"
       },
       "TransferLimits": {
-        "additionalProperties": false,
         "properties": {
           "chunk_receipts": {
             "default": true,
