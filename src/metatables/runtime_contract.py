@@ -1,4 +1,9 @@
-"""Pure runtime descriptor schema shared by the API and clients."""
+"""Pure runtime descriptor schema shared by the API and clients.
+
+Clients parse these from the API's response. They ignore fields they do not know,
+so a client can talk to an API that is older or newer than itself; a breaking
+change belongs in a new field or contract version, never in a field's removal.
+"""
 
 from typing import Literal
 
@@ -10,7 +15,7 @@ class DataSourceResolutionError(RuntimeError):
 
 
 class HostedEnvironment(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="ignore", frozen=True)
     uid: str | None
     status: Literal["verified", "not_found", "unavailable", "not_configured"]
     name: str | None = None
@@ -19,7 +24,7 @@ class HostedEnvironment(BaseModel):
 
 
 class RuntimeBootstrapDescriptor(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="ignore", frozen=True)
     status: Literal["unconfigured", "migration_required", "registration_required", "migrating", "ready", "incompatible", "unavailable"]
     error: str | None = None
     candidate: dict | None = None
@@ -36,7 +41,7 @@ class RuntimeBootstrapDescriptor(BaseModel):
 
 
 class CredentialStoreDescriptor(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="ignore", frozen=True)
     provider: Literal["unconfigured", "sdk_secrets", "local_encrypted"]
     status: Literal["uninitialized", "unavailable", "ready", "managed"]
     error: str | None = None
@@ -50,7 +55,7 @@ class RuntimeContext(BaseModel):
     credential_store: CredentialStoreDescriptor | None = None
     is_admin: bool = False
     user_uid: str | None = None
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="ignore", frozen=True)
     git_source: dict[str, str] | None
     local_mode: bool = False
     local_mode_available: bool = False
