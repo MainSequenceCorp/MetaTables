@@ -107,28 +107,43 @@ def test_unsupported_cli_actions_fail_before_any_transport(monkeypatch):
     from metatables.cli import app as cli_module
     monkeypatch.setattr(cli_module, '_execute', lambda *_: pytest.fail('Unsupported action attempted transport'))
     runner = CliRunner()
-    for args in (
-        ['meta-table', 'can_view', 'table-uid'],
-        ['time-index-table', 'refresh-search-index', 'table-uid'],
-        ['time-index-table', 'search', 'balance', '--mode', 'description'],
-        ['time-index-table', 'search', 'balance', '--q-embedding', '0.1,0.2'],
+    for args, message in (
+        (['meta-table', 'can_view', 'table-uid'], 'no public API endpoint'),
+        (['time-index-table', 'search', 'balance', '--mode', 'description'], 'Use search or column'),
     ):
         result = runner.invoke(app, args)
         assert result.exit_code == 2
-        assert 'no public API endpoint' in result.output or 'not available' in result.output
+        assert message in result.output
+    for args in (['time-index-table', 'refresh-search-index', 'table-uid'],
+                 ['time-index-table', 'search', 'balance', '--q-embedding', '0.1,0.2']):
+        assert runner.invoke(app, args).exit_code == 2
 
 
-def test_cli_search_defaults_to_supported_column_search(monkeypatch):
+def test_cli_search_ranks_by_meaning_and_keeps_column_mode(monkeypatch):
+    from metatables import TableSearchHit, TableSearchResult
     from metatables.cli import app as cli_module
+
     calls = []
     monkeypatch.setattr(cli_module, '_execute', lambda operation: calls.append(operation()))
     monkeypatch.setattr(TimeIndexMetaTable, 'column_search', lambda q, **kwargs: {'columns': [q]})
-    monkeypatch.setattr(TimeIndexMetaTable, 'description_search', lambda *_args, **_kwargs: pytest.fail('Unsupported search called'))
-    result = CliRunner().invoke(app, ['time-index-table', 'search', 'balance'])
+    table = TimeIndexMetaTable.model_construct(uid='table-uid', identifier='ledger.balance',
+                                               physical_table_name='ledger__balance')
+    searched = []
+
+    def search(q, *, limit, **filters):
+        searched.append((q, limit, filters))
+        return TableSearchResult(q=q, semantic=False, hits=[
+            TableSearchHit.model_construct(table=table, score=0.03, matched_columns=['balance'])])
+
+    monkeypatch.setattr(TimeIndexMetaTable, 'search', search)
+    result = CliRunner().invoke(app, ['time-index-table', 'search', 'account balances', '--limit', '5'])
     assert result.exit_code == 0, result.output
-    assert calls[0]['mode'] == 'column' and calls[0]['column'] == {'columns': ['balance']}
-
-
+    assert searched == [('account balances', 5, {})]
+    assert 'ledger.balance' in result.output and 'columns: balance' in result.output
+    assert 'keywords only' in result.output
+    result = CliRunner().invoke(app, ['time-index-table', 'search', 'balance', '--mode', 'column'])
+    assert result.exit_code == 0, result.output
+    assert calls == [{'columns': ['balance']}]
 
 
 def test_client_has_no_database_storage_factories():

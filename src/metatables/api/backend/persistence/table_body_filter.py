@@ -153,18 +153,11 @@ def _namespace_match(actor: TrustedActorFacts, *conditions):
     )
 
 
-def filter_visible_tables(
-    session: Session,
-    *,
+def _visible_criteria(
     actor: TrustedActorFacts,
     filters: Mapping[str, Any],
     column_q: str | None = None,
-) -> TablePage:
-    """Apply all source body-filter aliases to locally visible tables.
-
-    Historic numeric label IDs have no meaning in the independent catalog.
-    DataSource and other external-object hydration belongs to the API layer.
-    """
+) -> list:
     if not isinstance(filters, Mapping):
         raise CatalogInvariantError("Filters must be an object")
     unknown = set(filters) - FILTER_FIELDS - CONTROL_FIELDS
@@ -261,7 +254,32 @@ def filter_visible_tables(
                     func.lower(MetaTable.physical_table_name).contains(pattern, autoescape=True),
                 )
             )
+    return criteria
 
+
+def visible_table_uids(
+    session: Session,
+    *,
+    actor: TrustedActorFacts,
+    filters: Mapping[str, Any],
+) -> list[UUID]:
+    """Every table UID the caller may read that matches the filters, without paging."""
+    return list(session.scalars(select(MetaTable.uid).where(*_visible_criteria(actor, filters))))
+
+
+def filter_visible_tables(
+    session: Session,
+    *,
+    actor: TrustedActorFacts,
+    filters: Mapping[str, Any],
+    column_q: str | None = None,
+) -> TablePage:
+    """Apply all source body-filter aliases to locally visible tables.
+
+    Historic numeric label IDs have no meaning in the independent catalog.
+    DataSource and other external-object hydration belongs to the API layer.
+    """
+    criteria = _visible_criteria(actor, filters, column_q)
     limit = filters.get("limit", 5000)
     offset = filters.get("offset", 0)
     if type(limit) is not int or not 1 <= limit <= 5000:

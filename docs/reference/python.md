@@ -69,6 +69,8 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `SessionDataSource` | `metatables.models` | constant |
 | `TableDependency` | `metatables.updaters.dependencies` | constant |
 | `TableMetaData` | `metatables.models` | class |
+| `TableSearchHit` | `metatables.models` | class |
+| `TableSearchResult` | `metatables.models` | class |
 | `TableUpdateNode` | `metatables.models` | class |
 | `TableUpdateRun` | `metatables.models` | class |
 | `TimeIndexMetaTable` | `metatables.models` | class |

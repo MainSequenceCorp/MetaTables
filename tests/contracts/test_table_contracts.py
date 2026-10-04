@@ -122,3 +122,36 @@ def test_external_requires_a_physical_table_name() -> None:
         normalize_table_contract(_contract(table_name=None), management_mode="external_registered")
     assert captured.value.code == "required"
     assert captured.value.field == "table_contract.physical.table_name"
+
+
+def test_sqlalchemy_comment_and_doc_fill_only_missing_descriptions() -> None:
+    from sqlalchemy import Float, String
+    from sqlalchemy.orm import DeclarativeBase, mapped_column
+
+    from metatables import (
+        PlatformManagedMetaTable,
+        platform_managed_registration_request_from_sqlalchemy_model,
+    )
+
+    class Base(DeclarativeBase):
+        pass
+
+    class Quote(PlatformManagedMetaTable, Base):
+        __tablename__ = "market__quote"
+        __table_args__ = {"comment": "Quotes from the database comment."}
+        __metatable_namespace__ = "market"
+
+        symbol = mapped_column(String(12), primary_key=True, comment="Ticker symbol.")
+        bid = mapped_column(Float, doc="Best bid.")
+        ask = mapped_column(Float, comment="Ignored.", info={"description": "Best ask."})
+
+    request = platform_managed_registration_request_from_sqlalchemy_model(
+        Quote, data_source_uid="00000000-0000-0000-0000-000000000001"
+    )
+    descriptions = {column.name: column.description for column in request.table_contract.columns}
+    assert descriptions == {"symbol": "Ticker symbol.", "bid": "Best bid.", "ask": "Best ask."}
+    assert request.description == "Quotes from the database comment."
+    Quote.__metatable_description__ = "Top-of-book quotes."
+    assert platform_managed_registration_request_from_sqlalchemy_model(
+        Quote, data_source_uid="00000000-0000-0000-0000-000000000001"
+    ).description == "Top-of-book quotes."

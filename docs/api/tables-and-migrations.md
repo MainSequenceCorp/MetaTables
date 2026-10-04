@@ -3,7 +3,7 @@
 ## Catalog reads and metadata
 
 Collection filtering returns a grant-filtered page. Detail retrieval, contract
-validation, schema graphs, and column search apply the same visibility boundary.
+validation, schema graphs, table search and column search apply the same visibility boundary.
 Schema graphs include only visible endpoints, preventing a visible table from
 revealing hidden related tables. Supported metadata PATCH fields update catalog
 state; label replacement is separate from currently unavailable add/remove-label
@@ -14,12 +14,35 @@ validation requires visibility. Introspection requires appropriate access and a
 capable current DataSource; it reflects columns, indexes, constraints, and physical
 binding back into catalog projections.
 
-`GET /meta-tables/{uid}/search-document/` serves the Description tab with a
-`{"content": "..."}` document built from current catalog identity, description,
-columns, indexes, and visible foreign keys. It requires table Reader access and
-does not query physical rows or change catalog state. The inherited
-`/time-index-meta-tables/{uid}/search-document/` route accepts time-index tables
-only. Both spellings also work without the trailing slash, without redirecting.
+## Table search
+
+`GET /meta-tables/search/?q=&limit=` ranks the tables the caller can read
+([ADR 0018](../adr/api/0018-table-search.md)). It accepts the list filters and is
+also served under `/time-index-meta-tables/search/`, which returns time-index
+tables only. The response carries `semantic` and up to `limit` (default 20,
+at most 100) results, each with the normal table projection, a fused `score` and
+the `matched_columns` whose name or logical name contains a query word.
+
+Each table has one search document built only from its own metadata: identifier,
+physical name, description, labels, time index and cadence, namespace and its
+description, and every column's name, type, logical name, label and description.
+It never names another table. The document is rewritten in every catalog
+transaction that changes that metadata, so keyword ranking (BM25 over split and
+stemmed words) is never stale. The API embeds documents in the background with the
+local `BAAI/bge-small-en-v1.5` model and merges the meaning ranking with reciprocal
+rank fusion. Until the model is available, or while a table's vectors embed an
+older document, ranking uses keywords only; `semantic` is false while the model is
+unavailable. Set `METATABLES_SEARCH_EMBEDDINGS=off` to keep the model from loading.
+
+`GET /meta-tables/{uid}/search-document/` returns that document as
+`{"content": "..."}` and serves the Admin's Description tab. It requires table
+Reader access and does not query physical rows or change catalog state. The
+inherited `/time-index-meta-tables/{uid}/search-document/` route accepts
+time-index tables only. Both spellings also work without the trailing slash,
+without redirecting.
+
+`PATCH /namespaces/{uid}/` with `{"description": ...}` sets a namespace's
+description; it requires Writer access to the namespace.
 
 ## Import and bounded relation reads
 

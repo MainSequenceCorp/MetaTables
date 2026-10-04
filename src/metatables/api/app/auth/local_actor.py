@@ -32,6 +32,15 @@ def catalog_session_factory(request: Request = None) -> sessionmaker[Session]:
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
 
 
+def active_catalog_factory(app) -> sessionmaker[Session] | None:
+    """The active runtime's catalog sessions for background work, or None while unavailable."""
+    from types import SimpleNamespace
+    try:
+        return catalog_session_factory(SimpleNamespace(app=app))
+    except HTTPException:
+        return None
+
+
 def catalog_session(request: Request = None) -> Iterator[Session]:
     factory = catalog_session_factory(request)
     with factory() as session:

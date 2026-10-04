@@ -92,10 +92,6 @@
       "parameters": "self, *, columns: list[str] | None=None, filters: list[dict] | None=None, order_by: list[dict] | None=None, limit: int=100, offset: int=0, statement_timeout_ms: int=15000, timeout=None",
       "returns": "dict[str, Any]"
     },
-    "MetaTable.refresh_table_search_index": {
-      "parameters": "self, *, timeout: int | None=None",
-      "returns": "dict[str, Any] | None"
-    },
     "MetaTable.register": {
       "parameters": "cls, request: MetaTableRegistrationRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
       "returns": "MetaTable"
@@ -103,6 +99,10 @@
     "MetaTable.run_query": {
       "parameters": "self, sql: str, *, timeout: int | None=None",
       "returns": "dict[str, Any]"
+    },
+    "MetaTable.search": {
+      "parameters": "cls, q: str, *, limit: int=20, **filters",
+      "returns": "'TableSearchResult'"
     },
     "MetaTable.validate_contract": {
       "parameters": "cls, request: MetaTableValidateContractRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
@@ -130,10 +130,6 @@
     },
     "TimeIndexMetaTable.delete_table": {
       "parameters": "self",
-      "returns": null
-    },
-    "TimeIndexMetaTable.description_search": {
-      "parameters": "cls, q: str, *, q_embedding: Sequence[float] | None=None, trigram_k: int=200, embed_k: int=200, w_trgm: float=0.65, w_emb: float=0.35, embedding_model: str='default', **filters",
       "returns": null
     },
     "TimeIndexMetaTable.get_data_between_dates_from_api": {

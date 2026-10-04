@@ -241,6 +241,7 @@ def import_relations(session, sources, actor, command):
             ),
             time_indexed=False,
             allow_new=True,
+            update_metadata=False,
         )
         row = registration.table
         rows[name] = row
@@ -248,7 +249,7 @@ def import_relations(session, sources, actor, command):
             command.refresh_existing and row.introspection_snapshot != snapshot
         ):
             changed[name] = row
-            row.table_contract = contract(snapshot)
+            row.table_contract = keep_catalog_descriptions(row, contract(snapshot), snapshot)
             row.introspection_snapshot = snapshot
             replace_projection(session, row, row.table_contract)
             outcome["status"] = "created" if registration.created else "updated"
@@ -317,6 +318,18 @@ def import_relations(session, sources, actor, command):
     return finish(result)
 
 
+def keep_catalog_descriptions(row, value, snapshot):
+    """Database comments fill only what the catalog does not already describe (ADR 0018)."""
+    if not (row.description or "").strip() and snapshot.get("comment"):
+        row.description = snapshot["comment"]
+    previous = {column.get("name"): column for column in (row.table_contract or {}).get("columns") or ()}
+    for column in value["columns"]:
+        for key in ("label", "description", "logical_name"):
+            if (previous.get(column["name"]) or {}).get(key):
+                column[key] = previous[column["name"]][key]
+    return value
+
+
 def contract(snapshot):
     return normalize_table_contract(
         dict(
@@ -377,7 +390,7 @@ def validate_incoming_projections(session, rows):
 
 def refresh_snapshot(session, row, snapshot, actor):
     """Writer-authorized single-relation refresh using the same catalog projections."""
-    value = contract(snapshot)
+    value = keep_catalog_descriptions(row, contract(snapshot), snapshot)
     for fk in snapshot["foreign_keys"]:
         target = session.scalar(
             select(MetaTable).where(

@@ -151,6 +151,9 @@ class LabelRepository:
         else:
             to_remove, to_add = desired & existing, set()
         if to_remove:
+            if kind == "meta_table":
+                from metatables.api.backend.search.index import mark_search_documents
+                mark_search_documents(self.session, [target_uid])
             self.session.execute(
                 delete(link_model).where(
                     getattr(link_model, target_field) == target_uid,

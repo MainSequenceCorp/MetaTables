@@ -64,6 +64,8 @@
     "SessionDataSource",
     "TableDependency",
     "TableMetaData",
+    "TableSearchHit",
+    "TableSearchResult",
     "TableUpdateNode",
     "TableUpdateRun",
     "TimeIndexMetaTable",
@@ -897,15 +899,6 @@
     },
     {
       "model": "MetaTable",
-      "method": "refresh_table_search_index",
-      "defined_by": "MetaTable",
-      "status": "unsupported",
-      "note": "No public search-refresh route.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
       "method": "register",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -1008,6 +1001,22 @@
       ],
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "search",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Ranks visible tables by BM25 keywords and the local embedding model, merged by rank, with matched columns (ADR 0018).",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/search/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_search_api.py::test_client_search_returns_ranked_tables"
       ]
     },
     {
@@ -1553,15 +1562,6 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "description_search",
-      "defined_by": "TimeIndexMetaTable",
-      "status": "unsupported",
-      "note": "No description or vector-search route.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "destroy_by_uid",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -2031,15 +2031,6 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "refresh_table_search_index",
-      "defined_by": "MetaTable",
-      "status": "unsupported",
-      "note": "No public search-refresh route.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "register",
       "defined_by": "TimeIndexMetaTable",
       "status": "tested",
@@ -2142,6 +2133,22 @@
       ],
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "search",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Ranks visible tables by BM25 keywords and the local embedding model, merged by rank, with matched columns (ADR 0018).",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/time-index-meta-tables/search/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_search_api.py::test_client_search_returns_ranked_tables"
       ]
     },
     {
@@ -2903,6 +2910,20 @@
       "tests": []
     },
     {
+      "command": "meta-table column-search",
+      "hidden": true,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta-table search",
+      "hidden": false,
+      "status": "implemented",
+      "note": "Table search by default; --mode column keeps column search.",
+      "tests": []
+    },
+    {
       "command": "meta-table add-label",
       "hidden": true,
       "status": "unsupported",
@@ -3026,6 +3047,20 @@
     {
       "command": "meta-table run_query",
       "hidden": false,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta_table column-search",
+      "hidden": true,
+      "status": "implemented",
+      "note": "Uses the client/runtime workflow described in the CLI reference.",
+      "tests": []
+    },
+    {
+      "command": "meta_table search",
+      "hidden": true,
       "status": "implemented",
       "note": "Uses the client/runtime workflow described in the CLI reference.",
       "tests": []
@@ -3272,13 +3307,6 @@
       "tests": []
     },
     {
-      "command": "time-index-table description-search",
-      "hidden": true,
-      "status": "unsupported",
-      "note": "No public action endpoint; command fails before transport.",
-      "tests": []
-    },
-    {
       "command": "time-index-table detail",
       "hidden": false,
       "status": "implemented",
@@ -3291,15 +3319,6 @@
       "status": "implemented",
       "note": "Uses the client/runtime workflow described in the CLI reference.",
       "tests": []
-    },
-    {
-      "command": "time-index-table refresh-search-index",
-      "hidden": true,
-      "status": "unsupported",
-      "note": "No public action endpoint; command fails before transport.",
-      "tests": [
-        "tests/e2e/test_client_package.py::test_unsupported_cli_actions_fail_before_any_transport"
-      ]
     },
     {
       "command": "time-index-table remove-label",
@@ -3347,9 +3366,9 @@
       "command": "time-index-table search",
       "hidden": false,
       "status": "tested",
-      "note": "Column search only. Description and combined modes are rejected.",
+      "note": "Table search by default; --mode column keeps column search.",
       "tests": [
-        "tests/e2e/test_client_package.py::test_cli_search_defaults_to_supported_column_search"
+        "tests/e2e/test_client_package.py::test_cli_search_ranks_by_meaning_and_keeps_column_mode"
       ]
     },
     {

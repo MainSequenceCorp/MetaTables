@@ -19,6 +19,7 @@ SKILLS = {
     "metatables-local-development",
     "metatables-meta-tables",
     "metatables-migrations",
+    "metatables-table-discovery",
     "metatables-time-index-table-updates",
     "metatables-upgrade-legacy-app",
 }

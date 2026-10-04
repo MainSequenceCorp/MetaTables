@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
@@ -110,4 +110,59 @@ def test_register_catalog_entry_creates_time_index_specialization(tmp_path):
         assert specialized.time_index_name == "observed_at"
         assert specialized.index_names == ["observed_at"]
         assert specialized.cadence == "1d"
+    engine.dispose()
+
+
+def test_reregistration_updates_descriptions_without_erasing_them(tmp_path):
+    from metatables.api.backend.operations.import_relations import keep_catalog_descriptions
+    from metatables.api.backend.persistence.labels import LabelRepository
+    from metatables.api.backend.persistence.models import MetaTableColumn, MetaTableSearchDocument
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    actor = TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset())
+    source = _source(actor)
+
+    def payload(description, labels, column_description):
+        return {
+            "data_source_uid": str(source.uid), "management_mode": "external_registered",
+            "physical_table_name": "prices",
+            "description": description, "labels": labels,
+            "table_contract": {"physical": {"table_name": "prices"}, "columns": [
+                {"name": "close", "data_type": "float64", "label": "Close", "description": column_description},
+            ]},
+        }
+
+    def register(body, **options):
+        return register_catalog_entry(session=session, actor=actor, source=source, payload=body,
+                                      time_indexed=False, allow_new=True, **options)
+
+    with Session(engine) as session:
+        table = register(payload("Old.", ["old"], "Old close.")).table
+        session.commit()
+        assert register(payload("End-of-day equity prices.", ["equities"], "Closing price in USD.")).created is False
+        session.commit()
+        column = session.scalar(select(MetaTableColumn).where(MetaTableColumn.meta_table_uid == table.uid))
+        assert table.description == "End-of-day equity prices."
+        assert table.table_contract["columns"][0]["description"] == "Closing price in USD."
+        assert column.description == "Closing price in USD." and column.label == "Close"
+        assert [label.name for label in LabelRepository(session).list_for_target(
+            kind="meta_table", target_uid=table.uid)] == ["equities"]
+        assert "Closing price in USD." in session.get(MetaTableSearchDocument, table.uid).document
+
+        register(payload(None, [], ""))
+        register(payload("Ignored by imports.", ["ignored"], "Ignored."), update_metadata=False)
+        session.commit()
+        assert table.description == "End-of-day equity prices."
+        assert column.description == "Closing price in USD."
+
+        snapshot = {"comment": "Database comment.", "columns": []}
+        value = {"columns": [{"name": "close", "description": "Column comment."},
+                             {"name": "open", "description": "Open comment."}]}
+        kept = keep_catalog_descriptions(table, value, snapshot)
+        assert [item["description"] for item in kept["columns"]] == ["Closing price in USD.", "Open comment."]
+        assert table.description == "End-of-day equity prices."
+        table.description = None
+        keep_catalog_descriptions(table, {"columns": []}, snapshot)
+        assert table.description == "Database comment."
     engine.dispose()

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from metatables.api.app.auth.boundary import trusted_actor_facts
-from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.auth.local_actor import active_catalog_factory, catalog_session
 from metatables.api.app.error_logging import configure_logging, log_translated
 from metatables.api.app.routes.column_search import router as column_search_router
 from metatables.api.app.routes.contract_validation import router as contract_validation_router
@@ -33,6 +33,7 @@ from metatables.api.app.routes.table_import import source_router as source_relat
 from metatables.api.app.routes.table_introspection import router as table_introspection_router
 from metatables.api.app.routes.table_patch import router as table_patch_router
 from metatables.api.app.routes.table_registration import router as table_registration_router
+from metatables.api.app.routes.table_search import router as table_search_router
 from metatables.api.app.routes.table_search_document import router as table_search_document_router
 from metatables.api.app.routes.table_sql import router as table_sql_router
 from metatables.api.app.routes.table_update_pipeline import router as table_update_pipeline_router
@@ -149,9 +150,13 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         control = getattr(_app.state, "runtime_control", None)
         if control is not None:
             control.started()
+        from metatables.api.backend.search.worker import SearchIndexWorker
+        search_worker = SearchIndexWorker(lambda: active_catalog_factory(_app))
+        search_worker.start()
         try:
             yield
         finally:
+            search_worker.stop()
             if bootstrap:
                 bootstrap.close()
 
@@ -215,6 +220,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(contract_validation_router)
     service.include_router(column_search_router)
     service.include_router(schema_graph_router)
+    service.include_router(table_search_router)
     service.include_router(table_search_document_router)
     service.include_router(table_introspection_router)
     service.include_router(table_filter_router)
@@ -245,7 +251,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(table_registration_router)
     service.include_router(table_cascade_router)
     for inherited in (contract_validation_router, column_search_router, schema_graph_router,
-                      table_search_document_router,
+                      table_search_router, table_search_document_router,
                       table_introspection_router, table_filter_router, table_patch_router,
                       table_delete_router, managed_finalize_router, table_sql_router,
                       migration_connection_router, table_cascade_router):
