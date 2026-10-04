@@ -5,7 +5,7 @@ Reader/Writer ownership, live namespace inheritance, and sharing endpoints.
 
 ## Hosted requests
 
-The API's request boundary calls the verifier from `mainsequence[server]` for
+The API's request boundary calls the verifier from the `mainsequence` SDK for
 platform-signed caller assertions. The SDK owns issuer, key discovery, claim,
 request-target, signature, and expiry verification. MetaTables only maps
 its verified identity and exceptions into request context and HTTP responses.

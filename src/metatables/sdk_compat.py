@@ -24,7 +24,7 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
     except ImportError as exc:
         raise ImportError(
             "MetaTables requires a compatible mainsequence SDK with platform Secrets "
-            "and the server extra. Install a compatible SDK artifact or the documented local checkout; "
+            "and caller-assertion verification. Install a compatible SDK artifact or the documented local checkout; "
             "see docs/client/installation-and-connection.md."
         ) from exc
 

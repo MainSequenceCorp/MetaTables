@@ -76,7 +76,7 @@ keyring==25.7.0
     # via
     #   mainsequence
     #   mainsequence-metatable
-mainsequence==9.0.4
+mainsequence==9.0.6
     # via mainsequence-metatable
 mako==1.4.3
     # via alembic
