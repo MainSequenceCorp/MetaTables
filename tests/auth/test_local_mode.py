@@ -15,8 +15,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from metatables.api.app import runtime
-from metatables.api.app.auth import boundary, local_actor
-from metatables.api.app.auth.caller_assertions import AuthenticatedCaller, InvalidCallerAssertion
+from metatables.api.app.auth import local_actor
 from metatables.api.app.main import create_app
 from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
 from metatables.api.backend.domain.catalog_rules import TableRegistration
@@ -296,19 +295,9 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
         engine.dispose()
 
 
-def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatch, tmp_path):
+def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatch, tmp_path,
+                                                                     platform_caller_assertions):
     user_uid = uuid4()
-
-    class Verifier:
-        def verify(self, assertion):
-            return SimpleNamespace(
-                user_uid=str(user_uid),
-                release_uid=str(uuid4()),
-                issued_at=1,
-                expires_at=2,
-            )
-
-    monkeypatch.setattr(boundary, "configured_verifier", lambda: Verifier())
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: pytest.fail("SDK called"))
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'hosted.sqlite'}")
     Base.metadata.create_all(engine)
@@ -319,7 +308,7 @@ def test_hosted_verified_caller_needs_no_membership_or_protection_row(monkeypatc
 
             from metatables.api.backend.integrations.runtime_binding import RuntimeStorageBinding
             client.app.state.runtime = replace(client.app.state.runtime, bootstrap=None, binding=RuntimeStorageBinding("postgresql://fixture/catalog"))
-            headers = {"X-MainSequence-Caller-Assertion": "verified"}
+            headers = platform_caller_assertions.headers(user_uid)
             filters = { "limit": 10}
             assert client.post("/meta-tables/filter/", json=filters, headers=headers).status_code == 200
             with Session(engine) as session, session.begin():
@@ -374,34 +363,60 @@ def test_local_rejects_non_loopback_peer_even_with_token(monkeypatch, make_local
 def test_hosted_does_not_use_local_sdk_or_accept_unsigned_uid(monkeypatch):
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: pytest.fail("SDK called"))
     with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
+        # Without the platform's trust configuration no caller is ever bound.
+        assert getattr(client.app.state, "mainsequence_request_identity", None) is None
         assert client.get("/time-index-table-update-constants", headers={"X-User-UID": str(uuid4())}).status_code == 401
 
 
-def test_hosted_route_uses_verifier_without_local_fallback(monkeypatch):
+def test_hosted_route_uses_sdk_identity_without_local_fallback(monkeypatch, platform_caller_assertions):
     user_uid = uuid4()
-
-    class Verifier:
-        def verify(self, assertion):
-            if assertion != "verified":
-                raise InvalidCallerAssertion("invalid")
-            return SimpleNamespace(
-                user_uid=str(user_uid),
-                release_uid=str(uuid4()),
-                issued_at=1,
-                expires_at=2,
-            )
-
-    monkeypatch.setattr(boundary, "configured_verifier", lambda: Verifier())
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: pytest.fail("SDK called"))
     with TestClient(create_app(RuntimeConfig.from_environment({}))) as client:
         assert client.get(
             "/time-index-table-update-constants",
-            headers={"X-MainSequence-Caller-Assertion": "invalid"},
+            headers={platform_caller_assertions.header: "invalid"},
         ).status_code == 401
         assert client.get(
             "/time-index-table-update-constants",
-            headers={"X-MainSequence-Caller-Assertion": "verified"},
+            headers={"X-User-UID": str(user_uid), "X-MetaTables-Local-Token": TOKEN},
+        ).status_code == 401
+        assert client.get(
+            "/time-index-table-update-constants",
+            headers=platform_caller_assertions.headers(user_uid),
         ).status_code == 200
+
+
+def test_local_runtime_never_installs_request_identity(monkeypatch, make_local_identity,
+                                                        platform_caller_assertions):
+    # Even a shell that carries a hosted deployment's variables keeps local admission.
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: make_local_identity(uuid4(), uuid4()))
+    with local_client(local_config()) as client:
+        assert getattr(client.app.state, "mainsequence_request_identity", None) is None
+        assert not [entry for entry in client.app.user_middleware
+                    if entry.cls.__module__.startswith("mainsequence")]
+        assert client.get("/time-index-table-update-constants").status_code == 200
+        assert client.get(
+            "/time-index-table-update-constants",
+            headers=platform_caller_assertions.headers(uuid4()),
+        ).status_code == 401  # Caller assertions are still rejected locally.
+        assert client.get(
+            "/time-index-table-update-constants", headers={"X-MetaTables-Local-Token": "bad"}
+        ).status_code == 401
+    assert platform_caller_assertions.verified == []
+
+
+def test_sdk_bearer_mode_would_reject_every_local_launcher_request(monkeypatch, make_local_identity):
+    """Why Local keeps its own admission: the SDK's local mode needs a Bearer token
+    on every request, and local clients send only the launcher's private token."""
+    from mainsequence.server.fastapi import install_request_identity
+
+    monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: make_local_identity(uuid4(), uuid4()))
+    app = create_app(local_config())
+    install_request_identity(app)
+    assert app.state.mainsequence_request_identity["mode"] == "local"
+    with TestClient(app, base_url=BASE_URL, client=("127.0.0.1", 52000),
+                    headers={"X-MetaTables-Local-Token": TOKEN}) as client:
+        assert client.get("/time-index-table-update-constants").status_code == 401
 
 
 def test_sdk_identity_comes_from_authenticated_user_and_git_source(monkeypatch):

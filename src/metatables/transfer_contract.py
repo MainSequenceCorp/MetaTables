@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class TransferLimits(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
     version: int = 1
     max_page_rows: int = Field(default=10_000, ge=1, le=10_000)

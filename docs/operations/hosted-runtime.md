@@ -31,8 +31,11 @@ deployment; resolve duplicates within it. Hosted clients leave
 `METATABLES_API_URL` unset; that variable accepts only loopback development URLs.
 
 Serve `metatables.api.app.main:app` with hosted execution and one runtime DataSource. Start one
-worker per runtime instance, configure the ordinary SDK session and caller verifier,
-and set `local_mode_available: false` in `configuration.yaml` on shared deployments.
+worker per runtime instance, configure the ordinary SDK session and the platform's
+caller-assertion trust configuration (`MAINSEQUENCE_CALLER_AUTH_MODE=assertion`,
+`MAINSEQUENCE_CALLER_ASSERTION_ISSUER`, `MAINSEQUENCE_CALLER_ASSERTION_JWKS_URL`,
+`APP_NAME` and `MAINSEQUENCE_ORGANIZATION_ENVIRONMENT_UID`), and set
+`local_mode_available: false` in `configuration.yaml` on shared deployments.
 
 ```bash
 uvicorn metatables.api.app.main:app --host 0.0.0.0 --port 18473
@@ -41,6 +44,13 @@ uvicorn metatables.api.app.main:app --host 0.0.0.0 --port 18473
 The ingress must provide signed caller assertions. Unsigned User UIDs and the
 runtime's own workload token cannot identify the human requesting a table
 operation. The SDK verifies caller proof; MetaTables applies local resource policy.
+
+The app installs the SDK request identity when it is created, and the platform's
+FastAPI launcher checks that declaration before it serves a revision
+([ADR 0017](../adr/api/0017-hosted-request-identity.md)). Releases before 0.1.21 do
+not install it, so the launcher refuses their new hosted revisions. Without the
+trust configuration the app installs nothing and admits no caller; an incomplete
+configuration stops startup.
 
 ## Declare the runtime database
 

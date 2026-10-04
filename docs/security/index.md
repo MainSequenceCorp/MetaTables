@@ -97,9 +97,11 @@ choice, not an authorization mechanism.
 
 The platform User response must supply `is_organization_admin` and
 `active_team_uids`; use the compatible published SDK prerequisite described in
-[installation](../client/installation-and-connection.md). Hosted admission verifies
-the existing signed caller assertion, then obtains that User's facts through the
-SDK User detail operation. Local admission resolves facts for the running SDK user.
+[installation](../client/installation-and-connection.md). In hosted mode the SDK
+request identity verifies the existing signed caller assertion; admission takes that
+User from `User.get_logged_user()` and obtains the User's facts through the SDK User
+detail operation ([ADR 0017](../adr/api/0017-hosted-request-identity.md)). Local
+admission resolves facts for the running SDK user.
 The deployment's existing User-directory access must permit that lookup.
 
 The API caches successful User facts for one hour per caller and runtime. Startup

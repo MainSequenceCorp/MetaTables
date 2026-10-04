@@ -1,8 +1,96 @@
 """Explicit fixtures for isolated catalog/client tests."""
 
+import os
+import time
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
+
+# Variables that select hosted caller authentication. Tests never inherit them from
+# a developer shell; `platform_caller_assertions` simulates a deployment explicitly.
+PLATFORM_CALLER_AUTHENTICATION = (
+    "MAINSEQUENCE_CALLER_AUTH_MODE",
+    "APP_NAME",
+    "FASTAPI_PUBLIC_BASE_URL",
+    "MAINSEQUENCE_CALLER_ASSERTION_ISSUER",
+    "MAINSEQUENCE_CALLER_ASSERTION_JWKS_URL",
+)
+
+
+def pytest_configure(config):
+    for name in PLATFORM_CALLER_AUTHENTICATION:
+        os.environ.pop(name, None)
+
+
+@pytest.fixture
+def platform_caller_assertions(monkeypatch):
+    """Simulate a hosted deployment's caller trust and sign real caller assertions.
+
+    Sets the variables the platform projects into a hosted FastAPI deployment and
+    serves a test Ed25519 key in place of the platform's HTTPS key document, so the
+    SDK request identity verifies genuine EdDSA assertions. `verified` records every
+    verification and `available` switches key discovery off.
+    """
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from mainsequence.server.caller_assertions import (
+        ASSERTION_HEADER,
+        ASSERTION_TYPE,
+        CallerAssertionUnavailable,
+        CallerAssertionVerifier,
+    )
+
+    issuer = "https://platform.example.test"
+    release, environment = str(uuid4()), str(uuid4())
+    key = ed25519.Ed25519PrivateKey.generate()
+    public = jwt.algorithms.OKPAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    document = {"keys": [{"kid": "test-key", "alg": "EdDSA", "use": "sig",
+                          **{name: public[name] for name in ("kty", "crv", "x")}}]}
+    fetches, verified, available = [], [], [True]
+
+    def fetch_public_keys(verifier):
+        fetches.append(verifier.jwks_url)
+        if not available[0]:
+            raise CallerAssertionUnavailable("Caller public keys are unavailable.")
+        return document
+
+    real_verify = CallerAssertionVerifier.verify
+
+    def verify(verifier, assertion):
+        verified.append(assertion)
+        return real_verify(verifier, assertion)
+
+    monkeypatch.setattr(CallerAssertionVerifier, "_fetch_public_keys", fetch_public_keys)
+    monkeypatch.setattr(CallerAssertionVerifier, "verify", verify)
+    env = {
+        "MAINSEQUENCE_CALLER_AUTH_MODE": "assertion",
+        "MAINSEQUENCE_CALLER_ASSERTION_ISSUER": issuer,
+        "MAINSEQUENCE_CALLER_ASSERTION_JWKS_URL": issuer + "/fastapi/caller-keys/",
+        "APP_NAME": release,
+        "MAINSEQUENCE_ORGANIZATION_ENVIRONMENT_UID": environment,
+        "FASTAPI_PUBLIC_BASE_URL": "https://metatables.example.test",
+        "FASTAPI_PUBLIC_INGRESS": "[]",
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    def sign(user, **claims):
+        now = int(time.time())
+        payload = {
+            "iss": issuer, "aud": f"urn:mainsequence:fapi:{release}", "sub": str(user),
+            "resource_release_uid": release, "organization_environment_uid": environment,
+            "iat": now, "nbf": now, "exp": now + 120,
+        }
+        payload.update(claims)
+        return jwt.encode(payload, key, algorithm="EdDSA",
+                          headers={"kid": "test-key", "typ": ASSERTION_TYPE})
+
+    return SimpleNamespace(
+        env=env, release=release, environment=environment, header=ASSERTION_HEADER,
+        sign=sign, headers=lambda user, **claims: {ASSERTION_HEADER: sign(user, **claims)},
+        keys=document, fetches=fetches, verified=verified, available=available,
+    )
 
 
 @pytest.fixture

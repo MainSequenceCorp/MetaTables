@@ -1,4 +1,4 @@
-"""Platform lookups are bounded; request proofs and catalog grants remain live."""
+"""Platform lookups are bounded; request callers and catalog grants remain live."""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -17,7 +17,8 @@ from metatables.api.app.runtime import LocalIdentity, RuntimeConfig, RuntimeStat
 
 @pytest.fixture(params=[True, False], ids=["developer", "hosted"])
 def caller(monkeypatch, request):
-    from mainsequence.client.models_user import User
+    from mainsequence.client import RequestIdentityError
+    from mainsequence.client.models_user import RequestUserIdentity, User
 
     local = request.param
     user, team = uuid4(), uuid4()
@@ -29,17 +30,21 @@ def caller(monkeypatch, request):
         return current
     monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(lookup))
     monkeypatch.setattr(User, "get_by_uid", classmethod(lookup))
-    def verify(assertion):
-        proofs.append(assertion)
-        return SimpleNamespace(user_uid=assertion, environment_uid=None)
-    monkeypatch.setattr(boundary, "configured_verifier", lambda: SimpleNamespace(verify=verify))
+    # The caller the SDK request identity verified for the current request.
+    verified = [user]
+    def logged_user(cls):
+        proofs.append(verified[0])
+        if verified[0] is None:
+            raise RequestIdentityError("No authenticated request user is available.")
+        return RequestUserIdentity(uid=str(verified[0]))
+    monkeypatch.setattr(User, "get_logged_user", classmethod(logged_user))
     state = RuntimeState(config=RuntimeConfig(local_mode=local),
                          identity=LocalIdentity(user) if local else None,
                          actor_facts_cache=PlatformCache(clock=lambda: now[0]))
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=state)),
-                          headers={boundary.ASSERTION_HEADER: str(user)})
+                          state=SimpleNamespace())
     return SimpleNamespace(request=req, current=current, calls=calls, proofs=proofs,
-                           now=now, team=team, user=user, local=local)
+                           now=now, team=team, user=user, local=local, verified=verified)
 
 
 def test_facts_last_one_hour_without_sliding_expiry(caller):
@@ -58,7 +63,9 @@ def test_facts_last_one_hour_without_sliding_expiry(caller):
     assert not fresh.is_admin and fresh.active_team_uids == frozenset()
     assert len(f.calls) == 2
     if not f.local:
-        assert len(f.proofs) == 6  # A fact-cache hit does not skip caller verification.
+        assert len(f.proofs) == 6  # A fact-cache hit still reads the request's verified caller.
+    else:
+        assert f.proofs == []  # Local admission never consults request identity.
 
 
 @pytest.mark.parametrize("failure", ["inactive", "wrong_user", "missing_facts", "unavailable"])
@@ -102,11 +109,11 @@ def test_hosted_users_have_separate_facts_and_missing_proof_is_rejected(caller):
     assert boundary.admit_request(f.request).is_admin
     other = uuid4()
     f.current.uid, f.current.is_organization_admin = str(other), False
-    f.request.headers[boundary.ASSERTION_HEADER] = str(other)
+    f.verified[0] = other
     assert not boundary.admit_request(f.request).is_admin
-    f.request.headers[boundary.ASSERTION_HEADER] = str(f.user)
+    f.verified[0] = f.user
     assert boundary.admit_request(f.request).is_admin
-    f.request.headers.clear()
+    f.verified[0] = None  # No verified caller is bound to the request.
     with pytest.raises(HTTPException) as error:
         boundary.admit_request(f.request)
     assert error.value.status_code == 401 and len(f.calls) == 2

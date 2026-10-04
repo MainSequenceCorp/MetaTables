@@ -83,3 +83,4 @@ nav:
           - "0014: System migrations in the deployment workflow": adr/api/0014-main-sequence-release-jobs-and-production-migrations.md
           - "0015: TimescaleDB compression and retention policies": adr/api/0015-timescale-compression-and-retention-policies.md
           - "0016: Impact pre-flight": adr/api/0016-impact-preflight.md
+          - "0017: Hosted request identity": adr/api/0017-hosted-request-identity.md

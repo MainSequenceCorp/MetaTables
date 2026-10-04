@@ -30,6 +30,22 @@ scaffold/TLS tests, and executable example tests. Loopback tests need permission
 to bind local sockets. Tests inject identity and SDK responses where appropriate;
 they do not claim a hosted SDK deployment has been verified.
 
+## Hosted request identity
+
+The `platform_caller_assertions` fixture simulates a hosted deployment's trust
+configuration and signs genuine EdDSA caller assertions that the SDK verifies.
+`tests/auth/test_request_identity.py` also runs PodDeploymentOrchestrator's
+`require_request_identity` and `serve_fastapi` against the deployed entrypoint when
+that launcher is importable; otherwise those two tests are skipped:
+
+```bash
+PYTHONPATH=/path/to/PodDeploymentOrchestrator/src python -m pytest -q tests/auth/test_request_identity.py
+```
+
+The suite removes platform caller-authentication variables inherited from the
+shell. These checks do not establish a hosted rollout
+([ADR 0017](../adr/api/0017-hosted-request-identity.md)).
+
 ## Local CLI workflow
 
 Focused manual checks for ADR 0011:

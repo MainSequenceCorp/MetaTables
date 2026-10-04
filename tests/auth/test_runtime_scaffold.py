@@ -1,7 +1,7 @@
 """Runtime initialization remains readable before a DataSource is configured."""
 
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,18 +10,18 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from metatables.api.app import runtime
-from metatables.api.app.auth import boundary, local_actor
+from metatables.api.app.auth import local_actor
 from metatables.api.app.main import create_app
 from metatables.api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
 from metatables.api.backend.persistence.models import Base
 
 
 @pytest.fixture
-def hosted(monkeypatch, tmp_path):
+def hosted(monkeypatch, tmp_path, platform_caller_assertions):
     from mainsequence.client.models_user import OrganizationEnvironment
 
-    user, environment = uuid4(), uuid4()
-    monkeypatch.setattr(boundary, 'configured_verifier', lambda: SimpleNamespace(verify=lambda assertion: SimpleNamespace(user_uid=str(user), environment_uid=str(environment))))
+    # The caller and target Environment come from a verified platform assertion.
+    user, environment = uuid4(), UUID(platform_caller_assertions.environment)
     calls = []
     def lookup(cls, uid, timeout=None):
         calls.append(uid)
@@ -31,7 +31,7 @@ def hosted(monkeypatch, tmp_path):
     configuration = tmp_path / "configuration.yaml"
     configuration.write_text("local_mode_available: false\n")
     app = create_app(runtime.RuntimeConfig(local_mode=False, configuration_path=configuration))
-    with TestClient(app, base_url='https://metatables.example.test', headers={'X-MainSequence-Caller-Assertion': 'verified'}) as client:
+    with TestClient(app, base_url='https://metatables.example.test', headers=platform_caller_assertions.headers(user)) as client:
         yield SimpleNamespace(client=client, user=user, environment=environment, calls=calls)
 
 
