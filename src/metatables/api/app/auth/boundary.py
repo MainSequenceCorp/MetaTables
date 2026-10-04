@@ -1,4 +1,4 @@
-"""Shared request admission for hosted assertions and local SDK identity."""
+"""Shared request admission for hosted callers and local SDK identity."""
 
 from __future__ import annotations
 
@@ -7,12 +7,6 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
 
-from metatables.api.app.auth.caller_assertions import (
-    ASSERTION_HEADER,
-    CallerAssertionUnavailable,
-    InvalidCallerAssertion,
-    configured_verifier,
-)
 from metatables.api.app.runtime import RuntimeState
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 
@@ -43,24 +37,31 @@ def admit_request(request: Request) -> AdmittedCaller:
             user_uid=state.identity.user_uid, active_team_uids=teams, is_admin=admin,
             environment_uid=UUID(environment_uid) if environment_uid else None,
         )
-    assertion = request.headers.get(ASSERTION_HEADER)
-    if assertion is None:
-        raise HTTPException(status_code=401, detail="Caller assertion is required.")
-    try:
-        caller = configured_verifier().verify(assertion)
-    except InvalidCallerAssertion as exc:
-        raise HTTPException(status_code=401, detail="Invalid caller assertion.") from exc
-    except CallerAssertionUnavailable as exc:
-        raise HTTPException(status_code=503, detail="Caller authentication is unavailable.") from exc
-    user_uid = UUID(caller.user_uid)
+    user_uid = logged_user_uid()
     teams, admin = state.actor_facts_cache.get(
         (False, user_uid), lambda: sdk_actor_facts(user_uid, local=False),
     )
+    # The verified assertion's target, recorded by the SDK request identity.
+    environment_uid = getattr(request.state, "organization_environment_uid", None)
     return AdmittedCaller(
-        user_uid=UUID(caller.user_uid), active_team_uids=teams, is_admin=admin,
-        environment_uid=UUID(caller.environment_uid) if getattr(caller, "environment_uid", None) else None,
+        user_uid=user_uid, active_team_uids=teams, is_admin=admin,
+        environment_uid=UUID(environment_uid) if environment_uid else None,
     )
 
+
+def logged_user_uid() -> UUID:
+    """Return the caller that the SDK request identity verified for this request.
+
+    The SDK verifies the platform-signed caller assertion once, before any route
+    runs, and answers missing or invalid proof itself. When no caller is bound, for
+    example on a hosted API started without the platform's trust configuration,
+    admission fails; there is no header or process-account fallback.
+    """
+    from mainsequence.client import RequestIdentityError, User
+    try:
+        return UUID(User.get_logged_user().uid)
+    except RequestIdentityError:
+        raise HTTPException(status_code=401, detail="Caller assertion is required.") from None
 
 
 def platform_facts(identity):

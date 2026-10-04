@@ -21,10 +21,15 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             from mainsequence.server.caller_assertions import CallerAssertionVerifier
             if not callable(getattr(CallerAssertionVerifier, "from_environment", None)):
                 raise ImportError("CallerAssertionVerifier.from_environment is unavailable")
+            from mainsequence.client import RequestIdentityError
+            from mainsequence.server.fastapi import install_request_identity
+            if not (callable(install_request_identity) and issubclass(RequestIdentityError, Exception)
+                    and callable(getattr(User, "get_logged_user", None))):
+                raise ImportError("SDK FastAPI request identity is unavailable")
     except ImportError as exc:
         raise ImportError(
             "MetaTables requires a compatible mainsequence SDK with platform Secrets "
-            "and caller-assertion verification. Install a compatible SDK artifact or the documented local checkout; "
+            "and FastAPI request identity. Install a compatible SDK artifact or the documented local checkout; "
             "see docs/client/installation-and-connection.md."
         ) from exc
 
