@@ -136,13 +136,30 @@ def deployment_name() -> str:
         raise ApiResolutionError("MetaTables requires exactly one automatic FastAPI target with an api/<name>/main.py source_path in its deployment workflow.") from exc
 
 
+# Each runtime-access request gets the full time the platform may need to
+# answer (12 s was observed while a runtime woke); the discovery budget only
+# decides whether another request is sent, never how long one may take.
+_RUNTIME_ACCESS_REQUEST_TIMEOUT = 20.0
+_FAILED_ATTEMPT_DELAY = 1.0
+
+
 def _release_access(release, *, timeout: float = 30.0):
+    from mainsequence.client.exceptions import TransportError
+
     deadline = time.monotonic() + timeout
+    failure = None
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ApiResolutionError("MetaTables deployment did not become available before the discovery timeout.")
-        result = release.resolve_runtime_access(timeout=remaining)
+        if time.monotonic() >= deadline:
+            raise ApiResolutionError(
+                "MetaTables deployment did not become available before the discovery timeout.") from failure
+        try:
+            result = release.resolve_runtime_access(timeout=_RUNTIME_ACCESS_REQUEST_TIMEOUT)
+        except TransportError as exc:
+            # The SDK sends the POST once and reports a timeout or an unreachable
+            # platform here; that is one failed attempt within the budget.
+            failure = exc
+            time.sleep(min(_FAILED_ATTEMPT_DELAY, max(0, deadline - time.monotonic())))
+            continue
         if str(result.resource_release_uid) != str(release.uid) or result.release_kind != "fastapi":
             raise ApiResolutionError("SDK runtime access returned a different deployment target.")
         admission = result.runtime_access

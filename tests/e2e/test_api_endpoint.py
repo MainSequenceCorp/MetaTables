@@ -331,6 +331,70 @@ def test_starting_runtime_has_bounded_timeout(platform, monkeypatch):
     monkeypatch.setattr(endpoint.time, 'sleep', lambda _: None)
     with pytest.raises(endpoint.ApiResolutionError, match='timeout'):
         endpoint.get_api_url()
+    # Nothing is sent once the budget is spent.
+    assert [kw for name, kw in platform.calls if name == 'access'] == [
+        {'timeout': endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT}]
+
+
+def test_slow_wake_never_shrinks_the_request_timeout(platform, monkeypatch):
+    # The platform answers in 3 s and the API wakes at 25 s of the 30 s budget.
+    now = [0.0]
+    def resolve(self, **kwargs):
+        platform.calls.append(('access', kwargs))
+        now[0] += 3
+        platform.access.runtime_access.state = 'ready' if now[0] >= 25 else 'waking'
+        return platform.access
+    def sleep(delay):
+        now[0] += delay
+    platform.access.runtime_access.retry_after_ms = 1000
+    monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
+    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
+    assert endpoint.get_api_url() == 'https://release.test/api'
+    timeouts = [kw['timeout'] for name, kw in platform.calls if name == 'access']
+    assert len(timeouts) > 1
+    assert set(timeouts) == {endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT}
+
+
+def test_timed_out_request_is_one_failed_attempt(platform, monkeypatch):
+    from mainsequence.client.exceptions import TransportError
+
+    now = [0.0]
+    answers = iter([TransportError('Read timed out.'), platform.access])
+    def resolve(self, **kwargs):
+        platform.calls.append(('access', kwargs))
+        now[0] += endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    def sleep(delay):
+        now[0] += delay
+    monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
+    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
+    assert endpoint.get_api_url() == 'https://release.test/api'
+    assert [name for name, _ in platform.calls] == ['lookup', 'access', 'access']
+
+
+def test_failed_attempts_stop_at_the_discovery_deadline(platform, monkeypatch):
+    from mainsequence.client.exceptions import TransportError
+
+    now = [0.0]
+    def resolve(self, **kwargs):
+        platform.calls.append(('access', kwargs))
+        now[0] += endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT
+        raise TransportError('Read timed out.')
+    def sleep(delay):
+        now[0] += delay
+    monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
+    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
+    with pytest.raises(endpoint.ApiResolutionError, match='timeout') as failure:
+        endpoint.get_api_url()
+    assert isinstance(failure.value.__cause__, TransportError)
+    # 20 s per timed-out request inside a 30 s budget leaves room for two.
+    assert [name for name, _ in platform.calls] == ['lookup', 'access', 'access']
 
 
 def test_runtime_descriptor_remains_fresh_at_cached_endpoint(platform, monkeypatch):

@@ -30,7 +30,7 @@ def prepare_sdk(source=None):
     destination = ROOT / ".local/database-tests/sdk"
     destination.mkdir(parents=True, exist_ok=True)
     source = Path(source) if source else Path(mainsequence.__file__).resolve().parent.parent
-    requirement = f"mainsequence[server]=={version('mainsequence')}"
+    requirement = f"mainsequence=={version('mainsequence')}"
     if (source / "pyproject.toml").is_file():
         with TemporaryDirectory(prefix="metatables-test-sdk-") as directory:
             package = Path(directory)
