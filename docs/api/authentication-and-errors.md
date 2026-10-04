@@ -11,12 +11,6 @@ request-target, signature, and expiry verification. MetaTables only maps
 its verified identity and exceptions into request context and HTTP responses.
 Unsigned user headers are not identity evidence.
 
-The hosted entrypoint also installs the SDK's request identity
-(`install_request_identity`), which the platform's FastAPI launcher requires
-before it serves the app. Its middleware rejects a request without a valid
-assertion before any route runs; the request boundary then verifies the same
-assertion to admit the caller. Local servers do not install it.
-
 After verification, the API reads the admitted User through the SDK to obtain
 current admin status and active Team UIDs. It evaluates table/namespace grants
 in its runtime database. User and Team facts remain platform-owned; no local
