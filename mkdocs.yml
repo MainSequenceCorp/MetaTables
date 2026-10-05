@@ -85,3 +85,5 @@ nav:
           - "0016: Impact pre-flight": adr/api/0016-impact-preflight.md
           - "0017: Hosted request identity": adr/api/0017-hosted-request-identity.md
           - "0018: Table search": adr/api/0018-table-search.md
+      - Agents:
+          - "0019: MetaTables Analyst agent": adr/agent/0019-metatables-analyst-agent.md
