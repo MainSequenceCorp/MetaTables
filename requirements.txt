@@ -28,10 +28,12 @@ charset-normalizer==3.5.2
     # via requests
 click==8.5.0
     # via
+    #   huggingface-hub
     #   mainsequence
     #   uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
+    #   loguru
     #   tqdm
     #   typer
 concurrent-log-handler==0.9.29
@@ -43,6 +45,14 @@ cryptography==50.0.2
     #   secretstorage
 fastapi==0.142.2
     # via mainsequence-metatable
+fastembed==0.8.1
+    # via mainsequence-metatable
+filelock==4.0.10
+    # via huggingface-hub
+flatbuffers==25.12.19
+    # via onnxruntime
+fsspec==2026.9.0
+    # via huggingface-hub
 googleapis-common-protos==1.75.5
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
@@ -53,10 +63,18 @@ h11==0.16.0
     # via
     #   httpcore
     #   uvicorn
+hf-xet==1.6.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+    # via huggingface-hub
 httpcore==1.0.9
     # via httpx
 httpx==0.28.1
-    # via mainsequence-metatable
+    # via
+    #   huggingface-hub
+    #   mainsequence-metatable
+huggingface-hub==1.33.0
+    # via
+    #   fastembed
+    #   tokenizers
 idna==3.20
     # via
     #   anyio
@@ -76,6 +94,8 @@ keyring==25.7.0
     # via
     #   mainsequence
     #   mainsequence-metatable
+loguru==0.7.3
+    # via fastembed
 mainsequence==9.0.6
     # via mainsequence-metatable
 mako==1.4.3
@@ -86,14 +106,20 @@ markupsafe==3.0.3
     # via mako
 mdurl==0.1.2
     # via markdown-it-py
+mmh3==5.3.1
+    # via fastembed
 more-itertools==11.1.0
     # via
     #   jaraco-classes
     #   jaraco-functools
 numpy==2.5.3
     # via
+    #   fastembed
     #   mainsequence-metatable
+    #   onnxruntime
     #   pandas
+onnxruntime==1.30.0
+    # via fastembed
 opentelemetry-api==1.45.0
     # via
     #   fastapi
@@ -137,9 +163,14 @@ opentelemetry-sdk==1.45.0
 opentelemetry-semantic-conventions==0.66b0
     # via opentelemetry-sdk
 packaging==26.3
-    # via mainsequence
+    # via
+    #   huggingface-hub
+    #   mainsequence
+    #   onnxruntime
 pandas==3.0.6
     # via mainsequence-metatable
+pillow==12.3.0
+    # via fastembed
 platformdirs==4.12.2
     # via mainsequence-metatable
 portalocker==4.4.0
@@ -148,6 +179,7 @@ protobuf==7.36.2
     # via
     #   googleapis-common-protos
     #   mainsequence
+    #   onnxruntime
     #   opentelemetry-proto
 psutil==7.2.2
     # via
@@ -159,6 +191,10 @@ psycopg-binary==3.3.6 ; implementation_name != 'pypy'
     # via psycopg
 psycopg2-binary==2.9.13
     # via mainsequence-metatable
+py-rust-stemmers==0.1.8
+    # via
+    #   fastembed
+    #   mainsequence-metatable
 pycparser==3.0 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
     # via cffi
 pydantic==2.13.5
@@ -182,10 +218,12 @@ pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
     # via keyring
 pyyaml==6.0.3
     # via
+    #   huggingface-hub
     #   mainsequence
     #   mainsequence-metatable
 requests==2.34.2
     # via
+    #   fastembed
     #   mainsequence
     #   mainsequence-metatable
 rich==15.0.0
@@ -206,8 +244,13 @@ structlog==26.1.0
     # via
     #   mainsequence
     #   mainsequence-metatable
+tokenizers==0.23.2
+    # via fastembed
 tqdm==4.70.1
-    # via mainsequence-metatable
+    # via
+    #   fastembed
+    #   huggingface-hub
+    #   mainsequence-metatable
 typer==0.27.2
     # via
     #   mainsequence
@@ -218,6 +261,7 @@ typing-extensions==4.16.0
     #   anyio
     #   fastapi
     #   grpcio
+    #   huggingface-hub
     #   opentelemetry-api
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
@@ -243,3 +287,5 @@ urllib3==2.8.0
     #   requests
 uvicorn==0.52.4
     # via mainsequence-metatable
+win32-setctime==1.2.0 ; sys_platform == 'win32'
+    # via loguru

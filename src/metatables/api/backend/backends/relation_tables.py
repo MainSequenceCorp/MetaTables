@@ -257,6 +257,12 @@ class RelationAdapter:
         # Names have already been admitted by discovery. ANY avoids redundant
         # name discovery in SQLAlchemy's per-object reflection fallback.
         columns = inspector.get_multi_columns(**options)
+        comments = {}
+        if inspector.dialect.supports_comments:
+            try:
+                comments = inspector.get_multi_table_comment(**options)
+            except NotImplementedError:
+                comments = {}
         table_names = [name for name in names if visible[name] == "table"]
         keys, indexes, unique, foreign_keys = {}, {}, {}, {}
         if table_names:
@@ -276,12 +282,14 @@ class RelationAdapter:
                     inspector.bind, schema, name, visible[name], columns[key],
                     keys.get(key, {}).get("constrained_columns") or [],
                     indexes.get(key, []), unique.get(key, []), foreign_keys.get(key, []),
+                    comment=(comments.get(key) or {}).get("text"),
                 )
             except RelationError as exc:
                 result.failures[name] = exc
         return result
 
-    def snapshot(self, connection, schema, name, kind, columns, keys, indexes, unique, foreign_keys):
+    def snapshot(self, connection, schema, name, kind, columns, keys, indexes, unique, foreign_keys,
+                 comment=None):
         by_name = {}
         for index in [*indexes, *[{**item, "unique": True} for item in unique]]:
             names = index.get("column_names") or []
@@ -298,6 +306,7 @@ class RelationAdapter:
             table_name=name,
             relation_kind=kind,
             dialect=connection.dialect.name,
+            **({"comment": comment} if comment else {}),
             columns=[
                 dict(
                     name=c["name"],
@@ -307,6 +316,7 @@ class RelationAdapter:
                     primary_key=c["name"] in keys,
                     unique=c["name"] in singles,
                     ordinal_position=i,
+                    **({"description": c["comment"]} if c.get("comment") else {}),
                 )
                 for i, c in enumerate(columns)
             ],
@@ -408,8 +418,10 @@ class SQLiteRelations(RelationAdapter):
     def database_identity(self, connection):
         from pathlib import Path
 
+        # Fetch every row: an unfinished statement stays active on the pooled connection,
+        # and a later interrupt() there also aborts that connection's ROLLBACK.
         database = next(
-            row[2] for row in connection.exec_driver_sql("PRAGMA database_list") if row[1] == "main"
+            row[2] for row in connection.exec_driver_sql("PRAGMA database_list").all() if row[1] == "main"
         )
         stat = Path(database).stat()
         return ("sqlite", stat.st_dev, stat.st_ino)

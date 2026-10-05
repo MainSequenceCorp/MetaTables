@@ -81,13 +81,14 @@ class CatalogRepository:
             namespace is None
         ):
             raise CatalogInvariantError("Namespace does not exist in the catalog")
-        assigned_count = len(
-            list(
-                self.session.scalars(
-                    select(MetaTable.uid).where(MetaTable.namespace_uid == namespace_uid)
-                )
+        assigned = list(
+            self.session.scalars(
+                select(MetaTable.uid).where(MetaTable.namespace_uid == namespace_uid)
             )
         )
+        from metatables.api.backend.search.index import mark_search_documents
+        mark_search_documents(self.session, assigned)
+        assigned_count = len(assigned)
         self.session.delete(namespace)
         self.session.flush()
         return assigned_count

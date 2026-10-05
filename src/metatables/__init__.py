@@ -169,6 +169,8 @@ _CLIENT_EXPORTS = (
     'SessionDataSource',
     'COMPILED_SQL_V1',
     'TableMetaData',
+    'TableSearchHit',
+    'TableSearchResult',
     'TableUpdateNode',
     'TimeIndexMetaTable',
     'TimeIndexedProfile',

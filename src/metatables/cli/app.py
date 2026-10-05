@@ -457,71 +457,58 @@ def delete_time_index_table(
     ))
 
 
-@time_index_table.command("refresh-search-index", hidden=True)
-def refresh_search_index(uid: str = typer.Argument(...), timeout: int | None = typer.Option(None, "--timeout")) -> None:
-    _unsupported("refresh-search-index")
+def _search(model: type, q: str, mode: str, limit: int, data_source_uid: str | None,
+            filter_entries: list[str] | None, show_filters: bool) -> None:
+    if mode not in {"search", "column"}:
+        raise typer.BadParameter("Use search or column.", param_hint="--mode")
+    parsed = _filters(model, filter_entries, show_filters, data_source_uid)
+    if mode == "column":
+        _execute(lambda: model.column_search(q, **parsed))
+        return
+    try:
+        with _client_transport():
+            result = model.search(q, limit=limit, **parsed)
+    except Exception as exc:
+        typer.echo(f"MetaTables: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if not result.semantic:
+        typer.echo("MetaTables: ranked by keywords only; the embedding model is not loaded.", err=True)
+    if _json_output:
+        _print(result)
+        return
+    if not result.hits:
+        typer.echo("No results.")
+    for hit in result.hits:
+        matched = ", ".join(hit.matched_columns) or "-"
+        typer.echo(f"{hit.score:.4f}  {hit.table.uid}  {hit.table.identifier or '-'}  "
+                   f"{hit.table.physical_table_name}  columns: {matched}")
 
 
-def _search(
-    q: str, mode: str, data_source_uid: str | None, q_embedding: str | None,
-    trigram_k: int, embed_k: int, w_trgm: float, w_emb: float, embedding_model: str,
-    filter_entries: list[str] | None, show_filters: bool,
-) -> None:
-    if mode not in {"both", "description", "column"}:
-        raise typer.BadParameter("Use description, column, or both.", param_hint="--mode")
-    if mode != "column":
-        raise typer.BadParameter("Description search is not available. Use --mode column.", param_hint="--mode")
-    if (q_embedding is not None or trigram_k != 200 or embed_k != 200
-            or w_trgm != 0.65 or w_emb != 0.35 or embedding_model != "default"):
-        raise typer.BadParameter("Embedding search options are not available for column search.")
-    parsed = _filters(TimeIndexMetaTable, filter_entries, show_filters, data_source_uid)
-    _execute(lambda: {
-        "query": q, "mode": "column", "description": None,
-        "column": TimeIndexMetaTable.column_search(q, **parsed),
-    })
+def _search_command(group: typer.Typer, model: type) -> None:
+    @group.command("search")
+    def search(
+        q: str = typer.Argument(..., help="Short English noun phrase, e.g. 'bond prices'."),
+        mode: str = typer.Option("search", "--mode", help="search (meaning and columns) or column."),
+        limit: int = typer.Option(20, "--limit", min=1, max=100),
+        data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
+        filter_entries: list[str] | None = typer.Option(None, "--filter"),
+        show_filters: bool = typer.Option(False, "--show-filters"),
+    ) -> None:
+        """Rank the tables you can read by meaning and columns."""
+        _search(model, q, mode, limit, data_source_uid, filter_entries, show_filters)
+
+    @group.command("column-search", hidden=True)
+    def column_search(
+        q: str = typer.Argument(...),
+        data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
+        filter_entries: list[str] | None = typer.Option(None, "--filter"),
+        show_filters: bool = typer.Option(False, "--show-filters"),
+    ) -> None:
+        _search(model, q, "column", 20, data_source_uid, filter_entries, show_filters)
 
 
-@time_index_table.command("search")
-def search(
-    q: str = typer.Argument(...),
-    mode: str = typer.Option("column", "--mode"),
-    data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
-    q_embedding: str | None = typer.Option(None, "--q-embedding", hidden=True),
-    trigram_k: int = typer.Option(200, "--trigram-k", hidden=True),
-    embed_k: int = typer.Option(200, "--embed-k", hidden=True),
-    w_trgm: float = typer.Option(0.65, "--w-trgm", hidden=True),
-    w_emb: float = typer.Option(0.35, "--w-emb", hidden=True),
-    embedding_model: str = typer.Option("default", "--embedding-model", hidden=True),
-    filter_entries: list[str] | None = typer.Option(None, "--filter"),
-    show_filters: bool = typer.Option(False, "--show-filters"),
-) -> None:
-    _search(q, mode, data_source_uid, q_embedding, trigram_k, embed_k, w_trgm, w_emb, embedding_model, filter_entries, show_filters)
-
-
-@time_index_table.command("description-search", hidden=True)
-def description_search(
-    q: str = typer.Argument(...),
-    data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
-    q_embedding: str | None = typer.Option(None, "--q-embedding", hidden=True),
-    trigram_k: int = typer.Option(200, "--trigram-k", hidden=True),
-    embed_k: int = typer.Option(200, "--embed-k", hidden=True),
-    w_trgm: float = typer.Option(0.65, "--w-trgm", hidden=True),
-    w_emb: float = typer.Option(0.35, "--w-emb", hidden=True),
-    embedding_model: str = typer.Option("default", "--embedding-model", hidden=True),
-    filter_entries: list[str] | None = typer.Option(None, "--filter"),
-    show_filters: bool = typer.Option(False, "--show-filters"),
-) -> None:
-    _search(q, "description", data_source_uid, q_embedding, trigram_k, embed_k, w_trgm, w_emb, embedding_model, filter_entries, show_filters)
-
-
-@time_index_table.command("column-search", hidden=True)
-def column_search(
-    q: str = typer.Argument(...),
-    data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
-    filter_entries: list[str] | None = typer.Option(None, "--filter"),
-    show_filters: bool = typer.Option(False, "--show-filters"),
-) -> None:
-    _search(q, "column", data_source_uid, None, 200, 200, 0.65, 0.35, "default", filter_entries, show_filters)
+_search_command(meta_table, MetaTable)
+_search_command(time_index_table, TimeIndexMetaTable)
 
 
 @updates.command("list")

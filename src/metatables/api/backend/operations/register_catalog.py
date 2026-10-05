@@ -21,7 +21,12 @@ from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
-from metatables.api.backend.persistence.models import MetaTable, Namespace, TimeIndexTable
+from metatables.api.backend.persistence.models import (
+    MetaTable,
+    MetaTableColumn,
+    Namespace,
+    TimeIndexTable,
+)
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,43 @@ def time_index_spec_from_contract(
     )
 
 
+DESCRIPTIVE_COLUMN_FIELDS = ("label", "description", "logical_name")
+
+
+def update_descriptive_metadata(session: Session, table: MetaTable, *, payload: Mapping[str, Any],
+                                contract: Mapping[str, Any], actor: TrustedActorFacts) -> None:
+    """Copy non-empty descriptions, labels and column metadata from a registration request.
+
+    Identity, namespace and physical binding never change here. Empty values keep
+    the catalog's, so a request without descriptions does not erase them.
+    """
+    description = payload.get("description")
+    if isinstance(description, str) and description.strip():
+        table.description = description
+    labels = payload.get("labels") or []
+    if labels:
+        LabelRepository(session).mutate_target(
+            kind="meta_table", target_uid=table.uid, mode="replace",
+            names=labels, created_by_user_uid=actor.user_uid,
+        )
+    incoming = {column["name"]: column for column in contract.get("columns") or ()}
+    current = table.table_contract or {}
+    columns = [
+        {**column, **{key: incoming[column.get("name")][key] for key in DESCRIPTIVE_COLUMN_FIELDS
+                      if incoming.get(column.get("name"), {}).get(key)}}
+        for column in current.get("columns") or ()
+    ]
+    if columns == list(current.get("columns") or ()):
+        return
+    table.table_contract = {**current, "columns": columns}
+    for row in session.scalars(select(MetaTableColumn).where(MetaTableColumn.meta_table_uid == table.uid)):
+        for key in DESCRIPTIVE_COLUMN_FIELDS:
+            value = incoming.get(row.name, {}).get(key)
+            if value:
+                setattr(row, key, value)
+    session.flush()
+
+
 def register_catalog_entry(
     *,
     session: Session,
@@ -70,12 +112,15 @@ def register_catalog_entry(
     payload: Mapping[str, Any],
     time_indexed: bool,
     allow_new: bool,
+    update_metadata: bool = True,
 ) -> CatalogRegistrationResult:
     """Register or resolve a row without touching its physical relation.
 
     The caller must authorize *new* table creation and pass that decision as
     ``allow_new``. Existing rows always require the local edit grant. This
-    function never replaces or drops an existing physical table.
+    function never replaces or drops an existing physical table. Registering an
+    existing row updates its descriptive metadata from the request unless
+    ``update_metadata`` is false (ADR 0018).
     """
     try:
         requested_source_uid = UUID(str(payload.get("data_source_uid")))
@@ -152,6 +197,8 @@ def register_catalog_entry(
                 or current_spec.index_names != list(time_index_spec.index_names)
                 or current_spec.storage_layout != time_index_spec.normalized_layout()):
                 raise CatalogInvariantError('Existing time-indexed profile conflicts with requested contract')
+        if update_metadata:
+            update_descriptive_metadata(session, existing, payload=payload, contract=contract, actor=actor)
         return CatalogRegistrationResult(table=existing, created=False, matched_by='physical_table_name')
     if not allow_new:
         raise CatalogInvariantError("New MetaTable registration is not authorized")

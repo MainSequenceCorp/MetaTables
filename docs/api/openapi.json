@@ -1772,6 +1772,24 @@
         "title": "NamespacePage",
         "type": "object"
       },
+      "NamespacePatch": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "title": "NamespacePatch",
+        "type": "object"
+      },
       "NamespaceRecord": {
         "properties": {
           "created_at": {
@@ -5688,6 +5706,30 @@
         ]
       }
     },
+    "/meta-tables/search/": {
+      "get": {
+        "description": "Merge keyword and meaning rankings over the caller's visible tables.",
+        "operationId": "search_meta_tables_search__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Search Meta Tables Search  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Search",
+        "tags": [
+          "MetaTables"
+        ]
+      }
+    },
     "/meta-tables/validate-contract": {
       "post": {
         "description": "Normalize a submitted contract without accessing catalog or physical data.",
@@ -6258,7 +6300,7 @@
     },
     "/meta-tables/{table_uid}/search-document/": {
       "get": {
-        "description": "Build a deterministic document from current, permission-filtered catalog metadata.",
+        "description": "The document search indexes; built from the table's own metadata, never other tables'.",
         "operationId": "get_table_search_document_meta_tables__table_uid__search_document__get",
         "parameters": [
           {
@@ -6972,6 +7014,58 @@
           }
         },
         "summary": "Retrieve Namespace",
+        "tags": [
+          "Namespaces"
+        ]
+      },
+      "patch": {
+        "description": "Describe the namespace's application or source; its Writers and admins may edit it.",
+        "operationId": "patch_namespace_namespaces__namespace_uid___patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "namespace_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Namespace Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NamespacePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamespaceRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Namespace",
         "tags": [
           "Namespaces"
         ]
@@ -8503,6 +8597,30 @@
         ]
       }
     },
+    "/time-index-meta-tables/search/": {
+      "get": {
+        "description": "Merge keyword and meaning rankings over the caller's visible tables.",
+        "operationId": "time_index_search_time_index_meta_tables_search__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Time Index Search Time Index Meta Tables Search  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Time Index Search",
+        "tags": [
+          "TimeIndexMetaTables"
+        ]
+      }
+    },
     "/time-index-meta-tables/validate-contract": {
       "post": {
         "description": "Normalize a submitted contract without accessing catalog or physical data.",
@@ -9233,7 +9351,7 @@
     },
     "/time-index-meta-tables/{table_uid}/search-document/": {
       "get": {
-        "description": "Build a deterministic document from current, permission-filtered catalog metadata.",
+        "description": "The document search indexes; built from the table's own metadata, never other tables'.",
         "operationId": "time_index_get_table_search_document_time_index_meta_tables__table_uid__search_document__get",
         "parameters": [
           {

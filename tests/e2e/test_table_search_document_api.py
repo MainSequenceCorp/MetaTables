@@ -1,4 +1,4 @@
-"""Description documents use current catalog metadata and the shared read boundary."""
+"""Search documents use current catalog metadata and the shared read boundary."""
 
 from types import SimpleNamespace
 from uuid import uuid4
@@ -102,12 +102,13 @@ def test_document_uses_live_metadata_without_mutating_catalog(description_api):
     response = f.http.get(f.path(f.tables["prices"]), follow_redirects=False)
     assert response.status_code == 200, response.text
     content = response.json()["content"]
-    for value in ("# Overview", "Namespace: market", "Daily recorded closing prices",
-                  "Recorded closing price", "label=Close", "price_identity", "fk_asset"):
+    for value in ("# Table", "Identifier: market.prices", "Description: Daily recorded closing prices",
+                  "# Namespace", "Name: market", "close (float64): Close. Recorded closing price."):
         assert value in content
-    assert str(f.tables["asset"]) in content
-    assert "fk_hidden_asset" not in content
-    assert str(f.tables["hidden_asset"]) not in content
+    # The document never names another table, visible or hidden (ADR 0018).
+    for value in ("fk_asset", "fk_hidden_asset", "hidden_asset", str(f.tables["asset"]),
+                  str(f.tables["hidden_asset"])):
+        assert value not in content
     with Session(f.engine) as session:
         row = session.get(MetaTable, f.tables["prices"])
         assert (row.table_contract, row.description, row.updated_at) == before

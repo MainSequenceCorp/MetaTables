@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -89,6 +89,28 @@ def list_namespaces(request: Request, actor: TrustedActorFacts = Depends(trusted
 def retrieve_namespace(namespace_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_facts),
                        session: Session = Depends(catalog_session)):
     return namespace_payloads(session, actor, (visible_namespace(session, actor, namespace_uid),))[0]
+
+
+class NamespacePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = None
+
+
+@router.patch("/{namespace_uid}/", response_model=NamespaceRecord)
+def patch_namespace(namespace_uid: UUID, payload: NamespacePatch,
+                    actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                    session: Session = Depends(catalog_session)):
+    """Describe the namespace's application or source; its Writers and admins may edit it."""
+    namespace = visible_namespace(session, actor, namespace_uid)
+    if not GrantRepository(session).may_assign_namespace(namespace_uid=namespace_uid, actor=actor):
+        raise HTTPException(403, "Writer access to the namespace is required.")
+    if "description" in payload.model_fields_set:
+        namespace.description = (payload.description or "").strip() or None
+    session.flush()
+    result = namespace_payloads(session, actor, (namespace,))[0]
+    session.commit()
+    return result
 
 
 @router.get("/{namespace_uid}/tables/")

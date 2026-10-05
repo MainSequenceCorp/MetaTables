@@ -20,6 +20,7 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables meta-table detail` | uid, --timeout |  |
 | `metatables meta-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |
 | `metatables meta-table run_query` | uid, sql, --timeout |  |
+| `metatables meta-table search` | q, --mode, --limit, --data-source-uid, --filter, --show-filters | Rank the tables you can read by meaning and columns. |
 | `metatables migrations current` | --provider, --verbose/-v, --timeout, --ttl-seconds | Show the application's current Alembic revisions on the selected database. |
 | `metatables migrations downgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic downgrade and reconcile its catalog tables. |
 | `metatables migrations revision` | --message/-m, --autogenerate, --provider, --rev-id, --head, --timeout, --ttl-seconds, --sqlalchemy-url, --json | Create a normal Alembic revision for the selected provider. |
@@ -33,4 +34,4 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables time-index-table detail` | uid, --timeout |  |
 | `metatables time-index-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |
 | `metatables time-index-table run_query` | uid, sql, --timeout |  |
-| `metatables time-index-table search` | q, --mode, --data-source-uid, --filter, --show-filters |  |
+| `metatables time-index-table search` | q, --mode, --limit, --data-source-uid, --filter, --show-filters | Rank the tables you can read by meaning and columns. |

@@ -7,6 +7,9 @@ from uuid import uuid4
 
 import pytest
 
+# Tests never download the search embedding model; semantic tests inject a fake embedder.
+os.environ.setdefault("METATABLES_SEARCH_EMBEDDINGS", "off")
+
 # Variables that select hosted caller authentication. Tests never inherit them from
 # a developer shell; `platform_caller_assertions` simulates a deployment explicitly.
 PLATFORM_CALLER_AUTHENTICATION = (

@@ -1034,11 +1034,11 @@ def _resolve_namespace(model_or_table: Any, *, namespace: str | None) -> str:
 def _resolve_description(model_or_table: Any, *, description: str | None) -> str | None:
     if description is not None:
         return description
-    resolved_description = getattr(
-        model_or_table,
-        "__metatable_description__",
-        None,
-    ) or _table_info_value(model_or_table, "description")
+    resolved_description = (
+        getattr(model_or_table, "__metatable_description__", None)
+        or _table_info_value(model_or_table, "description")
+        or getattr(getattr(model_or_table, "__table__", model_or_table), "comment", None)
+    )
     if resolved_description in (None, ""):
         return None
     return str(resolved_description)
@@ -1172,7 +1172,8 @@ def _column_contract(column: Any, *, ordinal_position: int) -> MetaTableColumnCo
         primary_key=bool(getattr(column, "primary_key", False)),
         unique=bool(getattr(column, "unique", False)),
         server_default=server_default,
-        description=info.get("description"),
+        # SQLAlchemy comment= and doc= only fill a missing description (ADR 0018).
+        description=info.get("description") or getattr(column, "comment", None) or getattr(column, "doc", None),
         label=info.get("label"),
         logical_name=info.get("logical_name"),
     )
