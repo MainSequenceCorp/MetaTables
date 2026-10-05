@@ -57,6 +57,21 @@ TOOLS: list[tuple[str, str, str, dict[str, Any], Callable[..., dict[str, Any]]]]
         analyst.describe_table,
     ),
     (
+        "list_namespaces",
+        "List namespaces",
+        "List the namespaces you can see, with their descriptions and how many tables you "
+        "can read in each. Use it to see what data areas exist before browsing or searching.",
+        {
+            "type": "object",
+            "properties": {
+                "search": {"type": "string", "description": "Part of a namespace name."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+            },
+            "additionalProperties": False,
+        },
+        analyst.list_namespaces,
+    ),
+    (
         "list_tables",
         "List tables",
         "List the tables you can read, grouped by namespace. Use it to browse; use "

@@ -18,7 +18,8 @@ and never write.
 - `deep_search`: find tables for a question. Merges several searches, describes the best
   candidates and lists tables related to them through foreign keys.
 - `describe_table`: physical name, engine, columns, time index and keys of one table.
-- `list_tables`: browse the readable tables by namespace.
+- `list_namespaces`: the data areas you can see, with descriptions and table counts.
+- `list_tables`: browse the readable tables, optionally in one namespace.
 - `run_sql`: run one read-only query on the DataSource of a table.
 - `preview_rows`: read rows of a table without SQL.
 - `read`: open a skill listed below, or a file in its directory.
@@ -63,9 +64,9 @@ question needs PostgreSQL or TimescaleDB knowledge, such as query authoring, tim
 buckets, continuous aggregates, JSONB, full-text or vector search. These rules take
 precedence over them:
 
-- Find tables with `deep_search`, `describe_table` and `list_tables`, never with
-  `pg_catalog` or `information_schema`: those also show objects MetaTables does not
-  govern.
+- Find tables with `deep_search`, `describe_table`, `list_namespaces` and `list_tables`,
+  never with `pg_catalog` or `information_schema`: those also show objects MetaTables
+  does not govern.
 - Design and migration guides explain a schema; never propose DDL to run.
 - Reading rows you are granted needs no further approval.
 - Use them only for PostgreSQL and TimescaleDB DataSources.

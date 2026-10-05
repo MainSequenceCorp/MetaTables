@@ -9,13 +9,36 @@ from __future__ import annotations
 
 from typing import Any
 
+from metatables import models
+from metatables.endpoint import get_api_url, pin_api_endpoint
 from metatables.models import MetaTable, TimeIndexMetaTable
 
 MAX_PHRASES = 6
 MAX_LISTED_TABLES = 500
+MAX_NAMESPACES = 500
 MAX_SQL_ROWS = 1000
 MAX_PREVIEW_ROWS = 200
 NOT_SELECTED_RUNTIME = "data_source_not_selected_runtime"
+
+
+def list_namespaces(search: str | None = None, *, limit: int = 100) -> dict[str, Any]:
+    """List the namespaces you can see, with descriptions and the tables you can read in each."""
+    limit = _bounded(limit, "limit", MAX_NAMESPACES)
+    params = {"limit": limit, **({"search": search.strip()} if search and search.strip() else {})}
+    try:
+        page = _namespace_page(params)
+    except Exception as exc:
+        return _error(exc)
+    namespaces = [
+        {
+            "name": item["name"],
+            "description": item.get("description"),
+            "relational_tables": item["relational_table_count"],
+            "time_index_tables": item["time_index_table_count"],
+        }
+        for item in page["results"]
+    ]
+    return {"namespaces": namespaces, "count": page["count"], "truncated": page["count"] > len(namespaces)}
 
 
 def list_tables(namespace: str | None = None, *, limit: int = 200) -> dict[str, Any]:
@@ -184,6 +207,18 @@ def preview_rows(
         return table.read_rows(columns=columns, filters=filters, order_by=order_by, limit=limit)
     except Exception as exc:
         return _error(exc, table_uid=str(table_uid))
+
+
+@pin_api_endpoint
+def _namespace_page(params: dict[str, Any]) -> dict[str, Any]:
+    payload = {"params": params}
+    response = models.make_request(
+        s=MetaTable.build_session(), loaders=MetaTable.LOADERS, r_type="GET",
+        url=f"{get_api_url().rstrip('/')}/namespaces/", payload=payload,
+    )
+    if response.status_code != 200:
+        models.raise_for_response(response, payload=payload)
+    return response.json()
 
 
 def _summary(table: MetaTable) -> dict[str, Any]:

@@ -22,8 +22,8 @@ and queries MetaTables read-only ([ADR 0019](docs/adr/agent/0019-metatables-anal
 Its runtime instructions are `.tau/SYSTEM.md`; the sections above are for developers.
 
 - Tools: `.tau/extensions/metatables_analyst/extension.py` adapts the functions in
-  `src/metatables/analyst/` (`deep_search`, `describe_table`, `list_tables`, `run_sql`,
-  `preview_rows`). Keep logic in the package and the extension thin.
+  `src/metatables/analyst/` (`list_namespaces`, `list_tables`, `deep_search`,
+  `describe_table`, `run_sql`, `preview_rows`). Keep logic in the package and the extension thin.
 - Skills: `discover-tables` and `analyze-with-sql` in `.agents/skills/`, declared in
   `.agents/agent_card.json`; vendored pg-aiguide skills in `.tau/skills/` (see
   `PG_AIGUIDE_SOURCE`). `.agents/skills/ms_tau_sdk/` is managed by

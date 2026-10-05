@@ -14,7 +14,8 @@ they fit, and how they join.
 2. Read the described candidates: description, matched columns, time index and covered
    range, and foreign keys. Use `describe_table` for any table you name that was not
    described, including `related` tables that supply join keys.
-3. Use `list_tables` only to browse a namespace on request.
+3. To show what data exists, use `list_namespaces` for the data areas and their table
+   counts, then `list_tables` for one namespace.
 
 Answer with each table's identifier, namespace, uid and physical name, the columns that
 matter, and the join keys between them. When candidates compete, say which you would use

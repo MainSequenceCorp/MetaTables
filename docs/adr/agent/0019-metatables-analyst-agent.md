@@ -3,16 +3,15 @@
 > Amendment (2026-10-05): The agent always runs a deep search before writing SQL.
 > `deep_search` replaces the single-phrase `search_tables`: it searches with several
 > phrasings, merges the hits, describes the best candidates and lists the tables
-> their foreign keys connect to. `list_tables` replaces `list_namespaces`, because the
-> client lists tables by namespace and has no namespace resource.
+> their foreign keys connect to. `list_tables` joins `list_namespaces` for browsing.
 
 Date: 2026-10-05
 
 Status: Accepted.
 
 Implementation status: implemented on `development`; not yet deployed. Tests cover the
-tools against a stand-in catalog, `deep_search` and `describe_table` through the client
-against the search API, and the extension, card, workflow and vendored skills with
+tools against a stand-in catalog, `deep_search`, `describe_table` and `list_namespaces`
+through the client against the API, and the extension, card, workflow and vendored skills with
 ms-tau-sdk 1.3.0. A local `ms-tau` session and the hosted deployment have not run.
 
 Owner: this repository deploys the agent. The MetaTables API is unchanged; the agent
@@ -46,7 +45,7 @@ refuses anything else.
 | --- | --- |
 | Runtime | `ms-tau-sdk` 1.3.0, `openai` / `gpt-5.6-luna`, thinking `medium`. |
 | Identity | The agent's own platform identity, granted Reader on chosen namespaces. |
-| Tools | The five tools below and the SDK's skill-scoped `read`. No shell, file writes or Main Sequence MCP. |
+| Tools | The six tools below and the SDK's skill-scoped `read`. No shell, file writes or Main Sequence MCP. |
 | Instructions | `.tau/SYSTEM.md` covers MetaTables; vendored `pg-aiguide` skills cover PostgreSQL and TimescaleDB. |
 
 ### Tools
@@ -55,12 +54,14 @@ refuses anything else.
 | --- | --- |
 | `deep_search` | `MetaTable.search` once per phrase, then `describe_table` for the best candidates |
 | `describe_table` | `MetaTable.get_by_uid`, `get_schema_graph` and the time-index profile |
+| `list_namespaces` | `GET /namespaces/`: visible namespaces with descriptions and readable table counts |
 | `list_tables` | `MetaTable.iter_filter`, optionally by namespace |
 | `run_sql` | `MetaTable.run_query` with row and timeout limits |
 | `preview_rows` | `MetaTable.read_rows`, for tables outside the selected runtime DataSource |
 
 The tool functions live in `metatables.analyst` and use the client without importing
-Tau. `.tau/extensions/metatables_analyst/extension.py` is a thin adapter that returns
+Tau; `list_namespaces` calls its route through the client's endpoint resolution and
+session, because the client has no namespace resource. `.tau/extensions/metatables_analyst/extension.py` is a thin adapter that returns
 their JSON. `MetaTable.run_query` gained `max_rows` and `statement_timeout_ms`, which
 the API already accepted.
 
@@ -138,8 +139,8 @@ a dependency of `mainsequence-metatable`.
 
 ## Verification
 
-`tests/analyst` checks the tools against a stand-in catalog, runs `deep_search` and
-`describe_table` through the client against the search API, loads the extension and
+`tests/analyst` checks the tools against a stand-in catalog, runs `deep_search`,
+`describe_table` and `list_namespaces` through the client against the API, loads the extension and
 calls its tools, checks the card and workflow, and opens a vendored skill reference
 through the SDK's skill-scoped `read`. Before the first deployment, run a local
 `ms-tau` session to confirm the effective tool catalog, confirm which User the agent's
