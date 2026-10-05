@@ -47,6 +47,8 @@ def check(project: Path = PROJECT) -> list[str]:
     roots = [project / root for root in ('api', 'src/metatables', 'docs', 'tests', '.agents/skills')]
     files = [project / 'README.md', project / 'pyproject.toml']
     files += [p for root in roots for p in root.rglob('*') if p.suffix in {'.py', '.md', '.json', '.toml'}]
+    managed = project / '.agents/skills/ms_tau_sdk'  # Written by `ms-tau skills sync`, not by this repository.
+    files = [p for p in files if not p.is_relative_to(managed)]
     for path in files:
         if not path.is_file(): continue
         name = path.relative_to(project).as_posix()

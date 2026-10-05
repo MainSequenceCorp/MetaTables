@@ -44,4 +44,4 @@ decisions belong in the SDK repository and are linked as dependencies.
 
 | ADR | Status | Scope |
 | --- | --- | --- |
-| [0019: MetaTables Analyst agent](agent/0019-metatables-analyst-agent.md) | Accepted; not implemented | A Harness Agent that searches, describes and queries MetaTables through the API under its own Reader-only identity, with a MetaTables directive and vendored `pg-aiguide` skills. |
+| [0019: MetaTables Analyst agent](agent/0019-metatables-analyst-agent.md) | Accepted; implemented on development; not deployed | A Harness Agent that always deep-searches before SQL, describes and queries MetaTables through the API under its own Reader-only identity, with a MetaTables directive and vendored `pg-aiguide` skills. |

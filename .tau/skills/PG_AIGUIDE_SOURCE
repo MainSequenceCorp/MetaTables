@@ -1,0 +1,2 @@
+Vendored from https://github.com/timescale/pg-aiguide/tree/b236d3583fb51f5ef009d2c95d4fc361df748280/skills
+License: Apache-2.0 (PG_AIGUIDE_LICENSE, PG_AIGUIDE_NOTICE). Refresh by replacing these skill directories from a newer commit.

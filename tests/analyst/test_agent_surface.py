@@ -1,0 +1,83 @@
+"""The Analyst's card, workflow, Tau extension and skills agree (ADR 0019)."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+pytest.importorskip("ms_tau_sdk", reason="install the agent extra")
+
+from ms_tau_sdk.tools.skill_read import create_skill_read_tool  # noqa: E402
+from tau_coding.resources import TauResourcePaths  # noqa: E402
+from tau_coding.skills import load_skills_with_diagnostics  # noqa: E402
+
+from metatables import analyst  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOL_NAMES = ["deep_search", "describe_table", "list_tables", "run_sql", "preview_rows"]
+
+
+def load_extension():
+    spec = importlib.util.spec_from_file_location(
+        "metatables_analyst_extension", ROOT / ".tau/extensions/metatables_analyst/extension.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    registered = []
+    module.setup(type("Tau", (), {"register_tool": lambda self, tool: registered.append(tool)})())
+    return {tool.name: tool for tool in registered}
+
+
+def call(tool, **arguments):
+    result = asyncio.run(tool.execute_fn("call-1", arguments, None, None))
+    return json.loads(result.content[0].text), result.details
+
+
+def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
+    card = json.loads((ROOT / ".agents/agent_card.json").read_text())
+    assert card["name"] == "MetaTables Analyst" and card["description"]
+    assert [s["id"] for s in card["skills"]] == ["discover-tables", "analyze-with-sql"]
+    assert all((ROOT / s["path"]).is_file() for s in card["skills"])
+    assert card["capabilities"]["extensions"][0]["params"]["supportedResponseKinds"] == ["message"]
+
+    workflow = yaml.safe_load((ROOT / ".mainsequence/workflows/metatables-analyst-agent.yaml").read_text())
+    [resource] = workflow["resources"]
+    spec = resource["spec"]
+    assert resource["kind"] == "harness_agent" and spec["source_path"] == "api/tau/main.py"
+    assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai", "gpt-5.6-luna", "medium")
+    assert {e["name"]: e["value"] for e in spec["env_vars"]} == {
+        "TAU_EXCLUDE_BASE_TOOLS": "true", "TAU_EXCLUDE_MAINSEQUENCE_MCP": "true"}
+    assert "create_app()" in (ROOT / "api/tau/main.py").read_text()
+    assert (ROOT / ".tau/SYSTEM.md").read_text().count("deep_search") >= 3
+    assert (ROOT / "AGENTS.md").read_text().count("## CodeRepository-Specific Instructions") == 1
+
+
+def test_extension_registers_the_five_tools_and_returns_json(monkeypatch):
+    tools = load_extension()
+    assert sorted(tools) == sorted(TOOL_NAMES)
+    assert all(tool.parameters["type"] == "object" for tool in tools.values())
+
+    monkeypatch.setattr(analyst, "describe_table", lambda table_uid: {"uid": table_uid})
+    tools = load_extension()
+    assert call(tools["describe_table"], table_uid="t-1") == ({"uid": "t-1"}, {"is_error": False})
+    body, details = call(tools["deep_search"], phrases=[])
+    assert details == {"is_error": True} and "phrase" in body["error"]
+
+
+def test_vendored_skills_load_and_the_skill_scoped_read_follows_their_references(tmp_path):
+    paths = TauResourcePaths(root=tmp_path / "home", cwd=ROOT, agents_root=tmp_path / "agents")
+    skills, diagnostics = load_skills_with_diagnostics(paths)
+    names = {skill.name for skill in skills}
+    assert {"postgres", "schema-exploration", "discover-tables", "analyze-with-sql"} <= names
+    assert not [d for d in diagnostics if d.severity != "info"]
+
+    read = create_skill_read_tool(cwd=ROOT, skills=lambda: skills)
+    guide = ROOT / ".tau/skills/postgres/references/schema-exploration/guide.md"
+    result = asyncio.run(read.execute_fn("call-1", {"path": str(guide)}, None, None))
+    assert "Explore a PostgreSQL database" in result.content[0].text
+    with pytest.raises(Exception, match="outside the available skills"):
+        asyncio.run(read.execute_fn("call-2", {"path": str(ROOT / "AGENTS.md")}, None, None))

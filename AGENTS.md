@@ -14,3 +14,21 @@
   clean up only the resources created by that run.
 - Keep backend/runtime tests out of CI and required merge checks. CI is limited
   to package validation, lint and documentation checks.
+
+## CodeRepository-Specific Instructions
+
+This repository also deploys the MetaTables Analyst, a Harness Agent that finds, explains
+and queries MetaTables read-only ([ADR 0019](docs/adr/agent/0019-metatables-analyst-agent.md)).
+Its runtime instructions are `.tau/SYSTEM.md`; the sections above are for developers.
+
+- Tools: `.tau/extensions/metatables_analyst/extension.py` adapts the functions in
+  `src/metatables/analyst/` (`deep_search`, `describe_table`, `list_tables`, `run_sql`,
+  `preview_rows`). Keep logic in the package and the extension thin.
+- Skills: `discover-tables` and `analyze-with-sql` in `.agents/skills/`, declared in
+  `.agents/agent_card.json`; vendored pg-aiguide skills in `.tau/skills/` (see
+  `PG_AIGUIDE_SOURCE`). `.agents/skills/ms_tau_sdk/` is managed by
+  `uv run ms-tau skills sync --path .`.
+- Deployment: `.mainsequence/workflows/metatables-analyst-agent.yaml`, with coding tools
+  and Main Sequence MCP excluded. The agent reads under its own identity's Reader grants
+  and never writes.
+- Validation: `python -m pytest -q tests/analyst`.

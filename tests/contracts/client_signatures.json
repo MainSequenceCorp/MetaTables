@@ -97,7 +97,7 @@
       "returns": "MetaTable"
     },
     "MetaTable.run_query": {
-      "parameters": "self, sql: str, *, timeout: int | None=None",
+      "parameters": "self, sql: str, *, max_rows: int | None=None, statement_timeout_ms: int | None=None, timeout: int | None=None",
       "returns": "dict[str, Any]"
     },
     "MetaTable.search": {
