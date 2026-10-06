@@ -1,20 +1,48 @@
-"""Platform directory access exclusively through supported SDK models."""
+"""Platform directory access exclusively through supported SDK models.
+
+Every read answers with what the request's caller may see. A hosted request reads
+inside the SDK's ``reads_as_caller()``, which presents the caller assertion the
+request arrived with; the API's own workload User would otherwise see almost no
+one. Local and developer runtimes install no request identity: their SDK session
+already belongs to the developer, so their reads run unchanged.
+"""
 import logging
+from contextlib import contextmanager
 from uuid import UUID
 
 from mainsequence.client.models_user import Team, User
 
 logger = logging.getLogger(__name__)
 
+SEARCH_LIMIT = 50
+
 
 class PrincipalUnavailable(ValueError):
     pass
 
 
+@contextmanager
+def caller_directory():
+    from mainsequence.client import RequestIdentityError
+    try:
+        User.get_logged_user()
+        hosted = True
+    except RequestIdentityError:
+        hosted = False
+    if not hosted:
+        yield
+        return
+    from mainsequence.server.fastapi import reads_as_caller
+    with reads_as_caller():
+        yield
+
+
 def validate_principal(kind, uid):
+    """Resolve a principal the caller can see; a workload row says whether the caller manages it."""
     try:
         model = User if kind == "user" else Team
-        value = model.get_by_uid(str(uid))
+        with caller_directory():
+            value = model.get_by_uid(str(uid))
         if UUID(str(value.uid)) != uid or value.is_active is not True:
             raise ValueError
         return value
@@ -22,15 +50,82 @@ def validate_principal(kind, uid):
         raise PrincipalUnavailable("Principal is unavailable in the platform directory.") from exc
 
 
+# A workload User has no name; it is labelled by the workload it runs (ADR 0002).
+WORKLOAD_KINDS = (("agent_uid", "Agent"), ("resource_release_uid", "Release"), ("job_uid", "Job"))
+
+
+def is_workload(user):
+    return getattr(user, "identity_type", None) == "workload"
+
+
+def user_candidate(user):
+    if is_workload(user):
+        name = next((f"{kind} {getattr(user, field)} (workload)" for field, kind in WORKLOAD_KINDS
+                     if getattr(user, field, None)), f"Workload {user.uid}")
+        return {"uid": str(user.uid), "name": name, "email": None, "identity_type": "workload",
+                "managed_by_caller": getattr(user, "managed_by_caller", None) is True}
+    name = " ".join(filter(None, [getattr(user, "first_name", None), getattr(user, "last_name", None)])).strip()
+    return {"uid": str(user.uid), "name": name or user.username or user.email or "Unavailable user",
+            "email": user.email, "identity_type": "person"}
+
+
+def team_candidate(team):
+    return {"uid": str(team.uid), "name": team.name}
+
+
+def _principals(max_items=None, **filters):
+    # Workload Users are listed only on request (ADR-0048 section 7). A platform
+    # that ignores the filter returns people, which are kept out by identity type.
+    with caller_directory():
+        users = {str(u.uid): u for u in User.iter_filter(max_items=max_items, **filters)}
+        workloads = User.iter_filter(max_items=max_items, identity_type="workload", **filters)
+        users.update((str(u.uid), u) for u in workloads if is_workload(u))
+        teams = Team.iter_filter(max_items=max_items, is_active=True, **filters)
+        return ([user_candidate(u) for u in users.values() if u.is_active],
+                [team_candidate(t) for t in teams if t.is_active])
+
+
 def directory_candidates():
-    # Platform visibility still applies to these ordinary SDK resource calls.
     # Directory failure must never authorize submitted principals.
     try:
-        users = list(User.filter())
-        teams = list(Team.filter(is_active=True))
-        return ([{"uid": str(u.uid), "name": " ".join(filter(None, [getattr(u, "first_name", None), getattr(u, "last_name", None)])).strip() or u.username or u.email or "Unavailable user", "email": u.email}
-                 for u in users if u.is_active],
-                [{"uid": str(t.uid), "name": t.name} for t in teams if t.is_active])
+        return _principals()
     except Exception:
         logger.exception("Platform principal directory is unavailable")
         return [], []
+
+
+def search_principals(text):
+    """People by email or name, workloads by their Job, release or Agent name, and Teams."""
+    return _principals(max_items=SEARCH_LIMIT, search=text)
+
+
+def granted_workload_candidates(uids):
+    """Name granted workload Users that the caller cannot list.
+
+    The platform resolves any workload User by UID for its own members, so a
+    workload granted by UID is named even when the caller cannot view its workload.
+    A person outside the caller's directory stays unnamed, as before.
+    """
+    found = []
+    for uid in uids:
+        try:
+            with caller_directory():
+                user = User.get_by_uid(str(uid))
+        except Exception:
+            continue
+        if is_workload(user) and user.is_active:
+            found.append(user_candidate(user))
+    return found
+
+
+def team_member_uids(team_uids):
+    """Members of each Team the caller can see; Teams it cannot see are returned apart."""
+    members, unreadable = {}, []
+    for uid in team_uids:
+        try:
+            with caller_directory():
+                team = Team.get_by_uid(str(uid))
+            members[uid] = {str(m if isinstance(m, str) else m.uid) for m in team.members}
+        except Exception:
+            unreadable.append(uid)
+    return members, unreadable

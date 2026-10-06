@@ -7538,6 +7538,49 @@
         ]
       }
     },
+    "/security/principals/": {
+      "get": {
+        "description": "People, workloads and Teams to share with, as the caller sees them in the platform directory.",
+        "operationId": "principal_search_security_principals__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Search",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Principal Search",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
     "/security/reconcile/": {
       "post": {
         "description": "Repair native grants; a failed repair leaves SQL admission disabled.",

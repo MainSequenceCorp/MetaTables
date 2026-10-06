@@ -51,6 +51,8 @@ def security(tmp_path, monkeypatch, request):
     caller = [AdmittedCaller(writer)]
     app.dependency_overrides[admit_request] = lambda: caller[0]
     monkeypatch.setattr('metatables.api.app.routes.security.directory_candidates', lambda: ([], []))
+    monkeypatch.setattr('metatables.api.app.routes.security.granted_workload_candidates', lambda uids: [])
+    monkeypatch.setattr('metatables.api.app.routes.security.team_member_uids', lambda uids: ({}, []))
     monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda *args: None)
     with TestClient(app) as http:
         yield SimpleNamespace(http=http, app=app, caller=caller, writer=writer, reader=reader,
@@ -120,6 +122,86 @@ def test_reader_sees_assigned_names_without_unrelated_directory_candidates(secur
     f.caller[0] = AdmittedCaller(f.writer)
     body = f.http.get(f'/meta-tables/{f.uid}/permissions').json()
     assert len(body['candidate_users']) == 3 and len(body['candidate_teams']) == 1
+
+
+def test_writer_shares_with_a_workload_named_by_uid(security, monkeypatch):
+    """A workload User is granted like a person (ADR 0002) and named by its workload."""
+    f = security
+    worker, job = uuid4(), uuid4()
+    named = {'uid': str(worker), 'name': f'Job {job} (workload)', 'email': None, 'identity_type': 'workload'}
+    monkeypatch.setattr('metatables.api.app.routes.security.granted_workload_candidates',
+                        lambda uids: [named] if str(worker) in uids else [])
+    path = f"/meta-tables/{f.uid}/permissions"
+    body = f.http.get(path).json()
+    assert named not in body['candidate_users']
+    body['assignments']['view']['users'].append(str(worker))
+    saved = f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']})
+    assert saved.status_code == 200, saved.text
+    assert named in f.http.get(path).json()['candidate_users']
+    f.caller[0] = AdmittedCaller(worker)  # The workload's own requests now read the table.
+    assert f.http.get(path).json()['effective_access'] == 'reader'
+    f.caller[0] = AdmittedCaller(f.writer)
+    response = f.http.get(f'/meta-tables/{f.uid}/effective-access/', params={'user_uid': str(worker)})
+    assert response.status_code == 200 and response.json()['effective_access'] == 'reader'
+
+
+def test_effective_access_names_granted_teams_the_caller_cannot_see(security, monkeypatch):
+    f = security
+    path = f"/meta-tables/{f.uid}/permissions"
+    body = f.http.get(path).json()
+    body['assignments']['view']['teams'].append(str(f.team))
+    assert f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']}).status_code == 200
+    monkeypatch.setattr('metatables.api.app.routes.security.team_member_uids', lambda uids: ({}, list(uids)))
+    response = f.http.get(f'/meta-tables/{f.uid}/effective-access/', params={'user_uid': str(f.stranger)})
+    assert response.status_code == 200
+    assert response.json()['effective_access'] is None and response.json()['unreadable_team_uids'] == [str(f.team)]
+
+
+def test_a_workloads_manager_grants_it_up_to_their_own_access(security, monkeypatch):
+    """ADR-0048 section 5: a manager need not be a Writer to give their own workload Reader."""
+    f = security
+    mine, other = uuid4(), uuid4()
+    monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda kind, uid:
+                        SimpleNamespace(uid=str(uid), is_active=True, identity_type='workload',
+                                        managed_by_caller=uid == mine))
+    path = f"/meta-tables/{f.uid}/permissions"
+    f.caller[0] = AdmittedCaller(f.reader)
+
+    def save(change):
+        body = f.http.get(path).json()
+        change(body['assignments'])
+        return f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']})
+
+    assert save(lambda a: a['view']['users'].append(str(mine))).status_code == 200
+    assert str(mine) in f.http.get(path).json()['assignments']['view']['users']
+    assert save(lambda a: (a['view']['users'].append(str(mine)), a['edit']['users'].append(str(mine)))).status_code == 403
+    assert save(lambda a: a['view']['users'].append(str(other))).status_code == 404  # Not theirs.
+    assert save(lambda a: a['view']['users'].append(str(f.stranger))).status_code == 404
+    assert save(lambda a: (a['view']['users'].remove(str(f.writer)),
+                           a['edit']['users'].remove(str(f.writer)))).status_code == 404  # Only Writers change others.
+    assert save(lambda a: a['view']['users'].remove(str(mine))).status_code == 200
+    assert str(mine) not in f.http.get(path).json()['assignments']['view']['users']
+    with Session(f.engine) as session:
+        actors = {e.actor_user_uid for e in session.scalars(select(GrantAudit).where(GrantAudit.principal_uid == mine))}
+        assert actors == {f.reader}
+
+
+def test_principal_search_reads_the_callers_directory(security, monkeypatch):
+    f = security
+    found = {'users': [{'uid': str(uuid4()), 'name': 'Job nightly (workload)', 'email': None,
+                        'identity_type': 'workload', 'managed_by_caller': True}], 'teams': []}
+    searched = []
+    monkeypatch.setattr('metatables.api.app.routes.security.search_principals',
+                        lambda text: searched.append(text) or (found['users'], found['teams']))
+    assert f.http.get('/security/principals/', params={'search': 'nightly'}).json() == found
+    assert searched == ['nightly']
+    assert f.http.get('/security/principals/', params={'search': ''}).status_code == 422
+
+    def unavailable(text):
+        raise RuntimeError('platform down')
+
+    monkeypatch.setattr('metatables.api.app.routes.security.search_principals', unavailable)
+    assert f.http.get('/security/principals/', params={'search': 'nightly'}).status_code == 503
 
 
 @pytest.mark.parametrize('method,path,body', [
@@ -241,8 +323,9 @@ def test_effective_access_previews_independent_contributions_without_mutation(se
             principal_kind='team', principal_uid=f.team, can_edit=True)
         grant_uid = grant.uid
         session.commit()
-    monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda kind, uid:
-                        SimpleNamespace(is_organization_admin=False, active_team_uids=[f.team]))
+    # The reader's Teams come from the members of the granted Teams the caller can see.
+    monkeypatch.setattr('metatables.api.app.routes.security.team_member_uids',
+                        lambda uids: ({team: {str(f.reader)} for team in uids}, []))
     response = f.http.get(f'/meta-tables/{f.uid}/effective-access/',
         params={'user_uid': str(f.reader), 'without_grant_uid': str(grant_uid)})
     assert response.status_code == 200

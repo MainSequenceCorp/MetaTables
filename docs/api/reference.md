@@ -63,6 +63,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | GET | `/security/access-history/` | Security History | 200 |
 | GET | `/security/database-permissions/` | Database Permission Status | 200 |
 | POST | `/security/namespaces/` | Create Namespace | 201 |
+| GET | `/security/principals/` | Principal Search | 200 |
 | POST | `/security/reconcile/` | Reconcile Database Permissions | 200 |
 | GET | `/security/resources/` | Security Resources | 200 |
 | GET | `/table-update-runs/` | List Runs | 200 |
