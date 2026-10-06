@@ -143,9 +143,10 @@ a dependency of `mainsequence-metatable`.
 `describe_table` and `list_namespaces` through the client against the API, loads the extension and
 calls its tools, checks the card and workflow, and opens a vendored skill reference
 through the SDK's skill-scoped `read`. Before the first deployment, run a local
-`ms-tau` session to confirm the effective tool catalog, confirm which User the agent's
-requests resolve to under ADR 0017 so its Reader grants can be assigned, and check
-whether `run-query` accepts `EXPLAIN`, which `pg-aiguide` uses to validate queries.
+`ms-tau` session to confirm the effective tool catalog and check whether `run-query`
+accepts `EXPLAIN`, which `pg-aiguide` uses to validate queries. The agent's requests
+resolve to its Agent's workload User; it sees nothing until that User is granted
+Reader in Admin ([Workload Users](../../security/ownership-and-sharing.md#workload-users)).
 
 ## Later
 

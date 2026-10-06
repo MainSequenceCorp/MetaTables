@@ -120,7 +120,10 @@ lists what MetaTables requires.
 In `.mainsequence/workflows/metatables-api.yaml`, the `migrate-system` Job
 (`jobs/migrate_system.py`, exactly `metatables runtime upgrade`) runs from the
 candidate image before the API rolls out, on every deployment. It reads
-`configuration.yaml` and the Secret itself; it does not call the running API. It:
+`configuration.yaml` and the Secret itself; it does not call the running API.
+The Job and the API run as their own workload Users, so each declares
+`access.secrets` view on the `uri_secret` Secret, and on any TLS Secret you set;
+the platform grants it on push. It:
 
 1. checks that the login can secure the database: `CREATEROLE`, `CREATE` on the
    database or ownership of the `metatables` schema, and `CREATE` on the default schema;

@@ -11,6 +11,10 @@ resources:
         tag_regex: null
       min_scale: 1
       revision_retention_count: 3
+    access:
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          level: view
 
   - key: migrate-system
     kind: job
@@ -23,6 +27,10 @@ resources:
       automatic_redeployment:
         enabled: true
         tag_regex: null
+    access:
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          level: view
 
 execution:
   steps:
