@@ -633,4 +633,4 @@ def test_failed_local_destruction_stays_inactive_and_can_be_retried(bootstrap_cl
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True))

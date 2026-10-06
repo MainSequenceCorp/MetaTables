@@ -31,7 +31,7 @@ def hosted(monkeypatch, tmp_path, platform_caller_assertions):
     configuration = tmp_path / "configuration.yaml"
     configuration.write_text("local_mode_available: false\n")
     app = create_app(runtime.RuntimeConfig(local_mode=False, configuration_path=configuration))
-    with TestClient(app, base_url='https://metatables.example.test', headers=platform_caller_assertions.headers(user)) as client:
+    with TestClient(app, base_url='https://metatables.example.test', headers=platform_caller_assertions.headers(user, is_organization_admin=True)) as client:
         yield SimpleNamespace(client=client, user=user, environment=environment, calls=calls)
 
 
@@ -112,4 +112,4 @@ def test_scaffold_still_requires_authentication(hosted):
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True))

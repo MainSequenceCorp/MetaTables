@@ -169,7 +169,7 @@ def test_missing_hosted_catalog_cannot_be_selected_after_startup(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True))
 
 
 def test_database_permission_status_reads_state_without_repair_or_secrets(local, monkeypatch):

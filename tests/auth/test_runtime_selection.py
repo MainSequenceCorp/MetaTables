@@ -356,4 +356,4 @@ def test_supervisor_runs_one_local_worker_and_reports_its_exit(monkeypatch, tmp_
 
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
-    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True))
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True))

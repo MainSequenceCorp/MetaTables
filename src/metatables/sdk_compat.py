@@ -22,10 +22,13 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             if not callable(getattr(CallerAssertionVerifier, "from_environment", None)):
                 raise ImportError("CallerAssertionVerifier.from_environment is unavailable")
             from mainsequence.client import RequestIdentityError
+            from mainsequence.client.models_user import RequestUserIdentity
             from mainsequence.server.fastapi import install_request_identity
             if not (callable(install_request_identity) and issubclass(RequestIdentityError, Exception)
                     and callable(getattr(User, "get_logged_user", None))):
                 raise ImportError("SDK FastAPI request identity is unavailable")
+            if not {"team_uids", "is_organization_admin"} <= set(RequestUserIdentity.model_fields):
+                raise ImportError("SDK request identity does not carry the caller's Team and admin facts")
     except ImportError as exc:
         raise ImportError(
             "MetaTables requires a compatible mainsequence SDK with platform Secrets "

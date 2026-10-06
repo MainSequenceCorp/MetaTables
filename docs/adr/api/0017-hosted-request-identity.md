@@ -87,6 +87,25 @@ installed" while traffic stayed on the 0.1.13 revision
   through a router cannot be declared public; startup would refuse it. MetaTables
   declares none.
 
+## Amendment: caller facts from the assertion (2026-10-05)
+
+Since platform ADR-0048, applications and Jobs run as their own workload User.
+`User.get_by_uid` lists people and the requester's own row only, so admission's
+User lookup failed for every workload caller and the request was refused with 503
+([#37](https://github.com/mainsequence-projects/MetaTables/issues/37)).
+
+- The platform signs the caller's active Team UIDs and Organization-admin flag into
+  every caller assertion. SDK 9.0.9 verifies them and exposes them on
+  `User.get_logged_user()` as `team_uids` and `is_organization_admin`. Hosted
+  admission takes the caller's facts from there and looks up no User.
+- Hosted facts are not cached; each request's assertion, which lives at most five
+  minutes, states them. The one-hour fact cache now serves only the developer's
+  Local and developer-mode admission, which is unchanged.
+- An assertion without the facts, from a platform that predates them, admits the
+  caller with no Teams and no admin access.
+- This needs SDK 9.0.9 or later. ADR 0002's amendment on caller-visible
+  principals raises the requirement to `mainsequence>=9.0.12,<10`.
+
 ## Verification
 
 `tests/auth/test_request_identity.py` imports the deployed entrypoint under a
@@ -97,3 +116,6 @@ rejected callers, a key outage, the other runtimes and the refused modes. With
 launcher's `require_request_identity` and `serve_fastapi` against the entrypoint.
 `tests/auth/test_local_mode.py` shows Local admission is unchanged when a shell
 carries hosted variables, and that the SDK's local mode would reject Local clients.
+`tests/auth/test_request_identity.py` and `tests/auth/test_platform_fact_cache.py`
+admit a workload caller with the Teams and admin flag its assertion carries, without
+a User lookup.

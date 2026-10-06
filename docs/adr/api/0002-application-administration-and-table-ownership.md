@@ -266,6 +266,10 @@ authentication mechanisms are unchanged.
 
 ### Amendment: bounded platform-fact caching (2026-09-29)
 
+Hosted admission no longer looks up or caches User facts; it reads them from the
+caller assertion ([ADR 0017](0017-hosted-request-identity.md), 2026-10-05
+amendment). The cache below now serves the developer's admission only.
+
 This amendment replaces the requirement to fetch User facts on every request.
 Repeated User and Environment lookups added seconds to ordinary table reads and
 runtime initialization without changing their results.

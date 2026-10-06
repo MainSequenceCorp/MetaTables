@@ -15,12 +15,17 @@ from metatables.api.app.routes.runtime_context import cached_environment
 from metatables.api.app.runtime import LocalIdentity, RuntimeConfig, RuntimeState
 
 
-@pytest.fixture(params=[True, False], ids=["developer", "hosted"])
-def caller(monkeypatch, request):
-    from mainsequence.client import RequestIdentityError
-    from mainsequence.client.models_user import RequestUserIdentity, User
+def hosted_request():
+    state = RuntimeState(config=RuntimeConfig(local_mode=False))
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=state)),
+                           state=SimpleNamespace())
 
-    local = request.param
+
+@pytest.fixture
+def caller(monkeypatch):
+    """The developer's facts; hosted callers' facts arrive with each verified assertion."""
+    from mainsequence.client.models_user import User
+
     user, team = uuid4(), uuid4()
     now, calls, proofs = [0.0], [], []
     current = SimpleNamespace(uid=str(user), is_active=True,
@@ -29,22 +34,13 @@ def caller(monkeypatch, request):
         calls.append(args)
         return current
     monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(lookup))
-    monkeypatch.setattr(User, "get_by_uid", classmethod(lookup))
-    # The caller the SDK request identity verified for the current request.
-    verified = [user]
-    def logged_user(cls):
-        proofs.append(verified[0])
-        if verified[0] is None:
-            raise RequestIdentityError("No authenticated request user is available.")
-        return RequestUserIdentity(uid=str(verified[0]))
-    monkeypatch.setattr(User, "get_logged_user", classmethod(logged_user))
-    state = RuntimeState(config=RuntimeConfig(local_mode=local),
-                         identity=LocalIdentity(user) if local else None,
+    monkeypatch.setattr(User, "get_logged_user", classmethod(lambda cls: proofs.append(cls)))
+    state = RuntimeState(config=RuntimeConfig(local_mode=True), identity=LocalIdentity(user),
                          actor_facts_cache=PlatformCache(clock=lambda: now[0]))
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=state)),
                           state=SimpleNamespace())
     return SimpleNamespace(request=req, current=current, calls=calls, proofs=proofs,
-                           now=now, team=team, user=user, local=local, verified=verified)
+                           now=now, team=team, user=user)
 
 
 def test_facts_last_one_hour_without_sliding_expiry(caller):
@@ -62,10 +58,7 @@ def test_facts_last_one_hour_without_sliding_expiry(caller):
     fresh = boundary.admit_request(f.request)
     assert not fresh.is_admin and fresh.active_team_uids == frozenset()
     assert len(f.calls) == 2
-    if not f.local:
-        assert len(f.proofs) == 6  # A fact-cache hit still reads the request's verified caller.
-    else:
-        assert f.proofs == []  # Local admission never consults request identity.
+    assert f.proofs == []  # Local admission never consults request identity.
 
 
 @pytest.mark.parametrize("failure", ["inactive", "wrong_user", "missing_facts", "unavailable"])
@@ -85,7 +78,6 @@ def test_expired_facts_do_not_supply_access_when_refresh_fails(caller, monkeypat
         def unavailable(cls, *args):
             raise RuntimeError("private diagnostics")
         monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(unavailable))
-        monkeypatch.setattr(User, "get_by_uid", classmethod(unavailable))
     for _ in range(2):
         with pytest.raises(HTTPException) as error:
             boundary.admit_request(f.request)
@@ -102,21 +94,33 @@ def test_runtime_replacement_does_not_reuse_another_runtimes_facts(caller):
     assert len(f.calls) == 2
 
 
-def test_hosted_users_have_separate_facts_and_missing_proof_is_rejected(caller):
-    f = caller
-    if f.local:
-        pytest.skip("Hosted caller assertions only")
-    assert boundary.admit_request(f.request).is_admin
-    other = uuid4()
-    f.current.uid, f.current.is_organization_admin = str(other), False
-    f.verified[0] = other
-    assert not boundary.admit_request(f.request).is_admin
-    f.verified[0] = f.user
-    assert boundary.admit_request(f.request).is_admin
-    f.verified[0] = None  # No verified caller is bound to the request.
+def test_hosted_facts_come_from_each_verified_assertion_without_user_lookup(monkeypatch):
+    """A workload User is never in the platform User directory (MetaTables #37)."""
+    from mainsequence.client import RequestIdentityError
+    from mainsequence.client.models_user import RequestUserIdentity, User
+
+    def lookup(cls, *args, **kwargs):
+        pytest.fail("Hosted admission must not look up the caller")
+    monkeypatch.setattr(User, "get_by_uid", classmethod(lookup))
+    monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(lookup))
+    workload, team = uuid4(), uuid4()
+    verified = [RequestUserIdentity(uid=str(workload), team_uids=[str(team)], is_organization_admin=True)]
+    def logged_user(cls):
+        if verified[0] is None:
+            raise RequestIdentityError("No authenticated request user is available.")
+        return verified[0]
+    monkeypatch.setattr(User, "get_logged_user", classmethod(logged_user))
+    request = hosted_request()
+    caller = boundary.admit_request(request)
+    assert (caller.user_uid, caller.active_team_uids, caller.is_admin) == (workload, frozenset({team}), True)
+    # Nothing is cached: each request's assertion states the caller's current facts.
+    verified[0] = RequestUserIdentity(uid=str(workload))
+    caller = boundary.admit_request(request)
+    assert (caller.active_team_uids, caller.is_admin) == (frozenset(), False)
+    verified[0] = None  # No verified caller is bound to the request.
     with pytest.raises(HTTPException) as error:
-        boundary.admit_request(f.request)
-    assert error.value.status_code == 401 and len(f.calls) == 2
+        boundary.admit_request(request)
+    assert error.value.status_code == 401
 
 
 def test_concurrent_cold_and_expired_requests_share_one_sdk_lookup(caller, monkeypatch):

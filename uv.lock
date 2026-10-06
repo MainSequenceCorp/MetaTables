@@ -791,7 +791,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.6"
+version = "9.0.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -813,9 +813,9 @@ dependencies = [
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/90/f3/739a9908e4ac343185dfcf5f179c2c23c54fdd1e2fbedfee9ce35261b3e6/mainsequence-9.0.6.tar.gz", hash = "sha256:97fe53353330262d8dae24a63af6bab3e5d658b7d193fd82830f1a31c76af43a", size = 365345, upload-time = "2026-10-04T07:25:59.311Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e3/e8/7211e3cf680964ea8195775ef74980b8b4c369bd5685c4cc384ab53c6d95/mainsequence-9.0.12.tar.gz", hash = "sha256:c4be48e59793d8b87fe73ab35f468583545038242d6eeaf0107f680519eaa649", size = 313483, upload-time = "2026-10-06T08:27:52.846Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ee/f8/a67added714f0c45e32f1dab2d63300a2022bd13a5eaf8edde22e2cdba83/mainsequence-9.0.6-py3-none-any.whl", hash = "sha256:9c0ed66a8387afa823a4d0793f7e1ada853d5309c820710810d89993a2a01891", size = 256831, upload-time = "2026-10-04T07:25:57.339Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/e9/73df399cbc6a37a1404a52e37c6a1a464e895e211929229b8d8a9cb876fb/mainsequence-9.0.12-py3-none-any.whl", hash = "sha256:9450afe3c8888166fa9fd0db8a41f639a5266e0f3314ce090885a732d28add0c", size = 264529, upload-time = "2026-10-06T08:27:51.048Z" },
 ]
 
 [[package]]
@@ -881,7 +881,7 @@ requires-dist = [
     { name = "fastembed", specifier = ">=0.8.1,<0.9" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "keyring", specifier = ">=25,<26" },
-    { name = "mainsequence", specifier = ">=9.0.6,<10" },
+    { name = "mainsequence", specifier = ">=9.0.12,<10" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==1.3.0" },
     { name = "numpy" },
