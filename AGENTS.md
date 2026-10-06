@@ -28,7 +28,7 @@ Its runtime instructions are `.tau/SYSTEM.md`; the sections above are for develo
   `.agents/agent_card.json`; vendored pg-aiguide skills in `.tau/skills/` (see
   `PG_AIGUIDE_SOURCE`). `.agents/skills/ms_tau_sdk/` is managed by
   `uv run ms-tau skills sync --path .`.
-- Deployment: `.mainsequence/workflows/metatables-analyst-agent.yaml`, with coding tools
-  and Main Sequence MCP excluded. The agent reads under its own identity's Reader grants
+- Deployment: the `metatables-analyst-agent` resource of `.mainsequence/workflows/metatables-api.yaml`,
+  deployed after the API, with coding tools and Main Sequence MCP excluded. The agent reads under its own identity's Reader grants
   and never writes.
 - Validation: `python -m pytest -q tests/analyst`.

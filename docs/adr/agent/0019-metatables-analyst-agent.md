@@ -1,5 +1,15 @@
 # ADR 0019: MetaTables Analyst agent
 
+> Amendment (2026-10-06): One workflow deploys the API and the agent.
+> `.mainsequence/workflows/metatables-api.yaml` declares the `harness_agent` beside the
+> FastAPI and its migration Job; its execution graph prepares the agent's own image and
+> deploys the agent after the API. The separate agent workflow file is removed. The
+> platform keeps the branch's Agent and release when its declaration moves between
+> files, and the API keeps its file and keys, so neither is recreated. The API's graph
+> already ran the system migration Job on every push; the agent now also waits for it
+> and for the API deployment, so a failed migration leaves the agent on its previous
+> revision.
+>
 > Amendment (2026-10-05): The agent always runs a deep search before writing SQL.
 > `deep_search` replaces the single-phrase `search_tables`: it searches with several
 > phrasings, merges the hits, describes the best candidates and lists the tables
@@ -116,10 +126,13 @@ agent's questions to a third party.
 
 ### Deployment
 
-`.mainsequence/workflows/metatables-analyst-agent.yaml` declares one `harness_agent`
-with `source_path: api/tau/main.py`, a thin `create_app()` module, and sets
-`TAU_EXCLUDE_BASE_TOOLS` and `TAU_EXCLUDE_MAINSEQUENCE_MCP` to `true`. It is separate
-from the API workflow, so a prompt change never runs system migrations.
+`.mainsequence/workflows/metatables-api.yaml`, the API's workflow, declares one
+`harness_agent` (`metatables-analyst-agent`) with `source_path: api/tau/main.py`, a thin
+`create_app()` module, and sets `TAU_EXCLUDE_BASE_TOOLS` and
+`TAU_EXCLUDE_MAINSEQUENCE_MCP` to `true`. Its execution graph prepares the agent's image
+alongside the API's and deploys the agent after the API, so the agent never runs
+against an API that has not migrated. The agent declares `access: branch: view`, which
+lets its workload User find the API release and request runtime access to it.
 `.agents/agent_card.json` advertises the two skills with `message` responses.
 `ms-tau-sdk` is the `agent` extra and part of the deployment `requirements.txt`, never
 a dependency of `mainsequence-metatable`.

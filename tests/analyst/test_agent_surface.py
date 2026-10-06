@@ -44,10 +44,22 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     assert all((ROOT / s["path"]).is_file() for s in card["skills"])
     assert card["capabilities"]["extensions"][0]["params"]["supportedResponseKinds"] == ["message"]
 
-    workflow = yaml.safe_load((ROOT / ".mainsequence/workflows/metatables-analyst-agent.yaml").read_text())
-    [resource] = workflow["resources"]
+    # One workflow deploys the API and the agent; the agent follows the API (ADR 0019).
+    workflow = yaml.safe_load((ROOT / ".mainsequence/workflows/metatables-api.yaml").read_text())
+    assert sorted((ROOT / ".mainsequence/workflows").iterdir()) == [ROOT / ".mainsequence/workflows/metatables-api.yaml"]
+    by_kind = {}
+    for row in workflow["resources"]:
+        by_kind.setdefault(row["kind"], []).append(row)
+    [api], [resource] = by_kind["fastapi"], by_kind["harness_agent"]
+    assert api["key"] == "metatables-api" and resource["key"] == "metatables-analyst-agent"
+    steps = workflow["execution"]["steps"]
+    assert steps["agent_image"] == {"prepare_image": "metatables-analyst-agent"}
+    assert steps["deploy_agent"] == {"deploy": "metatables-analyst-agent", "image_from": "agent_image",
+                                     "needs": ["agent_image", "deploy_api"]}
+    # The agent finds and calls the API release as its own workload User; it never reads Secrets.
+    assert resource["access"] == {"branch": "view"}
     spec = resource["spec"]
-    assert resource["kind"] == "harness_agent" and spec["source_path"] == "api/tau/main.py"
+    assert spec["source_path"] == "api/tau/main.py"
     assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai", "gpt-5.6-luna", "medium")
     assert {e["name"]: e["value"] for e in spec["env_vars"]} == {
         "TAU_EXCLUDE_BASE_TOOLS": "true", "TAU_EXCLUDE_MAINSEQUENCE_MCP": "true"}
