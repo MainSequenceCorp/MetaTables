@@ -1,0 +1,22 @@
+api_version: "2.3.0"
+name: MetaTables Analyst Harness Agent
+resources:
+  - key: metatables-analyst-agent
+    kind: harness_agent
+    spec:
+      source_path: api/tau/main.py
+      llm_provider: openai
+      llm_model: gpt-5.6-luna
+      llm_thinking: medium
+      automatic_deployment: true
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+      revision_retention_count: 3
+      cpu_request: "1"
+      memory_request: 2Gi
+      env_vars:
+        - name: TAU_EXCLUDE_BASE_TOOLS
+          value: "true"
+        - name: TAU_EXCLUDE_MAINSEQUENCE_MCP
+          value: "true"

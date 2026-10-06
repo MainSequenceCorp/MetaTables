@@ -35,14 +35,12 @@ def test_uncached_sdk_loader_validates_current_facts_and_fails_closed(monkeypatc
     def lookup(cls, *args):
         calls.append(args)
         return current
-    monkeypatch.setattr(User, 'get_by_uid', classmethod(lookup))
     monkeypatch.setattr(User, 'get_authenticated_user_details', classmethod(lookup))
-    for local in (True, False):
-        assert sdk_actor_facts(user, local=local) == (frozenset({team}), True)
+    assert sdk_actor_facts(user) == (frozenset({team}), True)
     current.active_team_uids, current.is_organization_admin = [], False
-    assert sdk_actor_facts(user, local=True) == (frozenset(), False)
-    assert len(calls) == 3
+    assert sdk_actor_facts(user) == (frozenset(), False)
+    assert len(calls) == 2
     current.is_active = False
     with pytest.raises(HTTPException) as exc:
-        sdk_actor_facts(user, local=False)
+        sdk_actor_facts(user)
     assert exc.value.status_code == 503

@@ -22,13 +22,13 @@ other SDK mode. Once it is installed, every route not declared in the deployment
 MetaTables declares no anonymous route. A hosted API started without that
 configuration installs nothing, and admission rejects every caller.
 
-After verification, the API reads the admitted User through the SDK to obtain
-current admin status and active Team UIDs. It evaluates table/namespace grants
-in its runtime database. User and Team facts remain platform-owned; no local
-membership registry is used. The API caches successful User facts for one hour
-per caller and runtime; concurrent refreshes share one SDK lookup. Expired facts
-are never used if refresh fails. Existing platform User-directory access must permit
-the deployment's lookup. This adds no authentication mechanism.
+The assertion also carries the caller's active Team UIDs and admin flag, which
+the SDK exposes on `User.get_logged_user()`. Admission uses them as signed and
+performs no User lookup, so workload Users, such as applications and Jobs that run
+as their own User, are admitted like people. Each request's assertion states
+current facts, so hosted facts are not cached. The API evaluates table/namespace
+grants in its runtime database. User and Team facts remain platform-owned; no local
+membership registry is used. This adds no authentication mechanism.
 
 ## Local requests
 
@@ -49,8 +49,10 @@ of arbitrary cross-origin browser support.
 
 ## Fact freshness
 
-User deactivation, Team membership and admin changes take effect on the next
-admission after cache expiry, with a maximum one-hour cache lifetime. Reads do
+Hosted facts are as fresh as each request's caller assertion, which lives at most
+five minutes. For the Local developer, User deactivation, Team membership and admin
+changes take effect on the next admission after cache expiry, with a maximum
+one-hour cache lifetime. Reads do
 not extend that lifetime. Table and namespace grants are checked live against
 the catalog, so their revocation does not wait for the platform-fact cache.
 An expired entry whose refresh fails returns 503; it cannot supply stale access.

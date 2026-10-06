@@ -30,36 +30,35 @@ def admit_request(request: Request) -> AdmittedCaller:
             context = get_code_repository_context()
             environment_uid = context.organization_environment_uid
         teams, admin = state.actor_facts_cache.get(
-            (True, state.identity.user_uid),
-            lambda: sdk_actor_facts(state.identity.user_uid, local=True),
+            state.identity.user_uid, lambda: sdk_actor_facts(state.identity.user_uid),
         )
         return AdmittedCaller(
             user_uid=state.identity.user_uid, active_team_uids=teams, is_admin=admin,
             environment_uid=UUID(environment_uid) if environment_uid else None,
         )
-    user_uid = logged_user_uid()
-    teams, admin = state.actor_facts_cache.get(
-        (False, user_uid), lambda: sdk_actor_facts(user_uid, local=False),
-    )
+    caller = logged_user()
     # The verified assertion's target, recorded by the SDK request identity.
     environment_uid = getattr(request.state, "organization_environment_uid", None)
     return AdmittedCaller(
-        user_uid=user_uid, active_team_uids=teams, is_admin=admin,
+        user_uid=UUID(caller.uid), is_admin=caller.is_organization_admin,
+        active_team_uids=frozenset(UUID(uid) for uid in caller.team_uids),
         environment_uid=UUID(environment_uid) if environment_uid else None,
     )
 
 
-def logged_user_uid() -> UUID:
+def logged_user():
     """Return the caller that the SDK request identity verified for this request.
 
     The SDK verifies the platform-signed caller assertion once, before any route
-    runs, and answers missing or invalid proof itself. When no caller is bound, for
+    runs, and answers missing or invalid proof itself. The assertion also carries
+    the caller's active Team UIDs and admin flag, so hosted admission needs no User
+    lookup and admits people and workload Users alike. When no caller is bound, for
     example on a hosted API started without the platform's trust configuration,
     admission fails; there is no header or process-account fallback.
     """
     from mainsequence.client import RequestIdentityError, User
     try:
-        return UUID(User.get_logged_user().uid)
+        return User.get_logged_user()
     except RequestIdentityError:
         raise HTTPException(status_code=401, detail="Caller assertion is required.") from None
 
@@ -93,11 +92,11 @@ def require_admin_actor(actor: TrustedActorFacts = Depends(trusted_actor_facts))
     return actor
 
 
-def sdk_actor_facts(user_uid: UUID, *, local: bool):
-    """Fetch current facts when the runtime cache is missing or expired."""
+def sdk_actor_facts(user_uid: UUID):
+    """Fetch the developer's current facts when the runtime cache is missing or expired."""
     from mainsequence.client.models_user import User
     try:
-        identity = User.get_authenticated_user_details() if local else User.get_by_uid(str(user_uid))
+        identity = User.get_authenticated_user_details()
         if identity.is_active is not True or UUID(identity.uid) != user_uid:
             raise ValueError("Caller identity is inactive or changed.")
         return platform_facts(identity)

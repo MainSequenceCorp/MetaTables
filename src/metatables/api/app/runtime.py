@@ -213,7 +213,7 @@ class RuntimeState:
     credential_store: CredentialStore = field(default_factory=UnavailableCredentialStore, repr=False, compare=False)
     binding: RuntimeStorageBinding = field(default_factory=RuntimeStorageBinding)
     bootstrap: object | None = None
-    actor_facts_cache: PlatformCache[tuple[bool, UUID], tuple[frozenset[UUID], bool]] = field(
+    actor_facts_cache: PlatformCache[UUID, tuple[frozenset[UUID], bool]] = field(
         default_factory=PlatformCache, repr=False, compare=False)
     environment_cache: PlatformCache[UUID, HostedEnvironment] = field(
         default_factory=PlatformCache, repr=False, compare=False)
@@ -254,7 +254,7 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
                                "Fix runtime_database in the API's configuration.yaml, then deploy the API.")
     state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, credential_store=bootstrap.credential_store)
     if identity is not None and identity.actor_facts is not None:
-        state.actor_facts_cache.seed((True, identity.user_uid), identity.actor_facts,
+        state.actor_facts_cache.seed(identity.user_uid, identity.actor_facts,
                                     expires_at=identity.facts_expires_at)
     return state
 

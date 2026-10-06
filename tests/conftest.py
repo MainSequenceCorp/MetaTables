@@ -84,6 +84,8 @@ def platform_caller_assertions(monkeypatch):
             "iss": issuer, "aud": f"urn:mainsequence:fapi:{release}", "sub": str(user),
             "resource_release_uid": release, "organization_environment_uid": environment,
             "iat": now, "nbf": now, "exp": now + 120,
+            # The caller facts the platform signs into every assertion.
+            "team_uids": [], "is_organization_admin": False,
         }
         payload.update(claims)
         return jwt.encode(payload, key, algorithm="EdDSA",

@@ -121,7 +121,6 @@ def api_runtime(request, tmp_path, monkeypatch):
             )
         ),
     )
-    monkeypatch.setattr(User, "get_by_uid", classmethod(lambda cls, uid: User.get_authenticated_user_details()))
     if request.param.startswith("sqlite"):
         monkeypatch.setattr(Secret, "get_by_uid", lambda *a, **kw: pytest.fail("SQLite must not request Secrets"))
         monkeypatch.setattr(
@@ -181,7 +180,7 @@ def api_runtime(request, tmp_path, monkeypatch):
 
         def hosted_session(cls):
             session = requests.Session()
-            session.headers[platform.header] = platform.sign(user)
+            session.headers[platform.header] = platform.sign(user, is_organization_admin=True)
             return session
 
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
@@ -213,7 +212,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     def request_headers():
         if config.local_mode:
             return {"X-MetaTables-Local-Token": token}
-        return {platform.header: platform.sign(user)}  # An assertion lives two minutes.
+        return {platform.header: platform.sign(user, is_organization_admin=True)}  # An assertion lives two minutes.
 
     def initialize():
         context = requests.get(url + "/runtime-context/", headers=request_headers(), timeout=5).json()

@@ -2058,8 +2058,15 @@ class MetaTable(
         self,
         sql: str,
         *,
+        max_rows: int | None = None,
+        statement_timeout_ms: int | None = None,
         timeout: int | None = None,
     ) -> dict[str, Any]:
+        """Run read-only SQL on this table's DataSource under the caller's grants.
+
+        ``max_rows`` and ``statement_timeout_ms`` override the API's defaults
+        (1000 rows, 15 s); the API caps them at 10000 rows and 60 s.
+        """
         if self.uid is None:
             raise ValueError(f"{type(self).__name__} must have a uid before running a query.")
 
@@ -2069,7 +2076,15 @@ class MetaTable(
 
         cls = type(self)
         url = f"{cls.get_object_url().rstrip('/')}/run-query/"
-        payload = {"json": {"sql": sql, "data_source_uid": str(self.data_source_uid)}}
+        body: dict[str, Any] = {"sql": sql, "data_source_uid": str(self.data_source_uid)}
+        limits = {
+            name: value
+            for name, value in (("max_rows", max_rows), ("statement_timeout_ms", statement_timeout_ms))
+            if value is not None
+        }
+        if limits:
+            body["limits"] = limits
+        payload = {"json": body}
         response = data_request(
             s=cls.build_session(),
             loaders=cls.LOADERS,

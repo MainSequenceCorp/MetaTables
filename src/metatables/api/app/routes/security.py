@@ -13,6 +13,9 @@ from metatables.api.app.routes.table_introspection import data_source_provider
 from metatables.api.backend.integrations.platform_principals import (
     PrincipalUnavailable,
     directory_candidates,
+    granted_workload_candidates,
+    search_principals,
+    team_member_uids,
     validate_principal,
 )
 from metatables.api.backend.persistence.catalog import CatalogRepository
@@ -121,6 +124,11 @@ def revision(rows):
     return sha256("\n".join(f"{g.uid}:{g.access_level}:{g.updated_at}" for g in rows).encode()).hexdigest()
 
 
+def may_edit(session, actor, kind, row):
+    return actor.is_admin or kind == "table" and GrantRepository(session).may_access_table(
+        table_uid=row.uid, actor=actor, edit=True)
+
+
 def document(session, actor, kind, row):
     repo = GrantRepository(session)
     rows = grant_rows(session, kind, row.uid)
@@ -129,15 +137,19 @@ def document(session, actor, kind, row):
         assignments["view"][g.principal_kind + "s"].append(str(g.principal_uid))
         if g.can_edit:
             assignments["edit"][g.principal_kind + "s"].append(str(g.principal_uid))
-    can_edit = actor.is_admin or kind == "table" and repo.may_access_table(table_uid=row.uid, actor=actor, edit=True)
+    can_edit = may_edit(session, actor, kind, row)
     contributions = repo.contributions(table=row, actor=actor) if kind == "table" else []
     inherited = [g for g in repo.contributions(table=row) if g["source"] == "namespace"] if kind == "table" else []
     users, teams = directory_candidates()
+    assigned = {str(g.principal_uid) for g in rows if g.principal_kind == "user"}
+    assigned.update(g["principal_uid"] for g in inherited + contributions if g["principal_kind"] == "user")
+    users += granted_workload_candidates(sorted(assigned - {u["uid"] for u in users}))
     if not can_edit:
-        # Readers see the names of existing assignments, never unrelated sharing candidates.
+        # Readers see the names of existing assignments, never unrelated sharing candidates,
+        # plus the workloads they manage, which they may grant up to Reader.
         visible = {(g.principal_kind, str(g.principal_uid)) for g in rows}
         visible.update((g["principal_kind"], g["principal_uid"]) for g in inherited + contributions)
-        users = [u for u in users if ("user", u["uid"]) in visible]
+        users = [u for u in users if ("user", u["uid"]) in visible or kind == "table" and u.get("managed_by_caller")]
         teams = [t for t in teams if ("team", t["uid"]) in visible]
     return dict(assignments=assignments, revision=revision(rows), candidate_users=users, candidate_teams=teams,
         can_edit=bool(can_edit), effective_access="writer" if any(g["access_level"] == "writer" for g in contributions) else "reader" if contributions else None,
@@ -148,7 +160,7 @@ def document(session, actor, kind, row):
 
 def replace_grants(session, actor, kind, uid, body):
     # Directory checks cannot serve as proof of the acting caller's authority.
-    authorize(session, actor, kind, uid, edit=True)
+    row = authorize(session, actor, kind, uid)
     desired = {}
     for plural in ("users", "teams"):
         readers, writers = set(getattr(body.assignments.view, plural)), set(getattr(body.assignments.edit, plural))
@@ -157,15 +169,32 @@ def replace_grants(session, actor, kind, uid, body):
         for principal in readers:
             desired[(plural[:-1], principal)] = "writer" if principal in writers else "reader"
     current = {(g.principal_kind, g.principal_uid): g.access_level for g in grant_rows(session, kind, uid)}
-    for (principal_kind, principal_uid), level in desired.items():
-        if current.get((principal_kind, principal_uid)) != level:
+    changed = sorted((key for key in desired.keys() | current.keys() if desired.get(key) != current.get(key)), key=str)
+    editor = may_edit(session, actor, kind, row)
+    managed = True
+    for principal_kind, principal_uid in changed:
+        value = None
+        if (principal_kind, principal_uid) in desired:
             try:
-                validate_principal(principal_kind, principal_uid)
+                value = validate_principal(principal_kind, principal_uid)
             except PrincipalUnavailable as exc:
                 raise HTTPException(422, str(exc)) from exc
+        elif not editor and principal_kind == "user":
+            try:
+                value = validate_principal(principal_kind, principal_uid)
+            except PrincipalUnavailable:
+                pass
+        managed = managed and getattr(value, "managed_by_caller", None) is True
+    if not editor:
+        # ADR-0048 section 5: a workload's manager may grant it up to their own level on
+        # the table, and lower or remove that grant. Every other change needs a Writer.
+        if kind != "table" or not changed or not managed:
+            raise HTTPException(404, "Resource not found.")
+        if any(desired.get(key) == "writer" for key in changed):
+            raise HTTPException(403, "A workload's manager can grant it only up to their own access, Reader.")
     lock_catalog(session)
     session.expire_all()
-    row = authorize(session, actor, kind, uid, edit=True)
+    row = authorize(session, actor, kind, uid, edit=editor)
     rows = grant_rows(session, kind, uid)
     if revision(rows) != body.revision:
         raise HTTPException(409, "Access changed. Reload before saving.")
@@ -244,19 +273,33 @@ def security_history(uid: UUID, kind: str = Query(pattern="^(table|namespace)$")
     return audit_rows(session, kind, uid, limit)
 
 
+@router.get("/security/principals/")
+def principal_search(search: str = Query(min_length=1, max_length=200), actor=Depends(trusted_actor_facts)):
+    """People, workloads and Teams to share with, as the caller sees them in the platform directory."""
+    try:
+        users, teams = search_principals(search)
+    except Exception as exc:
+        raise HTTPException(503, "The platform directory is unavailable.") from exc
+    return {"users": users, "teams": teams}
+
+
 @router.get("/meta-tables/{uid}/effective-access/")
 def effective_access(uid: UUID, user_uid: UUID | None = None, without_grant_uid: UUID | None = None,
                      actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
-    from metatables.api.app.auth.boundary import platform_facts
     from metatables.api.backend.domain.permission_rules import TrustedActorFacts
     table = authorize(session, actor, "table", uid, edit=user_uid not in (None, actor.user_uid))
-    subject = actor
+    subject, unreadable = actor, []
     if user_uid not in (None, actor.user_uid):
         try:
-            identity = validate_principal("user", user_uid)
-            teams, _ = platform_facts(identity)
+            validate_principal("user", user_uid)
         except PrincipalUnavailable as exc:
             raise HTTPException(422, str(exc)) from exc
+        # Another User's Teams follow the caller's directory: the members of each Team
+        # granted here that the caller can see (ADR-0048 section 7).
+        granted = sorted({UUID(g["principal_uid"]) for g in GrantRepository(session).contributions(table=table)
+                          if g["principal_kind"] == "team"}, key=str)
+        members, unreadable = team_member_uids(granted)
+        teams = frozenset(team for team, uids in members.items() if str(user_uid) in uids)
         subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams)
     contributions = GrantRepository(session).contributions(table=table, actor=subject)
     remaining = [g for g in contributions if g['grant_uid'] != str(without_grant_uid)]
@@ -264,4 +307,5 @@ def effective_access(uid: UUID, user_uid: UUID | None = None, without_grant_uid:
         return 'writer' if any(g['access_level'] == 'writer' for g in items) else 'reader' if items else None
     return {"user_uid": str(subject.user_uid), "effective_access": level(contributions), "contributions": contributions,
             "without_grant_uid": str(without_grant_uid) if without_grant_uid else None,
+            "unreadable_team_uids": [str(team) for team in unreadable],
             "remaining_access": level(remaining), "remaining_contributions": remaining}

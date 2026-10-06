@@ -27,7 +27,7 @@ from tests.auth.test_runtime_bootstrap import bootstrap_client
 @pytest.fixture
 def log_app(bootstrap_client, monkeypatch):
     monkeypatch.setattr(
-        "metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid, *, local: (frozenset(), True)
+        "metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True)
     )
     http, path, make = bootstrap_client
     response = http.post("/runtime-bootstrap/migrate/")

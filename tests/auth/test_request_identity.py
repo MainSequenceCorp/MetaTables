@@ -13,9 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from metatables.api.app.main import create_app
@@ -30,15 +31,21 @@ PURE_ROUTE = "/time-index-table-update-constants"
 
 @pytest.fixture
 def admitted(monkeypatch):
-    """Record admitted callers; production reads their facts from the platform."""
-    users = []
+    """Record admitted callers; their facts come from the assertion, never a User lookup."""
+    from mainsequence.client.models_user import User
 
-    def facts(user_uid, *, local):
-        assert local is False
-        users.append(user_uid)
-        return frozenset(), False
+    from metatables.api.app.auth import boundary
 
-    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", facts)
+    users, logged_user = [], boundary.logged_user
+
+    def record():
+        identity = logged_user()
+        users.append(UUID(identity.uid))
+        return identity
+
+    monkeypatch.setattr(boundary, "logged_user", record)
+    monkeypatch.setattr(User, "get_by_uid", classmethod(
+        lambda cls, *args, **kwargs: pytest.fail("Hosted admission looked up the caller")))
     return users
 
 
@@ -135,6 +142,28 @@ def test_hosted_rejects_anonymous_and_invalid_callers_before_admission(platform_
         assert admitted == []
 
 
+def test_hosted_workload_caller_is_admitted_with_its_signed_facts(platform_caller_assertions, admitted):
+    """Workload Users are never in the platform User directory (MetaTables #37)."""
+    from metatables.api.app.auth.boundary import admit_request
+
+    workload, teams = uuid4(), sorted(str(uuid4()) for _ in range(2))
+    app, callers = create_app(RuntimeConfig(local_mode=False)), []
+
+    def record(request: Request):
+        callers.append(admit_request(request))
+        return callers[-1]
+
+    app.dependency_overrides[admit_request] = record
+    client = TestClient(app)
+    for admin in (False, True):
+        response = client.get(PURE_ROUTE, headers=platform_caller_assertions.headers(
+            workload, team_uids=teams, is_organization_admin=admin))
+        assert response.status_code == 200, response.text
+    assert [(caller.user_uid, caller.active_team_uids, caller.is_admin) for caller in callers] == [
+        (workload, frozenset(map(UUID, teams)), admin) for admin in (False, True)]
+    assert admitted == [workload, workload]
+
+
 def test_hosted_key_discovery_outage_is_503_without_admission(platform_caller_assertions, admitted):
     platform_caller_assertions.available[0] = False
     response = TestClient(create_app(RuntimeConfig(local_mode=False))).get(
@@ -201,7 +230,11 @@ from metatables.api.app.auth import boundary
 
 CallerAssertionVerifier._fetch_public_keys = lambda verifier: json.loads(os.environ["TEST_CALLER_KEYS"])
 admitted = []
-boundary.sdk_actor_facts = lambda user_uid, *, local: admitted.append(str(user_uid)) or (frozenset(), False)
+def record(logged_user=boundary.logged_user):
+    identity = logged_user()
+    admitted.append(identity.uid)
+    return identity
+boundary.logged_user = record
 from pod_orchestrator import fastapi_launcher
 with patch.object(fastapi_launcher.uvicorn, "run") as run:
     fastapi_launcher.serve_fastapi()

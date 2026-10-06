@@ -18,14 +18,26 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             from mainsequence.client.models_user import User
             if not {"is_organization_admin", "active_team_uids"} <= set(User.model_fields):
                 raise ImportError("SDK User admin and Team facts are unavailable")
+            if not {"identity_type", "job_uid", "resource_release_uid", "agent_uid",
+                    "managed_by_caller", "workload_name"} <= set(User.model_fields):
+                raise ImportError("SDK User does not read workload identities")
+            from mainsequence.server.fastapi import reads_as_caller
+            if not callable(reads_as_caller) or "search" not in (User.FILTERSET_FIELDS or {}):
+                raise ImportError("SDK directory reads as the request's caller are unavailable")
+            from mainsequence.client.models_user import UserSummary
+            if "member_kind" not in UserSummary.model_fields or UserSummary.model_fields["username"].is_required():
+                raise ImportError("SDK Team members cannot be workload Users")
             from mainsequence.server.caller_assertions import CallerAssertionVerifier
             if not callable(getattr(CallerAssertionVerifier, "from_environment", None)):
                 raise ImportError("CallerAssertionVerifier.from_environment is unavailable")
             from mainsequence.client import RequestIdentityError
+            from mainsequence.client.models_user import RequestUserIdentity
             from mainsequence.server.fastapi import install_request_identity
             if not (callable(install_request_identity) and issubclass(RequestIdentityError, Exception)
                     and callable(getattr(User, "get_logged_user", None))):
                 raise ImportError("SDK FastAPI request identity is unavailable")
+            if not {"team_uids", "is_organization_admin"} <= set(RequestUserIdentity.model_fields):
+                raise ImportError("SDK request identity does not carry the caller's Team and admin facts")
     except ImportError as exc:
         raise ImportError(
             "MetaTables requires a compatible mainsequence SDK with platform Secrets "

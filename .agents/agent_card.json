@@ -1,0 +1,36 @@
+{
+  "name": "MetaTables Analyst",
+  "description": "Finds MetaTables that hold the data you ask about, explains their columns and join keys, and answers questions with read-only SQL, showing the query it ran.",
+  "version": "1.0.0",
+  "capabilities": {
+    "extensions": [
+      {
+        "uri": "https://mainsequence.ai/a2a/extensions/response-kind/v1",
+        "description": "Select whether message:send returns a completed message or an asynchronous task.",
+        "required": false,
+        "params": {
+          "supportedResponseKinds": ["message"],
+          "defaultResponseKind": "message"
+        }
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "discover-tables",
+      "name": "Discover tables",
+      "description": "Find and explain the tables that hold some data, with their columns, time coverage and join keys.",
+      "tags": ["metatables", "data-discovery", "catalog"],
+      "examples": ["Which tables have daily prices for Mexican government bonds?"],
+      "path": ".agents/skills/discover-tables/SKILL.md"
+    },
+    {
+      "id": "analyze-with-sql",
+      "name": "Analyze with SQL",
+      "description": "Answer a data question with read-only SQL and report the result with the query that produced it.",
+      "tags": ["metatables", "sql", "analysis"],
+      "examples": ["What was the average clean price per instrument type last month?"],
+      "path": ".agents/skills/analyze-with-sql/SKILL.md"
+    }
+  ]
+}

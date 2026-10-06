@@ -1,0 +1,24 @@
+---
+name: discover-tables
+description: Find, list and explain the MetaTables that hold some data, with their columns, time coverage and join keys. Use when someone asks where data lives or what a table or column means.
+---
+
+# Discover tables
+
+Input: a question or topic, optionally a namespace. Output: the tables that fit, why
+they fit, and how they join.
+
+1. Call `deep_search` with 3-6 short noun phrases that describe the data in different
+   words: the business concept, synonyms and likely column names. Search again with
+   more synonyms when phrases come back keyword-only.
+2. Read the described candidates: description, matched columns, time index and covered
+   range, and foreign keys. Use `describe_table` for any table you name that was not
+   described, including `related` tables that supply join keys.
+3. To show what data exists, use `list_namespaces` for the data areas and their table
+   counts, then `list_tables` for one namespace.
+
+Answer with each table's identifier, namespace, uid and physical name, the columns that
+matter, and the join keys between them. When candidates compete, say which you would use
+and why. When nothing fits, say so.
+
+Side effects: none; every tool reads under the agent's own Reader grants.
