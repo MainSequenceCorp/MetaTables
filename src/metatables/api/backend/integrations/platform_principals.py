@@ -50,7 +50,8 @@ def validate_principal(kind, uid):
         raise PrincipalUnavailable("Principal is unavailable in the platform directory.") from exc
 
 
-# A workload User has no name; it is labelled by the workload it runs (ADR 0002).
+# A workload User is labelled by the workload it runs: its name when the caller can view
+# that workload, otherwise its kind and UID (ADR 0002).
 WORKLOAD_KINDS = (("agent_uid", "Agent"), ("resource_release_uid", "Release"), ("job_uid", "Job"))
 
 
@@ -60,8 +61,12 @@ def is_workload(user):
 
 def user_candidate(user):
     if is_workload(user):
-        name = next((f"{kind} {getattr(user, field)} (workload)" for field, kind in WORKLOAD_KINDS
-                     if getattr(user, field, None)), f"Workload {user.uid}")
+        kind, workload = next(((kind, getattr(user, field)) for field, kind in WORKLOAD_KINDS
+                               if getattr(user, field, None)), (None, None))
+        if user.workload_name:
+            name = f"{user.workload_name} ({kind} workload)" if kind else f"{user.workload_name} (workload)"
+        else:
+            name = f"{kind} {workload} (workload)" if kind else f"Workload {user.uid}"
         return {"uid": str(user.uid), "name": name, "email": None, "identity_type": "workload",
                 "managed_by_caller": getattr(user, "managed_by_caller", None) is True}
     name = " ".join(filter(None, [getattr(user, "first_name", None), getattr(user, "last_name", None)])).strip()

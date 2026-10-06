@@ -9,11 +9,12 @@ from mainsequence.client.models_user import Team, User
 from metatables.api.backend.integrations import platform_principals as principals
 
 
-def workload(uid, *, job=None, release=None, agent=None, active=True, managed=None):
-    """What GET /api/v1/users/<uid>/ returns for a workload User other than the caller."""
+def workload(uid, *, job=None, release=None, agent=None, active=True, managed=None, name=None):
+    """A workload User row. ``workload_name`` is set only when the caller can view the workload."""
     return User.model_validate({"uid": str(uid), "identity_type": "workload", "is_active": active,
                                 "job_uid": job and str(job), "resource_release_uid": release and str(release),
-                                "agent_uid": agent and str(agent), "managed_by_caller": managed})
+                                "agent_uid": agent and str(agent), "managed_by_caller": managed,
+                                "workload_name": name})
 
 
 def person(uid, *, active=True):
@@ -22,11 +23,15 @@ def person(uid, *, active=True):
                                 "first_name": "Ana", "last_name": "Diaz", "is_active": active})
 
 
-def team(uid, *, members=()):
+def team(uid, *, members=(), workloads=()):
+    """A Team row: people carry the directory fields, workload members never a username or email."""
+    people = [{"uid": str(m), "username": "m", "email": "m@example.test", "first_name": "", "last_name": "",
+               "member_kind": "person"} for m in members]
+    workload_members = [{"uid": str(w), "identity_type": "workload", "is_active": True, "job_uid": str(uuid4()),
+                         "workload_name": None, "member_kind": "workload"} for w in workloads]
     return Team.model_validate({"uid": str(uid), "name": "Research", "description": "", "is_active": True,
-                                "member_count": len(members),
-                                "members": [{"uid": str(m), "username": "m", "email": "m@example.test",
-                                             "first_name": "", "last_name": ""} for m in members]})
+                                "member_count": len(people) + len(workload_members),
+                                "members": people + workload_members})
 
 
 @pytest.fixture
@@ -103,10 +108,13 @@ def test_a_platform_that_ignores_the_filter_adds_no_people_as_workloads(director
 
 
 def test_search_finds_people_workloads_and_teams_with_a_bounded_result(directory):
-    nightly, job = uuid4(), uuid4()
-    directory["workloads"] = [workload(nightly, job=job)]
+    prices, rates, agent = uuid4(), uuid4(), uuid4()
+    directory["workloads"] = [workload(prices, job=uuid4(), name="nightly-prices"),
+                              workload(rates, release=uuid4(), agent=agent, name="nightly-rates agent")]
     users, teams = principals.search_principals("nightly")
-    assert [user["uid"] for user in users] == [str(nightly)] and teams == []
+    assert [(user["uid"], user["name"]) for user in users] == [
+        (str(prices), "nightly-prices (Job workload)"), (str(rates), "nightly-rates agent (Agent workload)")]
+    assert teams == []
     assert directory["filters"] == [
         ("users", principals.SEARCH_LIMIT, {"search": "nightly"}),
         ("users", principals.SEARCH_LIMIT, {"identity_type": "workload", "search": "nightly"}),
@@ -131,13 +139,13 @@ def test_granted_workloads_are_named_by_uid_even_when_they_cannot_be_listed(monk
 
 
 def test_team_members_come_from_the_teams_the_caller_can_see(monkeypatch):
-    visible, hidden, member = uuid4(), uuid4(), uuid4()
+    visible, hidden, member, worker = uuid4(), uuid4(), uuid4(), uuid4()
 
     def lookup(cls, value):
         if value != str(visible):
             raise RuntimeError("404: not in the caller's directory")
-        return team(visible, members=[member])
+        return team(visible, members=[member], workloads=[worker])
 
     monkeypatch.setattr(Team, "get_by_uid", classmethod(lookup))
     members, unreadable = principals.team_member_uids([visible, hidden])
-    assert members == {visible: {str(member)}} and unreadable == [hidden]
+    assert members == {visible: {str(member), str(worker)}} and unreadable == [hidden]

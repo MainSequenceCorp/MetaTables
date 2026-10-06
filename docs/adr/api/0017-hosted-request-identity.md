@@ -104,7 +104,7 @@ User lookup failed for every workload caller and the request was refused with 50
 - An assertion without the facts, from a platform that predates them, admits the
   caller with no Teams and no admin access.
 - This needs SDK 9.0.9 or later. ADR 0002's amendment on caller-visible
-  principals raises the requirement to `mainsequence>=9.0.12,<10`.
+  principals raises the requirement to `mainsequence>=9.0.14,<10`.
 
 ## Verification
 

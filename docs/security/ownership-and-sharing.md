@@ -62,8 +62,9 @@ through a Team an Organization admin adds it to:
 
 - Search for it by its Job, release or Agent name. Alternatively, pass its UID,
   the `workload_user_uid` of the Job, release or Agent, to `set_access`, or add
-  it to the users in `assignments`. A workload User has no name of its own, so
-  MetaTables labels it by its workload.
+  it to the users in `assignments`. MetaTables labels a workload by its Job,
+  release or Agent name when you can view that workload, otherwise by its kind
+  and UID.
 - **The person who manages a workload can grant it.** They can give it Reader on
   any table they can read, and lower or remove that grant, without being the
   table's Writer. Everything else needs a Writer or an admin.

@@ -329,8 +329,10 @@ their own workload Users, which need to be granted like people.
   people. `GET /security/principals/?search=` finds people by email or name,
   workloads by their Job, release or Agent name, and Teams, within the caller's
   directory. A grant by UID (`workload_user_uid` from the Job, release or Agent)
-  needs no search. A workload User has no name of its own, so it is labelled by
-  its workload. An inactive one, whose workload was deleted, cannot be granted.
+  needs no search. A workload User has no name of its own: it is labelled by its
+  Job, release or Agent name (`workload_name`) when the caller can view that
+  workload, otherwise by its kind and UID. An inactive one, whose workload was
+  deleted, cannot be granted.
 - **A workload's manager grants it.** As in platform ADR-0048 section 5, a person
   who manages a workload (the platform's `managed_by_caller`) may grant it Reader
   on a table they can read, and lower or remove that grant, without being a
@@ -338,8 +340,9 @@ their own workload Users, which need to be granted like people.
 - **Effective access for another User.** That User's Teams are the members of
   each Team granted on the table or its namespace that the caller can see. The
   preview lists any granted Team it could not read in `unreadable_team_uids`.
-- The SDK requirement becomes `mainsequence>=9.0.12,<10`, the first SDK with
-  `reads_as_caller()`, the User `search` filter and `managed_by_caller`.
+- The SDK requirement becomes `mainsequence>=9.0.14,<10`, the first SDK with
+  `reads_as_caller()`, the User `search` filter, `managed_by_caller`,
+  `workload_name` and Team members that may be workload Users.
 
 ## Superseded behavior and preserved boundaries
 

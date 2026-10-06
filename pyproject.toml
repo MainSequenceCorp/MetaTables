@@ -18,7 +18,7 @@ classifiers = [
   "Operating System :: OS Independent",
 ]
 dependencies = [
-  "mainsequence>=9.0.12,<10",
+  "mainsequence>=9.0.14,<10",
   "alembic>=1.18,<2",
   "cachetools",
   "cryptography>=46,<51",
