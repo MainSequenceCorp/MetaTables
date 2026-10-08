@@ -45,3 +45,4 @@ decisions belong in the SDK repository and are linked as dependencies.
 | ADR | Status | Scope |
 | --- | --- | --- |
 | [0019: MetaTables Analyst agent](agent/0019-metatables-analyst-agent.md) | Accepted; implemented on development; not deployed | A Harness Agent that always deep-searches before SQL, describes and queries MetaTables through the API under its own Reader-only identity, with a MetaTables directive and vendored `pg-aiguide` skills. |
+| [0020: The Analyst reads as its requester](agent/0020-analyst-reads-as-its-requester.md) | Proposed; not implemented | The Analyst holds no grants and reads only as its requester through platform requester-bound calls (ADR-0051); the API authorizes such calls against that person, read-only, with SQL on their own database role. Dependencies pinned: ms-tau-sdk 2.0.3, mainsequence 9.0.15. |
