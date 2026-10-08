@@ -22,7 +22,7 @@ resources:
     kind: harness_agent
     spec:
       source_path: api/tau/main.py
-      llm_provider: openai
+      llm_provider: openai-codex
       llm_model: gpt-5.6-luna
       llm_thinking: medium
       automatic_deployment: true
