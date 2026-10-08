@@ -69,7 +69,7 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     assert resource["access"] == {"branch": "view"}
     spec = resource["spec"]
     assert spec["source_path"] == "api/tau/main.py"
-    assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai", "gpt-5.6-luna", "medium")
+    assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai-codex", "gpt-5.6-luna", "medium")
     assert {e["name"]: e["value"] for e in spec["env_vars"]} == {
         "TAU_EXCLUDE_BASE_TOOLS": "true", "TAU_EXCLUDE_MAINSEQUENCE_MCP": "true"}
     assert "create_app()" in (ROOT / "api/tau/main.py").read_text()
