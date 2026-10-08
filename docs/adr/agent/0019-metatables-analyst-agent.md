@@ -1,5 +1,14 @@
 # ADR 0019: MetaTables Analyst agent
 
+> Amendment (2026-10-08): The API names this branch's Analyst to applications.
+> `GET /runtime-context/` returns `hosted_agent` (`uid`, `name`, `status`) beside
+> `hosted_environment`: the Agent the API's own branch deploys, which the API finds with its
+> workload credentials and caches for an hour like the Environment; a failed lookup is
+> `unavailable` and is not cached. The API's `access` names the Analyst by its key so it can
+> see it. An application's assistant, such as the MetaTables Admin rail, takes the Agent and
+> the Environment from there instead of build values. A re-created Analyst reaches it at the
+> API's next deployment, which the same push starts. Local mode reports neither.
+>
 > Amendment (2026-10-08): [ADR 0020](0020-analyst-reads-as-its-requester.md) replaces
 > the agent's own Reader grants: each tool call is answered as the person the turn
 > serves, so nobody reads more through the agent than they can read directly.

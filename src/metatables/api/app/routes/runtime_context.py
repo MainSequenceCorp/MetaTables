@@ -12,7 +12,7 @@ from metatables.api.app.runtime import data_source_provider
 from metatables.api.app.runtime_control import runtime_instance_id
 from metatables.api.backend.integrations.local_workspace import source_descriptor
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
-from metatables.runtime_contract import HostedEnvironment, RuntimeContext
+from metatables.runtime_contract import HostedAgent, HostedEnvironment, RuntimeContext
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,32 @@ def cached_environment(cache: PlatformCache[UUID, HostedEnvironment], uid: UUID 
     return cache.get(uid, lambda: verified_environment(uid))
 
 
+def branch_agent() -> HostedAgent:
+    """The Harness Agent this API's branch deploys (ADR 0019); a branch deploys at most one.
+
+    A failed lookup raises, so the cache keeps no failure.
+    """
+    from mainsequence.client.agent_runtime_models import Agent
+    from mainsequence.code_repository_context import get_code_repository_context
+
+    branch_uid = get_code_repository_context().code_repository_branch_uid
+    agents = [agent for agent in Agent.filter(timeout=(2, 5))
+              if branch_uid and agent.code_repository_branch_uid == branch_uid]
+    if len(agents) != 1:
+        return HostedAgent(uid=None, status="not_found")
+    return HostedAgent(uid=agents[0].uid, status="verified", name=agents[0].name)
+
+
+def cached_agent(cache: PlatformCache[UUID, HostedAgent], environment_uid: UUID | None) -> HostedAgent:
+    if environment_uid is None:
+        return HostedAgent(uid=None, status="not_configured")
+    try:
+        return cache.get(environment_uid, branch_agent)
+    except Exception:
+        logger.exception("Hosted agent lookup failed")
+        return HostedAgent(uid=None, status="unavailable")
+
+
 @router.get("/runtime-context/", response_model=RuntimeContext, response_model_exclude_unset=True)
 def runtime_context(
     request: Request, response: Response,
@@ -73,6 +99,8 @@ def runtime_context(
         "runtime_instance_id": runtime_instance_id(state) if control else None,
         "api_endpoint": f"http://{state.config.expected_host}" if state.config.local_mode else str(request.base_url).rstrip("/"),
         "hosted_environment": environment,
+        # The Analyst an application's assistant talks to, in the same Environment (ADR 0019).
+        "hosted_agent": None if state.config.local_mode else cached_agent(state.agent_cache, caller.environment_uid),
         "git_source": source_descriptor(workspace.source) if workspace else None,
         "data_source_selection": selection,
         "bootstrap": state.bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.bootstrap else None,

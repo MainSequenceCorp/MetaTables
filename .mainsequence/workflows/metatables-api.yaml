@@ -17,6 +17,10 @@ resources:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE
           level: view
+      # /runtime-context/ tells applications this branch's Analyst (ADR 0019).
+      resources:
+        - key: metatables-analyst-agent
+          level: view
 
   - key: metatables-analyst-agent
     kind: harness_agent
