@@ -181,6 +181,24 @@ def _release_access(release, *, timeout: float = 30.0):
 
 
 def _discover(generation: int, environment_uid: str) -> ApiEndpoint:
+    release, name = _select_release(environment_uid)
+    access = _release_access(release)
+    # Access tokens and admission state are deliberately excluded from this cache.
+    endpoint = ApiEndpoint(_validate_url(access["rpc_url"]), str(release.uid), name, generation)
+    from .transport import remember_release_access
+    remember_release_access(endpoint, access)
+    return endpoint
+
+
+def api_release_uid() -> str:
+    """Return this Environment's MetaTables API release UID without requesting access to it."""
+    from mainsequence.code_repository_context import resolve_organization_environment_uid
+
+    environment_uid = resolve_organization_environment_uid("MetaTables API discovery")
+    return str(_select_release(environment_uid)[0].uid)
+
+
+def _select_release(environment_uid: str):
     from mainsequence.client import CodeRepositoryBranch, ResourceRelease
 
     name = deployment_name()
@@ -210,13 +228,7 @@ def _discover(generation: int, environment_uid: str) -> ApiEndpoint:
         raise ApiNotDeployedError(f"No visible FastAPI deployment named {name!r} in Environment {environment_uid!r}. Apply the API workflow in that Environment.")
     if len(matches) != 1:
         raise ApiResolutionError(f"More than one visible FastAPI deployment named {name!r} in Environment {environment_uid!r}; remove duplicate deployments in that Environment.")
-    release = matches[0]
-    access = _release_access(release)
-    # Access tokens and admission state are deliberately excluded from this cache.
-    endpoint = ApiEndpoint(_validate_url(access["rpc_url"]), str(release.uid), name, generation)
-    from .transport import remember_release_access
-    remember_release_access(endpoint, access)
-    return endpoint
+    return matches[0], name
 
 
 def resolve_api_endpoint() -> ApiEndpoint:

@@ -56,7 +56,7 @@ from .dtype_codec import (
     token_to_pandas_series,
 )
 from .endpoint import api_endpoint_scope, get_api_url, pin_api_endpoint, resolve_api_endpoint
-from .transport import api_loaders, data_request, release_session
+from .transport import api_loaders, data_request, delegated_session, release_session
 
 
 class _MetaTablesBaseObjectOrm(BaseObjectOrm):
@@ -81,6 +81,9 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
 
     @classmethod
     def build_session(cls):
+        delegated = delegated_session()
+        if delegated is not None:
+            return delegated
         token = os.environ.get("METATABLES_LOCAL_TOKEN")
         if token:
             target = urlsplit(cls.get_object_url())

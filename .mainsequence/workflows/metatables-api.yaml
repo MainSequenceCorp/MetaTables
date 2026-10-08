@@ -35,6 +35,8 @@ resources:
           value: "true"
         - name: TAU_EXCLUDE_MAINSEQUENCE_MCP
           value: "true"
+    # The Analyst reads only as the person it serves (ADR 0020); it holds no grants.
+    acts_for_requester: true
     access:
       branch: view
 

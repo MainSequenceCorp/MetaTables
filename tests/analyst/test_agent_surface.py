@@ -22,11 +22,13 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL_NAMES = ["list_namespaces", "list_tables", "deep_search", "describe_table", "run_sql", "preview_rows"]
 
 
-def load_extension():
+def load_extension(**overrides):
     spec = importlib.util.spec_from_file_location(
         "metatables_analyst_extension", ROOT / ".tau/extensions/metatables_analyst/extension.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    for name, value in {"_local_mode": lambda: True, **overrides}.items():
+        setattr(module, name, value)
     registered = []
     module.setup(type("Tau", (), {"register_tool": lambda self, tool: registered.append(tool)})())
     return {tool.name: tool for tool in registered}
@@ -78,6 +80,39 @@ def test_extension_registers_the_five_tools_and_returns_json(monkeypatch):
     assert call(tools["describe_table"], table_uid="t-1") == ({"uid": "t-1"}, {"is_error": False})
     body, details = call(tools["deep_search"], phrases=[])
     assert details == {"is_error": True} and "phrase" in body["error"]
+
+
+def test_hosted_tools_read_only_as_the_person_the_turn_serves(monkeypatch):
+    """ADR 0020: no person, no read; never the Agent's own access; an ended delegation is plain."""
+    clients, runs = [], []
+
+    def platform_client(*, delegation):
+        clients.append(delegation)
+        return f"client:{delegation}"
+
+    async def call_for_requester(client, function, arguments):
+        runs.append((client, function.__name__, arguments))
+        return {"uid": arguments["table_uid"]}
+
+    monkeypatch.setattr(analyst, "call_for_requester", call_for_requester)
+    monkeypatch.setattr(analyst, "describe_table", lambda table_uid: pytest.fail("Ran as the Agent"))
+    hosted = {"_local_mode": lambda: False, "platform_client": platform_client}
+
+    body, details = call(load_extension(**hosted, current_requester=lambda: None)["describe_table"], table_uid="t-1")
+    assert details == {"is_error": True} and "person I am answering" in body["error"]
+    assert clients == [] and runs == []
+
+    tools = load_extension(**hosted, current_requester=lambda: object())
+    assert call(tools["describe_table"], table_uid="t-1") == ({"uid": "t-1"}, {"is_error": False})
+    assert clients == ["required"] and runs == [("client:required", "<lambda>", {"table_uid": "t-1"})]
+
+    async def ended(client, function, arguments):
+        raise PermissionError("requester_binding_invalid")
+
+    monkeypatch.setattr(analyst, "call_for_requester", ended)
+    tools = load_extension(**hosted, current_requester=lambda: object())
+    assert call(tools["describe_table"], table_uid="t-1") == (
+        {"error": "Your access for this request ended. Please ask again."}, {"is_error": True})
 
 
 def test_vendored_skills_load_and_the_skill_scoped_read_follows_their_references(tmp_path):

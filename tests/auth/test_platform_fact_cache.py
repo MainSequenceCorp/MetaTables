@@ -110,6 +110,7 @@ def test_hosted_facts_come_from_each_verified_assertion_without_user_lookup(monk
             raise RequestIdentityError("No authenticated request user is available.")
         return verified[0]
     monkeypatch.setattr(User, "get_logged_user", classmethod(logged_user))
+    monkeypatch.setattr(User, "get_requester", classmethod(lambda cls: None))  # No delegation.
     request = hosted_request()
     caller = boundary.admit_request(request)
     assert (caller.user_uid, caller.active_team_uids, caller.is_admin) == (workload, frozenset({team}), True)

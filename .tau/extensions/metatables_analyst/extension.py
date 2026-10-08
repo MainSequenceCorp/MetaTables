@@ -1,7 +1,7 @@
-"""Tau adapter for the MetaTables Analyst tools (ADR 0019).
+"""Tau adapter for the MetaTables Analyst tools (ADR 0019, ADR 0020).
 
-The tools live in ``metatables.analyst``; this module only declares their schemas
-and returns their JSON results to the model.
+The tools live in ``metatables.analyst``; this module only declares their schemas,
+runs hosted tools for the person the turn serves, and returns their JSON results.
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from ms_tau_sdk import current_requester, platform_client
+from ms_tau_sdk.settings import get_settings
 from tau_agent.messages import TextContent
 from tau_agent.tools import AgentTool, AgentToolResult
 
@@ -150,13 +152,31 @@ TOOLS: list[tuple[str, str, str, dict[str, Any], Callable[..., dict[str, Any]]]]
 ]
 
 
+NOBODY_SERVED = "I read MetaTables only with the access of the person I am answering. Ask me in your own conversation."
+ACCESS_ENDED = "Your access for this request ended. Please ask again."
+
+
+def _local_mode() -> bool:
+    return get_settings().local_mode
+
+
 def _adapter(name: str, function: Callable[..., dict[str, Any]]):
     async def execute(tool_call_id, arguments: Mapping[str, Any], signal=None, on_update=None):
         del tool_call_id, on_update
         if signal is not None and signal.is_cancelled():
             return AgentToolResult(content=[TextContent(text="Cancelled.")], details={"is_error": True})
         try:
-            result = await asyncio.to_thread(function, **dict(arguments))
+            if _local_mode():
+                # The local Analyst runs as the developer who started it.
+                result = await asyncio.to_thread(function, **dict(arguments))
+            elif current_requester() is None:
+                # Hosted, it reads only as the person it serves (ADR 0020), never as itself.
+                result = {"error": NOBODY_SERVED}
+            else:
+                result = await analyst.call_for_requester(
+                    platform_client(delegation="required"), function, dict(arguments))
+        except PermissionError:
+            result = {"error": ACCESS_ENDED}
         except (TypeError, ValueError) as exc:
             result = {"error": str(exc)}
         except Exception as exc:

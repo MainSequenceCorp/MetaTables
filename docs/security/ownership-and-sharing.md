@@ -71,10 +71,11 @@ through a Team an Organization admin adds it to:
 - A workload User whose workload was deleted is inactive and cannot be granted.
 
 The MetaTables Analyst ([ADR 0019](../adr/agent/0019-metatables-analyst-agent.md))
-is such a workload: it reads as its Agent's workload User and never writes. Until
-that User holds Reader on tables or namespaces, granted in Admin, the Analyst sees
-nothing. The Agent's manager can grant Reader on any table they can read. Everyone who can
-use the Analyst reads what those grants allow.
+is a workload that holds no grants: it reads as the person it is answering
+([ADR 0020](../adr/agent/0020-analyst-reads-as-its-requester.md)), with that person's own
+and Team grants, and never writes. An Organization admin reads through it only what they
+are granted. Do not grant its workload User Reader: everyone who can use the Analyst
+could then read those tables through it.
 
 ## Who you can find
 

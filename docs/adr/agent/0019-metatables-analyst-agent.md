@@ -1,8 +1,8 @@
 # ADR 0019: MetaTables Analyst agent
 
-> Proposed change (2026-10-06): [ADR 0020](0020-analyst-reads-as-its-requester.md)
-> would drop the agent's own Reader grants: each tool call would be answered as the
-> person who asked, so nobody reads more through the agent than they can read directly.
+> Amendment (2026-10-08): [ADR 0020](0020-analyst-reads-as-its-requester.md) replaces
+> the agent's own Reader grants: each tool call is answered as the person the turn
+> serves, so nobody reads more through the agent than they can read directly.
 >
 > Amendment (2026-10-06): One workflow deploys the API and the agent.
 > `.mainsequence/workflows/metatables-api.yaml` declares the `harness_agent` beside the
@@ -51,14 +51,14 @@ combines them.
 ## Decision
 
 The MetaTables Analyst is a Main Sequence Harness Agent deployed from this
-repository. It reads MetaTables through the API under its own identity, which holds
-Reader and never Writer. It can discover, describe and query tables; the database
+repository. It reads MetaTables through the API as the person each turn serves
+(ADR 0020) and never writes. It can discover, describe and query tables; the database
 refuses anything else.
 
 | Part | Rule |
 | --- | --- |
 | Runtime | `ms-tau-sdk` 2.0.7, `openai` / `gpt-5.6-luna`, thinking `medium`. |
-| Identity | The agent's own platform identity, granted Reader on chosen namespaces. |
+| Identity | The person each turn serves (ADR 0020); the agent's own identity holds no grants. |
 | Tools | The six tools below and the SDK's skill-scoped `read`. No shell, file writes or Main Sequence MCP. |
 | Instructions | `.tau/SYSTEM.md` covers MetaTables; vendored `pg-aiguide` skills cover PostgreSQL and TimescaleDB. |
 
@@ -143,8 +143,8 @@ a dependency of `mainsequence-metatable`.
 
 ## Consequences
 
-- Anyone who can use the agent reads what its identity can read. Sharing the agent
-  shares those namespaces, so its Reader grants are chosen per Environment.
+- Anyone who uses the agent reads only what they can read directly (ADR 0020), so
+  sharing the agent shares no data.
 - The agent needs no SQL allowlist: the database enforces its grants.
 - A deep search costs several search calls and a few table reads per question; the
   phrase and candidate counts are bounded.
