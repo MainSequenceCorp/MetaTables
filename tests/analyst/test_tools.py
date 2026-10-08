@@ -1,26 +1,29 @@
-"""The Analyst tools compose client reads into what the agent needs (ADR 0019)."""
+"""The Analyst tools compose API reads into what the agent needs (ADR 0019, ADR 0021)."""
 
 from __future__ import annotations
 
-import datetime
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from metatables import MetaTable, TableSearchResult, TimeIndexMetaTable, analyst
-from metatables.models import MetaTableColumnPayload, TableSearchHit
+from metatables import analysis
 
 
 def table(uid, identifier, *, namespace="markets", time_indexed=False, schema="public"):
-    return MetaTable(
-        uid=uid, identifier=identifier, namespace=namespace, description=f"{identifier} rows",
-        management_mode="external_registered", physical_schema=schema,
-        physical_table_name=identifier, time_indexed=time_indexed, data_source_uid="source-1",
-        data_source={"uid": "source-1", "class_type": "timescale"},
-        columns=[MetaTableColumnPayload(name="price", data_type="float64", ordinal_position=2),
-                 MetaTableColumnPayload(name="time_index", data_type="datetime", ordinal_position=1,
-                                        description="UTC close")],
-    )
+    return {
+        "uid": uid, "identifier": identifier, "namespace": namespace, "description": f"{identifier} rows",
+        "physical_schema": schema, "physical_table_name": identifier, "time_indexed": time_indexed,
+        "labels": ["fixed-income"], "data_source_uid": "source-1",
+        "data_source": {"uid": "source-1", "class_type": "timescale"},
+        "columns": [{"name": "price", "data_type": "float64", "ordinal_position": 2},
+                    {"name": "time_index", "data_type": "datetime", "ordinal_position": 1,
+                     "description": "UTC close"}],
+        "time_indexed_profile": {
+            "time_index_name": "time_index", "index_names": ["time_index", "isin"], "cadence": "1d",
+            "earliest_index_value": "2024-01-02T00:00:00", "last_time_index_value": "2026-10-03T00:00:00",
+        } if time_indexed else None,
+    }
 
 
 TABLES = {
@@ -40,55 +43,52 @@ GRAPHS = {
                    "source_columns": ["isin", "time_index"], "target_columns": ["isin", "time_index"]}],
     },
 }
+HITS = {
+    "bond prices": [("t-prices", ["price"]), ("t-quotes", [])],
+    "sovereign debt": [("t-bonds", []), ("t-prices", ["price"])],
+}
 
 
 @pytest.fixture
-def catalog(monkeypatch):
-    searches, queries = [], []
-    hits = {
-        "bond prices": [("t-prices", ["price"]), ("t-quotes", [])],
-        "sovereign debt": [("t-bonds", []), ("t-prices", ["price"])],
-    }
+def catalog():
+    """A stand-in for the API's REST contracts, recording every call."""
+    calls = []
 
-    def search(cls, q, *, limit=20, **filters):
-        searches.append((q, limit, filters))
-        return TableSearchResult(q=q, semantic=q != "sovereign debt", hits=[
-            TableSearchHit(table=TABLES[uid], score=1.0 / rank, matched_columns=columns)
-            for rank, (uid, columns) in enumerate(hits.get(q, []), 1)])
-
-    def get_by_uid(cls, uid, timeout=None, **filters):
-        if uid not in TABLES:
+    def api(method, path, *, params=None, json=None):
+        calls.append((method, path, params, json))
+        parts = path.strip("/").split("/")
+        if path == "/meta-tables/search/":
+            return {"q": params["q"], "semantic": params["q"] != "sovereign debt", "results": [
+                {"table": TABLES[uid], "score": 1.0 / rank, "matched_columns": columns}
+                for rank, (uid, columns) in enumerate(HITS.get(params["q"], []), 1)]}
+        if path.startswith("/meta-tables/?") or path == "/meta-tables/":
+            offset = int(parse_qs(urlsplit(path).query).get("offset", ["0"])[0])
+            rows = list(TABLES.values())[offset:offset + 2]
+            following = f"https://api.example.test/meta-tables/?offset={offset + 2}&limit=2"
+            return {"count": len(TABLES), "results": rows,
+                    "next": following if offset + 2 < len(TABLES) else None}
+        if path == "/meta-tables/run-query/":
+            if "other_source" in json["sql"]:
+                raise RuntimeError("409 data_source_not_selected_runtime")
+            return {"ok": True, "results": [{"n": 3}], "truncated": False, "row_count": 1}
+        if parts[-1] == "read":
+            return {"rows": []}
+        if parts[-1] == "schema-graph":
+            return GRAPHS.get(parts[1], {"nodes": [], "edges": []})
+        if parts[1] not in TABLES:
             raise RuntimeError("MetaTable not found.")
-        if cls is TimeIndexMetaTable:
-            return SimpleNamespace(time_indexed_profile=SimpleNamespace(
-                time_index_name="time_index", index_names=["time_index", "isin"], cadence="1d",
-                earliest_index_value=datetime.datetime(2024, 1, 2),
-                last_time_index_value=datetime.datetime(2026, 10, 3)))
-        return TABLES[uid]
+        return TABLES[parts[1]]
 
-    def run_query(self, sql, *, max_rows=None, statement_timeout_ms=None, timeout=None):
-        queries.append((self.uid, sql, max_rows, statement_timeout_ms))
-        if "other_source" in sql:
-            raise RuntimeError("409 data_source_not_selected_runtime")
-        return {"ok": True, "results": [{"n": 3}], "truncated": False, "row_count": 1}
-
-    monkeypatch.setattr(MetaTable, "search", classmethod(search))
-    monkeypatch.setattr(MetaTable, "get_by_uid", classmethod(get_by_uid))
-    monkeypatch.setattr(MetaTable, "get_schema_graph",
-                        lambda self, **_: GRAPHS.get(self.uid, {"nodes": [], "edges": []}))
-    monkeypatch.setattr(MetaTable, "run_query", run_query)
-    monkeypatch.setattr(MetaTable, "iter_filter", classmethod(
-        lambda cls, max_items=None, **filters: iter(list(TABLES.values())[:max_items])))
-    return SimpleNamespace(searches=searches, queries=queries)
+    return SimpleNamespace(api=api, calls=calls)
 
 
 def test_deep_search_merges_phrases_and_describes_the_best_candidates(catalog):
-    result = analyst.deep_search(["bond prices", " sovereign  debt ", "Bond Prices", "SOVEREIGN DEBT"],
-                                 namespace="markets", describe=2)
+    result = analysis.deep_search(catalog.api, ["bond prices", " sovereign  debt ", "Bond Prices", "SOVEREIGN DEBT"],
+                                  namespace="markets", describe=2)
 
     assert result["phrases"] == ["bond prices", "sovereign debt"]
-    assert [q for q, _, _ in catalog.searches] == result["phrases"]
-    assert all(filters == {"namespace": "markets"} for _, _, filters in catalog.searches)
+    searches = [params for _, path, params, _ in catalog.calls if path == "/meta-tables/search/"]
+    assert searches == [{"q": phrase, "limit": 10, "namespace": "markets"} for phrase in result["phrases"]]
     assert result["keyword_only_phrases"] == ["sovereign debt"]
     candidates = {c["uid"]: c for c in result["candidates"]}
     assert [c["uid"] for c in result["candidates"]][:2] == ["t-prices", "t-bonds"]
@@ -103,15 +103,16 @@ def test_deep_search_merges_phrases_and_describes_the_best_candidates(catalog):
 
 def test_deep_search_requires_one_to_six_phrases(catalog):
     with pytest.raises(ValueError):
-        analyst.deep_search([" ", ""])
+        analysis.deep_search(catalog.api, [" ", ""])
     with pytest.raises(ValueError):
-        analyst.deep_search([f"phrase {n}" for n in range(7)])
+        analysis.deep_search(catalog.api, [f"phrase {n}" for n in range(7)])
 
 
 def test_describe_table_reports_engine_time_coverage_and_keys_both_ways(catalog):
-    detail = analyst.describe_table("t-prices")
+    detail = analysis.describe_table(catalog.api, "t-prices")
 
     assert detail["physical_name"] == "public.bond_prices" and detail["engine"] == "timescale"
+    assert detail["labels"] == ["fixed-income"]
     assert [c["name"] for c in detail["columns"]] == ["time_index", "price"]
     assert detail["time_index"] == {"name": "time_index", "index_names": ["time_index", "isin"],
                                     "cadence": "1d", "earliest": "2024-01-02T00:00:00",
@@ -120,36 +121,40 @@ def test_describe_table_reports_engine_time_coverage_and_keys_both_ways(catalog)
                                        "table_uid": "t-issuers", "table_columns": ["uid"]}]
     assert detail["referenced_by"] == [{"columns": ["isin", "time_index"], "table": "public.trades",
                                         "table_uid": "t-trades", "table_columns": ["isin", "time_index"]}]
-    assert analyst.describe_table("missing") == {"error": "MetaTable not found.", "table_uid": "missing"}
+    assert ("GET", "/meta-tables/t-prices/schema-graph", {"depth": 1, "include_incoming": "true"}, None) in catalog.calls
+    assert analysis.describe_table(catalog.api, "missing") == {"error": "MetaTable not found.", "table_uid": "missing"}
 
 
 def test_run_sql_passes_limits_and_points_other_sources_to_preview_rows(catalog):
-    result = analyst.run_sql("t-prices", "select count(*) as n from public.bond_prices", max_rows=10)
+    result = analysis.run_sql(catalog.api, "t-prices", "select count(*) as n from public.bond_prices", max_rows=10)
 
     assert result == {"data_source_uid": "source-1", "rows": [{"n": 3}], "row_count": 1,
                       "truncated": False, "max_rows": 10}
-    assert catalog.queries[0][2:] == (10, 15000)
-    failed = analyst.run_sql("t-prices", "select * from other_source")
+    assert catalog.calls[-1][3] == {"sql": "select count(*) as n from public.bond_prices",
+                                    "data_source_uid": "source-1",
+                                    "limits": {"max_rows": 10, "statement_timeout_ms": 15000}}
+    failed = analysis.run_sql(catalog.api, "t-prices", "select * from other_source")
     assert "data_source_not_selected_runtime" in failed["error"] and "preview_rows" in failed["hint"]
     for bad in ({"max_rows": 0}, {"max_rows": 1001}, {"statement_timeout_ms": 60001}):
         with pytest.raises(ValueError):
-            analyst.run_sql("t-prices", "select 1", **bad)
+            analysis.run_sql(catalog.api, "t-prices", "select 1", **bad)
     with pytest.raises(ValueError):
-        analyst.run_sql("t-prices", "  ")
+        analysis.run_sql(catalog.api, "t-prices", "  ")
 
 
-def test_list_tables_groups_by_namespace_and_reports_truncation(catalog):
-    result = analyst.list_tables(limit=3)
+def test_list_tables_follows_pages_groups_by_namespace_and_reports_truncation(catalog):
+    result = analysis.list_tables(catalog.api, limit=3)
 
     assert result["count"] == 3 and result["truncated"] is True
     assert [t["identifier"] for t in result["namespaces"]["markets"]] == ["bond_prices", "bonds", "bond_quotes"]
+    # Pagination links name the API's host; only their path and query are followed.
+    assert [path for _, path, _, _ in catalog.calls] == ["/meta-tables/", "/meta-tables/?offset=2&limit=2"]
 
 
-def test_preview_rows_bounds_the_read(catalog, monkeypatch):
-    calls = []
-    monkeypatch.setattr(MetaTable, "read_rows", lambda self, **kwargs: calls.append(kwargs) or {"rows": []})
-
-    assert analyst.preview_rows("t-bonds", filters=[{"column": "isin", "value": "X"}], limit=5) == {"rows": []}
-    assert calls == [{"columns": None, "filters": [{"column": "isin", "value": "X"}], "order_by": None, "limit": 5}]
+def test_preview_rows_bounds_the_read(catalog):
+    assert analysis.preview_rows(catalog.api, "t-bonds", filters=[{"column": "isin", "value": "X"}], limit=5) == {"rows": []}
+    assert catalog.calls == [("POST", "/meta-tables/t-bonds/read/", None, {
+        "columns": None, "filters": [{"column": "isin", "value": "X"}], "order_by": [],
+        "limit": 5, "offset": 0, "statement_timeout_ms": 15000})]
     with pytest.raises(ValueError):
-        analyst.preview_rows("t-bonds", limit=201)
+        analysis.preview_rows(catalog.api, "t-bonds", limit=201)

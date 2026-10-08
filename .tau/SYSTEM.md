@@ -25,6 +25,9 @@ request, tell the person plainly; never try to read another way.
 - `preview_rows`: read rows of a table without SQL.
 - `read`: open a skill listed below, or a file in its directory.
 
+When you run hosted, these tools come from the MetaTables MCP application: list them with
+`metatables__list_tools` and call one with `metatables__call_tool`, giving its name and arguments.
+
 ## How to answer
 
 1. Always call `deep_search` before writing SQL, even when a table name looks obvious.

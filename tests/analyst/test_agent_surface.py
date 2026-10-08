@@ -16,7 +16,7 @@ from ms_tau_sdk.tools.skill_read import create_skill_read_tool  # noqa: E402
 from tau_coding.resources import TauResourcePaths  # noqa: E402
 from tau_coding.skills import load_skills_with_diagnostics  # noqa: E402
 
-from metatables import analyst  # noqa: E402
+from metatables import analysis, analyst  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL_NAMES = ["list_namespaces", "list_tables", "deep_search", "describe_table", "run_sql", "preview_rows"]
@@ -53,12 +53,17 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     for row in workflow["resources"]:
         by_kind.setdefault(row["kind"], []).append(row)
     [api], [resource] = by_kind["fastapi"], by_kind["harness_agent"]
-    assert api["key"] == "metatables-api" and resource["key"] == "metatables-analyst-agent"
+    assert api["key"] == "metatables" and resource["key"] == "metatables-analyst-agent"
+    # The API serves the read tools over MCP and the hosted agent uses them as the person
+    # each turn serves (ADR 0020, ADR 0021).
+    assert api["spec"]["mcp_enabled"] is True
+    assert resource["spec"]["mcp_applications"] == [{"resource": "metatables"}]
+    assert resource["acts_for_requester"] is True
     steps = workflow["execution"]["steps"]
     assert steps["agent_image"] == {"prepare_image": "metatables-analyst-agent"}
     assert steps["deploy_agent"] == {"deploy": "metatables-analyst-agent", "image_from": "agent_image",
                                      "needs": ["agent_image", "deploy_api"]}
-    # The agent finds and calls the API release as its own workload User; it never reads Secrets.
+    # The agent never reads Secrets.
     assert resource["access"] == {"branch": "view"}
     spec = resource["spec"]
     assert spec["source_path"] == "api/tau/main.py"
@@ -70,49 +75,26 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     assert (ROOT / "AGENTS.md").read_text().count("## CodeRepository-Specific Instructions") == 1
 
 
-def test_extension_registers_the_five_tools_and_returns_json(monkeypatch):
+def test_local_extension_registers_the_shared_tools_and_returns_json(monkeypatch):
     tools = load_extension()
     assert sorted(tools) == sorted(TOOL_NAMES)
-    assert all(tool.parameters["type"] == "object" for tool in tools.values())
+    assert all(tool.parameters == spec.parameters for spec in analysis.TOOLS for tool in [tools[spec.name]])
 
-    monkeypatch.setattr(analyst, "describe_table", lambda table_uid: {"uid": table_uid})
-    tools = load_extension()
-    assert call(tools["describe_table"], table_uid="t-1") == ({"uid": "t-1"}, {"is_error": False})
+    def local_api(method, path, *, params=None, json=None):
+        if path.endswith("/schema-graph"):
+            return {"nodes": [], "edges": []}
+        return {"uid": "t-1", "identifier": "prices", "columns": []}
+
+    monkeypatch.setattr(analyst, "local_api", local_api)
+    body, details = call(tools["describe_table"], table_uid="t-1")
+    assert (body["uid"], body["identifier"], details) == ("t-1", "prices", {"is_error": False})
     body, details = call(tools["deep_search"], phrases=[])
     assert details == {"is_error": True} and "phrase" in body["error"]
 
 
-def test_hosted_tools_read_only_as_the_person_the_turn_serves(monkeypatch):
-    """ADR 0020: no person, no read; never the Agent's own access; an ended delegation is plain."""
-    clients, runs = [], []
-
-    def platform_client(*, delegation):
-        clients.append(delegation)
-        return f"client:{delegation}"
-
-    async def call_for_requester(client, function, arguments):
-        runs.append((client, function.__name__, arguments))
-        return {"uid": arguments["table_uid"]}
-
-    monkeypatch.setattr(analyst, "call_for_requester", call_for_requester)
-    monkeypatch.setattr(analyst, "describe_table", lambda table_uid: pytest.fail("Ran as the Agent"))
-    hosted = {"_local_mode": lambda: False, "platform_client": platform_client}
-
-    body, details = call(load_extension(**hosted, current_requester=lambda: None)["describe_table"], table_uid="t-1")
-    assert details == {"is_error": True} and "person I am answering" in body["error"]
-    assert clients == [] and runs == []
-
-    tools = load_extension(**hosted, current_requester=lambda: object())
-    assert call(tools["describe_table"], table_uid="t-1") == ({"uid": "t-1"}, {"is_error": False})
-    assert clients == ["required"] and runs == [("client:required", "<lambda>", {"table_uid": "t-1"})]
-
-    async def ended(client, function, arguments):
-        raise PermissionError("requester_binding_invalid")
-
-    monkeypatch.setattr(analyst, "call_for_requester", ended)
-    tools = load_extension(**hosted, current_requester=lambda: object())
-    assert call(tools["describe_table"], table_uid="t-1") == (
-        {"error": "Your access for this request ended. Please ask again."}, {"is_error": True})
+def test_hosted_extension_registers_nothing_because_tools_come_from_the_api_mcp():
+    """Tau connects MCP applications only in hosted sessions (ADR 0021)."""
+    assert load_extension(_local_mode=lambda: False) == {}
 
 
 def test_vendored_skills_load_and_the_skill_scoped_read_follows_their_references(tmp_path):

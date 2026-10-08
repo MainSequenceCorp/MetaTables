@@ -3,74 +3,19 @@
 import os
 import threading
 import time
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 from weakref import WeakKeyDictionary
 
 import requests
 from urllib3.util import Timeout
 
-from .endpoint import (
-    ApiEndpoint,
-    ApiResolutionError,
-    _release_access,
-    _validate_url,
-    api_endpoint_scope,
-    deployment_name,
-    resolve_api_endpoint,
-)
+from .endpoint import ApiResolutionError, _release_access, _validate_url, resolve_api_endpoint
 
 _lock = threading.RLock()
 _credentials = WeakKeyDictionary()
 _sessions = threading.local()
-# A delegated operation's calls leave only through its sender (ADR 0020). This
-# host never resolves, so a request that skipped the sender would fail closed.
-DELEGATED_API_URL = "https://delegated.metatables.invalid"
-_delegated_send = ContextVar("metatables_delegated_send", default=None)
-
-
-class DelegatedSession(requests.Session):
-    """Send each request as a path on the API release, through the operation's sender."""
-
-    def __init__(self, send):
-        super().__init__()
-        self._send = send
-
-    def request(self, method, url, params=None, data=None, json=None, files=None, timeout=None, **_):
-        if files:
-            raise ValueError("A delegated MetaTables call sends no files.")
-        target = urlsplit(url)
-        # Pagination links name the API's own host; only their path and query are reused.
-        query = parse_qsl(target.query, keep_blank_values=True)
-        for key, value in (params or {}).items():
-            query += [(key, item) for item in value] if isinstance(value, (list, tuple)) else [(key, value)]
-        if isinstance(timeout, tuple):  # requests' (connect, read) pair
-            timeout = sum(part for part in timeout if part is not None)
-        return self._send(method.upper(), target.path or "/", params=query or None, json=json,
-                          content=data, timeout=timeout if isinstance(timeout, (int, float)) else None)
-
-
-@contextmanager
-def delegated_api(send, release_uid: str):
-    """Send this operation's MetaTables calls through ``send`` to API release ``release_uid``.
-
-    ``send(method, path, *, params, json, content, timeout)`` returns a ``requests.Response``.
-    No platform or release credential is read: the sender's owner attaches its own.
-    """
-    token = _delegated_send.set(send)
-    try:
-        with api_endpoint_scope(ApiEndpoint(DELEGATED_API_URL, release_uid, deployment_name())):
-            yield
-    finally:
-        _delegated_send.reset(token)
-
-
-def delegated_session():
-    send = _delegated_send.get()
-    return None if send is None else DelegatedSession(send)
 
 
 def _after_fork():
@@ -107,8 +52,6 @@ class ApiLoaders:
         from mainsequence.client import ResourceRelease
         from mainsequence.client.utils import AuthError, loaders
 
-        if _delegated_send.get() is not None:
-            return {}
         endpoint = resolve_api_endpoint()
         target = urlsplit(endpoint.url)
         if os.environ.get("METATABLES_LOCAL_TOKEN") and target.scheme == "http" and target.hostname == "127.0.0.1":
@@ -159,11 +102,6 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
     limit = DEFAULT_LIMITS.deadline_seconds
     if time_out is not None:
         limit = min(limit, sum(time_out) if isinstance(time_out, tuple) else time_out)
-    if isinstance(s, DelegatedSession):
-        response = s.request(r_type, url, **(payload or {}), timeout=remaining_seconds(limit))
-        if len(response.content) > DEFAULT_LIMITS.max_response_bytes:
-            raise TransferLimitError("transfer_response_too_large")
-        return response
     deadline = time.monotonic() + remaining_seconds(limit)
     refreshed = False
     # Do not copy SDK adapters: they may retry POST, PUT and DELETE internally.

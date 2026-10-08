@@ -1,7 +1,7 @@
 api_version: "2.3.0"
 name: metatables-api
 resources:
-  - key: metatables-api
+  - key: metatables
     kind: fastapi
     spec:
       source_path: api/metatables/main.py
@@ -11,6 +11,8 @@ resources:
         tag_regex: null
       min_scale: 1
       revision_retention_count: 3
+      # The Analyst's read tools, served at /mcp (ADR 0021).
+      mcp_enabled: true
     access:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE
@@ -30,6 +32,9 @@ resources:
       revision_retention_count: 3
       cpu_request: "1"
       memory_request: 2Gi
+      # Hosted tools come from the API's MCP endpoint (ADR 0021).
+      mcp_applications:
+        - resource: metatables
       env_vars:
         - name: TAU_EXCLUDE_BASE_TOOLS
           value: "true"
@@ -59,7 +64,7 @@ resources:
 execution:
   steps:
     image:
-      prepare_image: metatables-api
+      prepare_image: metatables
 
     agent_image:
       prepare_image: metatables-analyst-agent
@@ -70,7 +75,7 @@ execution:
       needs: [image]
 
     deploy_api:
-      deploy: metatables-api
+      deploy: metatables
       image_from: image
       needs: [migrate]
 

@@ -5,8 +5,11 @@ Status: Accepted.
 Implementation status: implemented on `development`; not deployed. It builds on platform
 ADR-0051 (requester-bound access, implemented 2026-10-06), ms-tau-sdk 2.0.7 for the
 Analyst and mainsequence 9.0.19, whose `User.get_requester()` the API reads. Tests cover
-admission through real signed assertions and the hosted tools against the API through a
-stand-in delegated client; a hosted turn has not run.
+admission through real signed assertions; a hosted turn has not run.
+
+> Amendment (2026-10-08): [ADR 0021](0021-api-serves-the-analyst-tools-over-mcp.md) moves
+> the hosted tools into the API's MCP endpoint. The platform sends each MCP call with the
+> person's delegation, so the Analyst holds no MetaTables code path of its own.
 
 Owner: this repository. The Analyst's tools and the API's authorization change together.
 
@@ -41,11 +44,11 @@ answers each Analyst call with exactly that person's access.
 | --- | --- |
 | Enablement | The Analyst's resource declares `acts_for_requester: true`, which takes effect only when the pusher is an Organization admin; otherwise the Agent fails before it deploys. An admin can also set it on the Agent's workload User. |
 | Requester | `current_requester()` (ms-tau-sdk) names the person the turn serves, or nobody: an Agent caller, the platform's own calls and local mode have none. |
-| Calls | Every MetaTables call from a hosted tool goes through `platform_client(delegation="required").call_release()` to the API release of the Agent's Environment, found by name. The platform signs the API's caller assertion with the Analyst as caller and the person as `requester`. |
+| Calls | The hosted Analyst calls the API's MCP tools (ADR 0021), declared as `mcp_applications`. The platform signs the API's caller assertion with the Analyst as caller and the person as `requester`. |
 | Authorization | For a call that carries a requester, `User.get_requester()` (mainsequence SDK), the API authorizes against that person: their direct and Team grants. The claim also carries the person's admin flag; MetaTables ignores it on these calls, so an Organization admin reads through the Analyst only what they are granted. |
 | SQL | `run-query` runs on the requester's own database role (ADR 0007), so the database enforces that person's grants and nothing parses SQL. |
 | Reads only | A call that carries a requester may use safe methods and the `run-query` and `read` POST routes, which run in read-only transactions; anything else is refused with 403. |
-| No requester | Without a requester, or when the platform ends the binding (the turn ended, the access was removed, more than 24 hours passed), the tool says the request cannot be served and never falls back to the Analyst's own access. Holding no grants makes that fallback empty anyway. |
+| No requester | Without a requester a call is the Analyst's own, and its workload User holds no grants, so it finds nothing. When the platform ends the delegation (the turn ended, the access was removed, more than 24 hours passed), the call is refused, never retried as the Analyst. |
 | Audit | The requester is the actor of every grant check and SQL statement. |
 
 Local mode is unchanged: the local Analyst already runs as the developer.

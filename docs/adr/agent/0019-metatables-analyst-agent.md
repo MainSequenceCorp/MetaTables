@@ -4,6 +4,10 @@
 > the agent's own Reader grants: each tool call is answered as the person the turn
 > serves, so nobody reads more through the agent than they can read directly.
 >
+> Amendment (2026-10-08): [ADR 0021](0021-api-serves-the-analyst-tools-over-mcp.md) serves
+> the six tools from the API at `/mcp`. Hosted, the agent uses them through
+> `mcp_applications`; its extension registers them only in a local `ms-tau` session.
+>
 > Amendment (2026-10-06): One workflow deploys the API and the agent.
 > `.mainsequence/workflows/metatables-api.yaml` declares the `harness_agent` beside the
 > FastAPI and its migration Job; its execution graph prepares the agent's own image and
@@ -59,7 +63,7 @@ refuses anything else.
 | --- | --- |
 | Runtime | `ms-tau-sdk` 2.0.7, `openai` / `gpt-5.6-luna`, thinking `medium`. |
 | Identity | The person each turn serves (ADR 0020); the agent's own identity holds no grants. |
-| Tools | The six tools below and the SDK's skill-scoped `read`. No shell, file writes or Main Sequence MCP. |
+| Tools | The six tools below, served by the API over MCP when hosted (ADR 0021), and the SDK's skill-scoped `read`. No shell, file writes or Main Sequence MCP. |
 | Instructions | `.tau/SYSTEM.md` covers MetaTables; vendored `pg-aiguide` skills cover PostgreSQL and TimescaleDB. |
 
 ### Tools

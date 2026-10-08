@@ -21,9 +21,12 @@ This repository also deploys the MetaTables Analyst, a Harness Agent that finds,
 and queries MetaTables read-only ([ADR 0019](docs/adr/agent/0019-metatables-analyst-agent.md)).
 Its runtime instructions are `.tau/SYSTEM.md`; the sections above are for developers.
 
-- Tools: `.tau/extensions/metatables_analyst/extension.py` adapts the functions in
-  `src/metatables/analyst/` (`list_namespaces`, `list_tables`, `deep_search`,
-  `describe_table`, `run_sql`, `preview_rows`). Keep logic in the package and the extension thin.
+- Tools: `src/metatables/analysis.py` holds the six read tools (`list_namespaces`, `list_tables`,
+  `deep_search`, `describe_table`, `run_sql`, `preview_rows`) over the API's REST contracts. The
+  hosted API serves them over MCP at `/mcp` (`src/metatables/api/app/mcp.py`,
+  [ADR 0021](docs/adr/agent/0021-api-serves-the-analyst-tools-over-mcp.md)), which the hosted agent
+  declares as `mcp_applications`; `.tau/extensions/metatables_analyst/extension.py` registers them
+  only in a local `ms-tau` session. Keep logic in `metatables.analysis` and the adapters thin.
 - Skills: `discover-tables` and `analyze-with-sql` in `.agents/skills/`, declared in
   `.agents/agent_card.json`; vendored pg-aiguide skills in `.tau/skills/` (see
   `PG_AIGUIDE_SOURCE`). `.agents/skills/ms_tau_sdk/` is managed by
