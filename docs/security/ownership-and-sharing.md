@@ -73,7 +73,7 @@ through a Team an Organization admin adds it to:
 The MetaTables Analyst ([ADR 0019](../adr/agent/0019-metatables-analyst-agent.md))
 is such a workload: it reads as its Agent's workload User and never writes. Until
 that User holds Reader on tables or namespaces, granted in Admin, the Analyst sees
-nothing. Its manager can grant Reader on any table they can read. Everyone who can
+nothing. The Agent's manager can grant Reader on any table they can read. Everyone who can
 use the Analyst reads what those grants allow.
 
 ## Who you can find

@@ -63,6 +63,12 @@ def logged_user():
         raise HTTPException(status_code=401, detail="Caller assertion is required.") from None
 
 
+def missing_platform_facts(identity) -> list[str]:
+    """Name the admin and Team facts that an SDK User response left out."""
+    return [name for name in ("is_organization_admin", "active_team_uids")
+            if getattr(identity, name, None) is None]
+
+
 def platform_facts(identity):
     """Consume facts supplied by SDK User responses for the already verified caller."""
     admin = getattr(identity, "is_organization_admin", None)
