@@ -125,7 +125,7 @@ linkify-it-py==2.2.0
     # via markdown-it-py
 loguru==0.7.3
     # via fastembed
-mainsequence==9.0.15
+mainsequence==9.0.19
     # via mainsequence-metatable
 mako==1.4.3
     # via alembic
@@ -148,7 +148,7 @@ more-itertools==11.1.0
     # via
     #   jaraco-classes
     #   jaraco-functools
-ms-tau-sdk==2.0.3
+ms-tau-sdk==2.0.6
     # via mainsequence-metatable
 numpy==2.5.3
     # via
