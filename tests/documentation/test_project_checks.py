@@ -1,4 +1,7 @@
 """Maintained docs, supported capabilities, and import ownership are release gates."""
+import ast
+from pathlib import Path
+
 from scripts.build_reference import check as check_reference
 from scripts.check_boundaries import check as check_boundaries
 from scripts.check_client_api_coverage import check as check_capabilities
@@ -11,6 +14,21 @@ def test_documentation_links_and_python_snippets():
 
 def test_generated_reference_matches_current_application():
     assert check_reference() == []
+
+
+def test_equal_literals_share_one_member_order():
+    # Literal equality ignores order and typing caches unions, so `Literal[...] | None`
+    # reuses whichever order the process built first and the OpenAPI enum would
+    # depend on import order.
+    orders = {}
+    for path in sorted((Path(__file__).resolve().parents[2] / 'src/metatables').rglob('*.py')):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Subscript) and getattr(node.value, 'id', None) == 'Literal':
+                members = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+                if all(isinstance(member, ast.Constant) for member in members):
+                    values = tuple(member.value for member in members)
+                    orders.setdefault(frozenset(values), {}).setdefault(values, f'{path}:{node.lineno}')
+    assert [sites for sites in orders.values() if len(sites) > 1] == []
 
 
 def test_dependency_ownership():

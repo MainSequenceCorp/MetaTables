@@ -178,7 +178,7 @@ def _storage_time_indexed_contract(storage: Any) -> tuple[str, list[str], dict[s
     )
 
 
-MetaTableManagementMode = Literal["external_registered", "platform_managed"]
+MetaTableManagementMode = Literal["platform_managed", "external_registered"]
 MetaTableSchemaManagementMode = Literal[
     "backend_managed",
     "alembic_managed",
