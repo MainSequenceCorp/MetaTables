@@ -4,7 +4,7 @@ Status: Proposed.
 
 Implementation status: not implemented. Every dependency is available and pinned:
 platform ADR-0051 (requester-bound access, accepted and implemented 2026-10-06),
-ms-tau-sdk 2.0.6 for the Analyst, and mainsequence 9.0.19, whose `User.get_requester()`
+ms-tau-sdk 2.0.7 for the Analyst, and mainsequence 9.0.19, whose `User.get_requester()`
 the API reads.
 
 Owner: this repository. The Analyst's tools and the API's authorization change together.
