@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.testclient import TestClient
 
 from metatables.api.app.main import create_app
@@ -162,6 +162,38 @@ def test_hosted_workload_caller_is_admitted_with_its_signed_facts(platform_calle
     assert [(caller.user_uid, caller.active_team_uids, caller.is_admin) for caller in callers] == [
         (workload, frozenset(map(UUID, teams)), admin) for admin in (False, True)]
     assert admitted == [workload, workload]
+
+
+def test_hosted_delegated_call_reads_as_its_requester_only(platform_caller_assertions, admitted):
+    """An Agent's call for a person has that person's grants, no admin flag, and reads only (ADR 0020)."""
+    from metatables.api.app.auth.boundary import admit_request
+
+    agent, person, teams = uuid4(), uuid4(), sorted(str(uuid4()) for _ in range(2))
+    app, callers = create_app(RuntimeConfig(local_mode=False)), []
+
+    def record(request: Request):
+        callers.append(admit_request(request))
+        return callers[-1]
+
+    app.dependency_overrides[admit_request] = record
+    app.add_api_route("/write-probe/", lambda caller=Depends(admit_request): {}, methods=["POST"])
+    client = TestClient(app)
+    requester = {"sub": str(person), "team_uids": teams, "is_organization_admin": True}
+    delegated = platform_caller_assertions.headers(agent, is_organization_admin=True, requester=requester)
+
+    assert client.get(PURE_ROUTE, headers=delegated).status_code == 200
+    assert (callers[-1].user_uid, callers[-1].active_team_uids, callers[-1].is_admin) == (
+        person, frozenset(map(UUID, teams)), False)
+    callers.clear()
+    response = client.post("/meta-tables/run-query/", headers=delegated,
+                           json={"data_source_uid": str(uuid4()), "sql": "select 1"})
+    assert response.status_code != 403 and [caller.user_uid for caller in callers] == [person]
+
+    refused = client.post("/write-probe/", headers=delegated)
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "A call made for a person by another application can only read."
+    assert client.post("/write-probe/", headers=platform_caller_assertions.headers(agent)).status_code == 200
+    assert set(admitted) == {agent}
 
 
 def test_hosted_key_discovery_outage_is_503_without_admission(platform_caller_assertions, admitted):

@@ -266,6 +266,10 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     # Installed last, its middleware is the outermost application middleware:
     # callers are verified before local admission, transfer limits or any route.
     install_hosted_request_identity(service, selected)
+    if getattr(service.state, "mainsequence_request_identity", None) is not None:
+        # MCP tools are served inside the request identity, so only where it is installed.
+        from metatables.api.app.mcp import install_metatables_mcp
+        install_metatables_mcp(service)
     return service
 
 

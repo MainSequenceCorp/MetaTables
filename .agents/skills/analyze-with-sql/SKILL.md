@@ -19,4 +19,5 @@ Input: a data question. Output: the answer, the SQL that ran and the tables it r
 Report what the data shows, what you infer and what remains unresolved, and say when
 results were truncated. End with the SQL and the tables it read.
 
-Side effects: none. The database enforces the agent's Reader grants and refuses writes.
+Side effects: none. The database enforces the grants of the person you are answering and
+refuses writes.

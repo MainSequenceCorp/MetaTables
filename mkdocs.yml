@@ -87,3 +87,5 @@ nav:
           - "0018: Table search": adr/api/0018-table-search.md
       - Agents:
           - "0019: MetaTables Analyst agent": adr/agent/0019-metatables-analyst-agent.md
+          - "0020: The Analyst reads as its requester": adr/agent/0020-analyst-reads-as-its-requester.md
+          - "0021: The API serves the Analyst's tools over MCP": adr/agent/0021-api-serves-the-analyst-tools-over-mcp.md

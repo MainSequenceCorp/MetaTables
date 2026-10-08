@@ -10,6 +10,10 @@ from fastapi import Depends, HTTPException, Request
 from metatables.api.app.runtime import RuntimeState
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 
+# A call an application makes for a person may read only: safe methods, and these
+# POST routes, whose SQL and row reads run in read-only transactions (ADR 0020).
+DELEGATED_READ_POSTS = frozenset({"/meta-tables/run-query/", "/meta-tables/{table_uid}/read/"})
+
 
 @dataclass(frozen=True)
 class AdmittedCaller:
@@ -39,10 +43,23 @@ def admit_request(request: Request) -> AdmittedCaller:
     caller = logged_user()
     # The verified assertion's target, recorded by the SDK request identity.
     environment_uid = getattr(request.state, "organization_environment_uid", None)
+    environment_uid = UUID(environment_uid) if environment_uid else None
+    from mainsequence.client import User
+    requester = User.get_requester()
+    if requester is not None:
+        # The person the calling application works for (ADR 0020): their own grants,
+        # never the admin flag, and reads only, so nobody reads more through an Agent.
+        route = getattr(request.scope.get("route"), "path", None)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and route not in DELEGATED_READ_POSTS:
+            raise HTTPException(403, "A call made for a person by another application can only read.")
+        return AdmittedCaller(
+            user_uid=UUID(requester.uid), environment_uid=environment_uid,
+            active_team_uids=frozenset(UUID(uid) for uid in requester.team_uids),
+        )
     return AdmittedCaller(
         user_uid=UUID(caller.uid), is_admin=caller.is_organization_admin,
         active_team_uids=frozenset(UUID(uid) for uid in caller.team_uids),
-        environment_uid=UUID(environment_uid) if environment_uid else None,
+        environment_uid=environment_uid,
     )
 
 
@@ -61,6 +78,12 @@ def logged_user():
         return User.get_logged_user()
     except RequestIdentityError:
         raise HTTPException(status_code=401, detail="Caller assertion is required.") from None
+
+
+def missing_platform_facts(identity) -> list[str]:
+    """Name the admin and Team facts that an SDK User response left out."""
+    return [name for name in ("is_organization_admin", "active_team_uids")
+            if getattr(identity, name, None) is None]
 
 
 def platform_facts(identity):

@@ -9,7 +9,9 @@ new image, and a failure stops the rollout. API pods only open it. See
 [ADR 0014](../adr/api/0014-main-sequence-release-jobs-and-production-migrations.md).
 
 The repository's `.mainsequence/workflows/metatables-api.yaml` declares the
-automatic FastAPI deployment at `api/metatables/main.py`. This file imports
+automatic FastAPI deployment at `api/metatables/main.py`, and the MetaTables Analyst
+Harness Agent at `api/tau/main.py`
+([ADR 0019](../adr/agent/0019-metatables-analyst-agent.md)), which deploys after the API. This file imports
 `metatables.api.metatables.main:app`; the server and its deployment-specific
 `configuration.yaml` are installed under `metatables.api`. That configuration
 disables local controls and declares the runtime database. The workflow uses no
@@ -120,7 +122,10 @@ lists what MetaTables requires.
 In `.mainsequence/workflows/metatables-api.yaml`, the `migrate-system` Job
 (`jobs/migrate_system.py`, exactly `metatables runtime upgrade`) runs from the
 candidate image before the API rolls out, on every deployment. It reads
-`configuration.yaml` and the Secret itself; it does not call the running API. It:
+`configuration.yaml` and the Secret itself; it does not call the running API.
+The Job and the API run as their own workload Users, so each declares
+`access.secrets` view on the `uri_secret` Secret, and on any TLS Secret you set;
+the platform grants it on push. It:
 
 1. checks that the login can secure the database: `CREATEROLE`, `CREATE` on the
    database or ownership of the `metatables` schema, and `CREATE` on the default schema;

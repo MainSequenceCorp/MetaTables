@@ -124,7 +124,7 @@ def test_local_startup_with_real_sdk_session(tmp_path, case):
             assert calls[1] == ("POST", "/auth/jwt-token/token/refresh/", {"refresh": "synthetic-refresh"})
         elif case == "invalid_response":
             assert "Local SDK user response failed validation" in result.stderr
-            assert "date_joined: missing" in result.stderr
+            assert "is_organization_admin: missing, active_team_uids: missing" in result.stderr
         else:
             assert "Local SDK Git context is unavailable (CodeRepositoryContextError)" in result.stderr
         assert "Local SDK identity is unavailable" not in result.stderr

@@ -21,4 +21,4 @@ Answer with each table's identifier, namespace, uid and physical name, the colum
 matter, and the join keys between them. When candidates compete, say which you would use
 and why. When nothing fits, say so.
 
-Side effects: none; every tool reads under the agent's own Reader grants.
+Side effects: none; every tool reads with the access of the person you are answering.

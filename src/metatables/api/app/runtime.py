@@ -160,7 +160,11 @@ def resolve_sdk_user_identity() -> LocalIdentity:
     if type(getattr(user, "is_active", None)) is not bool or not user.is_active:
         raise RuntimeError("Local SDK User is inactive or has no active status")
     user_uid = _canonical_uuid(getattr(user, "uid", None), "User UID")
-    from metatables.api.app.auth.boundary import platform_facts
+    from metatables.api.app.auth.boundary import missing_platform_facts, platform_facts
+    # The SDK User model also parses workload Users, so it leaves these facts optional.
+    if missing := missing_platform_facts(user):
+        fields = ", ".join(f"{name}: missing" for name in missing)
+        raise RuntimeError(f"Local SDK user response failed validation at /api/v1/users/me/: {fields}.")
     return LocalIdentity(user_uid=user_uid, actor_facts=platform_facts(user),
                          facts_expires_at=monotonic() + PLATFORM_FACTS_TTL_SECONDS)
 

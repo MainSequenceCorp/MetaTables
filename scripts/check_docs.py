@@ -35,7 +35,8 @@ def check(project: Path = PROJECT) -> list[str]:
         for number, snippet in enumerate(FENCE.findall(source), 1):
             try: ast.parse(snippet)
             except SyntaxError as exc: errors.append(f'{name}: Python block {number}: {exc.msg}')
-        if path.name == 'SKILL.md':
+        # `ms-tau skills sync` writes ms_tau_sdk; its paths name the SDK's own docs.
+        if path.name == 'SKILL.md' and not path.is_relative_to(project / '.agents/skills/ms_tau_sdk'):
             for reference in re.findall(r'`((?:docs|src/metatables/examples|scripts)/[^`\n]+)`', source):
                 if not (project / reference).is_file(): errors.append(f'{name}: missing skill reference {reference}')
     return errors

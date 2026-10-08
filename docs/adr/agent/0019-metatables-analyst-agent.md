@@ -1,5 +1,23 @@
 # ADR 0019: MetaTables Analyst agent
 
+> Amendment (2026-10-08): [ADR 0020](0020-analyst-reads-as-its-requester.md) replaces
+> the agent's own Reader grants: each tool call is answered as the person the turn
+> serves, so nobody reads more through the agent than they can read directly.
+>
+> Amendment (2026-10-08): [ADR 0021](0021-api-serves-the-analyst-tools-over-mcp.md) serves
+> the six tools from the API at `/mcp`. Hosted, the agent uses them through
+> `mcp_applications`; its extension registers them only in a local `ms-tau` session.
+>
+> Amendment (2026-10-06): One workflow deploys the API and the agent.
+> `.mainsequence/workflows/metatables-api.yaml` declares the `harness_agent` beside the
+> FastAPI and its migration Job; its execution graph prepares the agent's own image and
+> deploys the agent after the API. The separate agent workflow file is removed. The
+> platform keeps the branch's Agent and release when its declaration moves between
+> files, and the API keeps its file and keys, so neither is recreated. The API's graph
+> already ran the system migration Job on every push; the agent now also waits for it
+> and for the API deployment, so a failed migration leaves the agent on its previous
+> revision.
+>
 > Amendment (2026-10-05): The agent always runs a deep search before writing SQL.
 > `deep_search` replaces the single-phrase `search_tables`: it searches with several
 > phrasings, merges the hits, describes the best candidates and lists the tables
@@ -12,7 +30,7 @@ Status: Accepted.
 Implementation status: implemented on `development`; not yet deployed. Tests cover the
 tools against a stand-in catalog, `deep_search`, `describe_table` and `list_namespaces`
 through the client against the API, and the extension, card, workflow and vendored skills with
-ms-tau-sdk 1.3.0. A local `ms-tau` session and the hosted deployment have not run.
+ms-tau-sdk 2.0.7. A local `ms-tau` session and the hosted deployment have not run.
 
 Owner: this repository deploys the agent. The MetaTables API is unchanged; the agent
 is one more API client.
@@ -37,15 +55,15 @@ combines them.
 ## Decision
 
 The MetaTables Analyst is a Main Sequence Harness Agent deployed from this
-repository. It reads MetaTables through the API under its own identity, which holds
-Reader and never Writer. It can discover, describe and query tables; the database
+repository. It reads MetaTables through the API as the person each turn serves
+(ADR 0020) and never writes. It can discover, describe and query tables; the database
 refuses anything else.
 
 | Part | Rule |
 | --- | --- |
-| Runtime | `ms-tau-sdk` 1.3.0, `openai` / `gpt-5.6-luna`, thinking `medium`. |
-| Identity | The agent's own platform identity, granted Reader on chosen namespaces. |
-| Tools | The six tools below and the SDK's skill-scoped `read`. No shell, file writes or Main Sequence MCP. |
+| Runtime | `ms-tau-sdk` 2.0.7, `openai` / `gpt-5.6-luna`, thinking `medium`. |
+| Identity | The person each turn serves (ADR 0020); the agent's own identity holds no grants. |
+| Tools | The six tools below, served by the API over MCP when hosted (ADR 0021), and the SDK's skill-scoped `read`. No shell, file writes or Main Sequence MCP. |
 | Instructions | `.tau/SYSTEM.md` covers MetaTables; vendored `pg-aiguide` skills cover PostgreSQL and TimescaleDB. |
 
 ### Tools
@@ -102,7 +120,7 @@ The agent card's two skills, `discover-tables` and `analyze-with-sql` in
 The skills of [timescale/pg-aiguide](https://github.com/timescale/pg-aiguide)
 (Apache-2.0) are vendored at commit `b236d35` with its license and notice, one
 directory per skill under `.tau/skills/`, because Tau discovers skills one level deep.
-The agent opens them through the skill-scoped `read`, which ms-tau-sdk 1.3.0 registers
+The agent opens them through the skill-scoped `read`, which ms-tau-sdk 2.0.7 registers
 when `TAU_EXCLUDE_BASE_TOOLS=true`. The directive takes precedence over them:
 
 - Discover tables through the MetaTables tools, not `pg_catalog`, which also lists
@@ -116,18 +134,21 @@ agent's questions to a third party.
 
 ### Deployment
 
-`.mainsequence/workflows/metatables-analyst-agent.yaml` declares one `harness_agent`
-with `source_path: api/tau/main.py`, a thin `create_app()` module, and sets
-`TAU_EXCLUDE_BASE_TOOLS` and `TAU_EXCLUDE_MAINSEQUENCE_MCP` to `true`. It is separate
-from the API workflow, so a prompt change never runs system migrations.
+`.mainsequence/workflows/metatables-api.yaml`, the API's workflow, declares one
+`harness_agent` (`metatables-analyst-agent`) with `source_path: api/tau/main.py`, a thin
+`create_app()` module, and sets `TAU_EXCLUDE_BASE_TOOLS` and
+`TAU_EXCLUDE_MAINSEQUENCE_MCP` to `true`. Its execution graph prepares the agent's image
+alongside the API's and deploys the agent after the API, so the agent never runs
+against an API that has not migrated. The agent declares `access: branch: view`, which
+lets its workload User find the API release and request runtime access to it.
 `.agents/agent_card.json` advertises the two skills with `message` responses.
 `ms-tau-sdk` is the `agent` extra and part of the deployment `requirements.txt`, never
 a dependency of `mainsequence-metatable`.
 
 ## Consequences
 
-- Anyone who can use the agent reads what its identity can read. Sharing the agent
-  shares those namespaces, so its Reader grants are chosen per Environment.
+- Anyone who uses the agent reads only what they can read directly (ADR 0020), so
+  sharing the agent shares no data.
 - The agent needs no SQL allowlist: the database enforces its grants.
 - A deep search costs several search calls and a few table reads per question; the
   phrase and candidate counts are bounded.
@@ -143,9 +164,10 @@ a dependency of `mainsequence-metatable`.
 `describe_table` and `list_namespaces` through the client against the API, loads the extension and
 calls its tools, checks the card and workflow, and opens a vendored skill reference
 through the SDK's skill-scoped `read`. Before the first deployment, run a local
-`ms-tau` session to confirm the effective tool catalog, confirm which User the agent's
-requests resolve to under ADR 0017 so its Reader grants can be assigned, and check
-whether `run-query` accepts `EXPLAIN`, which `pg-aiguide` uses to validate queries.
+`ms-tau` session to confirm the effective tool catalog and check whether `run-query`
+accepts `EXPLAIN`, which `pg-aiguide` uses to validate queries. The agent's requests
+resolve to its Agent's workload User; it sees nothing until that User is granted
+Reader in Admin ([Workload Users](../../security/ownership-and-sharing.md#workload-users)).
 
 ## Later
 

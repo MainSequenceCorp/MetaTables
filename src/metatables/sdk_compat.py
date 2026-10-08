@@ -38,6 +38,8 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
                 raise ImportError("SDK FastAPI request identity is unavailable")
             if not {"team_uids", "is_organization_admin"} <= set(RequestUserIdentity.model_fields):
                 raise ImportError("SDK request identity does not carry the caller's Team and admin facts")
+            if not callable(getattr(User, "get_requester", None)):
+                raise ImportError("SDK request identity does not name the requester of a delegated call")
     except ImportError as exc:
         raise ImportError(
             "MetaTables requires a compatible mainsequence SDK with platform Secrets "

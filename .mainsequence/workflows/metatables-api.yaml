@@ -1,7 +1,7 @@
 api_version: "2.3.0"
 name: metatables-api
 resources:
-  - key: metatables-api
+  - key: metatables
     kind: fastapi
     spec:
       source_path: api/metatables/main.py
@@ -11,6 +11,39 @@ resources:
         tag_regex: null
       min_scale: 1
       revision_retention_count: 3
+      # The Analyst's read tools, served at /mcp (ADR 0021).
+      mcp_enabled: true
+    access:
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          level: view
+
+  - key: metatables-analyst-agent
+    kind: harness_agent
+    spec:
+      source_path: api/tau/main.py
+      llm_provider: openai
+      llm_model: gpt-5.6-luna
+      llm_thinking: medium
+      automatic_deployment: true
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+      revision_retention_count: 3
+      cpu_request: "1"
+      memory_request: 2Gi
+      # Hosted tools come from the API's MCP endpoint (ADR 0021).
+      mcp_applications:
+        - resource: metatables
+      env_vars:
+        - name: TAU_EXCLUDE_BASE_TOOLS
+          value: "true"
+        - name: TAU_EXCLUDE_MAINSEQUENCE_MCP
+          value: "true"
+    # The Analyst reads only as the person it serves (ADR 0020); it holds no grants.
+    acts_for_requester: true
+    access:
+      branch: view
 
   - key: migrate-system
     kind: job
@@ -23,11 +56,18 @@ resources:
       automatic_redeployment:
         enabled: true
         tag_regex: null
+    access:
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          level: view
 
 execution:
   steps:
     image:
-      prepare_image: metatables-api
+      prepare_image: metatables
+
+    agent_image:
+      prepare_image: metatables-analyst-agent
 
     migrate:
       run_job: migrate-system
@@ -35,6 +75,11 @@ execution:
       needs: [image]
 
     deploy_api:
-      deploy: metatables-api
+      deploy: metatables
       image_from: image
       needs: [migrate]
+
+    deploy_agent:
+      deploy: metatables-analyst-agent
+      image_from: agent_image
+      needs: [agent_image, deploy_api]

@@ -3125,8 +3125,8 @@
             "anyOf": [
               {
                 "enum": [
-                  "sqlite",
                   "postgresql",
+                  "sqlite",
                   "mysql",
                   "mssql"
                 ],
@@ -3181,8 +3181,8 @@
             "anyOf": [
               {
                 "enum": [
-                  "named",
                   "pyformat",
+                  "named",
                   "qmark"
                 ],
                 "type": "string"
