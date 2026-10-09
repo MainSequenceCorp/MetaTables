@@ -148,6 +148,9 @@ class SQLiteConnection:
     def rollback(self):
         self.raw.rollback()
 
+    def cancel(self):
+        self.raw.interrupt()
+
     def set_session(self, *, readonly):
         self.raw.execute("PRAGMA query_only = " + ("ON" if readonly else "OFF"))
 
