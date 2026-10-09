@@ -10,6 +10,8 @@ from metatables.api.backend.persistence.models import Base, SQLSecurityState
 
 
 class SQLiteAccess(DatabaseAccess):
+    incremental = True
+
     def submit(self, cursor, statement, parameters):
         cursor.execute(statement, parameters)
 
@@ -75,7 +77,7 @@ class SQLiteAccess(DatabaseAccess):
                     )
         return targets
 
-    def apply(self, session, desired, previous):
+    def apply(self, session, desired, previous, *, full=True):
         # The immutable grant snapshot is installed on each dedicated connection.
         return None
 

@@ -164,7 +164,7 @@ class MySQLAccess(HostedAccess):
                 state.pending = False
                 session.commit()
 
-    def apply(self, session, desired, previous):
+    def apply(self, session, desired, previous, *, full=True):
         q = mysql_identifier
         with ExitStack() as resources:
             engine = self.backend.catalog.open_engine(self.source, resources)
@@ -288,7 +288,7 @@ class MSSQLAccess(HostedAccess):
         )
         return {(schema, name, referential_action(delete), referential_action(update)) for schema, name, delete, update in rows}
 
-    def apply(self, session, desired, previous):
+    def apply(self, session, desired, previous, *, full=True):
         connection = session.connection()
         connection.engine.hide_parameters = True
         q = ms_identifier
