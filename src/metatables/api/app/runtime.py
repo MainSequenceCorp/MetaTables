@@ -37,7 +37,7 @@ from metatables.api.backend.integrations.runtime_binding import (
     RuntimeBindingError,
     RuntimeStorageBinding,
 )
-from metatables.runtime_contract import HostedEnvironment
+from metatables.runtime_contract import HostedAgent, HostedEnvironment
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +220,8 @@ class RuntimeState:
     actor_facts_cache: PlatformCache[UUID, tuple[frozenset[UUID], bool]] = field(
         default_factory=PlatformCache, repr=False, compare=False)
     environment_cache: PlatformCache[UUID, HostedEnvironment] = field(
+        default_factory=PlatformCache, repr=False, compare=False)
+    agent_cache: PlatformCache[UUID, HostedAgent] = field(
         default_factory=PlatformCache, repr=False, compare=False)
 
     @property

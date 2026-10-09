@@ -134,7 +134,7 @@ def test_public_registration_bulk_and_time_index_get_or_create(closed_app):
     before = len(f.calls)
     denied = f.http.post('/meta-tables/register/', json={'data_source_uid': str(f.source.uid),
         'management_mode': 'platform_managed', 'identifier': 'registered', 'table_contract': CONTRACT})
-    assert denied.status_code == 422
+    assert denied.status_code == 403 and denied.json()['detail']['code'] == 'table_not_editable'
     assert not [call for call in f.calls[before:] if call[0] in {'create', 'introspect'}]
 
 

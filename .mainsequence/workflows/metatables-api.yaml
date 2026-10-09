@@ -17,12 +17,16 @@ resources:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE
           level: view
+      # /runtime-context/ tells applications this branch's Analyst (ADR 0019).
+      resources:
+        - key: metatables-analyst-agent
+          level: view
 
   - key: metatables-analyst-agent
     kind: harness_agent
     spec:
       source_path: api/tau/main.py
-      llm_provider: openai
+      llm_provider: openai-codex
       llm_model: gpt-5.6-luna
       llm_thinking: medium
       automatic_deployment: true

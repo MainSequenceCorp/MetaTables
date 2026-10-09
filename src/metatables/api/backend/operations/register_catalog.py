@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from metatables.api.backend.contracts.table_contracts import normalize_table_contract
 from metatables.api.backend.domain.catalog_rules import (
+    CatalogAccessError,
     CatalogInvariantError,
     TableRegistration,
     TimeIndexSpec,
@@ -68,6 +69,38 @@ def time_index_spec_from_contract(
 
 
 DESCRIPTIVE_COLUMN_FIELDS = ("label", "description", "logical_name")
+
+
+def not_editable(session: Session, table: MetaTable, *, actor: TrustedActorFacts,
+                 requested_namespace: str | None) -> CatalogAccessError:
+    """Refuse re-registration with a recovery path, revealing only what the caller may read.
+
+    The table's namespace is named when the caller asked for it or can read the
+    table; its Writers only when the caller can read the table (ADR 0002).
+    """
+    grants = GrantRepository(session)
+    caller = str(actor.user_uid)
+    readable = actor.is_admin or grants.may_access_table(table_uid=table.uid, actor=actor)
+    namespace = session.get(Namespace, table.namespace_uid) if table.namespace_uid else None
+    context = {"caller_user_uid": caller}
+    if namespace is not None and (readable or namespace.name == requested_namespace):
+        context["namespace"] = namespace.name
+        recovery = f"Add {caller} to the Team with Writer on namespace {namespace.name!r}"
+    elif readable and namespace is None:
+        recovery = f"Ask a Writer of the table to grant {caller} Writer"
+    else:
+        recovery = f"Add {caller} to a Team with Writer on the table or its namespace"
+    if readable:
+        context["writers"] = [
+            {key: item[key] for key in ("principal_kind", "principal_uid", "source")}
+            for item in grants.contributions(table=table) if item["access_level"] == "writer"
+        ]
+    return CatalogAccessError(
+        "table_not_editable",
+        f"The table is already registered and caller {caller} is not its Writer. "
+        f"{recovery}, or ask an admin.",
+        **context,
+    )
 
 
 def update_descriptive_metadata(session: Session, table: MetaTable, *, payload: Mapping[str, Any],
@@ -188,7 +221,9 @@ def register_catalog_entry(
     ).with_for_update())
     if existing is not None:
         if not GrantRepository(session).may_access_table(table_uid=existing.uid, actor=actor, edit=True):
-            raise CatalogInvariantError("MetaTable is not editable")
+            requested = payload.get("namespace")
+            raise not_editable(session, existing, actor=actor, requested_namespace=(
+                requested.strip().lower() if isinstance(requested, str) else None))
         if existing.management_mode != management_mode or (existing.kind == "time_index") != time_indexed:
             raise CatalogInvariantError("Existing MetaTable has incompatible kind or management mode")
         if time_index_spec is not None:
@@ -205,10 +240,22 @@ def register_catalog_entry(
     namespace_uid: UUID | None = None
     namespace_name = payload.get("namespace")
     repository = CatalogRepository(session)
+    namespace_writer = False
     if isinstance(namespace_name, str) and namespace_name.strip():
         namespace = session.scalar(select(Namespace).where(Namespace.name == namespace_name.strip().lower()))
-        if not actor.is_admin and (namespace is None or not GrantRepository(session).may_assign_namespace(namespace_uid=namespace.uid, actor=actor)):
-            raise CatalogInvariantError("Writer access to the destination namespace is required")
+        namespace_writer = namespace is not None and session.scalar(select(Namespace.uid).where(
+            Namespace.uid == namespace.uid,
+            GrantRepository.namespace_access_predicate(actor, edit=True))) is not None
+        if not actor.is_admin and not namespace_writer:
+            caller = str(actor.user_uid)
+            raise CatalogAccessError(
+                "namespace_not_writable",
+                f"Namespace {namespace_name.strip().lower()!r} does not exist in this Environment or "
+                f"caller {caller} is not its Writer. Ask an admin to create the namespace "
+                f"and grant Writer to the Team that owns the application's tables, then add {caller} "
+                "to that Team.",
+                caller_user_uid=caller, namespace=namespace_name.strip().lower(),
+            )
         namespace, _ = repository.get_or_create_namespace(
             name=namespace_name,
         )
@@ -231,20 +278,24 @@ def register_catalog_entry(
         migration_namespace=alembic.get("migration_namespace"),
         migration_provider_key=alembic.get("provider_key"),
         time_index=time_index_spec,
+        created_by_user_uid=actor.user_uid,
     )
     table = repository.register_table(registration)
     table.protect_from_deletion = (
         table.protect_from_deletion
         or bool(payload.get("protect_from_deletion", False))
     )
-    GrantRepository(session).set_table_grant(
-        table_uid=table.uid,
-        principal_kind="user",
-        principal_uid=actor.user_uid,
-        can_view=True,
-        can_edit=True,
-        granted_by_user_uid=actor.user_uid,
-    )
+    if not namespace_writer:
+        # A namespace Writer, typically the application's Team, already controls the
+        # table; a creator grant would outlive the workload User that made it (ADR 0002).
+        GrantRepository(session).set_table_grant(
+            table_uid=table.uid,
+            principal_kind="user",
+            principal_uid=actor.user_uid,
+            can_view=True,
+            can_edit=True,
+            granted_by_user_uid=actor.user_uid,
+        )
     labels = payload.get("labels") or []
     if not isinstance(labels, list):
         raise CatalogInvariantError("labels must be a list")

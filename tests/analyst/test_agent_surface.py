@@ -57,6 +57,8 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     # The API serves the read tools over MCP and the hosted agent uses them as the person
     # each turn serves (ADR 0020, ADR 0021).
     assert api["spec"]["mcp_enabled"] is True
+    # The API sees its branch's Analyst, to name it in /runtime-context/ (ADR 0019).
+    assert api["access"]["resources"] == [{"key": "metatables-analyst-agent", "level": "view"}]
     assert resource["spec"]["mcp_applications"] == [{"resource": "metatables"}]
     assert resource["acts_for_requester"] is True
     steps = workflow["execution"]["steps"]
@@ -67,7 +69,7 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     assert resource["access"] == {"branch": "view"}
     spec = resource["spec"]
     assert spec["source_path"] == "api/tau/main.py"
-    assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai", "gpt-5.6-luna", "medium")
+    assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai-codex", "gpt-5.6-luna", "medium")
     assert {e["name"]: e["value"] for e in spec["env_vars"]} == {
         "TAU_EXCLUDE_BASE_TOOLS": "true", "TAU_EXCLUDE_MAINSEQUENCE_MCP": "true"}
     assert "create_app()" in (ROOT / "api/tau/main.py").read_text()

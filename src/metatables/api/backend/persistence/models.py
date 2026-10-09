@@ -226,6 +226,8 @@ class MetaTable(Base):
         Uuid(as_uuid=True), ForeignKey("meta_table.uid", ondelete="SET NULL")
     )
     alembic_revision: Mapped[str | None] = mapped_column(String(255))
+    # Attribution only; it grants nothing (ADR 0002, 2026-10-09 amendment).
+    created_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )

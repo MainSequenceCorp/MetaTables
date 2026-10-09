@@ -825,7 +825,7 @@ mcp = [
 
 [[package]]
 name = "mainsequence-metatable"
-version = "0.1.26"
+version = "0.1.27"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -888,7 +888,7 @@ requires-dist = [
     { name = "keyring", specifier = ">=25,<26" },
     { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.19,<10" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
-    { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==2.0.8.dev44" },
+    { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==2.0.8" },
     { name = "numpy" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp" },
@@ -1224,7 +1224,7 @@ wheels = [
 
 [[package]]
 name = "ms-tau-sdk"
-version = "2.0.8.dev44"
+version = "2.0.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1242,9 +1242,9 @@ dependencies = [
     { name = "tau-ai" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ba/5c/c0a9f41d1c19d17ad5778f822da562899eb5380f725392e31cc55343556e/ms_tau_sdk-2.0.8.dev44.tar.gz", hash = "sha256:75521b49db81077e70cfc3e80b182886961523a6bc5f948b91f7cee67111840c", size = 302580, upload-time = "2026-10-08T12:14:56.411Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/23/d7d7c56c40c93722c47c04569ff9ee2d9f3f3d07d057397ac46c218753ea/ms_tau_sdk-2.0.8.tar.gz", hash = "sha256:6c41bdd843fc42464baf584cbd9c4aaa6baa77110a70b7c1ea1fb3b4a8735842", size = 303550, upload-time = "2026-10-08T19:23:12.586Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/62/10/01a843bc220bdf45941fccadc332153187d52dc8a566e39b04da1e7a6df0/ms_tau_sdk-2.0.8.dev44-py3-none-any.whl", hash = "sha256:32d61360373417df68fe685b1851d72a65aec54e34be77640bfecb4b01f87aa8", size = 329852, upload-time = "2026-10-08T12:14:54.75Z" },
+    { url = "https://files.pythonhosted.org/packages/74/58/222000fc994f169f5a9a5c67fedb60ee36ed85bb304a973076720ea25d7b/ms_tau_sdk-2.0.8-py3-none-any.whl", hash = "sha256:e7d2660cb777b899dcc60f71cad669006cc60ac1d9b6a71a1ec886a1cbaf26b9", size = 330418, upload-time = "2026-10-08T19:23:11.089Z" },
 ]
 
 [[package]]

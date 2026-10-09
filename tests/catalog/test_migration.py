@@ -26,7 +26,7 @@ from metatables.api.backend.persistence.models import (
 )
 
 INITIAL_REVISION = "0001_initial"
-HEAD_REVISION = "0011_table_search"
+HEAD_REVISION = "0012_table_creator"
 VERSION_TABLE = "metatables_catalog_version"
 
 
@@ -67,7 +67,7 @@ def catalog(empty_catalog):
 def test_catalog_history_has_one_initial_revision():
     script = ScriptDirectory.from_config(migration_config())
     revisions = list(script.walk_revisions())
-    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
+    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
     for current, previous in zip(revisions, revisions[1:]):
         assert current.down_revision == previous.revision
     assert revisions[-1].down_revision is None
@@ -293,12 +293,13 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
     with Session(engine) as session:
         namespace = Namespace(name='research')
         session.add(namespace); session.flush()
-        table = MetaTable(data_source_uid=uuid4(), namespace_uid=namespace.uid,
-                          physical_table_name='legacy', kind='relational',
-                          management_mode='external_registered', schema_management_mode='external_registered',
-                          provisioning_status='active')
-        session.add(table); session.flush()
-        table_uid, namespace_uid = table.uid, namespace.uid
+        # A Core insert names only the columns of the revision under test.
+        table_uid, namespace_uid = uuid4(), namespace.uid
+        session.execute(sa.insert(MetaTable).values(
+            uid=table_uid, data_source_uid=uuid4(), namespace_uid=namespace.uid,
+            physical_table_name='legacy', kind='relational',
+            management_mode='external_registered', schema_management_mode='external_registered',
+            provisioning_status='active'))
         session.commit()
     def legacy(name, **extra):
         columns = [sa.column(k, sa.Uuid()) for k in ('uid', 'principal_uid', *extra)]
@@ -329,3 +330,40 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
         event = session.scalar(sa.select(GrantAudit))
         assert (event.principal_uid, event.previous_access, event.new_access, event.reason) == (copy_only, 'writer', None, 'retired_namespace_copy')
         assert 'application_team' not in sa.inspect(session.connection()).get_table_names()
+
+
+def test_table_creator_upgrade_attributes_the_first_self_grant(empty_catalog):
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy.orm import Session
+
+    from metatables.api.backend.persistence.models import GrantAudit
+
+    engine = empty_catalog
+    config = migration_config()
+    with catalog_migration_connection(engine) as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0011_table_search")
+    creator, sharer, admin = uuid4(), uuid4(), uuid4()
+    attributed, granted_by_admin = uuid4(), uuid4()
+    at = datetime(2026, 10, 3, tzinfo=timezone.utc)
+    with Session(engine) as session:
+        for uid, name in ((attributed, "attributed"), (granted_by_admin, "granted")):
+            session.execute(sa.insert(MetaTable).values(
+                uid=uid, data_source_uid=uuid4(), physical_table_name=name, kind="relational",
+                management_mode="external_registered", schema_management_mode="external_registered",
+                provisioning_status="active"))
+
+        def audit(target, principal, actor, previous, new, when):
+            session.add(GrantAudit(target_kind="table", target_uid=target, principal_kind="user",
+                                   principal_uid=principal, previous_access=previous, new_access=new,
+                                   actor_user_uid=actor, created_at=when))
+
+        audit(attributed, sharer, sharer, None, "writer", at + timedelta(days=1))
+        audit(attributed, creator, creator, None, "writer", at)
+        audit(granted_by_admin, sharer, admin, None, "writer", at)
+        session.commit()
+    upgrade_catalog(engine)
+    with Session(engine) as session:
+        creators = dict(session.execute(sa.select(MetaTable.uid, MetaTable.created_by_user_uid)).all())
+    assert creators == {attributed: creator, granted_by_admin: None}

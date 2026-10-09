@@ -23,6 +23,14 @@ class HostedEnvironment(BaseModel):
     required_repository_branch: str | None = None
 
 
+class HostedAgent(BaseModel):
+    """The Harness Agent this API's branch deploys, as the API's workload sees it."""
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    uid: str | None
+    status: Literal["verified", "not_found", "unavailable", "not_configured"]
+    name: str | None = None
+
+
 class RuntimeBootstrapDescriptor(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
     status: Literal["unconfigured", "migration_required", "registration_required", "migrating", "ready", "incompatible", "unavailable"]
@@ -62,6 +70,7 @@ class RuntimeContext(BaseModel):
     runtime_instance_id: str | None = None
     api_endpoint: str = ""
     hosted_environment: HostedEnvironment | None = None
+    hosted_agent: HostedAgent | None = None
     data_source_selection: Literal["local_workspace", "catalog_default", "runtime_override", "runtime_binding"] = "catalog_default"
     data_source_error: str | None = None
     bootstrap: RuntimeBootstrapDescriptor | None = None

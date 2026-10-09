@@ -15,7 +15,7 @@ RETIRED_TERMS = (
 )
 SDK_MODULES = frozenset({
     'mainsequence.scaffold_skills',
-    'mainsequence.client', 'mainsequence.client.base', 'mainsequence.client.exceptions',
+    'mainsequence.client', 'mainsequence.client.agent_runtime_models', 'mainsequence.client.base', 'mainsequence.client.exceptions',
     'mainsequence.client.models_helpers',
     'mainsequence.client.models_user', 'mainsequence.client.utils', 'mainsequence.client.value_sets',
     'mainsequence.cli.config', 'mainsequence.code_repository_context',
