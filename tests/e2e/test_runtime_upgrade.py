@@ -1,5 +1,6 @@
 """`metatables runtime upgrade`: the deployment gate for the declared runtime database."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ import metatables.api.app.bootstrap as bootstrap
 from metatables.api.app.bootstrap import BootstrapError, RuntimeBootstrap, deploy_runtime_database
 from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
 from metatables.cli import app as cli
+from tests.auth.test_runtime_bootstrap import bootstrap_client
 
 USER = uuid4()
 SOURCE = uuid4()
@@ -23,8 +25,8 @@ def gate(monkeypatch):
         calls.append(("declared", self.config.configuration_path, self.config.local_mode))
         return CANDIDATE
 
-    def configure(self, candidate, owner):
-        calls.append(("configure", candidate, owner))
+    def configure(self, candidate, owner, *, validate_schema=True):
+        calls.append(("configure", candidate, owner, validate_schema))
         self.current, self.status = list(revisions["before"]), "ready" if revisions["before"] else "migration_required"
 
     def migrate(self, user_uid):
@@ -44,7 +46,7 @@ def test_every_deployment_verifies_migrates_and_registers(gate):
     # changed declaration or a rotated password is applied by this deployment.
     assert deploy_runtime_database(USER) == {"status": "up_to_date", "previous_revisions": ["0009"],
                                              "revisions": ["0009"], "data_source_uid": str(SOURCE)}
-    assert gate.calls == [("declared", DEPLOYMENT_CONFIGURATION, False), ("configure", CANDIDATE, USER),
+    assert gate.calls == [("declared", DEPLOYMENT_CONFIGURATION, False), ("configure", CANDIDATE, USER, False),
                           ("migrate", USER), ("close",)]
 
 
@@ -69,3 +71,89 @@ def test_job_registers_the_runtime_as_its_sdk_user(monkeypatch):
     monkeypatch.setattr("metatables.api.app.runtime.resolve_sdk_user_identity", lambda: SimpleNamespace(user_uid=USER))
     monkeypatch.setattr(bootstrap, "deploy_runtime_database", lambda user_uid: {"status": "up_to_date", "user": user_uid})
     assert cli._upgrade_runtime() == {"status": "up_to_date", "user": USER}
+
+
+@pytest.fixture
+def sqlite_gate(bootstrap_client, monkeypatch):
+    """Exercise the deployment gate's real migration path on an isolated SQLite runtime."""
+    client, _, _ = bootstrap_client
+    target = client.app.state.runtime.bootstrap
+    candidate = target.candidate
+    monkeypatch.setattr(bootstrap, "RuntimeBootstrap", lambda *args: target)
+    monkeypatch.setattr(target, "initial_candidate", lambda: candidate)
+    return target
+
+
+@pytest.mark.parametrize("state", ["fresh", "current", "pending"])
+def test_deployment_validates_schema_once_under_lock_and_reapplies_access(sqlite_gate, monkeypatch, state):
+    from alembic import command
+
+    from metatables.api.backend.backends.catalog import SQLiteCatalog
+    from metatables.api.backend.backends.sqlite_access import SQLiteAccess
+    from metatables.api.backend.operations import catalog_schema
+    from metatables.api.backend.persistence.database import (
+        catalog_migration_connection,
+        migration_config,
+    )
+
+    target = sqlite_gate
+    if state != "fresh":
+        target.migrate(USER)
+    if state == "pending":
+        with catalog_migration_connection(target.engine) as connection:
+            config = migration_config()
+            config.attributes["connection"] = connection
+            command.downgrade(config, "0011_table_search")
+
+    locked = False
+    checks, access_updates = [], []
+    original_lock = SQLiteCatalog.bootstrap_lock
+    original_validate = catalog_schema.validate_system_schema
+    original_initialize = SQLiteAccess.initialize
+
+    @contextmanager
+    def lock(catalog, engine):
+        nonlocal locked
+        with original_lock(catalog, engine):
+            locked = True
+            try:
+                yield
+                # Registration is verified before the validation's lock expires.
+                assert target.status == "ready"
+            finally:
+                locked = False
+
+    def validate(connection, catalog):
+        assert locked
+        checks.append(connection)
+        return original_validate(connection, catalog)
+
+    def initialize(access, session):
+        assert locked and len(checks) == 1
+        access_updates.append(session)
+        return original_initialize(access, session)
+
+    monkeypatch.setattr(SQLiteCatalog, "bootstrap_lock", lock)
+    monkeypatch.setattr(catalog_schema, "validate_system_schema", validate)
+    monkeypatch.setattr(SQLiteAccess, "initialize", initialize)
+    result = deploy_runtime_database(USER)
+    assert result["status"] == {"fresh": "initialized", "current": "up_to_date", "pending": "upgraded"}[state]
+    assert result["revisions"] == ["0012_table_creator"]
+    assert len(checks) == len(access_updates) == 1
+
+
+@pytest.mark.parametrize(("damage", "error"), [
+    ("DROP TABLE grant_audit", "catalog_required_table_missing"),
+    ("DROP INDEX uq_source_runtime", "catalog_unique_constraint_or_index_missing"),
+])
+def test_current_deployment_rejects_schema_drift_before_access_setup(sqlite_gate, monkeypatch, damage, error):
+    from metatables.api.backend.backends.sqlite_access import SQLiteAccess
+
+    target = sqlite_gate
+    target.migrate(USER)
+    with target.engine.begin() as connection:
+        connection.exec_driver_sql(damage)
+    monkeypatch.setattr(SQLiteAccess, "initialize", lambda *args: pytest.fail("Schema drift must block access setup"))
+    with pytest.raises(BootstrapError):
+        deploy_runtime_database(USER)
+    assert target.status == "incompatible" and target.error == error

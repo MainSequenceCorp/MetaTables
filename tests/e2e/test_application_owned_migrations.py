@@ -191,6 +191,97 @@ def test_batched_finalization_sends_every_batch_and_merges_the_results(monkeypat
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_current_revision_still_refreshes_physical_shape_and_rejects_missing_tables(
+    api_runtime, providers, caplog
+):
+    from mainsequence.client.exceptions import BadRequestError
+
+    from metatables import MetaTable
+    from metatables.runtime_context import get_runtime_context
+
+    migration = providers[0]
+    author(migration)
+    run_migration(migration)
+    source = api_runtime.app.state.runtime.data_sources.get(UUID(get_runtime_context().data_source["uid"]))
+    engine = create_engine(f"sqlite:///{source.connection.path}")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE client_ledger_item ADD COLUMN observed_note TEXT")
+        caplog.set_level("INFO", logger="metatables.migrations.runner")
+        result = run_migration(migration)
+        assert result["ok"] and not result["migrated"]
+        item = MetaTable.get(identifier="client_ledger.item")
+        assert "observed_note" in {c["name"] for c in item.table_contract["columns"]}
+        for phase in ("preparation", "table presence before Alembic", "Alembic execution",
+                      "table presence after Alembic", "catalog finalization"):
+            assert f"{phase} took" in caplog.text
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE client_ledger_item")
+        # SQLite's existing permission reconciliation rejects an active binding
+        # whose table is gone, before finalization can commit its result envelope.
+        with pytest.raises(BadRequestError, match="ordinary_table_required"):
+            run_migration(migration)
+        assert MetaTable.get(identifier="client_ledger.item").uid == item.uid
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("kind", ["table", "view"])
+def test_unversioned_storage_still_blocks_migration(api_runtime, providers, kind):
+    from metatables.runtime_context import get_runtime_context
+
+    migration = providers[0]
+    author(migration)
+    source = api_runtime.app.state.runtime.data_sources.get(UUID(get_runtime_context().data_source["uid"]))
+    engine = create_engine(f"sqlite:///{source.connection.path}")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE client_ledger_item (id INTEGER)" if kind == "table"
+                else "CREATE VIEW client_ledger_item AS SELECT 1 AS id"
+            )
+        with pytest.raises(RuntimeError, match="Unversioned application tables exist"):
+            run_migration(migration)
+        assert run_migration(migration, operation="current")["revisions"] == []
+    finally:
+        engine.dispose()
+
+
+def test_presence_inventory_is_per_schema_and_fresh_after_ddl(tmp_path):
+    from types import SimpleNamespace
+
+    from sqlalchemy import MetaData, Table, event
+
+    from metatables.migrations.runner import _model_presence
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'inventory.sqlite'}")
+    models = [type(f"Model{i}", (), {"__table__": Table(f"item_{i}", MetaData())}) for i in range(12)]
+    migration = SimpleNamespace(metatable_models=models)
+    config = SimpleNamespace(attributes={})
+    statements = []
+    with engine.connect() as connection:
+        for i in range(12):
+            connection.exec_driver_sql(f"CREATE TABLE item_{i} (id INTEGER)")
+        connection.commit()
+        event.listen(connection, "before_cursor_execute", lambda c, cur, sql, *args: statements.append(sql))
+        assert all(_model_presence(connection, migration, config).values())
+        assert len(statements) == 1
+        connection.exec_driver_sql("DROP TABLE item_0")
+        connection.commit()
+        assert _model_presence(connection, migration, config)[models[0]] is False
+        # Preserve has_table's view/temp-table semantics for unversioned storage.
+        connection.exec_driver_sql("CREATE VIEW item_0 AS SELECT id FROM item_1")
+        connection.commit()
+        assert _model_presence(connection, migration, config)[models[0]] is True
+        connection.exec_driver_sql("DROP VIEW item_0")
+        connection.exec_driver_sql("CREATE TEMP TABLE item_0 (id INTEGER)")
+        connection.commit()
+        assert _model_presence(connection, migration, config)[models[0]] is True
+    engine.dispose()
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 def test_ddl_failure_does_not_finalize_catalog(api_runtime, providers, monkeypatch):
     from pathlib import Path
 

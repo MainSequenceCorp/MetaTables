@@ -17,6 +17,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
+from metatables.api.backend.backends.batch_inspection import BatchInspector
 from metatables.api.backend.backends.contracts import (
     PhysicalConnectionUnavailable,
     PhysicalIndexStatistics,
@@ -199,79 +200,97 @@ class RelationalTables(RelationTables):
         return table
 
     def introspect(self, *, physical_schema, physical_table_name):
-        schema = self.backend.catalog.physical_schema(self.source, physical_schema)
+        result = self.introspect_many(
+            physical_tables=[(physical_schema, physical_table_name)]
+        )[(physical_schema, physical_table_name)]
+        if isinstance(result, PhysicalIntrospectionError):
+            raise result
+        return result
+
+    def introspect_many(self, *, physical_tables):
+        normalized = {
+            (schema, name): (self.backend.catalog.physical_schema(self.source, schema), name)
+            for schema, name in physical_tables
+        }
         with self.connection(
-            write=False,
-            operation="meta_table_introspection",
-            error=PhysicalIntrospectionError,
+            write=False, operation="meta_table_introspection", error=PhysicalIntrospectionError
         ) as connection:
-            inspector = sa.inspect(connection)
-            if not inspector.has_table(physical_table_name, schema=schema):
-                raise PhysicalIntrospectionError("physical_table_not_found")
-            columns = [
+            inspector = BatchInspector(sa.inspect(connection), normalized.values())
+            results = {}
+            for original, (schema, name) in normalized.items():
+                try:
+                    if not inspector.has_table(name, schema=schema):
+                        raise PhysicalIntrospectionError("physical_table_not_found")
+                    results[original] = self._snapshot(inspector, schema, name)
+                except PhysicalIntrospectionError as exc:
+                    results[original] = exc
+            return results
+
+    def _snapshot(self, inspector, schema, physical_table_name):
+        columns = [
+            dict(
+                name=item["name"],
+                data_type=logical_type(item["type"]),
+                backend_type=re.split(r" COLLATE | CHARACTER SET ", str(item["type"]))[0],
+                nullable=item["nullable"],
+                ordinal_position=index + 1,
+            )
+            for index, item in enumerate(
+                inspector.get_columns(physical_table_name, schema=schema)
+            )
+        ]
+        indexes = [
+            dict(
+                name=item["name"],
+                columns=item["column_names"],
+                unique=item["unique"],
+                method=None,
+                expression=None,
+            )
+            for item in inspector.get_indexes(physical_table_name, schema=schema)
+        ]
+        constraints = []
+        pk = inspector.get_pk_constraint(physical_table_name, schema=schema)
+        if pk.get("constrained_columns"):
+            constraints.append(
                 dict(
-                    name=item["name"],
-                    data_type=logical_type(item["type"]),
-                    backend_type=re.split(r" COLLATE | CHARACTER SET ", str(item["type"]))[0],
-                    nullable=item["nullable"],
-                    ordinal_position=index + 1,
+                    name=pk.get("name"),
+                    constraint_type="p",
+                    source_columns=pk["constrained_columns"],
                 )
-                for index, item in enumerate(
-                    inspector.get_columns(physical_table_name, schema=schema)
-                )
-            ]
-            indexes = [
+            )
+        for item in self.backend.catalog.unique_constraints(
+            inspector, physical_table_name, schema
+        ):
+            constraints.append(
                 dict(
-                    name=item["name"],
-                    columns=item["column_names"],
-                    unique=item["unique"],
-                    method=None,
-                    expression=None,
+                    name=item.get("name"),
+                    constraint_type="u",
+                    source_columns=item["column_names"],
                 )
-                for item in inspector.get_indexes(physical_table_name, schema=schema)
-            ]
-            constraints = []
-            pk = inspector.get_pk_constraint(physical_table_name, schema=schema)
-            if pk.get("constrained_columns"):
-                constraints.append(
-                    dict(
-                        name=pk.get("name"),
-                        constraint_type="p",
-                        source_columns=pk["constrained_columns"],
-                    )
-                )
-            for item in self.backend.catalog.unique_constraints(
-                inspector, physical_table_name, schema
-            ):
-                constraints.append(
+            )
+            if not any(i["name"] == item.get("name") for i in indexes):
+                indexes.append(
                     dict(
                         name=item.get("name"),
-                        constraint_type="u",
-                        source_columns=item["column_names"],
+                        columns=item["column_names"],
+                        unique=True,
+                        method=None,
+                        expression=None,
                     )
                 )
-                if not any(i["name"] == item.get("name") for i in indexes):
-                    indexes.append(
-                        dict(
-                            name=item.get("name"),
-                            columns=item["column_names"],
-                            unique=True,
-                            method=None,
-                            expression=None,
-                        )
-                    )
-            for item in inspector.get_foreign_keys(physical_table_name, schema=schema):
-                constraints.append(
-                    dict(
-                        name=item.get("name"),
-                        constraint_type="f",
-                        source_columns=item["constrained_columns"],
-                        target_columns=item["referred_columns"],
-                        target_schema_name=item.get("referred_schema") or schema,
-                        target_table_name=item["referred_table"],
-                        on_delete=(item.get("options", {}).get("ondelete") or "no action").lower(),
-                    )
+        for item in inspector.get_foreign_keys(physical_table_name, schema=schema):
+            constraints.append(
+                dict(
+                    name=item.get("name"),
+                    constraint_type="f",
+                    source_columns=item["constrained_columns"],
+                    target_columns=item["referred_columns"],
+                    target_schema_name=item.get("referred_schema") or schema,
+                    target_table_name=item["referred_table"],
+                    on_delete=(item.get("options", {}).get("ondelete") or "no action").lower(),
                 )
+            )
         return dict(
             dialect=self.backend.descriptor.dialect,
             schema_name=schema,

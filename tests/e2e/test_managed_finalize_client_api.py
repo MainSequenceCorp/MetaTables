@@ -24,6 +24,88 @@ from metatables.api.backend.persistence.models import Base, MetaTableColumn
 from metatables.api.backend.persistence.models import MetaTable as StoredTable
 
 
+def batch_introspector(single):
+    from metatables.api.backend.backends.contracts import PhysicalIntrospectionError
+
+    def batch(*, source, physical_tables):
+        results = {}
+        for schema, name in physical_tables:
+            try:
+                results[(schema, name)] = single(
+                    source=source, physical_schema=schema, physical_table_name=name
+                )
+            except PhysicalIntrospectionError as exc:
+                results[(schema, name)] = exc
+        return results
+    return batch
+
+
+def test_finalization_batches_only_authorized_matching_bindings(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    user_uid, source_uid = uuid4(), uuid4()
+    names = ["allowed", "denied", "wrong_provider", "wrong_source", "also_allowed"]
+    uids = []
+    with Session(engine) as session:
+        for name in names:
+            table = CatalogRepository(session).register_table(TableRegistration(
+                data_source_uid=uuid4() if name == "wrong_source" else source_uid,
+                physical_table_name=name, management_mode="platform_managed",
+                schema_management_mode="alembic_managed", provisioning_status="reserved",
+                migration_package="example", migration_namespace="data",
+                migration_provider_key="other:data" if name == "wrong_provider" else "example:data",
+                table_contract={"physical": {}, "columns": [{"name": "id", "data_type": "int64"}],
+                                "indexes": [], "foreign_keys": []},
+            ))
+            uids.append(table.uid)
+            if name != "denied":
+                GrantRepository(session).set_table_grant(
+                    table_uid=table.uid, principal_kind="user", principal_uid=user_uid,
+                    can_view=True, can_edit=True,
+                )
+        session.commit()
+    source_calls, batches = [], []
+
+    class Sources:
+        def get(self, uid):
+            source_calls.append(uid)
+            return object()
+
+    def introspect(*, source, physical_tables):
+        batches.append(physical_tables)
+        return {(schema, name): {
+            "schema_name": "public", "table_name": name,
+            "columns": [{"name": "id", "data_type": "int64", "backend_type": "integer",
+                         "ordinal_position": 1}], "indexes": [], "constraints": [],
+        } for schema, name in physical_tables}
+
+    def override_session():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[catalog_session] = override_session
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user_uid)
+    app.dependency_overrides[data_source_provider] = lambda: Sources()
+    app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
+    try:
+        with TestClient(app) as client:
+            response = client.post("/meta-tables/finalize-managed/", json={
+                "meta_table_uids": list(map(str, uids)), "migration_provider_key": "example:data",
+            })
+        assert response.status_code == 409, response.text
+        assert source_calls == [source_uid]
+        assert len(batches) == 1
+        assert [name for _, name in batches[0]] == ["allowed", "also_allowed"]
+        rows = response.json()["tables"]
+        assert [row["meta_table_uid"] for row in rows] == list(map(str, uids))
+        assert [row["error"]["code"] if row["error"] else None for row in rows] == [
+            None, "meta_table_not_found", "provider_mismatch", "mixed_data_sources", None,
+        ]
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
 def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_path, monkeypatch):
     from metatables import models
 
@@ -87,7 +169,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
         user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: sources
-    app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
+    app.dependency_overrides[physical_finalization_introspector] = lambda: batch_introspector(introspect)
     try:
         with TestClient(app) as client:
             monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
@@ -231,7 +313,7 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
         user_uid=user_uid
     )
     app.dependency_overrides[data_source_provider] = lambda: Sources()
-    app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
+    app.dependency_overrides[physical_finalization_introspector] = lambda: batch_introspector(introspect)
     try:
         with TestClient(app) as client:
             result = client.post("/meta-tables/finalize-managed/", json={
@@ -307,7 +389,7 @@ def test_finalize_managed_removes_only_named_tables_and_keeps_inaccessible_ones(
     app.dependency_overrides[catalog_session] = override_session
     app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user_uid)
     app.dependency_overrides[data_source_provider] = lambda: Sources()
-    app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
+    app.dependency_overrides[physical_finalization_introspector] = lambda: batch_introspector(introspect)
     try:
         with TestClient(app) as client:
             response = client.post("/meta-tables/finalize-managed/", json={

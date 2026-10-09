@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any
 
 from psycopg2.extras import RealDictCursor
@@ -18,18 +19,18 @@ from metatables.api.backend.integrations.runtime_data_sources import RuntimeData
 # information_schema, which hides what the login can't access (MetaTables #51).
 # The relation kinds match those information_schema.columns describes.
 _RELATION_SQL = """
-    SELECT (SELECT count(*) FROM pg_attribute a
+    SELECT c.relname AS _binding_table, (SELECT count(*) FROM pg_attribute a
              WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS column_count,
            pg_has_role(current_user, c.relowner, 'MEMBER') AS owner_reachable
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p', 'v', 'f')
+     WHERE n.nspname = %s AND c.relname = ANY(%s) AND c.relkind IN ('r', 'p', 'v', 'f')
 """
 _OTHER_SCHEMAS_SQL = """
-    SELECT n.nspname
+    SELECT c.relname AS _binding_table, n.nspname
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE c.relname = %s AND n.nspname <> %s AND c.relkind IN ('r', 'p', 'v', 'f')
+     WHERE c.relname = ANY(%s) AND n.nspname <> %s AND c.relkind IN ('r', 'p', 'v', 'f')
      ORDER BY n.nspname
 """
 _PROVIDER_STORAGE_SQL = """
@@ -42,14 +43,14 @@ _PROVIDER_STORAGE_SQL = """
      ORDER BY n.nspname, c.relname
 """
 _COLUMNS_SQL = """
-    SELECT column_name AS name, data_type, udt_name AS backend_type,
+    SELECT table_name AS _binding_table, column_name AS name, data_type, udt_name AS backend_type,
            is_nullable = 'YES' AS nullable, ordinal_position
       FROM information_schema.columns
-     WHERE table_schema = %s AND table_name = %s
+     WHERE table_schema = %s AND table_name = ANY(%s)
      ORDER BY ordinal_position
 """
 _INDEXES_SQL = """
-    SELECT idx.relname AS name,
+    SELECT rel.relname AS _binding_table, idx.relname AS name,
            pg_get_indexdef(idx.oid) AS definition,
            ix.indisunique AS unique,
            am.amname AS method,
@@ -65,11 +66,11 @@ _INDEXES_SQL = """
       JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
       JOIN pg_class idx ON idx.oid = ix.indexrelid
       JOIN pg_am am ON am.oid = idx.relam
-     WHERE nsp.nspname = %s AND rel.relname = %s
+     WHERE nsp.nspname = %s AND rel.relname = ANY(%s)
      ORDER BY idx.relname
 """
 _CONSTRAINTS_SQL = """
-    SELECT con.conname AS name,
+    SELECT rel.relname AS _binding_table, con.conname AS name,
            con.contype AS constraint_type,
            pg_get_constraintdef(con.oid, true) AS definition,
            ARRAY(
@@ -98,57 +99,90 @@ _CONSTRAINTS_SQL = """
       JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
       LEFT JOIN pg_class target_rel ON target_rel.oid = con.confrelid
       LEFT JOIN pg_namespace target_nsp ON target_nsp.oid = target_rel.relnamespace
-     WHERE nsp.nspname = %s AND rel.relname = %s
+     WHERE nsp.nspname = %s AND rel.relname = ANY(%s)
      ORDER BY con.conname
 """
 
 
 def introspect_postgresql_table(
-    *,
-    source: RuntimeDataSource,
-    physical_schema: str | None,
-    physical_table_name: str,
+    *, source: RuntimeDataSource, physical_schema: str | None, physical_table_name: str
 ) -> dict[str, Any]:
-    """Return the catalog columns, indexes, and constraints shape."""
+    result = introspect_postgresql_tables(
+        source=source, physical_tables=[(physical_schema, physical_table_name)]
+    )[(physical_schema, physical_table_name)]
+    if isinstance(result, PhysicalIntrospectionError):
+        raise result
+    return result
+
+
+def _by_table(cursor):
+    rows = defaultdict(list)
+    for row in cursor.fetchall():
+        item = dict(row)
+        rows[item.pop("_binding_table")].append(item)
+    return rows
+
+
+def introspect_postgresql_tables(*, source: RuntimeDataSource, physical_tables):
+    """Four catalog queries per schema, sharing one read connection for the batch."""
     if source.class_type == "sqlite":
         from metatables.api.backend.backends.adapters.sqlite_introspection import (
-            introspect_sqlite_table,
+            introspect_sqlite_tables,
         )
-        return introspect_sqlite_table(source=source, physical_schema=physical_schema,
-                                       physical_table_name=physical_table_name)
-    schema = physical_schema or source.connection.default_schema
-    if not isinstance(schema, str) or not schema or "\x00" in schema:
-        raise PhysicalIntrospectionError("invalid_physical_identity")
-    if (
-        not isinstance(physical_table_name, str)
-        or not physical_table_name
-        or "\x00" in physical_table_name
-    ):
-        raise PhysicalIntrospectionError("invalid_physical_identity")
+        return introspect_sqlite_tables(source=source, physical_tables=physical_tables)
+    groups = defaultdict(dict)
+    results = {}
+    for original in physical_tables:
+        physical_schema, name = original
+        schema = physical_schema or source.connection.default_schema
+        if any(not isinstance(value, str) or not value or "\x00" in value for value in (schema, name)):
+            results[original] = PhysicalIntrospectionError("invalid_physical_identity")
+        else:
+            groups[schema][original] = name
+    if not groups:
+        return results
     with open_postgresql_connection(
         source, access="read", operation="meta_table_introspection"
     ) as connection:
         try:
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
                 configure_cursor(cursor, readonly=True, statement_timeout_ms=15000)
-                arguments = (schema, physical_table_name)
-                cursor.execute(_RELATION_SQL, arguments)
-                relation = cursor.fetchone()
-                if relation is None:
-                    cursor.execute(_OTHER_SCHEMAS_SQL, (physical_table_name, schema))
-                    raise PhysicalIntrospectionError(
-                        "physical_table_not_found",
-                        other_schemas=[row["nspname"] for row in cursor.fetchall()],
-                    )
-                cursor.execute(_COLUMNS_SQL, arguments)
-                columns = [dict(row) for row in cursor.fetchall()]
-                # Fewer visible columns than the table has: never a contract (#51).
-                if len(columns) < relation["column_count"]:
-                    raise PhysicalIntrospectionError("physical_table_inaccessible")
-                cursor.execute(_INDEXES_SQL, arguments)
-                indexes = [dict(row) for row in cursor.fetchall()]
-                cursor.execute(_CONSTRAINTS_SQL, arguments)
-                constraints = [dict(row) for row in cursor.fetchall()]
+                for schema, bindings in groups.items():
+                    names = list(dict.fromkeys(bindings.values()))
+                    cursor.execute(_RELATION_SQL, (schema, names))
+                    relations = _by_table(cursor)
+                    missing = [name for name in names if name not in relations]
+                    other_schemas = {}
+                    if missing:
+                        cursor.execute(_OTHER_SCHEMAS_SQL, (missing, schema))
+                        other_schemas = _by_table(cursor)
+                    present = [name for name in names if name in relations]
+                    shape = {}
+                    if present:
+                        for kind, sql in (("columns", _COLUMNS_SQL), ("indexes", _INDEXES_SQL),
+                                          ("constraints", _CONSTRAINTS_SQL)):
+                            cursor.execute(sql, (schema, present))
+                            shape[kind] = _by_table(cursor)
+                    for original, name in bindings.items():
+                        if name not in relations:
+                            results[original] = PhysicalIntrospectionError(
+                                "physical_table_not_found",
+                                other_schemas=[row["nspname"] for row in other_schemas.get(name, [])],
+                            )
+                            continue
+                        relation = relations[name][0]
+                        columns = shape["columns"][name]
+                        # pg_catalog sees all columns; information_schema may hide
+                        # some. Never reconcile a partial shape (MetaTables #51).
+                        if len(columns) < relation["column_count"]:
+                            results[original] = PhysicalIntrospectionError("physical_table_inaccessible")
+                            continue
+                        results[original] = {
+                            "dialect": "postgresql", "schema_name": schema, "table_name": name,
+                            "columns": columns, "indexes": shape["indexes"][name],
+                            "constraints": shape["constraints"][name],
+                            "owner_reachable": relation["owner_reachable"],
+                        }
             connection.rollback()
         except DATABASE_ERRORS as exc:
             try:
@@ -156,15 +190,7 @@ def introspect_postgresql_table(
             except DATABASE_ERRORS:
                 pass
             raise PhysicalIntrospectionError("physical_table_introspection_failed") from exc
-    return {
-        "dialect": "postgresql",
-        "schema_name": schema,
-        "table_name": physical_table_name,
-        "columns": columns,
-        "indexes": indexes,
-        "constraints": constraints,
-        "owner_reachable": relation["owner_reachable"],
-    }
+    return results
 
 
 def postgresql_provider_storage(

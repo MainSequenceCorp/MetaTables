@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from time import perf_counter
 from typing import Any
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from metatables.api.app.routes.table_introspection import data_source_provider
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
     PhysicalIntrospectionError,
-    introspect_physical_table,
+    introspect_physical_tables,
 )
 from metatables.api.backend.backends.timescale import (
     TimescaleError,
@@ -73,7 +74,7 @@ def physical_hypertable_converter() -> Callable[..., None]:
 
 
 def physical_finalization_introspector() -> Callable[..., dict]:
-    return introspect_physical_table
+    return introspect_physical_tables
 
 
 def _missing_error(root: bool, other_schemas: list[str]) -> dict:
@@ -127,6 +128,7 @@ def finalize_managed(
     make_hypertable: Callable[..., None] = Depends(physical_hypertable_converter),
 ) -> dict:
     """Reconcile each requested row and return a per-table result envelope."""
+    started = perf_counter()
     requested = list(dict.fromkeys(payload.meta_table_uids))
     removed = set(payload.removed_meta_table_uids)
     lock_catalog(session)
@@ -143,6 +145,7 @@ def finalize_managed(
     if version_root is not None and (root_table is None or root_table.management_mode != 'platform_managed' or root_table.schema_management_mode != 'alembic_managed' or (root_table.alembic_version_meta_table_uid is not None) or any((value is not None and getattr(root_table, field) != value for field, value in guards.items())) or (not GrantRepository(session).may_access_table(table_uid=version_root, actor=actor, edit=True))):
         raise HTTPException(status_code=404, detail="Alembic version MetaTable was not found.")
     rows = []
+    eligible = []
     source_uid = None
     for uid in requested:
         table = session.get(MetaTable, uid, with_for_update=True)
@@ -169,12 +172,33 @@ def finalize_managed(
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              error={"code": "provider_mismatch", "detail": "MetaTable belongs to another Alembic provider."}))
             continue
+        eligible.append((uid, table, previous, specialization))
+    # Admit the entire batch before opening physical storage. No denied or
+    # mismatched binding is passed to the physical inspector.
+    snapshots = {}
+    if eligible:
+        inspection_started = perf_counter()
         try:
-            source = sources.get(table.data_source_uid)
-            snapshot = physical_introspect(
-                source=source, physical_schema=table.physical_schema,
-                physical_table_name=table.physical_table_name,
+            source = sources.get(source_uid)
+            snapshots = physical_introspect(
+                source=source,
+                physical_tables=[(table.physical_schema, table.physical_table_name)
+                                 for _, table, _, _ in eligible],
             )
+        except DataSourceAdmissionError as exc:
+            session.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+        except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
+            session.rollback()
+            raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
+        finally:
+            logger.info("Managed finalization: physical inspection of %s tables took %.3fs",
+                        len(eligible), perf_counter() - inspection_started)
+    for uid, table, previous, specialization in eligible:
+        try:
+            snapshot = snapshots[(table.physical_schema, table.physical_table_name)]
+            if isinstance(snapshot, PhysicalIntrospectionError):
+                raise snapshot
         except PhysicalIntrospectionError as exc:
             logger.warning("Physical table introspection failed during finalization", exc_info=True)
             if exc.code == "physical_table_not_found":
@@ -195,12 +219,6 @@ def finalize_managed(
             rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
                              error={"code": exc.code, "detail": detail}))
             continue
-        except DataSourceAdmissionError as exc:
-            session.rollback()
-            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-        except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
-            session.rollback()
-            raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
         if snapshot.get("owner_reachable") is False:
             # Grant reconciliation must re-own platform-managed tables (ADR 0007).
             rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
@@ -276,6 +294,8 @@ def finalize_managed(
     except (IntegrityError, SQLAlchemyError) as exc:
         session.rollback()
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
+    by_uid = {row["meta_table_uid"]: row for row in rows}
+    rows = [by_uid[str(uid)] for uid in requested]
     finalized_count = sum(row["finalized"] for row in rows)
     active_count = sum(row["provisioning_status"] == "active" for row in rows)
     reserved_count = sum(row["provisioning_status"] == "reserved" for row in rows)
@@ -291,4 +311,6 @@ def finalize_managed(
         "tables": rows,
     }
     response.status_code = 200 if result["ok"] else 409
+    logger.info("Managed finalization: %s tables, %s failures, total %.3fs",
+                len(requested), failed_count, perf_counter() - started)
     return result

@@ -233,7 +233,7 @@ class RuntimeBootstrap:
         self.reader = None
         self.resources.close()
 
-    def configure(self, body, owner):
+    def configure(self, body, owner, *, validate_schema=True):
         # Validate public configuration before replacing the current candidate.
         values = RuntimeSourceInput.model_validate(body).model_dump(mode="json")
         kind = values["class_type"]
@@ -271,7 +271,7 @@ class RuntimeBootstrap:
         self.candidate, self.owner = values, owner
         self.active, self.uid = False, None
         self.status, self.error, self.current = "unconfigured", None, []
-        self.inspect()
+        self.inspect(validate_schema=validate_schema)
 
     def open_engine(self, *, create=False):
         from metatables.api.backend.backends.registry import backend_for_engine
@@ -288,7 +288,10 @@ class RuntimeBootstrap:
             self.factory = sessionmaker(self.engine, expire_on_commit=False)
         return self.engine
 
-    def inspect(self):
+    def inspect(self, *, validate_schema=True):
+        # Migration preflight defers the full schema check to upgrade_catalog.
+        # Its result can also be reused for registration verification while the
+        # same bootstrap lock is held. Startup and activation always check it.
         self.error = None
         try:
             script = ScriptDirectory.from_config(migration_config())
@@ -321,8 +324,11 @@ class RuntimeBootstrap:
                     if not self.current:
                         self.require_prerequisites(connection)
                     return
-                from metatables.api.backend.operations.catalog_schema import validate_system_schema
-                validate_system_schema(connection, self.backend.catalog)
+                if validate_schema:
+                    from metatables.api.backend.operations.catalog_schema import (
+                        validate_system_schema,
+                    )
+                    validate_system_schema(connection, self.backend.catalog)
             with self.factory() as session:
                 row = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
                 if row is None:
@@ -389,11 +395,11 @@ class RuntimeBootstrap:
         try:
             # Check before creating a file or scope marker: an earlier local
             # store must remain untouched even when this target is absent.
-            self.inspect()
+            self.inspect(validate_schema=False)
             if self.status not in {"migration_required", "registration_required", "ready"}:
                 raise BootstrapError(self.error or "The selected database cannot be migrated.")
             with self.migration_lock():
-                self.inspect()
+                self.inspect(validate_schema=False)
                 if self.status not in {"migration_required", "registration_required", "ready"}:
                     raise BootstrapError(self.error or "The selected database cannot be migrated.")
                 self.status = "migrating"
@@ -421,11 +427,17 @@ class RuntimeBootstrap:
                     if hasattr(credentials, "initialize"):
                         credentials.initialize()
                     session.commit()
+                # upgrade_catalog already verified the complete system schema.
+                # Recheck registration before releasing the lock, without
+                # repeating every table/column/index/constraint lookup.
+                self.inspect(validate_schema=False)
+                if self.status != "ready":
+                    raise BootstrapError(self.error or "Migration finished but the runtime is not ready.")
+        except (BootstrapError, CatalogConfigurationError) as exc:
             self.inspect()
-            if self.status != "ready":
-                raise BootstrapError(self.error or "Migration finished but the runtime is not ready.")
-        except BootstrapError:
-            self.inspect()
+            if isinstance(exc, CatalogConfigurationError):
+                self.status, self.error = "incompatible", str(exc)
+                raise BootstrapError(self.error) from exc
             raise
         except Exception as exc:
             self.inspect()
@@ -551,7 +563,7 @@ def deploy_runtime_database(user_uid):
         candidate = target.initial_candidate()
         if candidate is None:
             raise BootstrapError(target.error)
-        target.configure(candidate, user_uid)
+        target.configure(candidate, user_uid, validate_schema=False)
         previous = sorted(target.current)
         target.migrate(user_uid)
         revisions = sorted(target.current)

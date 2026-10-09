@@ -1,7 +1,9 @@
 """Execute application Alembic code in the application's Python process."""
 
+import logging
 from contextlib import contextmanager
 from threading import RLock
+from time import perf_counter
 
 from alembic import command
 from alembic.runtime.migration import MigrationContext
@@ -15,6 +17,17 @@ from .connection import migration_engine, require_default_schema_session, versio
 
 # Alembic's environment proxies are process-global, including across providers.
 execution_lock = RLock()
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _phase(migration, name):
+    started = perf_counter()
+    try:
+        yield
+    finally:
+        logger.info("Application migration %s: %s took %.3fs",
+                    migration.migration_provider_key, name, perf_counter() - started)
 
 
 @contextmanager
@@ -24,6 +37,7 @@ def prepared_migration(
     from . import PreparedAlembicMetaTableMigration, alembic_config_for_provider
 
     with api_endpoint_scope():
+        started = perf_counter()
         runtime = get_runtime_context()
         if runtime.dialect not in migration.supported_dialects:
             raise ValueError(f"The application provider does not support {runtime.dialect}.")
@@ -61,6 +75,8 @@ def prepared_migration(
             config.attributes["metatables_default_schema"] = getattr(
                 connection, "default_schema", None
             )
+            logger.info("Application migration %s: preparation took %.3fs",
+                        migration.migration_provider_key, perf_counter() - started)
             yield prepared, config
 
 
@@ -89,33 +105,33 @@ def _model_schema(table, connection, config):
     return schema
 
 
-def _require_versioned_storage(connection, migration, config, before):
-    if before:
-        return
+def _model_presence(connection, migration, config):
+    """One table inventory per schema; retain has_table semantics for other objects."""
     inspector = inspect(connection)
-    for model in migration.metatable_models:
+    inventories = {}
+    present = {}
+    for model in dict.fromkeys(migration.metatable_models):
         table = model.__table__
-        if inspector.has_table(table.name, schema=_model_schema(table, connection, config)):
-            raise RuntimeError(
-                "Unversioned application tables exist; reconcile them before migration."
-            )
+        schema = _model_schema(table, connection, config)
+        if schema not in inventories:
+            inventories[schema] = set(inspector.get_table_names(schema=schema))
+        # Views/temporary tables must still block adoption of unversioned storage.
+        present[model] = table.name in inventories[schema] or inspector.has_table(
+            table.name, schema=schema
+        )
     connection.rollback()
+    return present
 
 
-def _present_models(connection, migration, config, prepared):
-    """UIDs of the provider's current models whose physical table exists now."""
-    inspector = inspect(connection)
-    present = {
+def _present_models(migration, prepared, presence):
+    """UIDs of the provider's current models present in this pass."""
+    return {
         uid
         for model, uid in zip(
             dict.fromkeys(migration.metatable_models), prepared.meta_table_uids, strict=False
         )
-        if inspector.has_table(
-            model.__table__.name, schema=_model_schema(model.__table__, connection, config)
-        )
+        if presence[model]
     }
-    connection.rollback()
-    return present
 
 
 def run_migration(
@@ -139,37 +155,48 @@ def run_migration(
             if isinstance(provider, AlembicMetaTableMigration)
             else load_alembic_metatable_migration_provider(provider)
         )
-        with prepared_migration(
+        with _phase(migration, "total"), prepared_migration(
             migration,
             timeout=timeout,
             ttl_seconds=ttl_seconds,
             stdout=stdout,
             reserve_tables=operation != "current",
         ) as (prepared, config):
+            connection_started = perf_counter()
             with migration_engine(config) as engine, engine.connect() as connection:
                 require_default_schema_session(connection, migration, config)
                 before = _heads(connection, migration, config)
+                logger.info("Application migration %s: database setup took %.3fs",
+                            migration.migration_provider_key, perf_counter() - connection_started)
                 config.attributes["connection"] = connection
                 if operation == "current":
                     command.current(config, verbose=verbose)
                     return {"revisions": list(before), "data_source_uid": prepared.data_source_uid}
-                if operation == "upgrade":
-                    _require_versioned_storage(connection, migration, config, before)
-                present = _present_models(connection, migration, config, prepared)
-                getattr(command, operation)(config, revision)
-                after = _heads(connection, migration, config)
+                with _phase(migration, "table presence before Alembic"):
+                    presence = _model_presence(connection, migration, config)
+                    if operation == "upgrade" and not before and any(presence.values()):
+                        raise RuntimeError(
+                            "Unversioned application tables exist; reconcile them before migration."
+                        )
+                    present = _present_models(migration, prepared, presence)
+                with _phase(migration, "Alembic execution"):
+                    getattr(command, operation)(config, revision)
+                    after = _heads(connection, migration, config)
                 # Tables this run dropped, such as on downgrade, were removed on purpose;
                 # a table that was already missing is not (MetaTables #50).
-                dropped = present - _present_models(connection, migration, config, prepared)
+                with _phase(migration, "table presence after Alembic"):
+                    presence = _model_presence(connection, migration, config)
+                    dropped = present - _present_models(migration, prepared, presence)
                 prepared.removed_meta_table_uids = list(
                     dict.fromkeys([*prepared.removed_meta_table_uids, *sorted(dropped)])
                 )
             # The physical connection is closed before HTTP finalization (SQLite
             # and catalog locks must not be held across this request).
             actual_revision = ",".join(sorted(after)) or None
-            result = migration.finalize_metatable_catalog(
-                prepared=prepared, alembic_revision=actual_revision, timeout=timeout
-            )
+            with _phase(migration, "catalog finalization"):
+                result = migration.finalize_metatable_catalog(
+                    prepared=prepared, alembic_revision=actual_revision, timeout=timeout
+                )
             return {
                 **result.model_dump(mode="json"),
                 "provider": migration.migration_provider_key,

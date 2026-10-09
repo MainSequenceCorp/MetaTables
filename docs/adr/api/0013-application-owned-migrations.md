@@ -95,6 +95,35 @@ requires inspection and application-owned recovery. No server executor journal i
 claimed for client DDL. Downgrade to base clears the recorded revision and reconciles
 dropped tables. Revision files already applied remain immutable.
 
+### Batched inspection (2026-10-09 amendment)
+
+This is an implementation refinement of the lifecycle above, not a change to
+execution ownership, authorization or the migration API.
+
+- The client reads one table inventory per schema before Alembic and a fresh one
+  afterwards. Missing inventory entries still use `has_table` so views and temporary
+  tables retain their previous behavior. The first pass also rejects unversioned
+  application storage; it is not repeated for that check.
+- The API authorizes every requested binding before physical inspection. It resolves
+  the admitted DataSource once per finalization request and shares a read connection
+  across its tables. PostgreSQL/TimescaleDB use four metadata queries per schema
+  (plus a diagnostic query for missing tables). SQLite/MySQL/SQL Server use SQLAlchemy
+  bulk reflection with dialect fallbacks and preserve their existing projections.
+- Reflection caches last only for that inspection. No snapshot is reused across DDL
+  or requests. An unchanged Alembic revision still finalizes physical contracts and
+  refreshes semantic metadata; it is not evidence that the database has no drift.
+- Missing, inaccessible and foreign-owned tables keep their existing failure
+  semantics. A bulk database error falls back to independent table inspections after
+  closing the failed transaction, so an unrelated table can still finalize. Only
+  explicitly removed, physically absent application tables lose their binding.
+- Client phase timings and API inspection/total timings report where time is spent.
+  They do not include platform job scheduling or workflow coordination.
+
+The client still sends bounded finalization requests (ten tables per batch); the
+HTTP request/response contract is unchanged. Client inventory improvements require
+a package update and application rebuild. API batching benefits existing clients
+after the shared API is deployed, with larger gains for clients sending batches.
+
 ## MetaTables system migrations
 
 Hosted system upgrades also run as a deployment prerequisite Job
@@ -132,3 +161,9 @@ connection dialect/TLS options, catalog authorization and runtime hold release.
 SQLite integration tests use disposable files. Hosted driver configuration is
 checked without starting databases. Container/database-matrix tests are on demand;
 backend/runtime tests are not added to required CI checks.
+
+The batching amendment adds non-container checks for query/connection counts,
+fresh reflection after DDL, unchanged-revision reconciliation, authorization before
+inspection, independent failures and dialect fallbacks. PostgreSQL query grouping is
+checked with a recording driver; SQLite executes real local DDL. Hosted performance
+and live MySQL/SQL Server/PostgreSQL verification remain pending.
