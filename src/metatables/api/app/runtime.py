@@ -261,6 +261,12 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
             bootstrap.error = ("Saved runtime configuration is invalid. Configure the DataSource again in Settings."
                                if config.local_mode else "The declared runtime database configuration is invalid. "
                                "Fix runtime_database in the API's configuration.yaml, then deploy the API.")
+    if not (config.local_mode or config.developer_mode) and bootstrap.status == "unavailable":
+        # A hosted pod cannot repair its database through Settings. Fail startup
+        # so it never advertises readiness with a permanently failed bootstrap;
+        # the deployment's restart policy retries transient platform failures.
+        bootstrap.close()
+        raise RuntimeError(bootstrap.error or "The declared runtime database is unavailable.")
     state = RuntimeState(config=config, identity=identity, bootstrap=bootstrap, credential_store=bootstrap.credential_store)
     if identity is not None and identity.actor_facts is not None:
         state.actor_facts_cache.seed(identity.user_uid, identity.actor_facts,
