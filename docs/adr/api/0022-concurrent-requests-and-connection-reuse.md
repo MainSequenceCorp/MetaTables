@@ -102,6 +102,11 @@ deployment replaces them.
 The workflow declares CPU, memory and minimum pods for the `metatables` resource;
 `configuration.yaml` declares T. T is raised only when the budget allows it.
 
+The workflow also declares the platform's per-replica request policy
+(tdag-django#921, #922): `container_concurrency` equal to T, so the platform sends a pod
+no more requests than it has threads and queues the rest while it adds pods, and
+`max_scale` equal to the budget's maximum pods (10). Changing T changes both files.
+
 ## Consequences
 
 - On PostgreSQL most requests reuse a connection; a role's first request on a pod still
