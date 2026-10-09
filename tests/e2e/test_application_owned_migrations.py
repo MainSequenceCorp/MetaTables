@@ -146,6 +146,51 @@ def test_failed_finalization_can_be_retried_without_reapplying_ddl(
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_finalization_runs_in_batches_with_the_version_table_first(
+    api_runtime, providers, monkeypatch
+):
+    from metatables import MetaTable
+
+    migration = providers[0]
+    author(migration)
+    finalize, batches = MetaTable.finalize_managed, []
+
+    def recorded(request, **kwargs):
+        batches.append(list(request.meta_table_uids))
+        return finalize(request, **kwargs)
+
+    monkeypatch.setattr("metatables.migrations.FINALIZE_BATCH_SIZE", 1)
+    monkeypatch.setattr(MetaTable, "finalize_managed", recorded)
+    result = run_migration(migration)
+    assert result["ok"] and result["revision"] == "0001"
+    root = MetaTable.get(identifier="client_ledger.version")
+    item = MetaTable.get(identifier="client_ledger.item")
+    assert batches == [[str(root.uid)], [str(item.uid)]]
+    assert {root.provisioning_status, item.provisioning_status} == {"active"}
+
+
+def test_batched_finalization_sends_every_batch_and_merges_the_results(monkeypatch):
+    from metatables.migrations import _finalize_in_batches
+    from metatables.models import ManagedMetaTableFinalizeResponse
+
+    monkeypatch.setattr("metatables.migrations.FINALIZE_BATCH_SIZE", 2)
+    sent, statuses = [], []
+
+    def finalize(batch):
+        sent.append(batch)
+        failed = int("u2" in batch)
+        return ManagedMetaTableFinalizeResponse(
+            ok=not failed, finalized_count=len(batch) - failed, active_count=len(batch) - failed,
+            reserved_count=0, failed_count=failed, deleted_count=0, tables=[],
+        )
+
+    merged = _finalize_in_batches([f"u{i}" for i in range(5)], finalize, on_status=statuses.append)
+    assert sent == [["u0", "u1"], ["u2", "u3"], ["u4"]]
+    assert (merged.ok, merged.finalized_count, merged.failed_count) == (False, 4, 1)
+    assert statuses[0] == "Finalizing MetaTables 1-2 of 5."
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 def test_ddl_failure_does_not_finalize_catalog(api_runtime, providers, monkeypatch):
     from pathlib import Path
 

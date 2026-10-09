@@ -61,6 +61,9 @@ DEFAULT_ALEMBIC_VERSION_TABLE_NAME = "alembic_version"
 DEFAULT_ALEMBIC_VERSION_SCHEMA = "public"
 DEFAULT_ALEMBIC_VERSION_COLUMN_NAME = "version_num"
 DEFAULT_ALEMBIC_PROVIDER_REFERENCE = "mainsequence_migrations:migration"
+# Each finalize-managed request holds the catalog lock and must finish within the
+# hosted request limit, so a provider is finalized this many tables at a time.
+FINALIZE_BATCH_SIZE = 10
 
 
 @dataclass(slots=True)
@@ -616,17 +619,20 @@ class AlembicMetaTableMigration:
         finalize_meta_table_uids = list(
             dict.fromkeys([str(registry_uid), *prepared.meta_table_uids])
         )
-        request = ManagedMetaTableFinalizeRequest(
-            meta_table_uids=finalize_meta_table_uids,
-            migration_package=self.package,
-            migration_namespace=self.migration_namespace,
-            migration_provider_key=self.migration_provider_key,
-            alembic_version_meta_table_uid=str(registry_uid),
-            alembic_revision=alembic_revision,
-        )
-        response = MetaTable.finalize_managed(
-            request,
-            timeout=timeout,
+        response = _finalize_in_batches(
+            finalize_meta_table_uids,
+            lambda batch: MetaTable.finalize_managed(
+                ManagedMetaTableFinalizeRequest(
+                    meta_table_uids=batch,
+                    migration_package=self.package,
+                    migration_namespace=self.migration_namespace,
+                    migration_provider_key=self.migration_provider_key,
+                    alembic_version_meta_table_uid=str(registry_uid),
+                    alembic_revision=alembic_revision,
+                ),
+                timeout=timeout,
+                on_status=on_metatable_finalize_status,
+            ),
             on_status=on_metatable_finalize_status,
         )
         if on_metatable_finalize_status is not None:
@@ -1563,6 +1569,38 @@ def _meta_table_uid(meta_table: MetaTable) -> str | None:
     if uid in (None, ""):
         return None
     return str(uid)
+
+
+def _finalize_in_batches(
+    meta_table_uids: Sequence[str],
+    finalize: Callable[[list[str]], ManagedMetaTableFinalizeResponse],
+    *,
+    on_status: Callable[[str], Any] | None = None,
+) -> ManagedMetaTableFinalizeResponse:
+    """Finalize ``FINALIZE_BATCH_SIZE`` tables per request and merge the results.
+
+    Every batch is sent even when an earlier one reports failed tables, so the merged
+    response lists them all. A batch that raises stops the run; the batches before it
+    stay finalized, and a rerun finalizes the rest.
+    """
+    uids = list(meta_table_uids)
+    responses = []
+    for start in range(0, len(uids), FINALIZE_BATCH_SIZE):
+        batch = uids[start:start + FINALIZE_BATCH_SIZE]
+        if on_status is not None and len(uids) > FINALIZE_BATCH_SIZE:
+            on_status(f"Finalizing MetaTables {start + 1}-{start + len(batch)} of {len(uids)}.")
+        responses.append(finalize(batch))
+    if len(responses) == 1:
+        return responses[0]
+    counts = ("finalized_count", "active_count", "reserved_count", "failed_count", "deleted_count")
+    return ManagedMetaTableFinalizeResponse(
+        ok=all(response.ok for response in responses),
+        tables=[item for response in responses for item in response.tables],
+        **{
+            name: sum(getattr(response, name, 0) or 0 for response in responses)
+            for name in counts
+        },
+    )
 
 
 def _finalize_result_physical_identity(
