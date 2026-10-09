@@ -192,8 +192,10 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     from metatables.api.app.runtime_control import RuntimeControl
     service.state.runtime_control = RuntimeControl()
     from metatables.api.app.bootstrap import router as bootstrap_router
+    from metatables.api.app.routes.access_map import router as access_map_router
     from metatables.api.app.routes.security import router as security_router
     service.include_router(security_router)
+    service.include_router(access_map_router)
     service.include_router(bootstrap_router)
 
     @service.middleware("http")
