@@ -36,6 +36,9 @@ def engine(engine_kind, tmp_path):
     finally:
         target.dispose()
         if engine_kind != "sqlite":
+            from metatables.api.backend.backends.connection_pool import close_all
+            # Reused login connections would keep the database in use (ADR 0022).
+            close_all()
             with base.connect() as connection:
                 if engine_kind == "mssql":
                     connection.exec_driver_sql(

@@ -143,6 +143,12 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         _app.state.runtime = initialize_runtime(selected)
+        from anyio import to_thread
+
+        from metatables.api.backend.backends import connection_pool
+        # Route handlers run on T threads. MCP tool calls keep their own threads: a
+        # tool waits for its route calls, which need route threads (ADR 0022).
+        to_thread.current_default_thread_limiter().total_tokens = connection_pool.concurrency()
         bootstrap = _app.state.runtime.bootstrap
         if bootstrap and bootstrap.status == "ready":
             from types import SimpleNamespace
@@ -153,12 +159,22 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         from metatables.api.backend.search.worker import SearchIndexWorker
         search_worker = SearchIndexWorker(lambda: active_catalog_factory(_app))
         search_worker.start()
+        counting = None
+        if not (selected.local_mode or selected.developer_mode):
+            import asyncio
+
+            from metatables.api.app.connection_count import log_connection_counts
+            # Each pod logs the runtime database's open connections (issue 47).
+            counting = asyncio.create_task(log_connection_counts(lambda: active_catalog_factory(_app)))
         try:
             yield
         finally:
+            if counting is not None:
+                counting.cancel()
             search_worker.stop()
             if bootstrap:
                 bootstrap.close()
+            connection_pool.close_all()
 
     service = FastAPI(title="MetaTables API", version="0.1.0", lifespan=lifespan)
     from metatables.api.backend.backends.contracts import SQLExecutionError
@@ -170,16 +186,23 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
 
     @service.exception_handler(SQLExecutionError)
     async def database_access_error(request, error):
+        from metatables.api.backend.backends.connection_pool import CONNECTIONS_BUSY
         unavailable = error.code in {
             "sql_security_not_initialized", "sql_identity_secret_required",
             "sql_permission_reconciliation_pending", "sql_principal_permission_drift",
+            CONNECTIONS_BUSY,
         } or error.code.endswith("outcome_unknown")
         log_translated(request, error, 503 if unavailable else 400)
         return JSONResponse(status_code=503 if unavailable else 400,
-                            content={"detail": {"code": error.code, "detail": error.detail}})
+                            content={"detail": {"code": error.code, "detail": error.detail}},
+                            headers={"Retry-After": "1"} if error.code == CONNECTIONS_BUSY else None)
+    from metatables.api import request_timing
     from metatables.api.app.transfer import TransferMiddleware
     from metatables.transfer_contract import TransferDeadlineError, TransferError
 
+    # Added first, so innermost: a request's thread wait starts after caller
+    # verification and data-request admission (issue 47).
+    request_timing.install(service)
     service.add_middleware(TransferMiddleware)
 
     @service.exception_handler(TransferError)

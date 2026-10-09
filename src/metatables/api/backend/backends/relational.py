@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -124,7 +124,10 @@ class RelationalTables(RelationTables):
                 remaining_seconds()
                 active_cursor = cursor
             sa.event.listen(connection, "before_cursor_execute", remember)
+            cancelled = False
             def cancel():
+                nonlocal cancelled
+                cancelled = True
                 try:
                     self.backend.access.cancel(connection.connection, active_cursor)
                 except Exception:
@@ -177,6 +180,9 @@ class RelationalTables(RelationTables):
                 unregister_cancel()
                 timer.cancel()
                 timer.join()
+                if cancelled and not connection.closed:
+                    # The cancel may land after the last statement; never reuse it (ADR 0022).
+                    connection.invalidate()
 
     def table(self, connection, schema, name, column_types=None):
         schema = self.backend.catalog.physical_schema(self.source, schema)
@@ -798,30 +804,39 @@ class RelationalBackend:
     def connection(self):
         if self.source.status != "AVAILABLE":
             raise PhysicalConnectionUnavailable()
-        with ExitStack() as resources:
-            try:
-                source = self.source
-                if source.execution_identity is not None:
-                    from dataclasses import replace
-                    identity = source.execution_identity
-                    source = replace(source, connection=replace(source.connection,
-                        database_user=identity.role, password=identity.password))
-                engine = self.catalog.open_engine(source, resources)
-            except ImportError as exc:
-                from metatables.api.backend.integrations.runtime_data_sources import (
-                    DataSourceIntegrationError,
-                )
+        from metatables.api.backend.backends.connection_pool import pooled_engine
 
-                raise DataSourceIntegrationError(
-                    f"{self.source.class_type}_driver_unavailable"
-                ) from exc
-            try:
-                with engine.connect() as connection:
+        try:
+            source = self.source
+            if source.execution_identity is not None:
+                from dataclasses import replace
+                identity = source.execution_identity
+                source = replace(source, connection=replace(source.connection,
+                    database_user=identity.role, password=identity.password))
+            # One engine per (DataSource, login), counted against the server's cap.
+            # A login role's connection closes after each use: these drivers cannot
+            # reset its session, and SQL Server may keep its role memberships
+            # (ADR 0022). The DataSource's own login is reused.
+            engine = pooled_engine(source, self.catalog, reuse=source is self.source)
+        except ImportError as exc:
+            from metatables.api.backend.integrations.runtime_data_sources import (
+                DataSourceIntegrationError,
+            )
+
+            raise DataSourceIntegrationError(
+                f"{self.source.class_type}_driver_unavailable"
+            ) from exc
+        try:
+            with engine.connect() as connection:
+                try:
                     yield connection
-            except SQLAlchemyError as exc:
-                raise PhysicalConnectionUnavailable() from exc
-            finally:
-                engine.dispose()
+                except BaseException:
+                    # An errored or cancelled use is closed, never reused.
+                    if not connection.closed:
+                        connection.invalidate()
+                    raise
+        except SQLAlchemyError as exc:
+            raise PhysicalConnectionUnavailable() from exc
 
     def validate(self):
         return self.descriptor.validate_connection(self.source)

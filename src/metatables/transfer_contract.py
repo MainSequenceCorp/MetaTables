@@ -27,8 +27,10 @@ class TransferLimits(BaseModel):
     collection_rows: int = 100_000
     collection_bytes: int = 64 * 1024 * 1024
     deadline_seconds: int = 60
-    concurrent_requests: int = 8
-    queue_seconds: int = 1
+    # The API admits T data requests per process (`serving.concurrency`, ADR 0022) and
+    # publishes its effective T; a request waits for a slot within its deadline.
+    concurrent_requests: int = 20
+    queue_seconds: int = 60
     chunk_receipts: bool = True
     receipt_retention: str = "indefinite"
 

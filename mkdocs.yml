@@ -85,6 +85,7 @@ nav:
           - "0016: Impact pre-flight": adr/api/0016-impact-preflight.md
           - "0017: Hosted request identity": adr/api/0017-hosted-request-identity.md
           - "0018: Table search": adr/api/0018-table-search.md
+          - "0022: Concurrent requests and connection reuse": adr/api/0022-concurrent-requests-and-connection-reuse.md
       - Agents:
           - "0019: MetaTables Analyst agent": adr/agent/0019-metatables-analyst-agent.md
           - "0020: The Analyst reads as its requester": adr/agent/0020-analyst-reads-as-its-requester.md

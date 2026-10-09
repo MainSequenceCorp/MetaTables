@@ -1,7 +1,7 @@
 """PostgreSQL roles, owner isolation, and extended-protocol caller sessions."""
 
 import logging
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 
 from sqlalchemy import text
 
@@ -323,39 +323,32 @@ class PostgreSQLAccess(DatabaseAccess):
     def connection(self, identity, *, write, timeout):
         import psycopg
 
-        from metatables.api.backend.backends.adapters.postgresql_connection import _tls_file
+        from metatables.api.backend.backends.adapters.postgresql_connection import login_session
+        from metatables.api.request_timing import database_time
 
-        settings = self.source.connection
-        with ExitStack() as resources:
-            args = dict(
-                host=settings.host,
-                port=settings.port,
-                dbname=settings.database_name,
-                user=identity.role,
-                password=identity.password,
-                sslmode=settings.ssl_mode,
-                connect_timeout=5,
-                options=f"-c statement_timeout={int(timeout)} -c search_path=public,pg_catalog",
+        @database_time
+        def begin(connection):
+            # A reused connection keeps nothing: every use sets its own (ADR 0022).
+            connection.read_only = not write
+            connection.execute(
+                "SELECT set_config('statement_timeout', %s, true), "
+                "set_config('search_path', 'public,pg_catalog', true)",
+                (str(int(timeout)),),
+                prepare=False,
             )
-            for key, material in (
-                ("sslrootcert", settings.tls_ca_certificate),
-                ("sslcert", settings.tls_client_certificate),
-                ("sslkey", settings.tls_client_key),
-            ):
-                path = _tls_file(resources, material)
-                if path:
-                    args[key] = path
-            with psycopg.connect(**args) as connection:
-                connection.read_only = not write
-                yield connection
-                if connection.closed and not write:
-                    return
-                try:
-                    connection.commit()
-                except psycopg.OperationalError as exc:
-                    raise SQLExecutionError(
-                        code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"
-                    ) from exc
+
+        with login_session(
+            self.source.connection, identity.role, identity.password, prepare=begin
+        ) as connection:
+            yield connection
+            if connection.closed and not write:
+                return
+            try:
+                connection.commit()
+            except psycopg.OperationalError as exc:
+                raise SQLExecutionError(
+                    code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"
+                ) from exc
 
     def submit(self, cursor, statement, parameters):
         # prepare=True forces extended protocol even when there are no parameters.
@@ -374,6 +367,10 @@ class PostgreSQLAccess(DatabaseAccess):
         cursor.close()
 
     def cancel(self, connection, cursor):
+        from metatables.api.backend.backends.connection_pool import discard
+
+        # A cancel can land after its statement; the next use must never receive it.
+        discard(connection)
         try:
             connection.cancel_safe(timeout=5)
         except Exception:

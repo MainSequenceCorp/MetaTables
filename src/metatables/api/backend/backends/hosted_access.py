@@ -75,31 +75,31 @@ class HostedAccess(DatabaseAccess):
             self.source.connection, database_user=identity.role, password=identity.password
         )
         source = replace(self.source, connection=settings)
-        with ExitStack() as resources:
-            engine = self.backend.catalog.open_engine(source, resources)
+        from metatables.api.backend.backends.connection_pool import pooled_engine
+
+        # Neither driver can reset a session, so caller SQL runs on a connection that
+        # closes afterwards; it still counts against the server's cap (ADR 0022).
+        engine = pooled_engine(source, self.backend.catalog, reuse=False)
+        raw = engine.raw_connection()
+        try:
+            self.configure(raw, write=write, timeout=timeout)
+            yield raw
+            if raw.is_valid is False and not write:
+                return
             try:
-                raw = engine.raw_connection()
-                try:
-                    self.configure(raw, write=write, timeout=timeout)
-                    yield raw
-                    if raw.is_valid is False and not write:
-                        return
-                    try:
-                        raw.commit()
-                    except Exception as exc:
-                        raise SQLExecutionError(
-                            code="sql_write_outcome_unknown"
-                            if write
-                            else "compiled_sql_database_error"
-                        ) from exc
-                except BaseException:
-                    if raw.is_valid:
-                        raw.rollback()
-                    raise
-                finally:
-                    raw.close()
-            finally:
-                engine.dispose()
+                raw.commit()
+            except Exception as exc:
+                raise SQLExecutionError(
+                    code="sql_write_outcome_unknown"
+                    if write
+                    else "compiled_sql_database_error"
+                ) from exc
+        except BaseException:
+            if raw.is_valid:
+                raw.rollback()
+            raise
+        finally:
+            raw.close()
 
 
 class MySQLAccess(HostedAccess):

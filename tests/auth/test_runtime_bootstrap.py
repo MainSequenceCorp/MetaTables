@@ -634,3 +634,11 @@ def test_failed_local_destruction_stays_inactive_and_can_be_retried(bootstrap_cl
 @pytest.fixture(autouse=True)
 def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
     monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True))
+
+
+def test_the_catalog_pool_holds_serving_concurrency_connections(bootstrap_client):
+    client, _, _ = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    pool = client.app.state.runtime.bootstrap.engine.pool
+    # T from configuration.yaml, default 20, with no overflow (ADR 0022).
+    assert (pool.size(), pool._max_overflow) == (20, 0)

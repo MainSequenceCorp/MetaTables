@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 # The deployed API's own file. Every hosted process reads its runtime database here.
 DEPLOYMENT_CONFIGURATION = Path(__file__).resolve().parents[1] / "metatables" / "configuration.yaml"
@@ -49,11 +49,24 @@ class RuntimeDatabaseConfiguration(BaseModel):
         return self
 
 
+class ServingConfiguration(BaseModel):
+    """How much one API process runs at once (ADR 0022).
+
+    ``concurrency`` is T: route handler threads, data requests admitted at once,
+    catalog connections, and login-role connections per database server. Maximum
+    pods × 3T must stay within the database's ``max_connections``, minus a reserve
+    for other clients.
+    """
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    concurrency: StrictInt = Field(default=20, ge=1)
+
+
 class DeploymentConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     local_mode_available: StrictBool = False
     local_credentials: LocalCredentialConfiguration = Field(default_factory=LocalCredentialConfiguration)
     runtime_database: RuntimeDatabaseConfiguration | None = None
+    serving: ServingConfiguration = Field(default_factory=ServingConfiguration)
 
     @classmethod
     def load(cls, path: Path | None = None):

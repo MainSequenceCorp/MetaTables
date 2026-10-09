@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_introspection import data_source_provider
+from metatables.api.backend.backends.connection_pool import CONNECTIONS_BUSY
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
     SQLExecutionError,
@@ -105,10 +106,13 @@ def _execute(executor, backend, session, actor, **kwargs):
                 "sql_security_not_initialized",
                 "sql_identity_secret_required",
                 "sql_permission_reconciliation_pending",
+                CONNECTIONS_BUSY,
             }
             or exc.code.endswith("outcome_unknown")
             else 400,
             {"code": exc.code, "detail": exc.detail},
+            # Every connection stayed busy and no statement ran (ADR 0022).
+            headers={"Retry-After": "1"} if exc.code == CONNECTIONS_BUSY else None,
         ) from exc
 
 

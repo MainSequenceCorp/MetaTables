@@ -10,6 +10,7 @@ from sqlalchemy.exc import DisconnectionError, InterfaceError, OperationalError,
 from sqlalchemy.orm import Session, sessionmaker
 
 from metatables.api.backend.persistence.database import create_catalog_engine
+from metatables.api.request_timing import thread_started
 
 
 @lru_cache(maxsize=1)
@@ -42,6 +43,8 @@ def active_catalog_factory(app) -> sessionmaker[Session] | None:
 
 
 def catalog_session(request: Request = None) -> Iterator[Session]:
+    # Some routes open the catalog session before admission (see admit_request).
+    thread_started()
     factory = catalog_session_factory(request)
     with factory() as session:
         try:

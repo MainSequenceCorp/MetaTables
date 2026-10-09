@@ -56,6 +56,8 @@ def install_metatables_mcp(app) -> None:
             return asyncio.run_coroutine_threadsafe(call, loop).result(CALL_TIMEOUT_SECONDS)
 
         try:
+            # The loop's executor, not the route threads: this thread waits for route
+            # calls that need route threads (ADR 0022).
             result = await asyncio.to_thread(tool.function, api, **arguments)
         except (TypeError, ValueError) as exc:
             result = {"error": str(exc)}

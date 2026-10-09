@@ -9,7 +9,11 @@ resources:
       automatic_redeployment:
         enabled: true
         tag_regex: null
-      min_scale: 1
+      # One Uvicorn process uses one core; configuration.yaml sizes its threads and
+      # connections as serving.concurrency (ADR 0022).
+      cpu_request: "1"
+      memory_request: 2Gi
+      min_scale: 2
       revision_retention_count: 3
       # The Analyst's read tools, served at /mcp (ADR 0021).
       mcp_enabled: true
