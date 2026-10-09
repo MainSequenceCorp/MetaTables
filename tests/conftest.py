@@ -1,6 +1,7 @@
 """Explicit fixtures for isolated catalog/client tests."""
 
 import os
+import sys
 import time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -24,6 +25,16 @@ PLATFORM_CALLER_AUTHENTICATION = (
 def pytest_configure(config):
     for name in PLATFORM_CALLER_AUTHENTICATION:
         os.environ.pop(name, None)
+
+
+@pytest.fixture(autouse=True)
+def reused_connections_stay_in_their_test():
+    """A reused database connection never reaches the next test (ADR 0022)."""
+    yield
+    pool = sys.modules.get("metatables.api.backend.backends.connection_pool")
+    if pool is not None:
+        pool.close_all()
+        pool.configure(pool.DEFAULT_CONCURRENCY)
 
 
 @pytest.fixture

@@ -229,6 +229,9 @@ class Tool:
     description: str
     parameters: dict[str, Any]
     function: Callable[..., dict[str, Any]]
+    # How long the tool may run: one or two API calls, each bounded at 120 s by the MCP
+    # adapter. Agents read it from the tool list and wait this long (ms-tau-sdk 2.0.9).
+    timeout_seconds: int = 120
 
 
 _TABLE_UID = {"type": "string", "description": "Public uid of the table, as returned by deep_search or list_tables."}
@@ -253,6 +256,9 @@ TOOLS: tuple[Tool, ...] = (
             "additionalProperties": False,
         },
         deep_search,
+        # Up to six searches plus two calls per described table; the platform's
+        # request timeout (300 s) bounds it.
+        timeout_seconds=300,
     ),
     Tool(
         "describe_table", "Describe table",

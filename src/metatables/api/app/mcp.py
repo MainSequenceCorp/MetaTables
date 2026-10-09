@@ -27,6 +27,8 @@ INSTRUCTIONS = (
 )
 # Bounds one in-process call; a SQL statement stops after at most 60 seconds.
 CALL_TIMEOUT_SECONDS = 120
+# Where an Agent reads how long a tool may run (ms-tau-sdk 2.0.9, its ADR 0022).
+TIMEOUT_META_KEY = "mainsequence.ai/timeout-seconds/v1"
 
 
 class ApiCallError(RuntimeError):
@@ -40,8 +42,10 @@ def install_metatables_mcp(app) -> None:
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
+        # `_meta` is the field's wire alias; `meta=` would be dropped as an unknown key.
         return [types.Tool(name=tool.name, title=tool.label, description=tool.description,
-                           inputSchema=tool.parameters) for tool in TOOLS]
+                           inputSchema=tool.parameters,
+                           **{"_meta": {TIMEOUT_META_KEY: tool.timeout_seconds}}) for tool in TOOLS]
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
@@ -56,6 +60,8 @@ def install_metatables_mcp(app) -> None:
             return asyncio.run_coroutine_threadsafe(call, loop).result(CALL_TIMEOUT_SECONDS)
 
         try:
+            # The loop's executor, not the route threads: this thread waits for route
+            # calls that need route threads (ADR 0022).
             result = await asyncio.to_thread(tool.function, api, **arguments)
         except (TypeError, ValueError) as exc:
             result = {"error": str(exc)}

@@ -15,9 +15,7 @@ def table_cursor(connection, *, writable, timeout):
         configure_cursor(cursor, readonly=not writable, statement_timeout_ms=timeout)
         from metatables.transfer_contract import on_disconnect
 
-        from .sqlite_connection import SQLiteConnection
-        cancel = connection.raw.interrupt if isinstance(connection, SQLiteConnection) else connection.cancel
-        unregister = on_disconnect(cancel)
+        unregister = on_disconnect(connection.cancel)
         try:
             yield cursor
         finally:

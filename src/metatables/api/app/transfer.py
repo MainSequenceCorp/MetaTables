@@ -7,6 +7,7 @@ from contextlib import suppress
 
 from starlette.responses import JSONResponse
 
+from metatables.api.request_timing import log_fields, milliseconds
 from metatables.transfer_contract import (
     DEFAULT_LIMITS,
     OperationCancellation,
@@ -24,11 +25,16 @@ DATA_ACTIONS = frozenset({
 class TransferMiddleware:
     def __init__(self, app, limits=DEFAULT_LIMITS):
         self.app, self.limits = app, limits
-        self.slots = asyncio.Semaphore(limits.concurrent_requests)
+        # Data requests share the process's T (ADR 0022). The stack is built before
+        # the runtime configures T, so the slots are sized on first use.
+        self.slots = None
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["path"].rstrip("/").split("/")[-1] not in DATA_ACTIONS:
             return await self.app(scope, receive, send)
+        if self.slots is None:
+            from metatables.api.backend.backends.connection_pool import concurrency
+            self.slots = asyncio.Semaphore(concurrency())
 
         async def reject(status, code, headers=None):
             await JSONResponse({"detail": {"code": code}}, status_code=status,
@@ -39,9 +45,12 @@ class TransferMiddleware:
         try:
             await asyncio.wait_for(self.slots.acquire(), timeout=self.limits.queue_seconds)
         except TimeoutError:
+            log_fields(scope)["admission_wait_ms"] = milliseconds(time.monotonic() - started)
             return await reject(429, "transfer_capacity_exceeded", {"Retry-After": "1"})
         token = operation_deadline.set(started + self.limits.deadline_seconds)
         admitted = time.monotonic()
+        # The platform's request log carries the wait (issue 47).
+        log_fields(scope)["admission_wait_ms"] = milliseconds(admitted - started)
         cancellation = OperationCancellation()
         cancel_token = operation_cancellation.set(cancellation)
         monitor = None

@@ -9,7 +9,18 @@ resources:
       automatic_redeployment:
         enabled: true
         tag_regex: null
-      min_scale: 1
+      # One Uvicorn process uses one core; configuration.yaml sizes its threads and
+      # connections as serving.concurrency (ADR 0022).
+      cpu_request: "1"
+      memory_request: 2Gi
+      min_scale: 2
+      # A pod runs serving.concurrency (20) requests at once, so the platform sends it no
+      # more and queues the rest while it adds pods. Ten pods keep 3 × 20 × 10 connections
+      # within the database budget (ADR 0022). The request timeout bounds deep_search,
+      # whose declared limit is 300 s.
+      container_concurrency: 20
+      max_scale: 10
+      timeout_seconds: 300
       revision_retention_count: 3
       # The Analyst's read tools, served at /mcp (ADR 0021).
       mcp_enabled: true

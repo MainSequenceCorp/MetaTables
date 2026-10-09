@@ -10,3 +10,8 @@ runtime_database:
     ca_secret: null
     client_certificate_secret: null
     client_key_secret: null
+# Requests one pod runs at once, and the most catalog and login-role connections it
+# holds per database server (ADR 0022). Maximum pods × 2 × concurrency must stay
+# within the database's max_connections, minus a reserve for other clients.
+serving:
+  concurrency: 20

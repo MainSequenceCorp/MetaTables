@@ -270,8 +270,13 @@ class MySQLCatalog(HostedCatalog):
         timeout = min(timeout, max(1, int(remaining_seconds() * 1000)))
         connection.exec_driver_sql(f"SET SESSION MAX_EXECUTION_TIME = {int(timeout)}")
 
+    def reset_session(self, connection):
+        """Before a reused connection's next use (ADR 0022): release ``lock_table``'s locks."""
+        with connection.cursor() as cursor:
+            cursor.execute("DO RELEASE_ALL_LOCKS()")
+
     def lock_table(self, connection, table):
-        # Session lock lives until this owned connection is closed after commit.
+        # Session lock lives until the connection is reset or closed after commit.
         key = sha256(f"{table.schema}.{table.name}".encode()).hexdigest()
         if connection.execute(sa.text("SELECT GET_LOCK(:key, 30)"), {"key": key}).scalar() != 1:
             raise SQLExecutionError(code="physical_write_lock_unavailable")

@@ -1,11 +1,11 @@
 """PostgreSQL roles, owner isolation, and extended-protocol caller sessions."""
 
 import logging
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 
 from sqlalchemy import text
 
-from metatables.api.backend.backends.access import DatabaseAccess
+from metatables.api.backend.backends.access import DatabaseAccess, manifest_changes
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import SQLSecurityState
 
@@ -24,6 +24,8 @@ USER_SCHEMA = "{schema} !~ '^pg_' AND {schema} <> 'information_schema'"
 
 
 class PostgreSQLAccess(DatabaseAccess):
+    incremental = True
+
     def prerequisite_problems(self, connection):
         schema = getattr(self.source.connection, "default_schema", None) or "public"
         login, database, creates_roles, creates_schemas, catalog_owner, tables = connection.execute(text(
@@ -229,82 +231,84 @@ class PostgreSQLAccess(DatabaseAccess):
                     targets.add((*hypertable, delete, update))
         return targets
 
-    def reconcile(self, session, *, inspect_objects=False):
-        if inspect_objects:
-            state = session.get(SQLSecurityState, 1)
-            roles = set(self.plan(session)["roles"]) | set(
-                (state.manifest if state else {}).get("roles", {})
-            )
-            self.secure_routines(session.connection(), roles)
-        return super().reconcile(session, inspect_objects=inspect_objects)
+    def object_fingerprint(self, connection):
+        """What the routine sweep secures: owned schemas and routines, and PUBLIC grants.
 
-    def apply(self, session, desired, previous):
+        A change to any of them, such as a migration that adds a routine or grants
+        to PUBLIC, makes the next reconciliation sweep them again.
+        """
+        schemas = USER_SCHEMA.format(schema="n.nspname")
+        return connection.execute(text(
+            "SELECT md5(concat_ws('|', "
+            "(SELECT string_agg(n.oid::text, ',' ORDER BY n.oid) FROM pg_namespace n WHERE "
+            + schemas + " AND " + OWNED.format(owner="n.nspowner") + "), "
+            "(SELECT string_agg(p.oid::text || ':' || p.prosecdef::text, ',' ORDER BY p.oid) "
+            "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE "
+            + schemas + " AND " + OWNED.format(owner="p.proowner") + "), "
+            "(SELECT count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+            "CROSS JOIN LATERAL aclexplode(c.relacl) acl WHERE acl.grantee=0 AND "
+            + schemas + " AND " + OWNED.format(owner="c.relowner") + "), "
+            "(SELECT count(*)::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid "
+            "JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(a.attacl) acl "
+            "WHERE acl.grantee=0 AND n.nspname !~ '^pg_' AND " + OWNED.format(owner="c.relowner") + ")"
+            "))"
+        )).scalar()
+
+    def reconcile(self, session, *, inspect_objects=False, tables=None):
+        state = session.get(SQLSecurityState, 1)
+        manifest = (state.manifest if state else None) or {}
+        connection = session.connection()
+        objects = self.object_fingerprint(connection)
+        if inspect_objects or manifest.get("objects") != objects:
+            roles = set(self.plan(session)["roles"]) | set(manifest.get("roles", {}))
+            self.secure_routines(connection, roles)
+            objects = self.object_fingerprint(connection)
+        super().reconcile(session, inspect_objects=inspect_objects, tables=tables)
+        state = session.get(SQLSecurityState, 1)
+        state.manifest = {**state.manifest, "objects": objects}
+        session.flush()
+
+    def apply(self, session, desired, previous, *, full=True):
         connection = session.connection()
         connection.engine.hide_parameters = True
-        roles = desired["roles"]
         invoker = self.role("invoker", "routines")
-        self._role(connection, invoker)
         database = connection.exec_driver_sql("SELECT current_database()").scalar()
+        changes = None if full else manifest_changes(previous, desired)
+        if changes is None:
+            return self._apply_all(connection, desired, previous, database=database, invoker=invoker)
+        roles = desired["roles"]
+        for name in sorted(changes.reset):
+            self._role(connection, name, self.password(name) if roles[name]["login"] else None)
+        for name in sorted(changes.reset | changes.retired):
+            login = name in roles and bool(roles[name]["login"])
+            self._reset_role(connection, name, login=login, database=database, invoker=invoker)
+        for member, parent in changes.revoke_memberships:
+            connection.exec_driver_sql(f"REVOKE {quote(parent)} FROM {quote(member)}")
+        for name, schema, table, _ in changes.revoke_privileges:
+            relation = f"{quote(schema)}.{quote(table)}"
+            # A dropped table took its grants with it.
+            if connection.execute(text("SELECT to_regclass(:relation) IS NOT NULL"), {"relation": relation}).scalar():
+                connection.exec_driver_sql(f"REVOKE ALL ON TABLE {relation} FROM {quote(name)}")
+        for name, schema in changes.revoke_schemas:
+            if connection.execute(text("SELECT to_regnamespace(:schema) IS NOT NULL"), {"schema": quote(schema)}).scalar():
+                connection.exec_driver_sql(f"REVOKE USAGE ON SCHEMA {quote(schema)} FROM {quote(name)}")
+        for member, parent in changes.grant_memberships:
+            connection.exec_driver_sql(f"GRANT {quote(parent)} TO {quote(member)}")
+        for schema in sorted({schema for _, schema, _, _ in changes.grant_privileges} - {"metatables"}):
+            connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(invoker)}")
+        self._grant_privileges(connection, changes.grant_privileges)
+
+    def _apply_all(self, connection, desired, previous, *, database, invoker):
+        """The full rebuild: every role is reset and granted again, repairing drift."""
+        roles = desired["roles"]
+        self._role(connection, invoker)
         for name, definition in roles.items():
             self._role(connection, name, self.password(name) if definition["login"] else None)
         names = set(roles) | set(previous.get("roles", {})) | {invoker}
         schemas = self.owned_schemas(connection)
         for name in sorted(names):
-            owned = connection.execute(
-                text(
-                    "SELECT 1 FROM pg_class WHERE relowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_namespace WHERE nspowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_proc WHERE proowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_database WHERE datdba=(SELECT oid FROM pg_roles WHERE rolname=:name)"
-                ),
-                {"name": name},
-            ).first()
-            if owned:
-                raise SQLExecutionError(code="sql_principal_permission_drift")
-            # Repair inherited drift as well as direct table privileges.
-            parents = (
-                connection.execute(
-                    text(
-                        "SELECT parent.rolname FROM pg_auth_members m JOIN pg_roles child ON child.oid=m.member JOIN pg_roles parent ON parent.oid=m.roleid WHERE child.rolname=:name"
-                    ),
-                    {"name": name},
-                )
-                .scalars()
-                .all()
-            )
-            for parent in parents:
-                connection.exec_driver_sql(f"REVOKE {quote(parent)} FROM {quote(name)}")
-            connection.exec_driver_sql(
-                f"REVOKE ALL ON DATABASE {quote(database)} FROM {quote(name)}"
-            )
-            # Revoke this role's grants on owned objects; other owners' grants are theirs.
-            granted = connection.execute(
-                text(
-                    "SELECT 'SCHEMA', quote_ident(n.nspname) FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl "
-                    "JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND " + OWNED.format(owner="n.nspowner")
-                    + " UNION SELECT CASE WHEN c.relkind='S' THEN 'SEQUENCE' ELSE 'TABLE' END, "
-                    "quote_ident(n.nspname) || '.' || quote_ident(c.relname) FROM pg_class c "
-                    "JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) acl "
-                    "JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND " + OWNED.format(owner="c.relowner")
-                ),
-                {"name": name},
-            ).all()
-            for kind, target in granted:
-                connection.exec_driver_sql(f"REVOKE ALL ON {kind} {target} FROM {quote(name)}")
-            # Table-level REVOKE does not remove separately granted column ACLs.
-            columns = connection.execute(
-                text(
-                    "SELECT n.nspname, c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(a.attacl) acl JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND n.nspname !~ '^pg_' AND "
-                    + OWNED.format(owner="c.relowner")
-                ),
-                {"name": name},
-            ).all()
-            for schema, table, column in columns:
-                connection.exec_driver_sql(
-                    f"REVOKE ALL ({quote(column)}) ON TABLE {quote(schema)}.{quote(table)} FROM {quote(name)}"
-                )
-            if name in roles and roles[name]["login"]:
-                connection.exec_driver_sql(
-                    f"GRANT CONNECT ON DATABASE {quote(database)} TO {quote(name)}"
-                )
-                connection.exec_driver_sql(f"GRANT {quote(invoker)} TO {quote(name)}")
+            login = name in roles and bool(roles[name]["login"])
+            self._reset_role(connection, name, login=login, database=database, invoker=invoker)
         for schema in schemas:
             if schema != "metatables":
                 connection.exec_driver_sql(
@@ -312,50 +316,104 @@ class PostgreSQLAccess(DatabaseAccess):
                 )
         for member, parent in desired["memberships"]:
             connection.exec_driver_sql(f"GRANT {quote(parent)} TO {quote(member)}")
-        for name, schema, table, write in desired["privileges"]:
+        self._grant_privileges(connection, desired["privileges"])
+
+    def _grant_privileges(self, connection, privileges):
+        for name, schema, table, write in privileges:
             connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(name)}")
             permissions = "SELECT, INSERT, UPDATE, DELETE" if write else "SELECT"
             connection.exec_driver_sql(
                 f"GRANT {permissions} ON TABLE {quote(schema)}.{quote(table)} TO {quote(name)}"
             )
 
+    def _reset_role(self, connection, name, *, login, database, invoker):
+        """Leave ``name`` with only CONNECT and the routine invoker, if it logs in."""
+        owned = connection.execute(
+            text(
+                "SELECT 1 FROM pg_class WHERE relowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_namespace WHERE nspowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_proc WHERE proowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_database WHERE datdba=(SELECT oid FROM pg_roles WHERE rolname=:name)"
+            ),
+            {"name": name},
+        ).first()
+        if owned:
+            raise SQLExecutionError(code="sql_principal_permission_drift")
+        # Repair inherited drift as well as direct table privileges.
+        parents = (
+            connection.execute(
+                text(
+                    "SELECT parent.rolname FROM pg_auth_members m JOIN pg_roles child ON child.oid=m.member JOIN pg_roles parent ON parent.oid=m.roleid WHERE child.rolname=:name"
+                ),
+                {"name": name},
+            )
+            .scalars()
+            .all()
+        )
+        for parent in parents:
+            connection.exec_driver_sql(f"REVOKE {quote(parent)} FROM {quote(name)}")
+        connection.exec_driver_sql(
+            f"REVOKE ALL ON DATABASE {quote(database)} FROM {quote(name)}"
+        )
+        # Revoke this role's grants on owned objects; other owners' grants are theirs.
+        granted = connection.execute(
+            text(
+                "SELECT 'SCHEMA', quote_ident(n.nspname) FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl "
+                "JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND " + OWNED.format(owner="n.nspowner")
+                + " UNION SELECT CASE WHEN c.relkind='S' THEN 'SEQUENCE' ELSE 'TABLE' END, "
+                "quote_ident(n.nspname) || '.' || quote_ident(c.relname) FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) acl "
+                "JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND " + OWNED.format(owner="c.relowner")
+            ),
+            {"name": name},
+        ).all()
+        for kind, target in granted:
+            connection.exec_driver_sql(f"REVOKE ALL ON {kind} {target} FROM {quote(name)}")
+        # Table-level REVOKE does not remove separately granted column ACLs.
+        columns = connection.execute(
+            text(
+                "SELECT n.nspname, c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(a.attacl) acl JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND n.nspname !~ '^pg_' AND "
+                + OWNED.format(owner="c.relowner")
+            ),
+            {"name": name},
+        ).all()
+        for schema, table, column in columns:
+            connection.exec_driver_sql(
+                f"REVOKE ALL ({quote(column)}) ON TABLE {quote(schema)}.{quote(table)} FROM {quote(name)}"
+            )
+        if login:
+            connection.exec_driver_sql(
+                f"GRANT CONNECT ON DATABASE {quote(database)} TO {quote(name)}"
+            )
+            connection.exec_driver_sql(f"GRANT {quote(invoker)} TO {quote(name)}")
+
     @contextmanager
     def connection(self, identity, *, write, timeout):
         import psycopg
 
-        from metatables.api.backend.backends.adapters.postgresql_connection import _tls_file
+        from metatables.api.backend.backends.adapters.postgresql_connection import login_session
+        from metatables.api.request_timing import database_time
 
-        settings = self.source.connection
-        with ExitStack() as resources:
-            args = dict(
-                host=settings.host,
-                port=settings.port,
-                dbname=settings.database_name,
-                user=identity.role,
-                password=identity.password,
-                sslmode=settings.ssl_mode,
-                connect_timeout=5,
-                options=f"-c statement_timeout={int(timeout)} -c search_path=public,pg_catalog",
+        @database_time
+        def begin(connection):
+            # A reused connection keeps nothing: every use sets its own (ADR 0022).
+            connection.read_only = not write
+            connection.execute(
+                "SELECT set_config('statement_timeout', %s, true), "
+                "set_config('search_path', 'public,pg_catalog', true)",
+                (str(int(timeout)),),
+                prepare=False,
             )
-            for key, material in (
-                ("sslrootcert", settings.tls_ca_certificate),
-                ("sslcert", settings.tls_client_certificate),
-                ("sslkey", settings.tls_client_key),
-            ):
-                path = _tls_file(resources, material)
-                if path:
-                    args[key] = path
-            with psycopg.connect(**args) as connection:
-                connection.read_only = not write
-                yield connection
-                if connection.closed and not write:
-                    return
-                try:
-                    connection.commit()
-                except psycopg.OperationalError as exc:
-                    raise SQLExecutionError(
-                        code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"
-                    ) from exc
+
+        with login_session(
+            self.source.connection, identity.role, identity.password, prepare=begin
+        ) as connection:
+            yield connection
+            if connection.closed and not write:
+                return
+            try:
+                connection.commit()
+            except psycopg.OperationalError as exc:
+                raise SQLExecutionError(
+                    code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"
+                ) from exc
 
     def submit(self, cursor, statement, parameters):
         # prepare=True forces extended protocol even when there are no parameters.
@@ -374,6 +432,10 @@ class PostgreSQLAccess(DatabaseAccess):
         cursor.close()
 
     def cancel(self, connection, cursor):
+        from metatables.api.backend.backends.connection_pool import discard
+
+        # A cancel can land after its statement; the next use must never receive it.
+        discard(connection)
         try:
             connection.cancel_safe(timeout=5)
         except Exception:

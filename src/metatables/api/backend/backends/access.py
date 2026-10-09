@@ -33,8 +33,72 @@ class ExecutionIdentity:
     writable: frozenset[tuple[str, str]]
 
 
+@dataclass(frozen=True)
+class ManifestChanges:
+    """The statements that move the database from one applied manifest to the next.
+
+    ``reset`` roles are new or changed: each is rebuilt completely, so every one of
+    its memberships and privileges is granted again. ``retired`` roles are rebuilt
+    with nothing. Other roles change only by the memberships and privileges that
+    differ.
+    """
+
+    reset: frozenset
+    retired: frozenset
+    revoke_memberships: tuple
+    revoke_privileges: tuple
+    revoke_schemas: tuple
+    grant_memberships: tuple
+    grant_privileges: tuple
+
+
+def manifest_changes(previous, desired):
+    """Diff two manifests; None when ``previous`` is not a complete applied manifest."""
+    if not (
+        isinstance(previous, dict)
+        and isinstance(previous.get("roles"), dict)
+        and isinstance(previous.get("memberships"), list)
+        and isinstance(previous.get("privileges"), list)
+    ):
+        return None
+    before, roles = previous["roles"], desired["roles"]
+    reset = frozenset(name for name, definition in roles.items() if before.get(name) != definition)
+    retired = frozenset(set(before) - set(roles))
+    rebuilt = reset | retired
+    old_memberships = {tuple(row) for row in previous["memberships"]}
+    new_memberships = {tuple(row) for row in desired["memberships"]}
+    old_privileges = {(n, s, t, bool(w)) for n, s, t, w in previous["privileges"]}
+    new_privileges = {(n, s, t, bool(w)) for n, s, t, w in desired["privileges"]}
+    revoke_privileges = tuple(sorted(
+        row for row in old_privileges - new_privileges if row[0] not in rebuilt
+    ))
+    kept_schemas = {(name, schema) for name, schema, _, _ in new_privileges}
+    return ManifestChanges(
+        reset=reset,
+        retired=retired,
+        # Rebuilding a role already revokes every membership it holds.
+        revoke_memberships=tuple(sorted(
+            row for row in old_memberships - new_memberships if row[0] not in rebuilt
+        )),
+        revoke_privileges=revoke_privileges,
+        revoke_schemas=tuple(sorted(
+            {(name, schema) for name, schema, _, _ in revoke_privileges} - kept_schemas
+        )),
+        grant_memberships=tuple(sorted(
+            row for row in new_memberships if row[0] in reset or row not in old_memberships
+        )),
+        grant_privileges=tuple(sorted(
+            row for row in new_privileges if row[0] in reset or row not in old_privileges
+        )),
+    )
+
+
 class DatabaseAccess:
     """Backend facet for setup, mirroring and restricted session admission."""
+
+    # A catalog change applies only what it changed; the full sweep stays for
+    # initialization and repair (ADR 0007, amended 2026-10-09).
+    incremental = False
 
     def __init__(self, backend):
         self.backend = backend
@@ -87,16 +151,20 @@ class DatabaseAccess:
         deleted or their keys updated, as (schema, table, on_delete, on_update)."""
         raise NotImplementedError
 
-    def refresh_policies(self, session):
-        tables = list(
-            session.scalars(
-                select(MetaTable)
-                .where(MetaTable.data_source_uid == self.source.uid)
-                .execution_options(populate_existing=True)
-            )
+    def refresh_policies(self, session, tables=None):
+        """Inspect every table's policy, or only those of the table UIDs in ``tables``."""
+        query = (
+            select(MetaTable)
+            .where(MetaTable.data_source_uid == self.source.uid)
+            .execution_options(populate_existing=True)
         )
+        policies = select(SQLTablePolicy)
+        if tables is not None:
+            query = query.where(MetaTable.uid.in_(tables))
+            policies = policies.where(SQLTablePolicy.table_uid.in_(tables))
+        tables = list(session.scalars(query))
         current = {t.uid for t in tables}
-        for old in session.scalars(select(SQLTablePolicy)):
+        for old in session.scalars(policies):
             if old.table_uid not in current:
                 session.delete(old)
         for table in tables:
@@ -128,6 +196,59 @@ class DatabaseAccess:
                 )
             ]
         session.flush()
+
+    def policy_scope(self, session, changed):
+        """The tables whose policies a change to ``changed`` can affect.
+
+        A policy records its table's cascade targets, the tables whose foreign keys
+        act on its rows, so the scope adds the tables the changed ones reference and
+        the tables whose recorded targets name them. Returns None, meaning every
+        table, when a reference cannot be read.
+        """
+        import sqlalchemy as sa
+
+        changed = set(changed)
+        tables = {
+            t.uid: t
+            for t in session.scalars(
+                select(MetaTable).where(MetaTable.data_source_uid == self.source.uid)
+            )
+        }
+
+        def key(schema, name):
+            return self.backend.catalog.registration_schema(self.source, schema), name
+
+        by_name = {key(t.physical_schema, t.physical_table_name): uid for uid, t in tables.items()}
+        names = {key(t.physical_schema, t.physical_table_name) for uid, t in tables.items() if uid in changed}
+        names |= {
+            (policy.schema_name, policy.table_name)
+            for policy in session.scalars(
+                select(SQLTablePolicy).where(SQLTablePolicy.table_uid.in_(changed))
+            )
+        }
+        scope = set(changed)
+        inspector = sa.inspect(session.connection())
+        for uid in sorted(changed & set(tables), key=str):
+            table = tables[uid]
+            if table.provisioning_status != "active":
+                continue
+            try:
+                references = inspector.get_foreign_keys(
+                    table.physical_table_name, schema=table.physical_schema
+                )
+            except Exception:
+                return None
+            for reference in references:
+                schema = reference.get("referred_schema") or table.physical_schema
+                scope.add(by_name.get(key(schema, reference["referred_table"])))
+        for policy in session.scalars(select(SQLTablePolicy)):
+            if any(
+                key(target.get("schema"), target.get("table")) in names
+                for target in policy.cascade_targets or ()
+            ):
+                scope.add(policy.table_uid)
+        scope.discard(None)
+        return scope
 
     def plan(self, session):
         """Read only catalog facts. No submitted statement or physical inspection."""
@@ -190,18 +311,33 @@ class DatabaseAccess:
                     memberships.add((login, role("team", team, write)))
         return dict(roles=roles, memberships=sorted(memberships), privileges=sorted(privileges))
 
-    def reconcile(self, session, *, inspect_objects=False):
+    def reconcile(self, session, *, inspect_objects=False, tables=None):
+        """Mirror the catalog into database grants.
+
+        ``inspect_objects`` is the full sweep: every policy is inspected and every
+        role rebuilt, which also repairs grants changed outside MetaTables.
+        Otherwise only the policies ``tables`` can affect are inspected, and an
+        incremental backend applies only the grants that changed.
+        """
         state = session.get(SQLSecurityState, 1)
         if state is None or not state.ready:
             raise SQLExecutionError(code="sql_security_not_initialized")
         if inspect_objects:
             self.refresh_policies(session)
+        elif tables:
+            self.refresh_policies(session, tables=self.policy_scope(session, tables))
         desired = self.plan(session)
-        self.apply(session, desired, state.manifest)
+        self.apply(session, desired, state.manifest, full=inspect_objects)
         state.manifest, state.pending = desired, False
         session.flush()
 
-    def apply(self, session, desired, previous):
+    def reconcile_change(self, session, *, tables, full=False):
+        """Reconcile one catalog unit of work just before it commits."""
+        if full or not self.incremental:
+            return self.reconcile(session, inspect_objects=True)
+        return self.reconcile(session, tables=tables)
+
+    def apply(self, session, desired, previous, *, full=True):
         raise NotImplementedError
 
     def admit(self, session, actor, *, write, reconcile=True):
@@ -318,6 +454,13 @@ def _changed(session, *_):
 
     with session.no_autoflush:
         for row in session.new | session.dirty | session.deleted:
+            if isinstance(row, MetaTable) and row.data_source_uid == source_uid:
+                # Rows, not UIDs: a new row has its UID only once it is flushed.
+                session.info.setdefault("sql_security_tables", []).append(row)
+            elif isinstance(row, DataSource) and (row.is_runtime or row.is_default):
+                session.info["sql_security_full"] = True
+            elif session.info.get("sql_security_changed"):
+                continue
             relevant = (
                 isinstance(row, MetaTable)
                 and row.data_source_uid == source_uid
@@ -347,7 +490,6 @@ def _changed(session, *_):
                     )
             if relevant:
                 session.info["sql_security_changed"] = True
-                break
 
 
 def _before_commit(session):
@@ -361,14 +503,15 @@ def _before_commit(session):
     ):
         return
     session.flush()
+    tables = {row.uid for row in session.info.pop("sql_security_tables", ())}
+    full = session.info.pop("sql_security_full", False)
     if not session.info.pop("sql_security_changed", False):
         return
     session.info["sql_security_syncing"] = True
     try:
         backend = resolver()
         backend.catalog.lock(session)
-        access = backend.access
-        access.reconcile(session, inspect_objects=True)
+        backend.access.reconcile_change(session, tables=tables, full=full)
     finally:
         session.info.pop("sql_security_syncing", None)
 
@@ -391,6 +534,8 @@ def _after_transaction_end(session, transaction):
     committed = session.info.pop("sql_commit_finished", False)
     access = session.info.pop("sql_deferred_access", None)
     session.info.pop("sql_security_changed", None)
+    session.info.pop("sql_security_tables", None)
+    session.info.pop("sql_security_full", None)
     session.info.pop("sql_admission_uncommitted", None)
     if committed and access is not None:
         try:

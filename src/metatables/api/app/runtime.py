@@ -233,6 +233,9 @@ def initialize_runtime(config: RuntimeConfig) -> RuntimeState:
     from metatables.api.app.bootstrap import RuntimeBootstrap
     from metatables.api.app.configuration import DeploymentConfiguration
     deployment = DeploymentConfiguration.load(config.configuration_path)
+    from metatables.api.backend.backends import connection_pool
+    # Before the catalog engine opens: its pool and every server's cap are T (ADR 0022).
+    connection_pool.configure(deployment.serving.concurrency)
     identity = None
     if config.local_mode or config.developer_mode:
         deployment.require_development()

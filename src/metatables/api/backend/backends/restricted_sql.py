@@ -17,6 +17,7 @@ from metatables.api.backend.backends.contracts import (
 )
 from metatables.api.backend.contracts.values import utc_timestamp
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
+from metatables.api.request_timing import database_time
 
 logger = logging.getLogger(__name__)
 
@@ -143,18 +144,21 @@ class RestrictedSQL:
                 timer.start()
                 from metatables.transfer_contract import on_disconnect
                 unregister_cancel = on_disconnect(cancel)
+                # Running the statement and fetching its rows count as database time.
+                fetchone = database_time(cursor.fetchone)
+                complete = database_time(self.backend.access.complete)
                 try:
-                    self.backend.access.submit(cursor, sql_text, values)
+                    database_time(self.backend.access.submit)(cursor, sql_text, values)
                     rows, full, budget = [], False, PageBudget()
                     if cursor.description:
                         names = [column[0] for column in cursor.description]
                         remaining = offset
                         while remaining:
-                            if cursor.fetchone() is None:
+                            if fetchone() is None:
                                 break
                             remaining -= 1
                         while len(rows) < max_rows:
-                            row = cursor.fetchone()
+                            row = fetchone()
                             if row is None:
                                 incomplete = False
                                 break
@@ -176,12 +180,12 @@ class RestrictedSQL:
                         # Finish effects even when their returned rows are truncated.
                         # Never cancel a successful mutation merely to shorten its response.
                         if cursor.description:
-                            while cursor.fetchone() is not None:
+                            while fetchone() is not None:
                                 remaining_seconds()
-                        self.backend.access.complete(cursor)
+                        complete(cursor)
                         incomplete = False
                     elif not incomplete:
-                        self.backend.access.complete(cursor)
+                        complete(cursor)
                     count = cursor.rowcount
                     if timed_out:
                         raise SQLExecutionError(code="sql_deadline_exceeded")

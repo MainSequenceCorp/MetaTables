@@ -282,6 +282,8 @@ class RuntimeBootstrap:
         self.engine = self.backend.catalog.open_engine(self.backend.source, self.resources,
             create=create, workspace=self.workspace)
         if self.engine is not None:
+            from metatables.api.backend.backends.connection_pool import limit_catalog_pool
+            limit_catalog_pool(self.engine)
             self.engine.update_execution_options(metatables_binding={key: self.candidate[key] for key in ("class_type", "configuration")})
             self.factory = sessionmaker(self.engine, expire_on_commit=False)
         return self.engine

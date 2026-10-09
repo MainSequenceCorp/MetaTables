@@ -123,14 +123,32 @@ def granted_workload_candidates(uids):
     return found
 
 
-def team_member_uids(team_uids):
-    """Members of each Team the caller can see; Teams it cannot see are returned apart."""
-    members, unreadable = {}, []
+def describe_user(uid):
+    """One User as the caller sees it in the platform directory, or None when it cannot."""
+    try:
+        with caller_directory():
+            user = User.get_by_uid(str(uid))
+        return user_candidate(user) if UUID(str(user.uid)) == uid else None
+    except Exception:
+        logger.exception("Platform user lookup failed")
+        return None
+
+
+def readable_teams(team_uids):
+    """Name and members of each Team the caller can see; Teams it cannot see are returned apart."""
+    teams, unreadable = {}, []
     for uid in team_uids:
         try:
             with caller_directory():
                 team = Team.get_by_uid(str(uid))
-            members[uid] = {str(m if isinstance(m, str) else m.uid) for m in team.members}
+            teams[uid] = {"name": team.name,
+                          "members": {str(m if isinstance(m, str) else m.uid) for m in team.members}}
         except Exception:
             unreadable.append(uid)
-    return members, unreadable
+    return teams, unreadable
+
+
+def team_member_uids(team_uids):
+    """Members of each Team the caller can see; Teams it cannot see are returned apart."""
+    teams, unreadable = readable_teams(team_uids)
+    return {uid: team["members"] for uid, team in teams.items()}, unreadable

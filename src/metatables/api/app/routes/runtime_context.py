@@ -109,7 +109,9 @@ def runtime_context(
         "default_schema": None,
     }
     if transfer_contract == 1:
-        result["transfer_limits"] = DEFAULT_LIMITS.model_dump()
+        from metatables.api.backend.backends.connection_pool import concurrency
+        result["transfer_limits"] = DEFAULT_LIMITS.model_copy(
+            update={"concurrent_requests": concurrency()}).model_dump()
     response.headers["Cache-Control"] = "no-store"
     if state.bootstrap is not None and not state.bootstrap.active:
         result["data_source_error"] = "runtime_not_initialized"
