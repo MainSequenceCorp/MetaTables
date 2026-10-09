@@ -288,8 +288,10 @@ class TimeIndexQueryError(RuntimeError):
 class PhysicalIntrospectionError(RuntimeError):
     """A secret-safe physical introspection failure."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, other_schemas: Sequence[str] = ()) -> None:
         self.code = code
+        # Where a same-named relation exists instead; a hint, not proof (#50).
+        self.other_schemas = list(other_schemas)
         super().__init__(code)
 
 

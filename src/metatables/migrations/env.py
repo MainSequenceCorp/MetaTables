@@ -14,7 +14,7 @@ def run_mainsequence_alembic_env(
     from alembic import context
 
     from metatables.migrations import apply_mainsequence_migration_role
-    from metatables.migrations.connection import migration_engine
+    from metatables.migrations.connection import migration_engine, require_default_schema_session
     from metatables.migrations.sqlite import AUTO_BATCH_OPTION, check_foreign_keys
 
     def migration_provider() -> Any:
@@ -105,6 +105,7 @@ def run_mainsequence_alembic_env(
         connection = config.attributes.get("connection")
         if connection is not None:
             apply_mainsequence_migration_role(connection, config)
+            require_default_schema_session(connection, migration_provider(), config)
             context.configure(connection=connection, **configure_kwargs(connection))
             run(connection)
             return
@@ -112,6 +113,7 @@ def run_mainsequence_alembic_env(
         config.attributes.setdefault("mainsequence_migration_provider", migration_provider())
         with migration_engine(config) as engine, engine.connect() as connection:
             apply_mainsequence_migration_role(connection, config)
+            require_default_schema_session(connection, migration_provider(), config)
             context.configure(connection=connection, **configure_kwargs(connection))
             run(connection)
 

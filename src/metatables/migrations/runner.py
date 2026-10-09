@@ -11,7 +11,7 @@ from metatables.endpoint import api_endpoint_scope
 from metatables.models import MetaTableMigrationConnectionRequest
 from metatables.runtime_context import get_runtime_context
 
-from .connection import migration_engine, version_schema
+from .connection import migration_engine, require_default_schema_session, version_schema
 
 # Alembic's environment proxies are process-global, including across providers.
 execution_lock = RLock()
@@ -46,11 +46,14 @@ def prepared_migration(
         ) as connection:
             if str(connection.data_source_uid) != prepared.data_source_uid:
                 raise RuntimeError("Migration connection differs from the selected DataSource.")
-            prepared.meta_table_uids = list(
-                dict.fromkeys(
-                    [*prepared.meta_table_uids, *getattr(connection, "meta_table_uids", [])]
-                )
-            )
+            current = set(prepared.meta_table_uids)
+            provider_uids = [str(uid) for uid in getattr(connection, "meta_table_uids", [])]
+            prepared.meta_table_uids = list(dict.fromkeys([*prepared.meta_table_uids, *provider_uids]))
+            if reserve_tables:
+                # Provider tables that are no longer models were removed on purpose.
+                prepared.removed_meta_table_uids = [
+                    uid for uid in provider_uids if uid not in current
+                ]
             config = alembic_config_for_provider(
                 migration, sqlalchemy_url=connection.uri, stdout=stdout, output_buffer=stdout
             )
@@ -75,24 +78,44 @@ def _heads(connection, migration, config):
     return heads
 
 
+def _model_schema(table, connection, config):
+    schema = table.schema
+    if schema in (None, "public"):
+        schema = (
+            None
+            if connection.dialect.name in {"sqlite", "mysql"}
+            else config.attributes.get("metatables_default_schema") or schema
+        )
+    return schema
+
+
 def _require_versioned_storage(connection, migration, config, before):
     if before:
         return
     inspector = inspect(connection)
     for model in migration.metatable_models:
         table = model.__table__
-        schema = table.schema
-        if schema in (None, "public"):
-            schema = (
-                None
-                if connection.dialect.name in {"sqlite", "mysql"}
-                else config.attributes.get("metatables_default_schema") or schema
-            )
-        if inspector.has_table(table.name, schema=schema):
+        if inspector.has_table(table.name, schema=_model_schema(table, connection, config)):
             raise RuntimeError(
                 "Unversioned application tables exist; reconcile them before migration."
             )
     connection.rollback()
+
+
+def _present_models(connection, migration, config, prepared):
+    """UIDs of the provider's current models whose physical table exists now."""
+    inspector = inspect(connection)
+    present = {
+        uid
+        for model, uid in zip(
+            dict.fromkeys(migration.metatable_models), prepared.meta_table_uids, strict=False
+        )
+        if inspector.has_table(
+            model.__table__.name, schema=_model_schema(model.__table__, connection, config)
+        )
+    }
+    connection.rollback()
+    return present
 
 
 def run_migration(
@@ -124,6 +147,7 @@ def run_migration(
             reserve_tables=operation != "current",
         ) as (prepared, config):
             with migration_engine(config) as engine, engine.connect() as connection:
+                require_default_schema_session(connection, migration, config)
                 before = _heads(connection, migration, config)
                 config.attributes["connection"] = connection
                 if operation == "current":
@@ -131,8 +155,15 @@ def run_migration(
                     return {"revisions": list(before), "data_source_uid": prepared.data_source_uid}
                 if operation == "upgrade":
                     _require_versioned_storage(connection, migration, config, before)
+                present = _present_models(connection, migration, config, prepared)
                 getattr(command, operation)(config, revision)
                 after = _heads(connection, migration, config)
+                # Tables this run dropped, such as on downgrade, were removed on purpose;
+                # a table that was already missing is not (MetaTables #50).
+                dropped = present - _present_models(connection, migration, config, prepared)
+                prepared.removed_meta_table_uids = list(
+                    dict.fromkeys([*prepared.removed_meta_table_uids, *sorted(dropped)])
+                )
             # The physical connection is closed before HTTP finalization (SQLite
             # and catalog locks must not be held across this request).
             actual_revision = ",".join(sorted(after)) or None

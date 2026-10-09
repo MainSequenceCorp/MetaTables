@@ -9,6 +9,8 @@ from sqlalchemy.pool import NullPool
 from . import sqlite as _sqlite  # noqa: F401  Registers SQLite DDL and batch rules.
 from .tls import migration_tls_arguments
 
+CATALOG_SCHEMA = "metatables"
+
 
 def version_schema(config, dialect):
     schema = config.attributes["mainsequence_migration_provider"].version_table_schema
@@ -16,7 +18,39 @@ def version_schema(config, dialect):
         return None
     if dialect == "mssql" and schema in (None, "public"):
         return config.attributes.get("metatables_default_schema", "dbo")
+    if dialect == "postgresql" and schema is None:
+        # Never left to search_path: the registry is the table the catalog
+        # registers, in the default schema (MetaTables #50).
+        return config.attributes.get("metatables_default_schema") or "public"
     return schema
+
+
+def require_default_schema_session(connection, migration, config):
+    """Refuse a PostgreSQL session whose unqualified names could leave the default schema.
+
+    MetaTables issues migration connections pinned to the default schema; the
+    `metatables` login's own `"$user"` schema is the catalog (MetaTables #50).
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    declared = {table.schema for table in migration.target_metadata.tables.values()}
+    if CATALOG_SCHEMA in declared | {migration.version_table_schema}:
+        raise RuntimeError(
+            f"Application tables cannot use the reserved {CATALOG_SCHEMA} schema."
+        )
+    expected = config.attributes.get("metatables_default_schema") or "public"
+    began = not connection.in_transaction()
+    path = [row[0] for row in connection.exec_driver_sql(
+        "SELECT unnest(current_schemas(false))::text"
+    )]
+    if began:
+        connection.rollback()
+    if path != [expected]:
+        raise RuntimeError(
+            f"The migration connection resolves unqualified names in {path or 'no schema'}; "
+            f"MetaTables requires exactly [{expected!r}]. Use the connection MetaTables "
+            "issues for this provider or set search_path to the default schema."
+        )
 
 
 @contextmanager

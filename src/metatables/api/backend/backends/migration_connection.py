@@ -4,9 +4,29 @@ DDL authority belongs to the configured database login. This does not create a
 role or claim that a direct database connection enforces catalog table grants.
 """
 
+import re
+
 from sqlalchemy.engine import URL
 
 from metatables.api.backend.backends.registry import engine_descriptor
+from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
+
+_PLAIN_SCHEMA = re.compile(r"[a-z_][a-z0-9_]*")
+
+
+def search_path_option(schema):
+    """Pin unqualified application DDL to the default schema (MetaTables #50).
+
+    The login is named `metatables`, so PostgreSQL's default `"$user", public`
+    path would otherwise put unqualified tables in the catalog schema.
+    """
+    if not _PLAIN_SCHEMA.fullmatch(schema or "") or schema == "metatables":
+        raise DataSourceAdmissionError(
+            "migration_schema_invalid",
+            "Application migrations need a plain default schema other than metatables.",
+            status_code=409,
+        )
+    return f"-c search_path={schema}"
 
 
 def migration_connection_description(source):
@@ -23,7 +43,11 @@ def migration_connection_description(source):
             "mssql": "mssql+pyodbc",
         }[dialect]
         if dialect == "postgresql":
-            query = {"sslmode": settings.ssl_mode, "connect_timeout": "10"}
+            query = {
+                "sslmode": settings.ssl_mode,
+                "connect_timeout": "10",
+                "options": search_path_option(settings.default_schema),
+            }
         elif dialect == "mysql":
             query = {"charset": settings.default_charset or "utf8mb4"}
         else:

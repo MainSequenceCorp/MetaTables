@@ -62,6 +62,9 @@ class FinalizeManagedRequest(BaseModel):
     migration_provider_key: str | None = Field(default=None, max_length=384)
     alembic_version_meta_table_uid: UUID | None = None
     alembic_revision: str | None = Field(default=None, max_length=255)
+    # Tables the client removed from its models or dropped in this run. Only
+    # these may lose their binding when absent; absence alone is never removal.
+    removed_meta_table_uids: list[UUID] = Field(default_factory=list, max_length=200)
     code_repository_context: dict[str, Any] | None = None
 
 
@@ -71,6 +74,18 @@ def physical_hypertable_converter() -> Callable[..., None]:
 
 def physical_finalization_introspector() -> Callable[..., dict]:
     return introspect_physical_table
+
+
+def _missing_error(root: bool, other_schemas: list[str]) -> dict:
+    error = {
+        "code": "physical_table_missing",
+        "detail": "Alembic version table is missing." if root else (
+            "Physical table is missing and the request did not name it as removed."
+        ),
+    }
+    if other_schemas:
+        error["other_schemas"] = other_schemas
+    return error
 
 
 def _row(table: MetaTable | None, uid: UUID, *, previous: str = "unknown", exists: bool = False,
@@ -113,6 +128,7 @@ def finalize_managed(
 ) -> dict:
     """Reconcile each requested row and return a per-table result envelope."""
     requested = list(dict.fromkeys(payload.meta_table_uids))
+    removed = set(payload.removed_meta_table_uids)
     lock_catalog(session)
     guards = {
         "migration_package": payload.migration_package,
@@ -162,16 +178,22 @@ def finalize_managed(
         except PhysicalIntrospectionError as exc:
             logger.warning("Physical table introspection failed during finalization", exc_info=True)
             if exc.code == "physical_table_not_found":
-                if uid == version_root:
-                    rows.append(_row(table, uid, previous=previous, specialization=specialization,
-                                     error={"code": "physical_table_missing", "detail": "Alembic version table is missing."}))
-                else:
+                # Absence is never evidence of removal (MetaTables #50): only a table
+                # the request names as removed loses its binding, never the root.
+                if uid != version_root and uid in removed:
                     rows.append(_row(table, uid, previous=previous, specialization=specialization,
                                      finalized=True, deleted=True))
                     session.delete(table)
+                else:
+                    rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                                     error=_missing_error(uid == version_root, exc.other_schemas)))
                 continue
+            detail = (
+                "The MetaTables login can't read this table's full shape."
+                if exc.code == "physical_table_inaccessible" else "Physical introspection failed."
+            )
             rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
-                             error={"code": exc.code, "detail": "Physical introspection failed."}))
+                             error={"code": exc.code, "detail": detail}))
             continue
         except DataSourceAdmissionError as exc:
             session.rollback()
@@ -179,6 +201,12 @@ def finalize_managed(
         except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
             session.rollback()
             raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
+        if snapshot.get("owner_reachable") is False:
+            # Grant reconciliation must re-own platform-managed tables (ADR 0007).
+            rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
+                             error={"code": "physical_table_inaccessible",
+                                    "detail": "The table's owner is a role the MetaTables login can't use."}))
+            continue
         try:
             with session.begin_nested():
                 contract = contract_from_physical_snapshot(
