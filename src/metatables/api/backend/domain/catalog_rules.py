@@ -14,6 +14,15 @@ class CatalogInvariantError(ValueError):
     """A proposed catalog transition violates a MetaTables invariant."""
 
 
+class CatalogAccessError(CatalogInvariantError):
+    """The caller lacks the Writer access a registration needs; ``detail`` says how to recover."""
+
+    def __init__(self, code: str, message: str, **context):
+        super().__init__(message)
+        self.code = code
+        self.detail = {"code": code, "message": message, **context}
+
+
 @dataclass(frozen=True)
 class TimeIndexSpec:
     time_index_name: str
@@ -51,6 +60,7 @@ class TableRegistration:
     migration_namespace: str | None = None
     migration_provider_key: str | None = None
     time_index: TimeIndexSpec | None = None
+    created_by_user_uid: UUID | None = None
 
     @property
     def kind(self) -> str:

@@ -25,7 +25,7 @@ from metatables.api.backend.backends.operations import (
 from metatables.api.backend.backends.timescale import TimescaleError, convert_time_index_table
 from metatables.api.backend.contracts.storage_layouts import StorageLayoutValidationError
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
-from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
+from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
@@ -164,6 +164,8 @@ def _failure(session, exc, *, item=None):
     cause = exc
     if isinstance(exc, HTTPException):
         status, detail, cause = exc.status_code, exc.detail, exc.__cause__
+    elif isinstance(exc, CatalogAccessError):
+        status, detail = 403, exc.detail
     elif isinstance(exc, DataSourceAdmissionError):
         # Contract rejections name the offending column or index, as contract validation does.
         status = exc.status_code

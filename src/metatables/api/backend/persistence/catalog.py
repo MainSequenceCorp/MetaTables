@@ -137,6 +137,7 @@ class CatalogRepository:
             migration_package=registration.migration_package,
             migration_namespace=registration.migration_namespace,
             migration_provider_key=registration.effective_migration_provider_key(),
+            created_by_user_uid=registration.created_by_user_uid,
         )
         self.session.add(table)
         self.session.flush()

@@ -166,3 +166,117 @@ def test_reregistration_updates_descriptions_without_erasing_them(tmp_path):
         keep_catalog_descriptions(table, {"columns": []}, snapshot)
         assert table.description == "Database comment."
     engine.dispose()
+
+
+def _workload(*teams, admin=False):
+    return TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset(teams), is_admin=admin)
+
+
+def _table_payload(source, namespace=None):
+    payload = {
+        "data_source_uid": str(source.uid), "management_mode": "platform_managed",
+        "physical_table_name": "ledger__alembic_version", "identifier": "ledger.alembic_version",
+        "table_contract": {"physical": {}, "columns": [
+            {"name": "version_num", "data_type": "string", "primary_key": True}]},
+    }
+    return payload if namespace is None else {**payload, "namespace": namespace}
+
+
+def test_team_owned_namespace_survives_workload_replacement(tmp_path):
+    from metatables.api.backend.domain.catalog_rules import CatalogAccessError
+    from metatables.api.backend.persistence.catalog import CatalogRepository
+    from metatables.api.backend.persistence.grants import GrantRepository
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    team = uuid4()
+    first, replacement, outsider = _workload(team), _workload(team), _workload()
+    source = _source(first)
+
+    def register(actor):
+        return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
+                                      allow_new=True, payload=_table_payload(source, "ledger"))
+
+    with Session(engine) as session:
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger")
+        GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team",
+                                                     principal_uid=team, can_edit=True)
+        table = register(first).table
+        session.commit()
+        # The Team's namespace grant controls the table; its creator is only attributed.
+        assert session.query(MetaTableGrant).count() == 0
+        assert table.created_by_user_uid == first.user_uid
+        assert register(replacement).created is False
+        session.commit()
+        with pytest.raises(CatalogAccessError) as refused:
+            register(outsider)
+        detail = refused.value.detail
+        assert detail["code"] == "table_not_editable"
+        assert detail["caller_user_uid"] == str(outsider.user_uid)
+        assert detail["namespace"] == "ledger"
+        assert "writers" not in detail
+        assert f"Add {outsider.user_uid} to the Team with Writer on namespace 'ledger'" in detail["message"]
+    engine.dispose()
+
+
+def test_orphaned_owner_refusal_names_writers_only_to_readers(tmp_path):
+    from metatables.api.backend.domain.catalog_rules import CatalogAccessError
+    from metatables.api.backend.persistence.grants import GrantRepository
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    retired, reader, outsider = _workload(), _workload(), _workload()
+    source = _source(retired)
+
+    def register(actor):
+        return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
+                                      allow_new=True, payload=_table_payload(source))
+
+    with Session(engine) as session:
+        table = register(retired).table
+        assert table.created_by_user_uid == retired.user_uid
+        GrantRepository(session).set_table_grant(table_uid=table.uid, principal_kind="user",
+                                                 principal_uid=reader.user_uid, can_edit=False)
+        session.commit()
+        with pytest.raises(CatalogAccessError) as refused:
+            register(reader)
+        assert refused.value.detail["writers"] == [
+            {"principal_kind": "user", "principal_uid": str(retired.user_uid), "source": "direct"}]
+        assert "Ask a Writer of the table" in refused.value.detail["message"]
+        session.rollback()
+        with pytest.raises(CatalogAccessError) as hidden:
+            register(outsider)
+        assert set(hidden.value.detail) == {"code", "message", "caller_user_uid"}
+        assert "a Team with Writer on the table or its namespace" in hidden.value.detail["message"]
+    engine.dispose()
+
+
+def test_unwritable_namespace_refusal_explains_the_team_setup(tmp_path):
+    from fastapi import HTTPException
+
+    from metatables.api.app.routes.table_registration import _failure
+    from metatables.api.backend.domain.catalog_rules import CatalogAccessError
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    workload = _workload(uuid4())
+    source = _source(workload)
+    with Session(engine) as session:
+        with pytest.raises(CatalogAccessError) as refused:
+            register_catalog_entry(session=session, actor=workload, source=source, time_indexed=False,
+                                   allow_new=True, payload=_table_payload(source, "Ledger"))
+        detail = refused.value.detail
+        assert detail["code"] == "namespace_not_writable"
+        assert detail["namespace"] == "ledger"
+        assert "create the namespace and grant Writer to the Team" in detail["message"]
+        with pytest.raises(HTTPException) as response:
+            _failure(session, refused.value)
+        assert response.value.status_code == 403 and response.value.detail == detail
+        # An admin may still create the namespace in passing and keeps a creator grant,
+        # so the table is never born without a Writer.
+        admin = _workload(admin=True)
+        table = register_catalog_entry(session=session, actor=admin, source=source, time_indexed=False,
+                                       allow_new=True, payload=_table_payload(source, "ledger")).table
+        assert [grant.principal_uid for grant in session.scalars(select(MetaTableGrant))] == [admin.user_uid]
+        assert table.created_by_user_uid == admin.user_uid
+    engine.dispose()

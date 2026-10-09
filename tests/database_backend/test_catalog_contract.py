@@ -17,7 +17,7 @@ def test_explicit_bootstrap_creates_complete_catalog(engine):
     with engine.connect() as connection:
         assert (
             connection.scalar(sa.text("SELECT version_num FROM metatables_catalog_version"))
-            == "0011_table_search"
+            == "0012_table_creator"
         )
 
 
@@ -170,8 +170,9 @@ def test_populated_upgrade_preserves_every_audit_record(engine, backend):
         command.upgrade(config, "0001_initial")
     uid = uuid4()
     with Session(engine) as session:
-        session.add(
-            MetaTable(
+        # A Core insert names only the columns of the revision under test.
+        session.execute(
+            sa.insert(MetaTable).values(
                 uid=uid,
                 kind="relational",
                 data_source_uid=uuid4(),
