@@ -1,9 +1,10 @@
 # ADR 0022: Concurrent requests per pod and reused database connections
 
-Status: Proposed.
+Status: Accepted.
 
-Implementation status: implemented on development; not deployed. Unit tests pass;
-the container suite and the load test against the development deployment are pending.
+Implementation status: implemented on development. Unit tests pass; deployment
+verification, the MySQL and SQL Server container suites and the load test against the
+development deployment are pending.
 
 Owner: this repository.
 
