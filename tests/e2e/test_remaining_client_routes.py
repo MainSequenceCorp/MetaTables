@@ -15,6 +15,7 @@ from metatables import MetaTable, TimeIndexMetaTable
 from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.main import app
+from metatables.api.app.routes.migration_connection import provider_storage_inspector
 from metatables.api.app.routes.table_cascade import cascade_deleter
 from metatables.api.app.routes.table_introspection import (
     data_source_provider,
@@ -183,9 +184,14 @@ def test_public_sql_and_migration_connection_check_local_scope(closed_app):
     mixed = {**compiled, 'data_source_uid': str(uuid4())}
     assert f.http.post('/meta-tables/execute-operation/', json=mixed).status_code == 409
     reserved = MetaTable.bulk_create([reservation(f.source.uid)])[0]
+    # The fixture's PostgreSQL source has no database; the preflight reads storage there.
+    app.dependency_overrides[provider_storage_inspector] = lambda: (
+        lambda **kwargs: f.calls.append(('storage', kwargs['table_names'])) or []
+    )
     response = f.http.post(f'/meta-tables/{reserved.uid}/migration-connection/', json={})
     assert response.status_code == 200, response.text
     assert response.json()['credential_kind'] == 'configured_runtime_connection'
+    assert ('storage', [reserved.physical_table_name]) in f.calls
     assert not any(item[0] == 'issue' for item in f.calls)
     with Session(f.engine) as session:
         GrantRepository(session).revoke_table_grant(table_uid=UUID(reserved.uid),

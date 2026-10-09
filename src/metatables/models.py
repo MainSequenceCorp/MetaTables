@@ -959,6 +959,14 @@ class ManagedMetaTableFinalizeRequest(BasePydanticModel):
         None,
         description="Revision label to store after successful finalization, when known.",
     )
+    removed_meta_table_uids: list[str] | None = Field(
+        None,
+        description=(
+            "UIDs of requested MetaTables the provider removed from its models or "
+            "dropped in this run. Only these lose their catalog binding when their "
+            "physical table is absent; any other missing table fails finalization."
+        ),
+    )
 
 
 class ManagedMetaTableFinalizeTableResult(BasePydanticModel):

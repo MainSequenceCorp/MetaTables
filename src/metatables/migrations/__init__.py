@@ -72,6 +72,8 @@ class PreparedAlembicMetaTableMigration:
     meta_table_uids: list[str]
     reserved_tables: list[MetaTable] = field(default_factory=list)
     owner_role_name: str | None = None
+    # Tables whose absence finalization may accept: removed models and tables this run dropped.
+    removed_meta_table_uids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -619,6 +621,7 @@ class AlembicMetaTableMigration:
         finalize_meta_table_uids = list(
             dict.fromkeys([str(registry_uid), *prepared.meta_table_uids])
         )
+        removed = set(prepared.removed_meta_table_uids)
         response = _finalize_in_batches(
             finalize_meta_table_uids,
             lambda batch: MetaTable.finalize_managed(
@@ -629,6 +632,7 @@ class AlembicMetaTableMigration:
                     migration_provider_key=self.migration_provider_key,
                     alembic_version_meta_table_uid=str(registry_uid),
                     alembic_revision=alembic_revision,
+                    removed_meta_table_uids=[uid for uid in batch if uid in removed] or None,
                 ),
                 timeout=timeout,
                 on_status=on_metatable_finalize_status,

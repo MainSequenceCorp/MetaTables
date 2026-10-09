@@ -249,3 +249,94 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_finalize_managed_removes_only_named_tables_and_keeps_inaccessible_ones(tmp_path):
+    """Absence is never removal; unreadable tables keep their contract (#50, #51)."""
+    from metatables.api.backend.backends.contracts import PhysicalIntrospectionError
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    user_uid, source_uid = uuid4(), uuid4()
+    names = ["app__version", "missing_unnamed", "missing_named", "present_named",
+             "inaccessible", "foreign_owner"]
+    with Session(engine) as session:
+        uids = {}
+        for name in names:
+            table = CatalogRepository(session).register_table(TableRegistration(
+                data_source_uid=source_uid, physical_table_name=name,
+                management_mode="platform_managed", schema_management_mode="alembic_managed",
+                provisioning_status="reserved", migration_package="example",
+                migration_namespace="data", migration_provider_key="example:data",
+                table_contract={
+                    "physical": {},
+                    "columns": [{"name": "uid", "data_type": "uuid", "primary_key": True}],
+                    "indexes": [], "foreign_keys": [],
+                },
+            ))
+            uids[name] = table.uid
+            GrantRepository(session).set_table_grant(
+                table_uid=table.uid, principal_kind="user", principal_uid=user_uid,
+                can_view=True, can_edit=True,
+            )
+        session.commit()
+
+    class Sources:
+        def get(self, *_args, **_kwargs):
+            return object()
+
+    def introspect(*, physical_table_name, **_kwargs):
+        if physical_table_name in {"app__version", "missing_named"}:
+            raise PhysicalIntrospectionError("physical_table_not_found")
+        if physical_table_name == "missing_unnamed":
+            raise PhysicalIntrospectionError("physical_table_not_found", other_schemas=["metatables"])
+        if physical_table_name == "inaccessible":
+            raise PhysicalIntrospectionError("physical_table_inaccessible")
+        return {
+            "schema_name": "public", "table_name": physical_table_name,
+            "columns": [{"name": "uid", "data_type": "uuid", "backend_type": "uuid",
+                         "nullable": False, "ordinal_position": 1}],
+            "indexes": [], "constraints": [],
+            "owner_reachable": physical_table_name != "foreign_owner",
+        }
+
+    def override_session():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[catalog_session] = override_session
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user_uid)
+    app.dependency_overrides[data_source_provider] = lambda: Sources()
+    app.dependency_overrides[physical_finalization_introspector] = lambda: introspect
+    try:
+        with TestClient(app) as client:
+            response = client.post("/meta-tables/finalize-managed/", json={
+                "meta_table_uids": [str(uids[name]) for name in names],
+                "migration_provider_key": "example:data",
+                "alembic_version_meta_table_uid": str(uids["app__version"]),
+                "removed_meta_table_uids": [
+                    str(uids[name]) for name in ("app__version", "missing_named", "present_named")
+                ],
+            })
+            assert response.status_code == 409, response.text
+            rows = {row["physical_table_name"]: row for row in response.json()["tables"]}
+            assert rows["app__version"]["error"]["code"] == "physical_table_missing"
+            assert rows["missing_unnamed"]["error"] == {
+                "code": "physical_table_missing",
+                "detail": "Physical table is missing and the request did not name it as removed.",
+                "other_schemas": ["metatables"],
+            }
+            assert rows["missing_named"]["deleted"] is True
+            assert rows["present_named"]["provisioning_status"] == "active"
+            assert rows["inaccessible"]["error"]["code"] == "physical_table_inaccessible"
+            assert rows["foreign_owner"]["error"]["code"] == "physical_table_inaccessible"
+            assert response.json()["deleted_count"] == 1
+            with Session(engine) as session:
+                stored = {name: session.get(StoredTable, uid) for name, uid in uids.items()}
+                assert stored["missing_named"] is None
+                for name in ("app__version", "missing_unnamed", "inaccessible", "foreign_owner"):
+                    assert stored[name].provisioning_status == "reserved"
+                    assert stored[name].table_contract["columns"][0]["name"] == "uid"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

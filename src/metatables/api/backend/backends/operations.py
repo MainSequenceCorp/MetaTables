@@ -227,6 +227,21 @@ def introspect_physical_table(
     )
 
 
+def provider_physical_storage(*, source: RuntimeDataSource, table_names: Sequence[str]):
+    """Where a migration provider's tables exist and who owns them (MetaTables #50).
+
+    Only PostgreSQL and TimescaleDB keep the catalog in a schema that unqualified
+    application DDL can reach; other engines report nothing.
+    """
+    if source.class_type not in {"postgresql", "timescale_db"} or not table_names:
+        return []
+    from metatables.api.backend.backends.adapters.postgresql_introspection import (
+        postgresql_provider_storage,
+    )
+
+    return postgresql_provider_storage(source=source, table_names=list(table_names))
+
+
 def drop_table(*, source: RuntimeDataSource, physical_schema: str | None, physical_table_name: str):
     return backend_for(source).tables.drop(
         physical_schema=physical_schema, physical_table_name=physical_table_name

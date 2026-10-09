@@ -14,6 +14,33 @@ from metatables.api.backend.backends.adapters.sqlite_connection import configure
 from metatables.api.backend.backends.contracts import PhysicalIntrospectionError
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
+# pg_class and pg_attribute are readable whatever the login's privileges, unlike
+# information_schema, which hides what the login can't access (MetaTables #51).
+# The relation kinds match those information_schema.columns describes.
+_RELATION_SQL = """
+    SELECT (SELECT count(*) FROM pg_attribute a
+             WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS column_count,
+           pg_has_role(current_user, c.relowner, 'MEMBER') AS owner_reachable
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p', 'v', 'f')
+"""
+_OTHER_SCHEMAS_SQL = """
+    SELECT n.nspname
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE c.relname = %s AND n.nspname <> %s AND c.relkind IN ('r', 'p', 'v', 'f')
+     ORDER BY n.nspname
+"""
+_PROVIDER_STORAGE_SQL = """
+    SELECT n.nspname AS schema_name, c.relname AS table_name,
+           pg_get_userbyid(c.relowner) AS owner,
+           pg_has_role(current_user, c.relowner, 'MEMBER') AS owner_reachable
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE c.relkind IN ('r', 'p') AND c.relname = ANY(%s)
+     ORDER BY n.nspname, c.relname
+"""
 _COLUMNS_SQL = """
     SELECT column_name AS name, data_type, udt_name AS backend_type,
            is_nullable = 'YES' AS nullable, ordinal_position
@@ -105,10 +132,19 @@ def introspect_postgresql_table(
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
                 configure_cursor(cursor, readonly=True, statement_timeout_ms=15000)
                 arguments = (schema, physical_table_name)
+                cursor.execute(_RELATION_SQL, arguments)
+                relation = cursor.fetchone()
+                if relation is None:
+                    cursor.execute(_OTHER_SCHEMAS_SQL, (physical_table_name, schema))
+                    raise PhysicalIntrospectionError(
+                        "physical_table_not_found",
+                        other_schemas=[row["nspname"] for row in cursor.fetchall()],
+                    )
                 cursor.execute(_COLUMNS_SQL, arguments)
                 columns = [dict(row) for row in cursor.fetchall()]
-                if not columns:
-                    raise PhysicalIntrospectionError("physical_table_not_found")
+                # Fewer visible columns than the table has: never a contract (#51).
+                if len(columns) < relation["column_count"]:
+                    raise PhysicalIntrospectionError("physical_table_inaccessible")
                 cursor.execute(_INDEXES_SQL, arguments)
                 indexes = [dict(row) for row in cursor.fetchall()]
                 cursor.execute(_CONSTRAINTS_SQL, arguments)
@@ -127,4 +163,27 @@ def introspect_postgresql_table(
         "columns": columns,
         "indexes": indexes,
         "constraints": constraints,
+        "owner_reachable": relation["owner_reachable"],
     }
+
+
+def postgresql_provider_storage(
+    *, source: RuntimeDataSource, table_names: list[str]
+) -> list[dict[str, Any]]:
+    """Every schema in which the provider's table names exist, with their owners."""
+    with open_postgresql_connection(
+        source, access="read", operation="migration_preflight"
+    ) as connection:
+        try:
+            with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+                configure_cursor(cursor, readonly=True, statement_timeout_ms=15000)
+                cursor.execute(_PROVIDER_STORAGE_SQL, (list(table_names),))
+                rows = [dict(row) for row in cursor.fetchall()]
+            connection.rollback()
+        except DATABASE_ERRORS as exc:
+            try:
+                connection.rollback()
+            except DATABASE_ERRORS:
+                pass
+            raise PhysicalIntrospectionError("physical_table_introspection_failed") from exc
+    return rows
