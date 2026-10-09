@@ -123,6 +123,17 @@ def granted_workload_candidates(uids):
     return found
 
 
+def describe_user(uid):
+    """One User as the caller sees it in the platform directory, or None when it cannot."""
+    try:
+        with caller_directory():
+            user = User.get_by_uid(str(uid))
+        return user_candidate(user) if UUID(str(user.uid)) == uid else None
+    except Exception:
+        logger.exception("Platform user lookup failed")
+        return None
+
+
 def readable_teams(team_uids):
     """Name and members of each Team the caller can see; Teams it cannot see are returned apart."""
     teams, unreadable = {}, []
