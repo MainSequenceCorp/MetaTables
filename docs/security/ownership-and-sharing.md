@@ -129,6 +129,13 @@ Writers decide what goes in it.
 
 [Open the full-size diagram](../assets/diagrams/namespace-access.svg).
 
+The Admin draws this live for any namespace you can see, on its **Access map**
+tab: users and workloads, their Teams, the Reader and Writer grants on the
+namespace and its tables, and optionally the foreign keys and updater inputs that
+link its tables to others. It reads `GET /namespaces/{uid}/access-map/`, which
+returns only what you could already read through the namespace's and tables'
+Access tabs.
+
 What MetaTables enforces:
 
 - **Registering a new table in a namespace** needs Writer on that namespace,
