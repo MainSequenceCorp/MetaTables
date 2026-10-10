@@ -934,6 +934,10 @@ class MetaTableMigrationConnection(BasePydanticModel):
 
 
 class ManagedMetaTableFinalizeRequest(BasePydanticModel):
+    authored_metadata: dict[str, dict[str, Any]] | None = Field(
+        None,
+        description="Current authored descriptions, labels and column metadata, keyed by requested UID.",
+    )
     meta_table_uids: list[str] = Field(
         ...,
         min_length=1,

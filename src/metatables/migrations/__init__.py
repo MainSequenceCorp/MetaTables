@@ -622,6 +622,26 @@ class AlembicMetaTableMigration:
             dict.fromkeys([str(registry_uid), *prepared.meta_table_uids])
         )
         removed = set(prepared.removed_meta_table_uids)
+        # Existing bindings bypass reservation. Carry their current descriptive
+        # metadata to finalization without trusting models for physical shape.
+        authored_metadata = {}
+        for model in self.metatable_models:
+            uid = model.get_meta_table_uid()
+            if uid in (None, "") or str(uid) in removed:
+                continue
+            request = model.build_registration_request(data_source_uid=prepared.data_source_uid)
+            contract = _collection_create_table_contract_payload(request.table_contract)
+            metadata = {
+                "description": request.description,
+                "labels": list(request.labels or []),
+                "columns": [
+                    {key: column.get(key) for key in ("name", "description", "label", "logical_name")}
+                    for column in contract.get("columns") or []
+                ],
+            }
+            changes = _changed_authored_metadata(_bound_meta_table_for_model(model), metadata)
+            if changes:
+                authored_metadata[str(uid)] = changes
         response = _finalize_in_batches(
             finalize_meta_table_uids,
             lambda batch: MetaTable.finalize_managed(
@@ -633,6 +653,8 @@ class AlembicMetaTableMigration:
                     alembic_version_meta_table_uid=str(registry_uid),
                     alembic_revision=alembic_revision,
                     removed_meta_table_uids=[uid for uid in batch if uid in removed] or None,
+                    authored_metadata={uid: authored_metadata[uid] for uid in batch
+                                       if uid in authored_metadata} or None,
                 ),
                 timeout=timeout,
                 on_status=on_metatable_finalize_status,
@@ -1060,6 +1082,33 @@ def resolve_alembic_revision_metadata(
     if resolved is None:
         raise ValueError(f"Alembic revision {revision!r} was not found.")
     return str(resolved.revision), _normalize_down_revision(resolved.down_revision)
+
+
+def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]) -> dict[str, Any]:
+    """Compare with the fresh reservation lookup, never a cached prior deployment.
+
+    Omit equal or empty values so unchanged upgrades need no extra metadata/label
+    reconciliation. Finalization still inspects physical shape and projections.
+    """
+    if table is None:
+        return metadata
+    changes = {}
+    description = metadata.get("description")
+    if description and description.strip() and description != table.description:
+        changes["description"] = description
+    labels = [" ".join(label.split()) for label in metadata.get("labels") or [] if label.strip()]
+    if labels and set(labels) != set(table.labels):
+        changes["labels"] = labels
+    current = {column["name"]: column for column in table.table_contract.get("columns") or []}
+    columns = []
+    for column in metadata.get("columns") or []:
+        fields = {key: value for key, value in column.items()
+                  if key != "name" and value and current.get(column["name"], {}).get(key) != value}
+        if fields:
+            columns.append({"name": column["name"], **fields})
+    if columns:
+        changes["columns"] = columns
+    return changes
 
 
 def _collection_create_row_from_registration_request(

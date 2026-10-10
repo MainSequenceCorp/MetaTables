@@ -242,9 +242,8 @@ def test_batched_finalization_sends_every_batch_and_merges_the_results(monkeypat
 def test_current_revision_still_refreshes_physical_shape_and_rejects_missing_tables(
     api_runtime, providers, caplog
 ):
-    from mainsequence.client.exceptions import BadRequestError
-
     from metatables import MetaTable
+    from metatables.migrations import AlembicProviderPhysicalStateError
     from metatables.runtime_context import get_runtime_context
 
     migration = providers[0]
@@ -265,9 +264,9 @@ def test_current_revision_still_refreshes_physical_shape_and_rejects_missing_tab
             assert f"{phase} took" in caplog.text
         with engine.begin() as connection:
             connection.exec_driver_sql("DROP TABLE client_ledger_item")
-        # SQLite's existing permission reconciliation rejects an active binding
-        # whose table is gone, before finalization can commit its result envelope.
-        with pytest.raises(BadRequestError, match="ordinary_table_required"):
+        # Scoped policy reflection lets the route return the precise missing-table
+        # failure without deleting the unexpectedly missing binding.
+        with pytest.raises(AlembicProviderPhysicalStateError, match="physical_table_missing"):
             run_migration(migration)
         assert MetaTable.get(identifier="client_ledger.item").uid == item.uid
     finally:
