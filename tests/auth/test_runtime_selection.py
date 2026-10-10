@@ -121,7 +121,7 @@ def test_hosted_mode_uses_the_deployment_declared_database(tmp_path, monkeypatch
         reads.append(name)
         return secret_uid, "postgresql://metatables:s3cr%40t@tunnel.example.invalid:20989/development"
     monkeypatch.setattr("metatables.api.app.runtime_database.read_secret", read_secret)
-    def inspect_without_remote_connection(self):
+    def inspect_without_remote_connection(self, **kwargs):
         self.status, self.error, self.current = "migration_required", None, []
     monkeypatch.setattr(RuntimeBootstrap, "inspect", inspect_without_remote_connection)
     monkeypatch.setattr(RuntimeBootstrap, "migration_descriptor", lambda self: dict(

@@ -40,15 +40,19 @@ class RuntimeDatabaseError(RuntimeError):
 def read_secret(name: str) -> tuple[UUID, str]:
     """Read one Secret of the caller's Environment by name."""
     from mainsequence.client import Secret
+    from mainsequence.client.utils import DoesNotExist
     try:
-        secret = Secret.get(name=name, timeout=15)
+        secret = Secret.get(name=name, timeout=30)
         value = secret.value.get_secret_value() if secret.value is not None else ""
         if not secret.uid or not value:
             raise ValueError("Empty Secret")
         return UUID(str(secret.uid)), value
-    except Exception as exc:
+    except DoesNotExist as exc:
         raise RuntimeDatabaseError("unavailable", f"Cannot read the Environment Secret {name}. Create it in this "
                                    "Environment, then deploy the API.") from exc
+    except Exception as exc:
+        raise RuntimeDatabaseError("unavailable", f"Cannot read the Environment Secret {name}. Check platform "
+                                   "connectivity and the API's access to this Secret.") from exc
 
 
 def declaration(config):

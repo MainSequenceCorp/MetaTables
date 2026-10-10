@@ -168,10 +168,13 @@ def test_environment_metadata_is_cached_and_expiry_does_not_preserve_verified_st
     now[0], available[0] = 3600, False
     for _ in range(3):
         assert cached_environment(cache, uid).status == "unavailable"
-    assert len(calls) == 3
-    now[0], available[0] = 7200, True
+    assert len(calls) == 5
+    # Recovery must be visible immediately, without waiting another cache TTL.
+    available[0] = True
     assert cached_environment(cache, uid).status == "verified"
-    assert len(calls) == 4
+    assert len(calls) == 6
+    assert cached_environment(cache, uid).status == "verified"
+    assert len(calls) == 6
 
 
 def test_cache_is_bounded_and_failed_lookup_can_recover():

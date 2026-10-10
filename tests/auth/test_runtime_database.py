@@ -128,3 +128,22 @@ def test_developer_launcher_uses_the_deployment_declaration(tmp_path, monkeypatc
 def test_packaged_deployment_declares_its_runtime_database():
     declared = DeploymentConfiguration.load(DEPLOYMENT_CONFIGURATION).runtime_database
     assert declared.uri_secret == "METATABLES_RUNTIME_DATABASE" and declared.tls.mode == "require"
+
+
+def test_secret_timeout_fails_hosted_startup_instead_of_serving_a_broken_runtime(tmp_path, monkeypatch):
+    from mainsequence.client import Secret
+    from mainsequence.client.exceptions import TransportError
+
+    from metatables.api.app.runtime import initialize_runtime
+
+    path = tmp_path / "configuration.yaml"
+    path.write_text(POSTGRESQL)
+
+    def timed_out(cls, **kwargs):
+        raise TransportError("private upstream details")
+
+    monkeypatch.setattr(Secret, "get", classmethod(timed_out))
+    with pytest.raises(RuntimeError, match="Check platform connectivity") as raised:
+        initialize_runtime(RuntimeConfig(local_mode=False, configuration_path=path))
+    assert "Create it" not in str(raised.value)
+    assert "private upstream details" not in str(raised.value)

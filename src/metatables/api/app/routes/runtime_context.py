@@ -20,19 +20,27 @@ router = APIRouter(tags=["Runtime"])
 
 
 def verified_environment(uid: UUID | None) -> HostedEnvironment:
+    """Load a verified fact; let failures escape so they cannot enter the cache."""
+    if uid is None:
+        return HostedEnvironment(uid=None, status="not_configured")
+    from mainsequence.client.models_user import OrganizationEnvironment
+
+    environment = OrganizationEnvironment.get_by_uid(str(uid), timeout=30)
+    if environment.uid != str(uid):
+        raise ValueError("Platform returned a different Environment")
+    return HostedEnvironment(uid=str(uid), status="verified", name=environment.name,
+        is_production=environment.is_production,
+        required_repository_branch=environment.required_repository_branch)
+
+
+def cached_environment(cache: PlatformCache[UUID, HostedEnvironment], uid: UUID | None) -> HostedEnvironment:
     if uid is None:
         return HostedEnvironment(uid=None, status="not_configured")
     from mainsequence.client.exceptions import ApiError
-    from mainsequence.client.models_user import OrganizationEnvironment
     from mainsequence.client.utils import DoesNotExist
 
     try:
-        environment = OrganizationEnvironment.get_by_uid(str(uid), timeout=(2, 5))
-        if environment.uid != str(uid):
-            return HostedEnvironment(uid=str(uid), status="unavailable")
-        return HostedEnvironment(uid=str(uid), status="verified", name=environment.name,
-            is_production=environment.is_production,
-            required_repository_branch=environment.required_repository_branch)
+        return cache.get(uid, lambda: verified_environment(uid))
     except ApiError as exc:
         logger.warning("Hosted environment lookup failed", exc_info=True)
         return HostedEnvironment(uid=str(uid), status="not_found" if exc.status_code == 404 else "unavailable")
@@ -41,12 +49,6 @@ def verified_environment(uid: UUID | None) -> HostedEnvironment:
     except Exception:
         logger.exception("Hosted environment lookup failed")
         return HostedEnvironment(uid=str(uid), status="unavailable")
-
-
-def cached_environment(cache: PlatformCache[UUID, HostedEnvironment], uid: UUID | None) -> HostedEnvironment:
-    if uid is None:
-        return HostedEnvironment(uid=None, status="not_configured")
-    return cache.get(uid, lambda: verified_environment(uid))
 
 
 def branch_agent() -> HostedAgent:
@@ -58,7 +60,7 @@ def branch_agent() -> HostedAgent:
     from mainsequence.code_repository_context import get_code_repository_context
 
     branch_uid = get_code_repository_context().code_repository_branch_uid
-    agents = [agent for agent in Agent.filter(timeout=(2, 5))
+    agents = [agent for agent in Agent.filter(timeout=30)
               if branch_uid and agent.code_repository_branch_uid == branch_uid]
     if len(agents) != 1:
         return HostedAgent(uid=None, status="not_found")
