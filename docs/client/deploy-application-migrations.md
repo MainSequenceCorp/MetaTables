@@ -139,6 +139,10 @@ its branch to discover the API; declare it on the Job:
           level: view
 ```
 
+`upgrade_application()` waits up to five minutes for the API to wake or finish
+replacing its pods before it fails with `ApiResolutionError`; other client calls
+wait 30 seconds.
+
 Team membership takes effect on the workload's next request, in the catalog and in
 the database. When a workload User changes, add the new one to the Team; nothing
 in MetaTables changes. A table registered in a namespace the caller already

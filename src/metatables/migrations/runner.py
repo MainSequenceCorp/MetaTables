@@ -19,6 +19,10 @@ from .connection import migration_engine, require_default_schema_session, versio
 execution_lock = RLock()
 logger = logging.getLogger(__name__)
 
+# A migration Job often starts while the API is waking or replacing pods; the
+# platform took up to 165 s to report it serving (MetaTables #55).
+MIGRATION_DISCOVERY_TIMEOUT = 300.0
+
 
 @contextmanager
 def _phase(migration, name):
@@ -36,7 +40,7 @@ def prepared_migration(
 ):
     from . import PreparedAlembicMetaTableMigration, alembic_config_for_provider
 
-    with api_endpoint_scope():
+    with api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
         started = perf_counter()
         runtime = get_runtime_context()
         if runtime.dialect not in migration.supported_dialects:

@@ -220,10 +220,10 @@ def test_invalid_explicit_url_never_falls_back(monkeypatch, url):
 def test_concurrent_first_calls_share_one_discovery(platform, monkeypatch):
     started, proceed = threading.Event(), threading.Event()
     discover = endpoint._discover
-    def blocked(generation, environment_uid):
+    def blocked(generation, environment_uid, discovery_timeout):
         started.set()
         assert proceed.wait(5)
-        return discover(generation, environment_uid)
+        return discover(generation, environment_uid, discovery_timeout)
     monkeypatch.setattr(endpoint, "_discover", blocked)
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = [pool.submit(endpoint.get_api_url) for _ in range(8)]
@@ -395,6 +395,57 @@ def test_failed_attempts_stop_at_the_discovery_deadline(platform, monkeypatch):
     assert isinstance(failure.value.__cause__, TransportError)
     # 20 s per timed-out request inside a 30 s budget leaves room for two.
     assert [name for name, _ in platform.calls] == ['lookup', 'access', 'access']
+
+
+def _waking_until(platform, monkeypatch, ready_at):
+    # The platform answers in 3 s with its 2 s retry hint (MetaTables #55).
+    now = [0.0]
+    def resolve(self, **kwargs):
+        platform.calls.append(('access', kwargs))
+        now[0] += 3
+        platform.access.runtime_access.state = 'ready' if now[0] >= ready_at else 'waking'
+        return platform.access
+    def sleep(delay):
+        now[0] += delay
+    platform.access.runtime_access.retry_after_ms = 2000
+    monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
+    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
+    return now
+
+
+def test_migration_waits_for_a_slow_wake_inside_an_enclosing_scope(platform, monkeypatch):
+    from metatables.migrations.runner import MIGRATION_DISCOVERY_TIMEOUT
+
+    # Observed: the platform reported the API serving 107 s after the wake.
+    _waking_until(platform, monkeypatch, ready_at=107)
+    # The CLI opens its own scope around the migration's scope.
+    with endpoint.api_endpoint_scope():
+        with endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
+            assert endpoint.get_api_url() == 'https://release.test/api'
+        # The pinned endpoint outlives the migration's budget.
+        assert endpoint.get_api_url() == 'https://release.test/api'
+
+
+def test_other_operations_keep_the_short_discovery_budget(platform, monkeypatch):
+    now = _waking_until(platform, monkeypatch, ready_at=107)
+    with pytest.raises(endpoint.ApiResolutionError, match=r'timeout \(30 s; last state: waking\)'):
+        endpoint.get_api_url()
+    assert now[0] < 60
+
+
+def test_credential_refresh_keeps_the_short_budget_during_a_migration(platform, monkeypatch):
+    from mainsequence.client.utils import AuthError
+
+    from metatables.migrations.runner import MIGRATION_DISCOVERY_TIMEOUT
+    from metatables.transport import api_loaders
+
+    with endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
+        endpoint.get_api_url()
+        now = _waking_until(platform, monkeypatch, ready_at=1000)
+        with pytest.raises(AuthError, match='30 s'):
+            api_loaders.refresh_headers(force=True)
+    assert now[0] < 60
 
 
 def test_runtime_descriptor_remains_fresh_at_cached_endpoint(platform, monkeypatch):

@@ -321,6 +321,22 @@ def test_migration_comparison_does_not_claim_empty_files_are_current(bootstrap_c
     assert not path.exists()
 
 
+def test_startup_validates_the_schema_once_and_manual_activation_again(bootstrap_client, monkeypatch):
+    client, _, make = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    import metatables.api.backend.operations.catalog_schema as schema
+    validate, calls = schema.validate_system_schema, []
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return validate(*args, **kwargs)
+    monkeypatch.setattr(schema, "validate_system_schema", counted)
+    with make() as restarted:
+        assert restarted.get("/runtime-context/").json()["bootstrap"]["active"] is True
+        assert len(calls) == 1
+        assert restarted.post("/runtime-bootstrap/activate/").status_code == 200
+        assert len(calls) == 2
+
+
 def test_existing_database_activation_checks_schema(bootstrap_client, monkeypatch):
     client, path, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200

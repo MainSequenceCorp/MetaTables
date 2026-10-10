@@ -152,7 +152,8 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         bootstrap = _app.state.runtime.bootstrap
         if bootstrap and bootstrap.status == "ready":
             from types import SimpleNamespace
-            bootstrap.activate(SimpleNamespace(app=_app), persist=False)
+            # initialize_runtime() just validated this candidate (MetaTables #55).
+            bootstrap.activate(SimpleNamespace(app=_app), persist=False, inspected=True)
         control = getattr(_app.state, "runtime_control", None)
         if control is not None:
             control.started()

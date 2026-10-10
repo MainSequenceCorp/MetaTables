@@ -35,9 +35,15 @@ class ApiEndpoint:
     generation: int = 0
 
 
+# How long discovery waits for a waking deployment, unless an operation such as
+# a migration allows longer (MetaTables #55).
+DISCOVERY_TIMEOUT = 30.0
+
+
 @dataclass
 class _Operation:
     endpoint: ApiEndpoint | None = None
+    discovery_timeout: float = DISCOVERY_TIMEOUT
 
 
 _operation: ContextVar[_Operation | None] = ContextVar("metatables_api_operation", default=None)
@@ -143,21 +149,23 @@ _RUNTIME_ACCESS_REQUEST_TIMEOUT = 20.0
 _FAILED_ATTEMPT_DELAY = 1.0
 
 
-def _release_access(release, *, timeout: float = 30.0):
+def _release_access(release, *, timeout: float = DISCOVERY_TIMEOUT):
     from mainsequence.client.exceptions import TransportError
 
     deadline = time.monotonic() + timeout
     failure = None
+    last_state = "no answer"
     while True:
         if time.monotonic() >= deadline:
             raise ApiResolutionError(
-                "MetaTables deployment did not become available before the discovery timeout.") from failure
+                "MetaTables deployment did not become available before the discovery timeout "
+                f"({timeout:g} s; last state: {last_state}).") from failure
         try:
             result = release.resolve_runtime_access(timeout=_RUNTIME_ACCESS_REQUEST_TIMEOUT)
         except TransportError as exc:
             # The SDK sends the POST once and reports a timeout or an unreachable
             # platform here; that is one failed attempt within the budget.
-            failure = exc
+            failure, last_state = exc, type(exc).__name__
             time.sleep(min(_FAILED_ATTEMPT_DELAY, max(0, deadline - time.monotonic())))
             continue
         if str(result.resource_release_uid) != str(release.uid) or result.release_kind != "fastapi":
@@ -176,11 +184,12 @@ def _release_access(release, *, timeout: float = 30.0):
                 raise ApiNotDeployedError(
                     "The MetaTables API has not been deployed in this Environment yet.")
             raise ApiResolutionError("MetaTables deployment is unavailable; check its deployment status.")
+        last_state = admission.state
         delay = max(0.05, (admission.retry_after_ms or 250) / 1000)
         time.sleep(min(delay, max(0, deadline - time.monotonic())))
 
 
-def _discover(generation: int, environment_uid: str) -> ApiEndpoint:
+def _discover(generation: int, environment_uid: str, discovery_timeout: float) -> ApiEndpoint:
     from mainsequence.client import CodeRepositoryBranch, ResourceRelease
 
     name = deployment_name()
@@ -211,7 +220,7 @@ def _discover(generation: int, environment_uid: str) -> ApiEndpoint:
     if len(matches) != 1:
         raise ApiResolutionError(f"More than one visible FastAPI deployment named {name!r} in Environment {environment_uid!r}; remove duplicate deployments in that Environment.")
     release = matches[0]
-    access = _release_access(release)
+    access = _release_access(release, timeout=discovery_timeout)
     # Access tokens and admission state are deliberately excluded from this cache.
     endpoint = ApiEndpoint(_validate_url(access["rpc_url"]), str(release.uid), name, generation)
     from .transport import remember_release_access
@@ -245,7 +254,9 @@ def resolve_api_endpoint() -> ApiEndpoint:
         pending, generation = _pending, _generation
     if owner:
         try:
-            endpoint = ApiEndpoint(explicit, generation=generation) if explicit else _discover(generation, environment_uid)
+            budget = operation.discovery_timeout if operation is not None else DISCOVERY_TIMEOUT
+            endpoint = (ApiEndpoint(explicit, generation=generation) if explicit
+                        else _discover(generation, environment_uid, budget))
         except BaseException as exc:
             pending.set_exception(exc)
             with _lock:
@@ -265,12 +276,22 @@ def get_api_url() -> str:
 
 
 @contextmanager
-def api_endpoint_scope(endpoint: ApiEndpoint | None = None):
-    """Pin the first selected target for a complete request or workflow."""
-    if endpoint is None and _operation.get() is not None:
-        yield
+def api_endpoint_scope(endpoint: ApiEndpoint | None = None, *, discovery_timeout: float | None = None):
+    """Pin the first selected target for a complete request or workflow.
+
+    ``discovery_timeout`` lets this scope wait longer for a waking deployment; a
+    nested scope raises the enclosing operation's budget while it runs.
+    """
+    operation = _operation.get()
+    if endpoint is None and operation is not None:
+        previous = operation.discovery_timeout
+        operation.discovery_timeout = max(previous, discovery_timeout or 0)
+        try:
+            yield
+        finally:
+            operation.discovery_timeout = previous
         return
-    token = _operation.set(_Operation(endpoint))
+    token = _operation.set(_Operation(endpoint, discovery_timeout or DISCOVERY_TIMEOUT))
     try:
         yield
     finally:

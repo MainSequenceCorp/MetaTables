@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Lock
+from time import perf_counter
 from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid4
@@ -291,8 +292,10 @@ class RuntimeBootstrap:
     def inspect(self, *, validate_schema=True):
         # Migration preflight defers the full schema check to upgrade_catalog.
         # Its result can also be reused for registration verification while the
-        # same bootstrap lock is held. Startup and activation always check it.
+        # same bootstrap lock is held. Startup and activation always check it;
+        # startup's activation reuses the check startup just ran (MetaTables #55).
         self.error = None
+        started = perf_counter()
         try:
             script = ScriptDirectory.from_config(migration_config())
             self.expected = list(script.get_heads())
@@ -368,6 +371,9 @@ class RuntimeBootstrap:
             self.status = "unavailable"
             self.error = (f"Cannot verify the selected database or its Alembic history ({cause}). Check configuration, "
                           "Secret access and the API's migration version. The log has the full error.")
+        finally:
+            logger.info("Runtime database inspection took %.3fs (status %s, schema validated: %s)",
+                        perf_counter() - started, self.status, validate_schema)
 
     def require_prerequisites(self, connection):
         # Before any setup DDL: a database the login cannot secure must never be
@@ -514,8 +520,11 @@ class RuntimeBootstrap:
                 self.error = message
             raise BootstrapError(message) from None
 
-    def activate(self, request, user_uid=None, *, persist=True):
-        self.inspect()
+    def activate(self, request, user_uid=None, *, persist=True, inspected=False):
+        # ``inspected``: the caller fully inspected this candidate just before,
+        # as startup does right after configure(). Every other activation checks.
+        if not inspected:
+            self.inspect()
         if self.status != "ready":
             raise BootstrapError(self.error or "Run MetaTables migrations before selecting this DataSource.")
         with self.factory() as session:
