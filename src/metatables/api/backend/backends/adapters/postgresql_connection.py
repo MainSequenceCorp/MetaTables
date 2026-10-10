@@ -118,6 +118,19 @@ def _owned_connection(connect, params, settings):
     return connection, close
 
 
+def validate_login(settings, user, password):
+    """Authenticate afresh: a pooled connection cannot detect password drift."""
+    import psycopg
+
+    params = dict(host=settings.host, port=settings.port, dbname=settings.database_name,
+                  user=user, password=password, sslmode=settings.ssl_mode, connect_timeout=5)
+    connection, close = _owned_connection(psycopg.connect, params, settings)
+    try:
+        connection.execute("SELECT 1", prepare=False)
+    finally:
+        close()
+
+
 @contextmanager
 def login_session(settings, user, password, *, prepare):
     """A psycopg connection as ``user``, reused only under the same login (ADR 0022).

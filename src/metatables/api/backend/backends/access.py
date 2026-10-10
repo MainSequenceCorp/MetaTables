@@ -312,11 +312,13 @@ class DatabaseAccess:
                     memberships.add((login, role("team", team, write)))
         return dict(roles=roles, memberships=sorted(memberships), privileges=sorted(privileges))
 
-    def reconcile(self, session, *, inspect_objects=False, tables=None):
+    def reconcile(self, session, *, inspect_objects=False, tables=None, full=None):
         """Mirror the catalog into database grants.
 
-        ``inspect_objects`` is the full sweep: every policy is inspected and every
-        role rebuilt, which also repairs grants changed outside MetaTables.
+        ``inspect_objects`` inspects every policy and, by default, rebuilds every
+        role, repairing grants changed outside MetaTables. A backend that has
+        freshly verified native security may explicitly choose ``full=False``
+        while retaining the fresh policy sweep.
         Otherwise only the policies ``tables`` can affect are inspected, and an
         incremental backend applies only the grants that changed.
         """
@@ -328,7 +330,12 @@ class DatabaseAccess:
         elif tables:
             self.refresh_policies(session, tables=self.policy_scope(session, tables))
         desired = self.plan(session)
-        self.apply(session, desired, state.manifest, full=inspect_objects)
+        full = inspect_objects if full is None else full
+        self.apply(session, desired, state.manifest, full=full)
+        self.save_manifest(session, state, desired)
+
+    def save_manifest(self, session, state, desired):
+        """Persist the complete backend manifest once, only if it changed."""
         # JSON loads arrays as lists, while plan() builds tuples. Compare the
         # persisted representation so equal grants do not rewrite security state.
         if json.dumps(state.manifest, sort_keys=True) != json.dumps(desired, sort_keys=True):

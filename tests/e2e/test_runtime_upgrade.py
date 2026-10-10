@@ -25,13 +25,14 @@ def gate(monkeypatch):
         calls.append(("declared", self.config.configuration_path, self.config.local_mode))
         return CANDIDATE
 
-    def configure(self, candidate, owner, *, validate_schema=True):
-        calls.append(("configure", candidate, owner, validate_schema))
+    def configure(self, candidate, owner, *, validate_schema=True, inspect_database=True):
+        calls.append(("configure", candidate, owner, validate_schema, inspect_database))
         self.current, self.status = list(revisions["before"]), "ready" if revisions["before"] else "migration_required"
 
     def migrate(self, user_uid):
         calls.append(("migrate", user_uid))
         self.current, self.uid, self.status = list(revisions["after"]), SOURCE, "ready"
+        return list(revisions["before"])
 
     revisions = {"before": ["0009"], "after": ["0009"]}
     monkeypatch.setattr(RuntimeBootstrap, "initial_candidate", declared)
@@ -42,11 +43,11 @@ def gate(monkeypatch):
 
 
 def test_every_deployment_verifies_migrates_and_registers(gate):
-    # Even an up-to-date database is migrated and registered again, so a
-    # changed declaration or a rotated password is applied by this deployment.
+    # Even an up-to-date database is freshly checked, so a changed declaration
+    # or a rotated password is applied by this deployment.
     assert deploy_runtime_database(USER) == {"status": "up_to_date", "previous_revisions": ["0009"],
                                              "revisions": ["0009"], "data_source_uid": str(SOURCE)}
-    assert gate.calls == [("declared", DEPLOYMENT_CONFIGURATION, False), ("configure", CANDIDATE, USER, False),
+    assert gate.calls == [("declared", DEPLOYMENT_CONFIGURATION, False), ("configure", CANDIDATE, USER, False, False),
                           ("migrate", USER), ("close",)]
 
 
@@ -157,3 +158,109 @@ def test_current_deployment_rejects_schema_drift_before_access_setup(sqlite_gate
     with pytest.raises(BootstrapError):
         deploy_runtime_database(USER)
     assert target.status == "incompatible" and target.error == error
+
+
+def test_unchanged_deployment_has_no_catalog_or_journal_writes(sqlite_gate, monkeypatch, caplog):
+    from copy import deepcopy
+
+    from sqlalchemy import Engine, event
+
+    from metatables.api.backend.operations.bootstrap_migrations import read_progress
+
+    target = sqlite_gate
+    assert deploy_runtime_database(USER)["status"] == "initialized"
+    with target.engine.connect() as connection:
+        before = deepcopy(read_progress(connection))
+    changes = []
+
+    def record(connection, cursor, statement, parameters, context, executemany):
+        if connection.engine.url.database == target.engine.url.database and statement.lstrip().upper().startswith(
+            ("INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP")
+        ):
+            changes.append(statement)
+
+    monkeypatch.setattr("alembic.command.upgrade", lambda *args: pytest.fail("Current heads must not invoke Alembic"))
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        with caplog.at_level("INFO", logger="metatables.bootstrap"):
+            for _ in range(2):
+                assert deploy_runtime_database(USER)["status"] == "up_to_date"
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+    with target.engine.connect() as connection:
+        assert read_progress(connection) == before
+    assert changes == []
+    for phase in ("lock_wait", "locked_preflight", "system_schema_validation", "security_reconciliation",
+                  "credential_store", "registration_commit", "registration_verification", "deployment_migration"):
+        assert f"Bootstrap phase {phase} took" in caplog.text
+
+
+def test_hosted_migration_inspects_once_under_lock_and_rechecks_registration(sqlite_gate, monkeypatch):
+    from dataclasses import replace
+
+    from metatables.api.backend.backends.catalog import SQLiteCatalog
+
+    target = sqlite_gate
+    target.migrate(USER)
+    # Exercise the hosted control flow on the already configured disposable
+    # database, without provisioning or connecting to any hosted server.
+    target.config = replace(target.config, local_mode=False)
+    inside = False
+    checks, registrations = [], []
+    original_lock = SQLiteCatalog.bootstrap_lock
+    original_inspect, original_registration = target.inspect, target.inspect_registration
+
+    @contextmanager
+    def lock(catalog, engine):
+        nonlocal inside
+        with original_lock(catalog, engine):
+            inside = True
+            try:
+                yield
+            finally:
+                inside = False
+
+    def inspect(**kwargs):
+        assert inside
+        checks.append(1)
+        return original_inspect(**kwargs)
+
+    def registration():
+        assert inside
+        registrations.append(1)
+        return original_registration()
+
+    monkeypatch.setattr(SQLiteCatalog, "bootstrap_lock", lock)
+    monkeypatch.setattr(target, "inspect", inspect)
+    monkeypatch.setattr(target, "inspect_registration", registration)
+    assert target.migrate(USER) == ["0012_table_creator"]
+    assert len(checks) == 1 and len(registrations) == 2
+
+
+@pytest.mark.parametrize("damage", ["interrupted", "unknown_outcome", "changed_plan", "missing_journal"])
+def test_current_heads_keep_bootstrap_recovery(sqlite_gate, damage):
+    from metatables.api.backend.operations.bootstrap_migrations import progress, read_progress
+
+    target = sqlite_gate
+    target.migrate(USER)
+    with target.engine.begin() as connection:
+        record = read_progress(connection)
+        record["status"] = "running"
+        if damage == "missing_journal":
+            connection.execute(progress.delete())
+        else:
+            if damage == "unknown_outcome":
+                record["steps"] = {"lost": {"status": "intent"}}
+            elif damage == "changed_plan":
+                record["plan"] = "different"
+            connection.execute(progress.update().values(record=record))
+    if damage in {"unknown_outcome", "changed_plan"}:
+        with pytest.raises(BootstrapError, match="repair_required"):
+            deploy_runtime_database(USER)
+        with target.engine.connect() as connection:
+            assert read_progress(connection) == record
+    else:
+        assert deploy_runtime_database(USER)["status"] == "up_to_date"
+        with target.engine.connect() as connection:
+            assert read_progress(connection)["status"] == "complete"
+        assert deploy_runtime_database(USER)["status"] == "up_to_date"

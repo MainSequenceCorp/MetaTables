@@ -125,6 +125,9 @@ def test_unsecurable_database_is_blocked_before_any_setup_ddl(tmp_path, monkeypa
         'metatables_dev does not own database "development"',
         "312 object(s) are owned by postgres (extension timescaledb), e.g. schema _timescaledb_internal",
     ])
+    # Hosted prerequisite inspection now runs after taking the read-only
+    # bootstrap lock; isolate that lock along with this fixture's hosted adapter.
+    monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
     monkeypatch.setattr("metatables.api.app.bootstrap.upgrade_catalog",
                         lambda engine: pytest.fail("Setup DDL ran on a database the login cannot secure"))
     try:

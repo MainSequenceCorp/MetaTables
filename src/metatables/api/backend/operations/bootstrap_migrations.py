@@ -7,6 +7,7 @@ service never guesses whether a data-changing step committed.
 """
 
 import json
+import logging
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -19,6 +20,9 @@ from sqlalchemy.sql.ddl import DDLElement
 from sqlalchemy.sql.dml import Delete, Insert, Update
 
 from metatables.api.backend.backends.contracts import CatalogConfigurationError
+from metatables.api.backend.operations.bootstrap_timing import bootstrap_phase
+
+logger = logging.getLogger("metatables.bootstrap")
 
 PROGRESS_TABLE = "metatables_bootstrap_progress"
 VERSION_TABLE = "metatables_catalog_version"
@@ -237,6 +241,16 @@ def run_catalog_migrations(engine, config):
         catalog.initialize_namespace(connection)
         record = validate_progress(connection, engine)
         current = sorted(revisions(connection))
+        # A completed journal is history, not an operation to restart. Matching
+        # heads still require fresh physical validation; incomplete journals must
+        # pass through the existing recovery and plan-identity checks below.
+        if current == target and record and record["status"] == "complete":
+            from metatables.api.backend.operations.catalog_schema import validate_system_schema
+
+            with bootstrap_phase("system_schema_validation"):
+                validate_system_schema(connection, catalog)
+            logger.info("System migrations unchanged; validated %s heads without journal writes", len(target))
+            return
         if not current and record is None:
             from metatables.api.backend.persistence.models import Base
 
@@ -262,13 +276,15 @@ def run_catalog_migrations(engine, config):
     with catalog.migration_connection(engine) as connection:
         config.attributes["connection"] = connection
         if catalog.transactional_ddl:
-            command.upgrade(config, "head")
+            with bootstrap_phase("alembic_upgrade"):
+                command.upgrade(config, "head")
         else:
-            with record_steps(connection, record):
+            with record_steps(connection, record), bootstrap_phase("alembic_upgrade"):
                 command.upgrade(config, "head")
         from metatables.api.backend.operations.catalog_schema import validate_system_schema
 
-        validate_system_schema(connection, catalog)
+        with bootstrap_phase("system_schema_validation"):
+            validate_system_schema(connection, catalog)
         if sorted(revisions(connection)) != target:
             raise CatalogConfigurationError("bootstrap_target_revision_not_reached")
         record["status"] = "complete"

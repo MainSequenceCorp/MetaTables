@@ -34,6 +34,7 @@ from metatables.api.backend.integrations.credential_store import (
 )
 from metatables.api.backend.integrations.local_workspace import _bind_file, _read_marker
 from metatables.api.backend.integrations.runtime_binding import RuntimeStorageBinding
+from metatables.api.backend.operations.bootstrap_timing import bootstrap_phase
 from metatables.api.backend.persistence.database import (
     create_catalog_engine,
     migration_config,
@@ -234,7 +235,7 @@ class RuntimeBootstrap:
         self.reader = None
         self.resources.close()
 
-    def configure(self, body, owner, *, validate_schema=True):
+    def configure(self, body, owner, *, validate_schema=True, inspect_database=True):
         # Validate public configuration before replacing the current candidate.
         values = RuntimeSourceInput.model_validate(body).model_dump(mode="json")
         kind = values["class_type"]
@@ -272,7 +273,8 @@ class RuntimeBootstrap:
         self.candidate, self.owner = values, owner
         self.active, self.uid = False, None
         self.status, self.error, self.current = "unconfigured", None, []
-        self.inspect(validate_schema=validate_schema)
+        if inspect_database:
+            self.inspect(validate_schema=validate_schema)
 
     def open_engine(self, *, create=False):
         from metatables.api.backend.backends.registry import backend_for_engine
@@ -332,34 +334,7 @@ class RuntimeBootstrap:
                         validate_system_schema,
                     )
                     validate_system_schema(connection, self.backend.catalog)
-            with self.factory() as session:
-                row = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
-                if row is None:
-                    self.status = "registration_required"
-                    with engine.connect() as connection:
-                        self.require_prerequisites(connection)
-                elif not self.matches(row):
-                    if self.config.local_mode:
-                        self.status = "incompatible"
-                        self.error = "The stored runtime DataSource does not match this connection."
-                    else:
-                        # The declaration is authoritative; the deployment updates the record.
-                        self.status = "registration_required"
-                        self.error = "The runtime database declaration changed. The next deployment updates its registration."
-                else:
-                    binding = RuntimeStorageBinding(str(engine.url), self.workspace, row.uid, self.candidate["configuration"])
-                    for registered in session.scalars(select(DataSource)):
-                        binding.validate_source(registered)
-                    for model in (MetaTable, PhysicalOperation):
-                        query = select(model.uid).where(model.data_source_uid != row.uid)
-                        if model is MetaTable:
-                            query = query.where(MetaTable.management_mode != "external_registered")
-                        if session.scalar(query.limit(1)):
-                            raise BootstrapError("Managed runtime catalog references another DataSource.")
-                    if session.scalar(select(MetaTable.uid).where(~MetaTable.data_source_uid.in_(select(DataSource.uid))).limit(1)):
-                        raise BootstrapError("MetaTable references an unregistered DataSource.")
-                    self.uid = row.uid
-                    self.status = "ready"
+            self.inspect_registration()
         except (BootstrapError, CatalogConfigurationError) as exc:
             logger.warning("Runtime database is incompatible", exc_info=True)
             self.status, self.error = "incompatible", str(exc)
@@ -374,6 +349,39 @@ class RuntimeBootstrap:
         finally:
             logger.info("Runtime database inspection took %.3fs (status %s, schema validated: %s)",
                         perf_counter() - started, self.status, validate_schema)
+
+    def inspect_registration(self):
+        """Fresh binding and reference checks, without repeating schema/history reads."""
+        self.error = None
+        engine = self.engine
+        with self.factory() as session:
+            row = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
+            if row is None:
+                self.status = "registration_required"
+                with engine.connect() as connection:
+                    self.require_prerequisites(connection)
+            elif not self.matches(row):
+                if self.config.local_mode:
+                    self.status = "incompatible"
+                    self.error = "The stored runtime DataSource does not match this connection."
+                else:
+                    # The declaration is authoritative; the deployment updates the record.
+                    self.status = "registration_required"
+                    self.error = "The runtime database declaration changed. The next deployment updates its registration."
+            else:
+                binding = RuntimeStorageBinding(str(engine.url), self.workspace, row.uid, self.candidate["configuration"])
+                for registered in session.scalars(select(DataSource)):
+                    binding.validate_source(registered)
+                for model in (MetaTable, PhysicalOperation):
+                    query = select(model.uid).where(model.data_source_uid != row.uid)
+                    if model is MetaTable:
+                        query = query.where(MetaTable.management_mode != "external_registered")
+                    if session.scalar(query.limit(1)):
+                        raise BootstrapError("Managed runtime catalog references another DataSource.")
+                if session.scalar(select(MetaTable.uid).where(~MetaTable.data_source_uid.in_(select(DataSource.uid))).limit(1)):
+                    raise BootstrapError("MetaTable references an unregistered DataSource.")
+                self.uid = row.uid
+                self.status = "ready"
 
     def require_prerequisites(self, connection):
         # Before any setup DDL: a database the login cannot secure must never be
@@ -401,42 +409,55 @@ class RuntimeBootstrap:
         try:
             # Check before creating a file or scope marker: an earlier local
             # store must remain untouched even when this target is absent.
-            self.inspect(validate_schema=False)
-            if self.status not in {"migration_required", "registration_required", "ready"}:
-                raise BootstrapError(self.error or "The selected database cannot be migrated.")
-            with self.migration_lock():
-                self.inspect(validate_schema=False)
+            if self.config.local_mode:
+                with bootstrap_phase("local_preflight"):
+                    self.inspect(validate_schema=False)
                 if self.status not in {"migration_required", "registration_required", "ready"}:
                     raise BootstrapError(self.error or "The selected database cannot be migrated.")
+            with ExitStack() as locks:
+                with bootstrap_phase("lock_wait"):
+                    locks.enter_context(self.migration_lock())
+                with bootstrap_phase("locked_preflight"):
+                    self.inspect(validate_schema=False)
+                if self.status not in {"migration_required", "registration_required", "ready"}:
+                    raise BootstrapError(self.error or "The selected database cannot be migrated.")
+                previous = sorted(self.current)
                 self.status = "migrating"
-                upgrade_catalog(self.engine)
+                with bootstrap_phase("catalog_migrations"):
+                    upgrade_catalog(self.engine)
                 # The registry is used only after Alembic created/upgraded it.
                 with self.factory() as session:
-                    row = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
-                    if row is None:
-                        if session.scalar(select(DataSource.uid).where(DataSource.is_default.__eq__(True))):
-                            raise BootstrapError("An existing default requires explicit reconciliation before runtime registration.")
-                        row = DataSource(uid=self.workspace.data_source.uid if self.workspace else uuid4(),
-                            created_by_user_uid=user_uid, **self.candidate, is_runtime=True,
-                            is_default=True, status="AVAILABLE", storage_access_mode="read_write")
-                        session.add(row)
-                    elif not self.matches(row):
-                        if self.config.local_mode:
-                            raise BootstrapError("The existing runtime registration cannot be replaced by this configuration or caller.")
-                        # Same database, new declared connection (host, login Secret, TLS).
-                        row.class_type, row.configuration = self.candidate["class_type"], self.candidate["configuration"]
-                        row.is_default, row.status, row.storage_access_mode = True, "AVAILABLE", "read_write"
-                    from metatables.api.backend.backends.registry import backend_for
-                    session.flush()
-                    backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(session)
-                    credentials = bind_store(self.credential_store, session, user_uid)
-                    if hasattr(credentials, "initialize"):
-                        credentials.initialize()
-                    session.commit()
+                    with bootstrap_phase("runtime_registration"):
+                        row = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
+                        if row is None:
+                            if session.scalar(select(DataSource.uid).where(DataSource.is_default.__eq__(True))):
+                                raise BootstrapError("An existing default requires explicit reconciliation before runtime registration.")
+                            row = DataSource(uid=self.workspace.data_source.uid if self.workspace else uuid4(),
+                                created_by_user_uid=user_uid, **self.candidate, is_runtime=True,
+                                is_default=True, status="AVAILABLE", storage_access_mode="read_write")
+                            session.add(row)
+                        elif not self.matches(row):
+                            if self.config.local_mode:
+                                raise BootstrapError("The existing runtime registration cannot be replaced by this configuration or caller.")
+                            # Same database, new declared connection (host, login Secret, TLS).
+                            row.class_type, row.configuration = self.candidate["class_type"], self.candidate["configuration"]
+                            row.is_default, row.status, row.storage_access_mode = True, "AVAILABLE", "read_write"
+                        from metatables.api.backend.backends.registry import backend_for
+                        session.flush()
+                    with bootstrap_phase("security_reconciliation"):
+                        backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(session)
+                    with bootstrap_phase("credential_store"):
+                        credentials = bind_store(self.credential_store, session, user_uid)
+                        if hasattr(credentials, "initialize"):
+                            credentials.initialize()
+                    with bootstrap_phase("registration_commit"):
+                        session.commit()
                 # upgrade_catalog already verified the complete system schema.
                 # Recheck registration before releasing the lock, without
                 # repeating every table/column/index/constraint lookup.
-                self.inspect(validate_schema=False)
+                self.current = list(self.expected)
+                with bootstrap_phase("registration_verification"):
+                    self.inspect_registration()
                 if self.status != "ready":
                     raise BootstrapError(self.error or "Migration finished but the runtime is not ready.")
         except (BootstrapError, CatalogConfigurationError) as exc:
@@ -462,6 +483,7 @@ class RuntimeBootstrap:
             self.error = (f"MetaTables migration or registration failed ({cause}). The runtime was not activated; "
                           "inspect the database before retrying. The log has the full error.")
             raise BootstrapError(self.error) from None
+        return previous
 
     def persist_selection(self):
         from metatables.api.app.runtime_control import write_state
@@ -563,18 +585,19 @@ def deploy_runtime_database(user_uid):
 
     The workflow's migration Job runs this from the candidate image before the
     API rolls out, every time; any failure blocks the rollout. Access setup is
-    reapplied too, so a rotated login password reaches the per-User roles.
+    freshly checked too; drift and rotated credentials are repaired as needed.
     """
     from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
     from metatables.api.app.runtime import RuntimeConfig
     target = RuntimeBootstrap(RuntimeConfig(local_mode=False, configuration_path=DEPLOYMENT_CONFIGURATION), None)
     try:
-        candidate = target.initial_candidate()
-        if candidate is None:
-            raise BootstrapError(target.error)
-        target.configure(candidate, user_uid, validate_schema=False)
-        previous = sorted(target.current)
-        target.migrate(user_uid)
+        with bootstrap_phase("candidate_resolution"):
+            candidate = target.initial_candidate()
+            if candidate is None:
+                raise BootstrapError(target.error)
+        target.configure(candidate, user_uid, validate_schema=False, inspect_database=False)
+        with bootstrap_phase("deployment_migration"):
+            previous = target.migrate(user_uid)
         revisions = sorted(target.current)
         status = "initialized" if not previous else "upgraded" if previous != revisions else "up_to_date"
         return dict(status=status, previous_revisions=previous, revisions=revisions, data_source_uid=str(target.uid))
