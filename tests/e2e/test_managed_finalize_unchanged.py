@@ -254,3 +254,68 @@ def test_unchanged_state_still_runs_fresh_checks(finalized, failure):
     assert finalized.statements == []
     if failure == "permission":
         assert [name for _, name in finalized.inspections[-1]] == ["parents"]
+
+
+def test_authored_metadata_changes_only_semantics_and_converges(finalized):
+    uid = finalized.uids[1]
+    finalized.payload["authored_metadata"] = {str(uid): {
+        "description": "Changed authored table meaning",
+        "labels": ["authored"],
+        "columns": [{"name": "value", "description": "Changed authored column meaning",
+                     "label": "Value", "logical_name": "semantic_value"}],
+    }}
+    response = finalized.finalize()
+    assert response.status_code == 200, response.text
+    with Session(finalized.engine) as session:
+        table = session.get(MetaTable, uid)
+        assert table.description == "Changed authored table meaning"
+        column = session.scalar(select(MetaTableColumn).where(
+            MetaTableColumn.meta_table_uid == uid, MetaTableColumn.name == "value"))
+        assert column.description == "Changed authored column meaning"
+        assert column.data_type == "integer" and column.nullable
+    before = projection_uids(finalized.engine)
+    assert finalized.finalize().status_code == 200
+    assert finalized.statements == []
+    assert projection_uids(finalized.engine) == before
+
+
+@pytest.mark.parametrize("invalid", ["shape", "unrequested", "denied"])
+def test_authored_metadata_cannot_bypass_shape_or_writer_admission(finalized, invalid):
+    uid = finalized.uids[1]
+    metadata = {"description": "Must not be applied"}
+    if invalid == "shape":
+        metadata["columns"] = [{"name": "value", "data_type": "text", "nullable": False}]
+    if invalid == "unrequested":
+        uid = uuid4()
+    if invalid == "denied":
+        with Session(finalized.engine) as session:
+            GrantRepository(session).revoke_table_grant(
+                table_uid=uid, principal_kind="user", principal_uid=finalized.user)
+            session.commit()
+    finalized.payload["authored_metadata"] = {str(uid): metadata}
+    response = finalized.finalize()
+    assert response.status_code == (409 if invalid == "denied" else 422)
+    assert finalized.statements == []
+    with Session(finalized.engine) as session:
+        assert session.get(MetaTable, finalized.uids[1]).description != "Must not be applied"
+
+
+def test_failed_authored_metadata_finalization_rolls_back_and_retries(finalized, monkeypatch):
+    uid = finalized.uids[1]
+    finalized.payload["authored_metadata"] = {str(uid): {
+        "description": "Retry table description", "labels": ["retry"],
+        "columns": [{"name": "value", "description": "Retry column description"}],
+    }}
+    with Session(finalized.engine) as session:
+        before = session.get(MetaTable, uid).description
+    with monkeypatch.context() as failure:
+        failure.setattr(managed_finalize, "materialize_contract_projection",
+                       lambda *a, **kw: (_ for _ in ()).throw(IntegrityError("insert", {}, Exception())))
+        assert finalized.finalize().status_code == 409
+    with Session(finalized.engine) as session:
+        assert session.get(MetaTable, uid).description == before
+    assert finalized.finalize().status_code == 200
+    with Session(finalized.engine) as session:
+        assert session.get(MetaTable, uid).description == "Retry table description"
+    assert finalized.finalize().status_code == 200
+    assert finalized.statements == []

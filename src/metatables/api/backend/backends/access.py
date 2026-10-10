@@ -217,7 +217,11 @@ class DatabaseAccess:
         }
 
         def key(schema, name):
-            return self.backend.catalog.registration_schema(self.source, schema), name
+            # SQLite stores logical provider schemas such as public, but its
+            # physical relations and cascade targets all live in main.
+            return self.backend.catalog.schema(
+                self.backend.catalog.registration_schema(self.source, schema)
+            ), name
 
         by_name = {key(t.physical_schema, t.physical_table_name): uid for uid, t in tables.items()}
         names = {key(t.physical_schema, t.physical_table_name) for uid, t in tables.items() if uid in changed}
@@ -235,7 +239,8 @@ class DatabaseAccess:
                 continue
             try:
                 references = inspector.get_foreign_keys(
-                    table.physical_table_name, schema=table.physical_schema
+                    table.physical_table_name,
+                    schema=self.backend.catalog.schema(table.physical_schema),
                 )
             except Exception:
                 return None

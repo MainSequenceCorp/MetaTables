@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -31,12 +31,14 @@ from metatables.api.backend.backends.timescale import (
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
+from metatables.api.backend.domain.label_rules import LabelInvariantError, normalize_label_name
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.data_source_provider import DataSourceProvider
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.operations.finalize_managed import contract_from_physical_snapshot
 from metatables.api.backend.operations.register_catalog import time_index_spec_from_contract
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import (
     MetaTable,
@@ -58,6 +60,28 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
 
+class AuthoredColumnMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
+    label: str | None = None
+    logical_name: str | None = None
+
+
+class AuthoredTableMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    columns: list[AuthoredColumnMetadata] = Field(default_factory=list)
+
+    @field_validator("labels")
+    @classmethod
+    def valid_labels(cls, labels):
+        return [normalize_label_name(label) for label in labels if label.strip()]
+
+
 class FinalizeManagedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -71,6 +95,7 @@ class FinalizeManagedRequest(BaseModel):
     # these may lose their binding when absent; absence alone is never removal.
     removed_meta_table_uids: list[UUID] = Field(default_factory=list, max_length=200)
     code_repository_context: dict[str, Any] | None = None
+    authored_metadata: dict[UUID, AuthoredTableMetadata] | None = None
 
 
 def physical_hypertable_converter() -> Callable[..., None]:
@@ -134,6 +159,8 @@ def finalize_managed(
     """Reconcile each requested row and return a per-table result envelope."""
     started = perf_counter()
     requested = list(dict.fromkeys(payload.meta_table_uids))
+    if set(payload.authored_metadata or {}) - set(requested):
+        raise HTTPException(status_code=422, detail="Authored metadata must name requested MetaTables.")
     removed = set(payload.removed_meta_table_uids)
     lock_catalog(session)
     guards = {
@@ -232,8 +259,10 @@ def finalize_managed(
             continue
         try:
             with session.begin_nested():
+                authored = (payload.authored_metadata or {}).get(uid)
                 contract = contract_from_physical_snapshot(
-                    session=session, table=table, snapshot=snapshot
+                    session=session, table=table, snapshot=snapshot,
+                    authored_metadata=authored.model_dump() if authored else None,
                 )
                 targets = resolved_foreign_key_targets(
                     session, data_source_uid=table.data_source_uid, contract=contract,
@@ -251,6 +280,14 @@ def finalize_managed(
                     "provisioning_status": "active",
                     "protect_from_deletion": True,
                 }
+                if authored is not None:
+                    if authored.description and authored.description.strip():
+                        updates["description"] = authored.description
+                    if authored.labels:
+                        LabelRepository(session).mutate_target(
+                            kind="meta_table", target_uid=uid, mode="replace",
+                            names=authored.labels, created_by_user_uid=actor.user_uid,
+                        )
                 if not same_contract_state(table.table_contract, contract):
                     updates["table_contract"] = contract
                 if not same_contract_state(table.introspection_snapshot, snapshot):
@@ -288,7 +325,7 @@ def finalize_managed(
             check_table_security_on_commit(session, table)
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              exists=True, finalized=previous != "active"))
-        except (CatalogInvariantError, ContractValidationError, IntegrityError) as exc:
+        except (CatalogInvariantError, ContractValidationError, LabelInvariantError, IntegrityError) as exc:
             logger.warning("Physical table contract could not be reconciled", exc_info=True)
             rows.append(_row(
                 table, uid, previous=previous, specialization=specialization, exists=True,

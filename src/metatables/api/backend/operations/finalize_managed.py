@@ -15,7 +15,8 @@ from metatables.api.backend.persistence.models import MetaTable
 
 
 def contract_from_physical_snapshot(
-    *, session: Session, table: MetaTable, snapshot: Mapping[str, Any]
+    *, session: Session, table: MetaTable, snapshot: Mapping[str, Any],
+    authored_metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Use physical column, index, and FK facts; preserve declared semantic metadata."""
     schema = str(snapshot.get("schema_name") or table.physical_schema or "").strip()
@@ -38,12 +39,18 @@ def contract_from_physical_snapshot(
         item.get("name"): item for item in existing.get("columns") or ()
         if isinstance(item, Mapping)
     }
+    authored_columns = {column["name"]: column for column in
+                        (authored_metadata or {}).get("columns") or ()}
     columns = []
     for index, item in enumerate(snapshot.get("columns") or ()):
         if not isinstance(item, Mapping) or not item.get("name"):
             continue
         column_name = str(item["name"])
         prior = prior_columns.get(column_name) or {}
+        # Match registration semantics: absent/empty metadata preserves the
+        # catalog's descriptions. Authored shape never overrides fresh DDL.
+        prior = {**prior, **{key: value for key, value in authored_columns.get(column_name, {}).items()
+                            if key in {"description", "label", "logical_name"} and value}}
         columns.append({
             "name": column_name,
             "logical_name": prior.get("logical_name"),
