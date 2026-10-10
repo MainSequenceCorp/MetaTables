@@ -1,0 +1,256 @@
+"""Unchanged finalization does no metadata DML; fresh checks and repair still run."""
+
+from copy import deepcopy
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.main import app
+from metatables.api.app.routes import managed_finalize
+from metatables.api.backend.backends.contracts import PhysicalIntrospectionError
+from metatables.api.backend.domain.catalog_rules import TableRegistration
+from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.models import (
+    Base,
+    MetaTable,
+    MetaTableColumn,
+    MetaTableForeignKey,
+    MetaTableIndex,
+)
+
+
+@pytest.fixture
+def finalized(tmp_path):
+    from sqlalchemy import create_engine
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    user, source = uuid4(), uuid4()
+    uids = []
+    snapshots = {}
+    for name in ("parents", "children"):
+        snapshots[name] = {
+            "schema_name": "public", "table_name": name, "owner_reachable": True,
+            "columns": [
+                {"name": "id", "data_type": "integer", "backend_type": "integer",
+                 "nullable": False, "ordinal_position": 1},
+                {"name": "value", "data_type": "integer", "backend_type": "integer",
+                 "nullable": True, "ordinal_position": 2},
+            ],
+            "indexes": [
+                {"name": "by_value", "columns": ["value"], "unique": False},
+                {"name": "by_id", "columns": ["id"], "unique": True},
+            ],
+            "constraints": [{"constraint_type": "p", "source_columns": ["id"]}],
+        }
+    snapshots["children"]["constraints"].append({
+        "constraint_type": "f", "name": "parent_fk", "source_columns": ["value"],
+        "target_schema_name": "public", "target_table_name": "parents",
+        "target_columns": ["id"], "on_delete": "restrict",
+    })
+    with Session(engine) as session:
+        for name in snapshots:
+            table = CatalogRepository(session).register_table(TableRegistration(
+                data_source_uid=source, physical_table_name=name,
+                management_mode="platform_managed", schema_management_mode="alembic_managed",
+                provisioning_status="reserved", migration_provider_key="example:data",
+                migration_package="example", migration_namespace="data",
+                table_contract={"physical": {}, "columns": [{"name": "id", "data_type": "integer"}],
+                                "indexes": [], "foreign_keys": []},
+            ))
+            uids.append(table.uid)
+            GrantRepository(session).set_table_grant(
+                table_uid=table.uid, principal_kind="user", principal_uid=user,
+                can_view=True, can_edit=True,
+            )
+        session.commit()
+
+    inspections, statements = [], []
+
+    def introspect(*, source, physical_tables):
+        inspections.append(physical_tables)
+        return {(schema, name): deepcopy(snapshots[name]) for schema, name in physical_tables}
+
+    def session_override():
+        with Session(engine) as session:
+            yield session
+
+    def record(_connection, _cursor, sql, _parameters, _context, _executemany):
+        if sql.lstrip().split()[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
+            statements.append(sql)
+
+    event.listen(engine, "before_cursor_execute", record)
+    app.dependency_overrides[catalog_session] = session_override
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user)
+    app.dependency_overrides[managed_finalize.data_source_provider] = lambda: SimpleNamespace(
+        get=lambda uid: SimpleNamespace(class_type="postgresql"))
+    app.dependency_overrides[managed_finalize.physical_finalization_introspector] = lambda: introspect
+    try:
+        with TestClient(app) as client:
+            payload = {"meta_table_uids": list(map(str, uids)), "migration_provider_key": "example:data",
+                       "alembic_revision": "0001"}
+
+            def finalize():
+                statements.clear()
+                return client.post("/meta-tables/finalize-managed/", json=payload)
+
+            response = finalize()
+            assert response.status_code == 200, response.text
+            yield SimpleNamespace(engine=engine, user=user, uids=uids, snapshots=snapshots,
+                                  inspections=inspections, statements=statements, payload=payload,
+                                  finalize=finalize)
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def projection_uids(engine):
+    with Session(engine) as session:
+        return {model: set(session.scalars(select(model.uid)))
+                for model in (MetaTableColumn, MetaTableIndex, MetaTableForeignKey)}
+
+
+def test_unchanged_finalization_has_no_catalog_writes_and_keeps_projection_uids(finalized):
+    before = projection_uids(finalized.engine)
+    # Reflection may return independent objects in a different order.
+    for snapshot in finalized.snapshots.values():
+        snapshot["indexes"].reverse()
+        snapshot["constraints"].reverse()
+    response = finalized.finalize()
+    assert response.status_code == 200, response.text
+    assert response.json()["finalized_count"] == 0
+    assert len(finalized.inspections) == 2
+    assert finalized.statements == []
+    assert projection_uids(finalized.engine) == before
+
+
+@pytest.mark.parametrize("damage", ["column_scalar", "column_fragment", "missing_column",
+                                    "index_scalar", "index_fragment", "missing_index",
+                                    "fk_scalar", "fk_fragment", "missing_fk", "extra_column"])
+def test_equal_contract_with_damaged_projection_is_repaired(finalized, damage):
+    uid = finalized.uids[1]
+    with Session(finalized.engine) as session:
+        column = session.scalar(select(MetaTableColumn).where(
+            MetaTableColumn.meta_table_uid == uid, MetaTableColumn.name == "value"))
+        index = session.scalar(select(MetaTableIndex).where(
+            MetaTableIndex.meta_table_uid == uid, MetaTableIndex.name == "by_value"))
+        fk = session.scalar(select(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
+        original = deepcopy(session.get(MetaTable, uid).table_contract)
+        if damage.endswith("fragment"):
+            row = {"column_fragment": column, "index_fragment": index, "fk_fragment": fk}[damage]
+            row.contract_fragment = {**row.contract_fragment, "name": "damaged"}
+        elif damage.startswith("missing"):
+            session.delete({"missing_column": column, "missing_index": index, "missing_fk": fk}[damage])
+        elif damage == "column_scalar":
+            column.nullable = False
+        elif damage == "index_scalar":
+            index.unique = True
+        elif damage == "fk_scalar":
+            fk.on_delete = "cascade"
+        else:
+            session.add(MetaTableColumn(meta_table_uid=uid, name="extra", data_type="integer"))
+        session.commit()
+    response = finalized.finalize()
+    assert response.status_code == 200, response.text
+    assert finalized.statements
+    with Session(finalized.engine) as session:
+        assert session.get(MetaTable, uid).table_contract == original
+    # Repair converges to a state requiring no more writes.
+    assert finalized.finalize().status_code == 200
+    assert finalized.statements == []
+
+
+def test_revision_only_update_preserves_projections(finalized):
+    before = projection_uids(finalized.engine)
+    finalized.payload["alembic_revision"] = "0002"
+    response = finalized.finalize()
+    assert response.status_code == 200, response.text
+    assert finalized.statements and all(sql.lstrip().upper().startswith("UPDATE META_TABLE ")
+                                        for sql in finalized.statements)
+    assert projection_uids(finalized.engine) == before
+
+
+def test_self_reference_repairs_missing_key_projection(finalized):
+    finalized.snapshots["children"]["constraints"][1]["target_table_name"] = "children"
+    assert finalized.finalize().status_code == 200
+    with Session(finalized.engine) as session:
+        column = session.scalar(select(MetaTableColumn).where(
+            MetaTableColumn.meta_table_uid == finalized.uids[1], MetaTableColumn.name == "id"))
+        session.delete(column)
+        session.commit()
+    response = finalized.finalize()
+    assert response.status_code == 200, response.text
+    assert finalized.finalize().status_code == 200
+    assert finalized.statements == []
+
+
+def test_semantic_metadata_change_refreshes_projection_at_same_revision(finalized):
+    uid = finalized.uids[1]
+    with Session(finalized.engine) as session:
+        table = session.get(MetaTable, uid)
+        contract = deepcopy(table.table_contract)
+        contract["columns"][1]["description"] = "Updated meaning"
+        table.table_contract = contract
+        session.commit()
+    response = finalized.finalize()
+    assert response.status_code == 200, response.text
+    with Session(finalized.engine) as session:
+        column = session.scalar(select(MetaTableColumn).where(
+            MetaTableColumn.meta_table_uid == uid, MetaTableColumn.name == "value"))
+        assert column.description == "Updated meaning"
+    assert finalized.finalize().status_code == 200
+    assert finalized.statements == []
+
+
+def test_drift_and_failed_finalization_are_repaired_at_same_revision(finalized, monkeypatch):
+    finalized.snapshots["children"]["columns"].append({
+        "name": "new_column", "data_type": "integer", "backend_type": "integer",
+        "nullable": True, "ordinal_position": 3,
+    })
+    original = managed_finalize.materialize_contract_projection
+    with monkeypatch.context() as failure:
+        def fail(*args, **kwargs):
+            raise IntegrityError("injected projection failure", {}, Exception("failure"))
+        failure.setattr(managed_finalize, "materialize_contract_projection", fail)
+        response = finalized.finalize()
+        assert response.status_code == 409, response.text
+        assert response.json()["failed_count"] == 1
+    with Session(finalized.engine) as session:
+        assert "new_column" not in {row.name for row in session.scalars(select(MetaTableColumn).where(
+            MetaTableColumn.meta_table_uid == finalized.uids[1]))}
+    assert managed_finalize.materialize_contract_projection is original
+    response = finalized.finalize()
+    assert response.status_code == 200, response.text
+    with Session(finalized.engine) as session:
+        assert "new_column" in {row.name for row in session.scalars(select(MetaTableColumn).where(
+            MetaTableColumn.meta_table_uid == finalized.uids[1]))}
+    assert finalized.finalize().status_code == 200
+    assert finalized.statements == []
+
+
+@pytest.mark.parametrize("failure", ["missing", "inaccessible", "owner", "permission"])
+def test_unchanged_state_still_runs_fresh_checks(finalized, failure):
+    if failure == "permission":
+        with Session(finalized.engine) as session:
+            GrantRepository(session).revoke_table_grant(
+                table_uid=finalized.uids[1], principal_kind="user", principal_uid=finalized.user)
+            session.commit()
+    elif failure == "owner":
+        finalized.snapshots["children"]["owner_reachable"] = False
+    else:
+        finalized.snapshots["children"] = PhysicalIntrospectionError(
+            "physical_table_not_found" if failure == "missing" else "physical_table_inaccessible")
+    response = finalized.finalize()
+    assert response.status_code == 409, response.text
+    assert response.json()["failed_count"] == 1
+    assert finalized.statements == []
+    if failure == "permission":
+        assert [name for _, name in finalized.inspections[-1]] == ["parents"]

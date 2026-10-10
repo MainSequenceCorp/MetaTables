@@ -5,6 +5,7 @@ runtime DataSource's resolved platform Secret, never persisted in the catalog.
 """
 
 import hmac
+import json
 from dataclasses import dataclass, field
 from hashlib import sha256
 
@@ -328,7 +329,12 @@ class DatabaseAccess:
             self.refresh_policies(session, tables=self.policy_scope(session, tables))
         desired = self.plan(session)
         self.apply(session, desired, state.manifest, full=inspect_objects)
-        state.manifest, state.pending = desired, False
+        # JSON loads arrays as lists, while plan() builds tuples. Compare the
+        # persisted representation so equal grants do not rewrite security state.
+        if json.dumps(state.manifest, sort_keys=True) != json.dumps(desired, sort_keys=True):
+            state.manifest = desired
+        if state.pending:
+            state.pending = False
         session.flush()
 
     def reconcile_change(self, session, *, tables, full=False):
@@ -437,6 +443,14 @@ def referential_action(value):
 def install_session_security(session, resolver):
     """Attach the runtime resolver to a catalog unit of work, not to global auth."""
     session.info["sql_security_resolver"] = resolver
+
+
+def check_table_security_on_commit(session, table):
+    """Finalization checks physical policies even when metadata needs no writes."""
+    resolver = session.info.get("sql_security_resolver")
+    if resolver is not None and table.data_source_uid == resolver().source.uid:
+        session.info.setdefault("sql_security_tables", []).append(table)
+        session.info["sql_security_changed"] = True
 
 
 def _changed(session, *_):

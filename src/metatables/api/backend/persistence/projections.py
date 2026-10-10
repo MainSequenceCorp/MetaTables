@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from uuid import UUID
 
 from sqlalchemy import select
@@ -14,6 +16,69 @@ from metatables.api.backend.persistence.models import (
     MetaTableForeignKey,
     MetaTableIndex,
 )
+
+# Compare persisted scalar fields as well as fragments: either can be damaged
+# independently. Row UUIDs and retrieval order are not contract state.
+_PROJECTION_FIELDS = {
+    "columns": (MetaTableColumn, "meta_table_uid", (
+        "name", "logical_name", "data_type", "backend_type", "nullable",
+        "primary_key", "unique", "ordinal_position", "description", "label",
+    )),
+    "indexes": (MetaTableIndex, "meta_table_uid", (
+        "name", "columns", "unique", "method", "expression",
+    )),
+    "foreign_keys": (MetaTableForeignKey, "source_table_uid", (
+        "name", "source_columns", "target_columns", "on_delete",
+    )),
+}
+
+
+def load_contract_projections(session: Session, table_uids: list[UUID]) -> dict:
+    """Read one batch under the caller's catalog lock; never cache across requests."""
+    projections = {uid: {kind: [] for kind in _PROJECTION_FIELDS} for uid in table_uids}
+    if not table_uids:
+        return projections
+    for kind, (model, owner, fields) in _PROJECTION_FIELDS.items():
+        for row in session.scalars(select(model).where(getattr(model, owner).in_(table_uids))):
+            values = {field: getattr(row, field) for field in fields}
+            values["contract_fragment"] = row.contract_fragment
+            if kind == "foreign_keys":
+                values["target_table_uid"] = str(row.target_table_uid)
+            projections[getattr(row, owner)][kind].append(values)
+    return projections
+
+
+def contract_projection_matches(projection: dict, contract: dict, targets: list[UUID]) -> bool:
+    """Require exact projection contents, including duplicate/extra/missing rows."""
+    def encode(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+    for kind, (_, _, fields) in _PROJECTION_FIELDS.items():
+        expected = []
+        for position, fragment in enumerate(contract[kind]):
+            values = {field: fragment[field] for field in fields}
+            values["contract_fragment"] = fragment
+            if kind == "foreign_keys":
+                values["target_table_uid"] = str(targets[position])
+            expected.append(values)
+        if Counter(map(encode, projection[kind])) != Counter(map(encode, expected)):
+            return False
+    return True
+
+
+def same_contract_state(previous: dict, current: dict) -> bool:
+    """Ignore reflection ordering of object lists, retaining order inside each object."""
+    if not isinstance(previous, dict) or not isinstance(current, dict):
+        return False
+
+    def canonical(value):
+        return {
+            **value,
+            **{key: sorted(value[key], key=lambda item: json.dumps(item, sort_keys=True))
+               for key in ("columns", "indexes", "foreign_keys", "constraints")
+               if isinstance(value.get(key), list)},
+        }
+    return canonical(previous) == canonical(current)
 
 
 def _target_for_foreign_key(
@@ -40,15 +105,24 @@ def _target_for_foreign_key(
     return target
 
 
-def _check_target_columns(session: Session, *, foreign_key: dict, target: MetaTable) -> None:
-    columns = list(
-        session.scalars(
+def _check_target_columns(
+    session: Session, *, foreign_key: dict, target: MetaTable, contract: dict | None = None
+) -> None:
+    if contract is None:
+        columns = [{"name": row.name, "primary_key": row.primary_key, "unique": row.unique}
+                   for row in session.scalars(
             select(MetaTableColumn)
             .where(MetaTableColumn.meta_table_uid == target.uid)
             .order_by(MetaTableColumn.ordinal_position)
-        )
-    )
-    target_names = {column.name for column in columns}
+        )]
+        indexes = [index.columns for index in session.scalars(select(MetaTableIndex).where(
+            MetaTableIndex.meta_table_uid == target.uid, MetaTableIndex.unique.__eq__(True)))]
+    else:
+        # A self-reference must validate against its freshly observed contract,
+        # not a damaged projection that this finalization is about to repair.
+        columns = sorted(contract["columns"], key=lambda column: column["ordinal_position"])
+        indexes = [index["columns"] for index in contract["indexes"] if index["unique"]]
+    target_names = {column["name"] for column in columns}
     wanted = foreign_key["target_columns"]
     missing = [name for name in wanted if name not in target_names]
     if missing:
@@ -58,19 +132,11 @@ def _check_target_columns(session: Session, *, foreign_key: dict, target: MetaTa
             field="table_contract.foreign_keys",
         )
     single_unique = len(wanted) == 1 and any(
-        column.name == wanted[0] and (column.primary_key or column.unique) for column in columns
+        column["name"] == wanted[0] and (column["primary_key"] or column["unique"]) for column in columns
     )
-    primary_key_names = [column.name for column in columns if column.primary_key]
+    primary_key_names = [column["name"] for column in columns if column["primary_key"]]
     primary_key_set = bool(primary_key_names) and primary_key_names == wanted
-    unique_index = any(
-        list(index.columns or []) == wanted
-        for index in session.scalars(
-            select(MetaTableIndex).where(
-                MetaTableIndex.meta_table_uid == target.uid,
-                MetaTableIndex.unique.__eq__(True),
-            )
-        )
-    )
+    unique_index = any(list(index or []) == wanted for index in indexes)
     if not (single_unique or primary_key_set or unique_index):
         raise ContractValidationError(
             "Foreign key target_columns must reference a primary-key or unique MetaTable column set.",
@@ -84,6 +150,7 @@ def resolved_foreign_key_targets(
     *,
     data_source_uid: UUID,
     contract: dict,
+    source_table_uid: UUID | None = None,
 ) -> list[UUID]:
     """Preflight all targets before registering the new source table."""
     targets = []
@@ -93,7 +160,8 @@ def resolved_foreign_key_targets(
             source_data_source_uid=data_source_uid,
             foreign_key=foreign_key,
         )
-        _check_target_columns(session, foreign_key=foreign_key, target=target)
+        _check_target_columns(session, foreign_key=foreign_key, target=target,
+                              contract=contract if target.uid == source_table_uid else None)
         targets.append(target.uid)
     return targets
 

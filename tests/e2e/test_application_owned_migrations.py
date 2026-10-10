@@ -128,6 +128,54 @@ def test_two_client_only_providers_evolve_downgrade_and_preserve_system_history(
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_unchanged_upgrade_has_no_metadata_writes_and_refreshes_security(
+    api_runtime, providers, monkeypatch
+):
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from metatables import MetaTable
+    from metatables.api.backend.backends.sqlite_access import SQLiteAccess
+    from metatables.api.backend.persistence.models import SQLTablePolicy
+
+    migration = providers[0]
+    author(migration)
+    run_migration(migration)
+    uid = UUID(MetaTable.get(identifier="client_ledger.item").uid)
+    engine = api_runtime.app.state.runtime.bootstrap.engine
+    statements, validated = [], []
+    validate = SQLiteAccess.validate_table
+
+    def fresh_validate(access, connection, table):
+        validated.append(table.uid)
+        return validate(access, connection, table)
+
+    def record(_connection, _cursor, sql, _parameters, _context, _executemany):
+        if sql.lstrip().split()[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
+            statements.append(sql)
+
+    monkeypatch.setattr(SQLiteAccess, "validate_table", fresh_validate)
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        result = run_migration(migration)
+        assert result["ok"] and not result["migrated"]
+        assert uid in validated
+        assert statements == []
+        # A trigger changes write safety without changing the table contract.
+        with engine.begin() as connection:
+            connection.exec_driver_sql("CREATE TRIGGER observed_trigger AFTER INSERT ON client_ledger_item "
+                                       "BEGIN SELECT 1; END")
+        run_migration(migration)
+        with Session(engine) as session:
+            assert session.get(SQLTablePolicy, uid).writable is False
+        assert not any("meta_table " in sql.lower() or "meta_table_column" in sql.lower()
+                       or "meta_table_index" in sql.lower() or "meta_table_foreign_key" in sql.lower()
+                       for sql in statements)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 def test_failed_finalization_can_be_retried_without_reapplying_ddl(
     api_runtime, providers, monkeypatch
 ):

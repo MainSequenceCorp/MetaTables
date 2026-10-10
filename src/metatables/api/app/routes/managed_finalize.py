@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_introspection import data_source_provider
+from metatables.api.backend.backends.access import check_table_security_on_commit
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
     PhysicalIntrospectionError,
@@ -45,8 +46,11 @@ from metatables.api.backend.persistence.models import (
     TimeIndexTable,
 )
 from metatables.api.backend.persistence.projections import (
+    contract_projection_matches,
+    load_contract_projections,
     materialize_contract_projection,
     resolved_foreign_key_targets,
+    same_contract_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -194,6 +198,7 @@ def finalize_managed(
         finally:
             logger.info("Managed finalization: physical inspection of %s tables took %.3fs",
                         len(eligible), perf_counter() - inspection_started)
+    projections = load_contract_projections(session, [uid for uid, *_ in eligible])
     for uid, table, previous, specialization in eligible:
         try:
             snapshot = snapshots[(table.physical_schema, table.physical_table_name)]
@@ -232,13 +237,24 @@ def finalize_managed(
                 )
                 targets = resolved_foreign_key_targets(
                     session, data_source_uid=table.data_source_uid, contract=contract,
+                    source_table_uid=uid,
                 )
-                session.execute(delete(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
-                session.execute(delete(MetaTableIndex).where(MetaTableIndex.meta_table_uid == uid))
-                session.execute(delete(MetaTableColumn).where(MetaTableColumn.meta_table_uid == uid))
-                session.flush()
-                table.table_contract = contract
-                table.contract_version = contract["version"]
+                replace_projection = not contract_projection_matches(projections[uid], contract, targets)
+                if replace_projection:
+                    session.execute(delete(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
+                    session.execute(delete(MetaTableIndex).where(MetaTableIndex.meta_table_uid == uid))
+                    session.execute(delete(MetaTableColumn).where(MetaTableColumn.meta_table_uid == uid))
+                    session.flush()
+                updates = {
+                    "contract_version": contract["version"],
+                    "physical_schema": contract["physical"]["schema"] or table.physical_schema,
+                    "provisioning_status": "active",
+                    "protect_from_deletion": True,
+                }
+                if not same_contract_state(table.table_contract, contract):
+                    updates["table_contract"] = contract
+                if not same_contract_state(table.introspection_snapshot, snapshot):
+                    updates["introspection_snapshot"] = snapshot
                 authoring = contract.get("authoring") or {}
                 has_time_profile = (
                     contract.get("table_kind") == "time_indexed"
@@ -254,19 +270,22 @@ def finalize_managed(
                         cadence=spec.cadence,
                     )
                     session.add(specialization)
-                    table.kind = "time_index"
-                table.physical_schema = contract["physical"]["schema"] or table.physical_schema
-                convert_time_index_table(source, table, specialization, convert=make_hypertable)
-                table.introspection_snapshot = snapshot
-                table.provisioning_status = "active"
-                table.protect_from_deletion = True
+                    updates["kind"] = "time_index"
                 if "alembic_revision" in payload.model_fields_set:
-                    table.alembic_revision = payload.alembic_revision
+                    updates["alembic_revision"] = payload.alembic_revision
                 if version_root is not None and uid != version_root:
-                    table.alembic_version_meta_table_uid = version_root
-                materialize_contract_projection(
-                    session, table=table, contract=contract, foreign_key_targets=targets
-                )
+                    updates["alembic_version_meta_table_uid"] = version_root
+                # Do not dirty equal-valued rows: pre-flush hooks see assignments
+                # before SQLAlchemy decides whether they need an UPDATE.
+                for field, value in updates.items():
+                    if getattr(table, field) != value:
+                        setattr(table, field, value)
+                convert_time_index_table(source, table, specialization, convert=make_hypertable)
+                if replace_projection:
+                    materialize_contract_projection(
+                        session, table=table, contract=contract, foreign_key_targets=targets
+                    )
+            check_table_security_on_commit(session, table)
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              exists=True, finalized=previous != "active"))
         except (CatalogInvariantError, ContractValidationError, IntegrityError) as exc:
