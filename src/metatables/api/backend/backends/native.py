@@ -21,6 +21,9 @@ class NativeTables(RelationTables):
     def introspect(self, **command):
         return postgresql_introspection.introspect_postgresql_table(source=self.source, **command)
 
+    def introspect_many(self, **command):
+        return postgresql_introspection.introspect_postgresql_tables(source=self.source, **command)
+
     def create(self, **command):
         return postgresql_tables.create_physical_table(source=self.source, **command)
 

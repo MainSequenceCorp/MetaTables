@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from time import perf_counter
 from typing import Any
 from uuid import UUID
 
@@ -16,10 +17,11 @@ from sqlalchemy.orm import Session
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_introspection import data_source_provider
+from metatables.api.backend.backends.access import check_table_security_on_commit
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
     PhysicalIntrospectionError,
-    introspect_physical_table,
+    introspect_physical_tables,
 )
 from metatables.api.backend.backends.timescale import (
     TimescaleError,
@@ -44,8 +46,11 @@ from metatables.api.backend.persistence.models import (
     TimeIndexTable,
 )
 from metatables.api.backend.persistence.projections import (
+    contract_projection_matches,
+    load_contract_projections,
     materialize_contract_projection,
     resolved_foreign_key_targets,
+    same_contract_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,7 +78,7 @@ def physical_hypertable_converter() -> Callable[..., None]:
 
 
 def physical_finalization_introspector() -> Callable[..., dict]:
-    return introspect_physical_table
+    return introspect_physical_tables
 
 
 def _missing_error(root: bool, other_schemas: list[str]) -> dict:
@@ -127,6 +132,7 @@ def finalize_managed(
     make_hypertable: Callable[..., None] = Depends(physical_hypertable_converter),
 ) -> dict:
     """Reconcile each requested row and return a per-table result envelope."""
+    started = perf_counter()
     requested = list(dict.fromkeys(payload.meta_table_uids))
     removed = set(payload.removed_meta_table_uids)
     lock_catalog(session)
@@ -143,6 +149,7 @@ def finalize_managed(
     if version_root is not None and (root_table is None or root_table.management_mode != 'platform_managed' or root_table.schema_management_mode != 'alembic_managed' or (root_table.alembic_version_meta_table_uid is not None) or any((value is not None and getattr(root_table, field) != value for field, value in guards.items())) or (not GrantRepository(session).may_access_table(table_uid=version_root, actor=actor, edit=True))):
         raise HTTPException(status_code=404, detail="Alembic version MetaTable was not found.")
     rows = []
+    eligible = []
     source_uid = None
     for uid in requested:
         table = session.get(MetaTable, uid, with_for_update=True)
@@ -169,12 +176,34 @@ def finalize_managed(
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              error={"code": "provider_mismatch", "detail": "MetaTable belongs to another Alembic provider."}))
             continue
+        eligible.append((uid, table, previous, specialization))
+    # Admit the entire batch before opening physical storage. No denied or
+    # mismatched binding is passed to the physical inspector.
+    snapshots = {}
+    if eligible:
+        inspection_started = perf_counter()
         try:
-            source = sources.get(table.data_source_uid)
-            snapshot = physical_introspect(
-                source=source, physical_schema=table.physical_schema,
-                physical_table_name=table.physical_table_name,
+            source = sources.get(source_uid)
+            snapshots = physical_introspect(
+                source=source,
+                physical_tables=[(table.physical_schema, table.physical_table_name)
+                                 for _, table, _, _ in eligible],
             )
+        except DataSourceAdmissionError as exc:
+            session.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+        except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
+            session.rollback()
+            raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
+        finally:
+            logger.info("Managed finalization: physical inspection of %s tables took %.3fs",
+                        len(eligible), perf_counter() - inspection_started)
+    projections = load_contract_projections(session, [uid for uid, *_ in eligible])
+    for uid, table, previous, specialization in eligible:
+        try:
+            snapshot = snapshots[(table.physical_schema, table.physical_table_name)]
+            if isinstance(snapshot, PhysicalIntrospectionError):
+                raise snapshot
         except PhysicalIntrospectionError as exc:
             logger.warning("Physical table introspection failed during finalization", exc_info=True)
             if exc.code == "physical_table_not_found":
@@ -195,12 +224,6 @@ def finalize_managed(
             rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
                              error={"code": exc.code, "detail": detail}))
             continue
-        except DataSourceAdmissionError as exc:
-            session.rollback()
-            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-        except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
-            session.rollback()
-            raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
         if snapshot.get("owner_reachable") is False:
             # Grant reconciliation must re-own platform-managed tables (ADR 0007).
             rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
@@ -214,13 +237,24 @@ def finalize_managed(
                 )
                 targets = resolved_foreign_key_targets(
                     session, data_source_uid=table.data_source_uid, contract=contract,
+                    source_table_uid=uid,
                 )
-                session.execute(delete(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
-                session.execute(delete(MetaTableIndex).where(MetaTableIndex.meta_table_uid == uid))
-                session.execute(delete(MetaTableColumn).where(MetaTableColumn.meta_table_uid == uid))
-                session.flush()
-                table.table_contract = contract
-                table.contract_version = contract["version"]
+                replace_projection = not contract_projection_matches(projections[uid], contract, targets)
+                if replace_projection:
+                    session.execute(delete(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
+                    session.execute(delete(MetaTableIndex).where(MetaTableIndex.meta_table_uid == uid))
+                    session.execute(delete(MetaTableColumn).where(MetaTableColumn.meta_table_uid == uid))
+                    session.flush()
+                updates = {
+                    "contract_version": contract["version"],
+                    "physical_schema": contract["physical"]["schema"] or table.physical_schema,
+                    "provisioning_status": "active",
+                    "protect_from_deletion": True,
+                }
+                if not same_contract_state(table.table_contract, contract):
+                    updates["table_contract"] = contract
+                if not same_contract_state(table.introspection_snapshot, snapshot):
+                    updates["introspection_snapshot"] = snapshot
                 authoring = contract.get("authoring") or {}
                 has_time_profile = (
                     contract.get("table_kind") == "time_indexed"
@@ -236,19 +270,22 @@ def finalize_managed(
                         cadence=spec.cadence,
                     )
                     session.add(specialization)
-                    table.kind = "time_index"
-                table.physical_schema = contract["physical"]["schema"] or table.physical_schema
-                convert_time_index_table(source, table, specialization, convert=make_hypertable)
-                table.introspection_snapshot = snapshot
-                table.provisioning_status = "active"
-                table.protect_from_deletion = True
+                    updates["kind"] = "time_index"
                 if "alembic_revision" in payload.model_fields_set:
-                    table.alembic_revision = payload.alembic_revision
+                    updates["alembic_revision"] = payload.alembic_revision
                 if version_root is not None and uid != version_root:
-                    table.alembic_version_meta_table_uid = version_root
-                materialize_contract_projection(
-                    session, table=table, contract=contract, foreign_key_targets=targets
-                )
+                    updates["alembic_version_meta_table_uid"] = version_root
+                # Do not dirty equal-valued rows: pre-flush hooks see assignments
+                # before SQLAlchemy decides whether they need an UPDATE.
+                for field, value in updates.items():
+                    if getattr(table, field) != value:
+                        setattr(table, field, value)
+                convert_time_index_table(source, table, specialization, convert=make_hypertable)
+                if replace_projection:
+                    materialize_contract_projection(
+                        session, table=table, contract=contract, foreign_key_targets=targets
+                    )
+            check_table_security_on_commit(session, table)
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              exists=True, finalized=previous != "active"))
         except (CatalogInvariantError, ContractValidationError, IntegrityError) as exc:
@@ -276,6 +313,8 @@ def finalize_managed(
     except (IntegrityError, SQLAlchemyError) as exc:
         session.rollback()
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
+    by_uid = {row["meta_table_uid"]: row for row in rows}
+    rows = [by_uid[str(uid)] for uid in requested]
     finalized_count = sum(row["finalized"] for row in rows)
     active_count = sum(row["provisioning_status"] == "active" for row in rows)
     reserved_count = sum(row["provisioning_status"] == "reserved" for row in rows)
@@ -291,4 +330,6 @@ def finalize_managed(
         "tables": rows,
     }
     response.status_code = 200 if result["ok"] else 409
+    logger.info("Managed finalization: %s tables, %s failures, total %.3fs",
+                len(requested), failed_count, perf_counter() - started)
     return result

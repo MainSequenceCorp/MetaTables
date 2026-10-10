@@ -1,19 +1,66 @@
 """Read-only verification of the selected database's required system schema."""
 
-import re
+import logging
+from time import monotonic
 
 import sqlalchemy as sa
 
 from metatables.api.backend.backends.contracts import CatalogConfigurationError
 from metatables.api.backend.persistence.models import Base
 
+logger = logging.getLogger("metatables.bootstrap")
+
+
+class _SchemaInspection:
+    """One validation's bulk reflection, retaining backend-specific checks.
+
+    PostgreSQL reflects each kind of metadata for all required tables together.
+    SQLAlchemy supplies per-table fallbacks for other dialects. Nothing is cached
+    across validations, connections, or migrations.
+    """
+
+    def __init__(self, inspector, names):
+        self.inspector = inspector
+        self.bind = inspector.bind
+        self.names = names
+        self.reflected = {}
+
+    def _get(self, kind, table, schema=None):
+        key = (kind, schema)
+        if key not in self.reflected:
+            self.reflected[key] = getattr(self.inspector, f"get_multi_{kind}")(
+                schema=schema, filter_names=self.names
+            )
+        return self.reflected[key][(schema, table)]
+
+    def get_columns(self, table):
+        return self._get("columns", table)
+
+    def get_pk_constraint(self, table):
+        return self._get("pk_constraint", table)
+
+    def get_foreign_keys(self, table):
+        return self._get("foreign_keys", table)
+
+    def get_indexes(self, table, schema=None):
+        return self._get("indexes", table, schema)
+
+    def get_unique_constraints(self, table, schema=None):
+        return self._get("unique_constraints", table, schema)
+
+    def get_check_constraints(self, table):
+        return self._get("check_constraints", table)
+
 
 def validate_system_schema(connection, catalog):
+    started = monotonic()
     inspector = sa.inspect(connection)
     names = set(inspector.get_table_names())
-    for table in Base.metadata.sorted_tables:
-        if table.name not in names:
-            raise CatalogConfigurationError("catalog_required_table_missing")
+    tables = Base.metadata.sorted_tables
+    if not {table.name for table in tables} <= names:
+        raise CatalogConfigurationError("catalog_required_table_missing")
+    inspector = _SchemaInspection(inspector, [table.name for table in tables])
+    for table in tables:
         columns = {c["name"]: c for c in inspector.get_columns(table.name)}
         for expected in table.columns:
             actual = columns.get(expected.name)
@@ -54,3 +101,4 @@ def validate_system_schema(connection, catalog):
         }
         if not expected_fk <= actual_fk:
             raise CatalogConfigurationError("catalog_foreign_key_missing")
+    logger.info("System schema validated: %s tables in %.3fs", len(tables), monotonic() - started)

@@ -24,7 +24,7 @@ def test_unconfigured_metatable_client_uses_automatic_discovery(monkeypatch):
     monkeypatch.delenv("METATABLES_API_URL", raising=False)
     endpoint.reset_api_endpoint()
     monkeypatch.setattr(code_repository_context, "resolve_organization_environment_uid", lambda operation: "environment")
-    monkeypatch.setattr(endpoint, "_discover", lambda generation, environment_uid: endpoint.ApiEndpoint("https://automatic.test"))
+    monkeypatch.setattr(endpoint, "_discover", lambda *_: endpoint.ApiEndpoint("https://automatic.test"))
     assert MetaTable.ROOT_URL is None
     assert MetaTable.get_object_url() == "https://automatic.test/meta-tables"
     endpoint.reset_api_endpoint()

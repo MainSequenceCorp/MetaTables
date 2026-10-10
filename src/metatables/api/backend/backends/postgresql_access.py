@@ -1,12 +1,15 @@
 """PostgreSQL roles, owner isolation, and extended-protocol caller sessions."""
 
+import json
 import logging
 from contextlib import contextmanager
+from hashlib import sha256
 
 from sqlalchemy import text
 
 from metatables.api.backend.backends.access import DatabaseAccess, manifest_changes
 from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.operations.bootstrap_timing import bootstrap_phase
 from metatables.api.backend.persistence.models import SQLSecurityState
 
 logger = logging.getLogger(__name__)
@@ -51,21 +54,120 @@ class PostgreSQLAccess(DatabaseAccess):
     def initialize(self, session):
         self.identity_secret()
         connection = session.connection()
-        self._role(connection, "mt_owner")
-        api = connection.exec_driver_sql("SELECT current_user").scalar()
-        connection.exec_driver_sql(f"GRANT mt_owner TO {quote(api)}")
-        if connection.exec_driver_sql(
-            "SELECT has_schema_privilege(oid, 'CREATE WITH GRANT OPTION') FROM pg_namespace WHERE nspname='public'"
-        ).scalar():
-            connection.exec_driver_sql("GRANT USAGE, CREATE ON SCHEMA public TO mt_owner")
-        connection.exec_driver_sql("REVOKE ALL ON SCHEMA metatables FROM PUBLIC")
-        state = session.get(SQLSecurityState, 1)
+        # Serialize this evidence with catalog mutations and caller admission.
+        # Refresh after acquiring the singleton lock, even if the ORM had read it.
+        with bootstrap_phase("security_lock_wait"):
+            state = session.get(SQLSecurityState, 1, with_for_update=True, populate_existing=True)
+        manifest = (state.manifest if state else None) or {}
+        with bootstrap_phase("native_security_validation"):
+            if state is None or not state.ready:
+                reason = "not_initialized"
+            elif state.pending:
+                reason = "pending_reconciliation"
+            elif not {"credentials", "native", "objects"} <= manifest.keys():
+                reason = "evidence_missing"
+            elif manifest["credentials"] != self.credential_revision():
+                reason = "credential_rotation"
+            elif manifest["native"] != self.security_fingerprint(session):
+                reason = "native_security_changed"
+            elif not self.logins_valid(session):
+                reason = "login_validation_requires_repair"
+            else:
+                reason = "unchanged"
+            verified = reason == "unchanged"
+        if not verified:
+            self._role(connection, "mt_owner")
+            api = connection.exec_driver_sql("SELECT current_user").scalar()
+            connection.exec_driver_sql(f"GRANT mt_owner TO {quote(api)}")
+            if connection.exec_driver_sql(
+                "SELECT has_schema_privilege(oid, 'CREATE WITH GRANT OPTION') FROM pg_namespace WHERE nspname='public'"
+            ).scalar():
+                connection.exec_driver_sql("GRANT USAGE, CREATE ON SCHEMA public TO mt_owner")
+            connection.exec_driver_sql("REVOKE ALL ON SCHEMA metatables FROM PUBLIC")
         if state is None:
             state = SQLSecurityState(id=1, ready=True, pending=True, manifest={})
             session.add(state)
         state.ready = True
         session.flush()
-        self.reconcile(session, inspect_objects=True)
+        self.reconcile(session, inspect_objects=True, full=not verified)
+        logger.info("Deployment security reconciliation: %s (reason %s)",
+                    "validated incremental" if verified else "full repair", reason)
+
+    def credential_revision(self):
+        # A domain-separated checksum, never the database password or a login's
+        # password. The value is private catalog evidence and is never logged.
+        return sha256(self.password(self.role("deployment", "credentials")).encode()).hexdigest()
+
+    def logins_valid(self, session):
+        import psycopg
+
+        from metatables.api.backend.backends.adapters.postgresql_connection import validate_login
+
+        roles = [role for role, definition in self.plan(session)["roles"].items() if definition["login"]]
+        logger.info("Checking fresh SQL login authentication for %s roles", len(roles))
+        with bootstrap_phase("login_authentication_validation"):
+            for role in roles:
+                try:
+                    validate_login(self.source.connection, role, self.password(role))
+                except Exception as exc:
+                    code = getattr(exc, "sqlstate", None)
+                    if code in {"28P01", "28000", "53300"} or (
+                        code is None and isinstance(exc, psycopg.OperationalError)
+                    ):
+                        # If all eight permitted sessions are busy, fall back to
+                        # password/grant repair instead of failing solely for
+                        # the additional authentication probe. libpq may omit
+                        # SQLSTATE during connection/authentication failure;
+                        # that ambiguity must also require repair, never skip it.
+                        return False
+                    # A network failure is not proof of permission drift.
+                    raise SQLExecutionError(code="sql_identity_validation_unavailable") from exc
+        return True
+
+    def security_fingerprint(self, session):
+        """Fresh native evidence for every object the full security sweep touches.
+
+        Compare actual role attributes, memberships, owners, ACLs (including
+        column/routine/default grants), routine definitions and table policies.
+        Exclude table data/statistics and password verifiers. Login credentials
+        are independently checked by fresh authentication at deployment.
+        """
+        state = session.get(SQLSecurityState, 1)
+        previous = (state.manifest if state else None) or {}
+        desired = self.plan(session)
+        names = set(desired["roles"]) | set(previous.get("roles", {}))
+        names |= {"mt_owner", self.role("invoker", "routines")}
+        targets = sorted({(schema, table) for _, schema, table, _ in
+                          list(desired["privileges"]) + list(previous.get("privileges", []))})
+        schemas = {"metatables", "public", self.source.connection.default_schema or "public"}
+        schemas.update(schema for schema, _ in targets)
+        # The login can have grant authority in a schema it does not own. Its
+        # declared/granted schemas and tables must be checked as well as owned
+        # objects, or revoked USAGE/table grants there would escape validation.
+        owned = "(" + OWNED.format(owner="n.nspowner") + " OR n.nspname=ANY(CAST(:schemas AS text[])))"
+        relations = "(" + OWNED.format(owner="c.relowner") + " OR c.oid IN (SELECT oid FROM scoped))"
+        routines = OWNED.format(owner="p.proowner")
+        return session.connection().execute(text(
+            "WITH scoped AS (SELECT to_regclass(format('%I.%I', value->>0, value->>1)) AS oid "
+            "FROM jsonb_array_elements(CAST(:relations AS jsonb))), "
+            "managed AS (SELECT oid FROM pg_roles WHERE rolname=ANY(CAST(:roles AS text[])) "
+            "OR rolname=current_user), evidence AS ("
+            "SELECT 'role' AS kind, r.oid AS id, to_jsonb(r)::text AS value FROM pg_roles r WHERE r.oid IN (SELECT oid FROM managed) "
+            "UNION ALL SELECT 'membership', m.member, to_jsonb(m)::text FROM pg_auth_members m "
+            "WHERE m.member IN (SELECT oid FROM managed) OR m.roleid IN (SELECT oid FROM managed) "
+            "UNION ALL SELECT 'schema', n.oid, to_jsonb(n)::text FROM pg_namespace n WHERE " + owned +
+            " UNION ALL SELECT 'relation', c.oid, jsonb_build_array(c.relnamespace,c.relname,c.relowner,c.relkind,"
+            "c.relacl,c.relrowsecurity,c.relforcerowsecurity)::text FROM pg_class c WHERE " + relations +
+            " UNION ALL SELECT 'column', c.oid, jsonb_build_array(a.attnum,a.attname,a.atttypid,a.atttypmod,"
+            "a.attacl,a.attisdropped)::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid "
+            "WHERE a.attnum>0 AND " + relations +
+            " UNION ALL SELECT 'routine', p.oid, to_jsonb(p)::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+            "WHERE " + USER_SCHEMA.format(schema="n.nspname") + " AND " + routines +
+            " UNION ALL SELECT 'default', d.oid, to_jsonb(d)::text FROM pg_default_acl d WHERE " + OWNED.format(owner="d.defaclrole") +
+            " UNION ALL SELECT 'database', d.oid, jsonb_build_array(d.datdba,d.datacl)::text FROM pg_database d WHERE d.datname=current_database() "
+            "UNION ALL SELECT 'policy', p.oid, to_jsonb(p)::text FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid WHERE " + relations +
+            ") SELECT md5('metatables/native-security/v1|' || COALESCE(string_agg(kind || ':' || id::text || ':' || value, '|' ORDER BY kind,id,value),'')) FROM evidence"
+        ), {"roles": sorted(names), "schemas": sorted(schemas), "relations": json.dumps(targets)}).scalar()
 
     def _role(self, connection, name, password=None):
         exists = connection.execute(
@@ -88,7 +190,7 @@ class PostgreSQLAccess(DatabaseAccess):
         )
         if password is not None:
             connection.execute(
-                text(f"ALTER ROLE {quote(name)} LOGIN PASSWORD :password"), {"password": password}
+                text(f"ALTER ROLE {quote(name)} LOGIN VALID UNTIL 'infinity' PASSWORD :password"), {"password": password}
             )
         else:
             connection.exec_driver_sql(f"ALTER ROLE {quote(name)} NOLOGIN")
@@ -169,7 +271,9 @@ class PostgreSQLAccess(DatabaseAccess):
             raise SQLExecutionError(code="catalog_table_registration_denied")
         relation = f"{quote(schema)}.{quote(table.physical_table_name)}"
         row = connection.execute(
-            text("SELECT oid, relkind, " + OWNED.format(owner="relowner") + " AS owned FROM pg_class WHERE oid=to_regclass(:relation)"),
+            text("SELECT oid, relkind, pg_get_userbyid(relowner) AS owner, " + OWNED.format(owner="relowner") +
+                 " AS owned, EXISTS(SELECT 1 FROM aclexplode(relacl) acl WHERE acl.grantee=0) AS public_grants "
+                 "FROM pg_class WHERE oid=to_regclass(:relation)"),
             {"relation": relation},
         ).first()
         if row is not None and row.relkind == "v":
@@ -185,7 +289,7 @@ class PostgreSQLAccess(DatabaseAccess):
             ),
             {"oid": row.oid},
         ).first()
-        if row.owned:
+        if row.owned and row.public_grants:
             connection.exec_driver_sql(f"REVOKE ALL ON TABLE {relation} FROM PUBLIC")
         if table.management_mode == "platform_managed":
             # Timescale runs policy jobs as the hypertable owner, which must log in (ADR 0015).
@@ -195,7 +299,9 @@ class PostgreSQLAccess(DatabaseAccess):
                 connection, schema, table.physical_table_name
             )
             owner = "CURRENT_USER" if hypertable else "mt_owner"
-            connection.exec_driver_sql(f"ALTER TABLE {relation} OWNER TO {owner}")
+            expected = connection.exec_driver_sql("SELECT current_user").scalar() if hypertable else "mt_owner"
+            if row.owner != expected:
+                connection.exec_driver_sql(f"ALTER TABLE {relation} OWNER TO {owner}")
         return trigger is None
 
     def cascade_targets(self, connection, table):
@@ -254,19 +360,34 @@ class PostgreSQLAccess(DatabaseAccess):
             "))"
         )).scalar()
 
-    def reconcile(self, session, *, inspect_objects=False, tables=None):
+    def reconcile(self, session, *, inspect_objects=False, tables=None, full=None):
         state = session.get(SQLSecurityState, 1)
+        if state is None or not state.ready:
+            raise SQLExecutionError(code="sql_security_not_initialized")
         manifest = (state.manifest if state else None) or {}
         connection = session.connection()
+        full = inspect_objects if full is None else full
+        # Only a full repair or a freshly verified baseline may establish new
+        # native evidence. An ordinary incremental update must not bless grants
+        # changed outside MetaTables and hide them from the next deployment.
+        native_verified = full or manifest.get("native") == self.security_fingerprint(session)
         objects = self.object_fingerprint(connection)
-        if inspect_objects or manifest.get("objects") != objects:
+        if full or manifest.get("objects") != objects:
             roles = set(self.plan(session)["roles"]) | set(manifest.get("roles", {}))
-            self.secure_routines(connection, roles)
-            objects = self.object_fingerprint(connection)
-        super().reconcile(session, inspect_objects=inspect_objects, tables=tables)
-        state = session.get(SQLSecurityState, 1)
-        state.manifest = {**state.manifest, "objects": objects}
-        session.flush()
+            with bootstrap_phase("security_routines_repair"):
+                self.secure_routines(connection, roles)
+        if inspect_objects:
+            with bootstrap_phase("security_policy_validation"):
+                self.refresh_policies(session)
+        elif tables:
+            self.refresh_policies(session, tables=self.policy_scope(session, tables))
+        desired = self.plan(session)
+        with bootstrap_phase("security_roles_and_grants"):
+            self.apply(session, desired, manifest, full=full)
+        desired.update(objects=self.object_fingerprint(connection),
+                       native=self.security_fingerprint(session) if native_verified else manifest.get("native"),
+                       credentials=self.credential_revision() if full else manifest.get("credentials"))
+        self.save_manifest(session, state, desired)
 
     def apply(self, session, desired, previous, *, full=True):
         connection = session.connection()

@@ -35,7 +35,7 @@ def test_deployment_registers_the_declared_runtime_and_follows_its_declaration(t
     monkeypatch.setattr("metatables.api.backend.backends.registry.backend_for", lambda source:
         SimpleNamespace(access=SimpleNamespace(initialize=lambda session: None)))
 
-    def inspect_registration():
+    def inspect_registration(*, validate_schema=True):
         with bootstrap.factory() as session:
             row = session.scalar(select(DataSource).where(DataSource.is_runtime.is_(True)))
             bootstrap.status = "ready" if row and bootstrap.matches(row) else "registration_required"
@@ -82,7 +82,7 @@ def test_setup_reports_the_database_privilege_error_without_sql_or_parameters(tm
 
     bootstrap.backend = SimpleNamespace(source=Source())
     monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
-    monkeypatch.setattr(bootstrap, "inspect", lambda: setattr(bootstrap, "status", "registration_required"))
+    monkeypatch.setattr(bootstrap, "inspect", lambda **_: setattr(bootstrap, "status", "registration_required"))
     # A TimescaleDB runtime whose extension objects belong to the superuser.
     denied = SimpleNamespace(pgcode="42501", diag=SimpleNamespace(message_primary="permission denied for table job_errors"))
 
@@ -125,6 +125,9 @@ def test_unsecurable_database_is_blocked_before_any_setup_ddl(tmp_path, monkeypa
         'metatables_dev does not own database "development"',
         "312 object(s) are owned by postgres (extension timescaledb), e.g. schema _timescaledb_internal",
     ])
+    # Hosted prerequisite inspection now runs after taking the read-only
+    # bootstrap lock; isolate that lock along with this fixture's hosted adapter.
+    monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
     monkeypatch.setattr("metatables.api.app.bootstrap.upgrade_catalog",
                         lambda engine: pytest.fail("Setup DDL ran on a database the login cannot secure"))
     try:

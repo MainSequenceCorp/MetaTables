@@ -227,6 +227,28 @@ def introspect_physical_table(
     )
 
 
+def introspect_physical_tables(*, source: RuntimeDataSource, physical_tables):
+    """Inspect an authorized batch, retaining independent per-table failures."""
+    tables = backend_for(source).tables
+    requested = list(dict.fromkeys(physical_tables))
+    if not requested:
+        return {}
+    try:
+        return tables.introspect_many(physical_tables=requested)
+    except PhysicalIntrospectionError:
+        # A bulk SQL failure must not prevent unaffected tables from finalizing.
+        # Each retry owns a fresh transaction after the batch was rolled back.
+        results = {}
+        for schema, name in requested:
+            try:
+                results[(schema, name)] = tables.introspect(
+                    physical_schema=schema, physical_table_name=name
+                )
+            except PhysicalIntrospectionError as exc:
+                results[(schema, name)] = exc
+        return results
+
+
 def provider_physical_storage(*, source: RuntimeDataSource, table_names: Sequence[str]):
     """Where a migration provider's tables exist and who owns them (MetaTables #50).
 

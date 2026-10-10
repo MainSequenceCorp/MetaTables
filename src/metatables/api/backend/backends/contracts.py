@@ -117,6 +117,10 @@ class TableBackend(Protocol):
         self, *, physical_schema: str | None, physical_table_name: str
     ) -> dict[str, Any]: ...
 
+    def introspect_many(
+        self, *, physical_tables: Sequence[tuple[str | None, str]]
+    ) -> dict[tuple[str | None, str], dict[str, Any] | PhysicalIntrospectionError]: ...
+
     def drop(self, *, physical_schema: str | None, physical_table_name: str) -> None: ...
 
     def delete_tail(

@@ -73,7 +73,8 @@ class PostgreSQLCatalog:
     def initialize_namespace(self, connection):
         if connection.exec_driver_sql("SELECT to_regclass('public.metatables_catalog_version')").scalar():
             raise CatalogConfigurationError("Earlier development catalogs must be recreated through Settings.")
-        connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS metatables")
+        if not connection.exec_driver_sql("SELECT to_regnamespace('metatables')").scalar():
+            connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS metatables")
 
     def unique_constraints(self, inspector, table, schema=None):
         return inspector.get_unique_constraints(table, schema=schema)
