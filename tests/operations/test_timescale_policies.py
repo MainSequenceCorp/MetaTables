@@ -102,3 +102,74 @@ def test_time_index_tables_become_hypertables_only_on_timescale(kind, strategy, 
     expected = [{"source": calls[0]["source"] if calls else None, "schema": "public",
                  "table": "prices", "time_index_name": "observed_at"}]
     assert calls == (expected if converted else [])
+
+
+@pytest.mark.parametrize("already_hypertable", [False, True])
+@pytest.mark.parametrize("conversion_fails", [False, True])
+def test_conversion_needs_no_internal_schema_grant_and_rolls_back_owner(
+    monkeypatch, already_hypertable, conversion_fails,
+):
+    """Model PostgreSQL ownership checks without granting internal-schema CREATE.
+
+    A chunk ownership transfer requires that grant; re-owning an ordinary table
+    only requires the application schema. Failed conversion must restore both
+    ownership and storage state, while a current development table stays current.
+    """
+    from contextlib import contextmanager
+
+    import psycopg2
+
+    state = {"owner": "api" if already_hypertable else "mt_owner",
+             "hypertable": already_hypertable, "rows": (("2026-01-01", "asset", 123.5),)}
+    before = state.copy()
+    commits, rollbacks = [], []
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement, parameters):
+            # This is the only DDL issued outside _own by ensure_hypertable.
+            assert statement.startswith("SELECT create_hypertable(")
+            if conversion_fails:
+                raise psycopg2.errors.CheckViolation("conversion failed")
+            state["hypertable"] = True
+
+    class Connection:
+        def cursor(self):
+            return Cursor()
+
+        def commit(self):
+            commits.append(True)
+
+        def rollback(self):
+            rollbacks.append(True)
+            state.update(before)
+
+    @contextmanager
+    def connection(*args, **kwargs):
+        yield Connection()
+
+    def own(*args):
+        if state["owner"] != "api":
+            if state["hypertable"]:
+                raise psycopg2.errors.InsufficientPrivilege("permission denied for schema _timescaledb_internal")
+            state["owner"] = "api"
+
+    monkeypatch.setattr(timescale, "open_postgresql_connection", connection)
+    monkeypatch.setattr(timescale.sql, "Identifier", lambda *parts: SimpleNamespace(as_string=lambda _: ".".join(parts)))
+    monkeypatch.setattr(timescale, "_version", lambda cursor: "2.10.2")
+    monkeypatch.setattr(timescale, "_compression_enabled", lambda *args: False if state["hypertable"] else None)
+    monkeypatch.setattr(timescale, "_own", own)
+    if conversion_fails and not already_hypertable:
+        with pytest.raises(timescale.TimescaleError, match="timescale_hypertable_failed"):
+            timescale.ensure_hypertable(None, schema="public", table="prices", time_index_name="time_index")
+        assert state == before
+        assert len(rollbacks) == 1 and not commits
+    else:
+        timescale.ensure_hypertable(None, schema="public", table="prices", time_index_name="time_index")
+        assert state == {**before, "owner": "api", "hypertable": True}
+        assert len(commits) == 1 and not rollbacks
