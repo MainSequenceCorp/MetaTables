@@ -329,13 +329,19 @@ def ensure_hypertable(source, *, schema: str, table: str, time_index_name: str) 
             with connection.cursor() as cursor:
                 if _version(cursor) is None:
                     raise TimescaleError("timescale_extension_missing")
+                # Re-own the ordinary table before conversion. Reassigning a
+                # populated hypertable afterwards also reassigns its chunks,
+                # requiring CREATE on Timescale's internal schema. The API login
+                # already owns the application schema and must own policy jobs.
+                # Both steps stay in this transaction, so conversion failures
+                # restore the former owner as well as the ordinary table.
+                _own(cursor, schema, table)
                 if _compression_enabled(cursor, schema, table) is None:
                     cursor.execute(
                         "SELECT create_hypertable(%s::regclass, %s::name, "
                         "create_default_indexes => FALSE, if_not_exists => TRUE, migrate_data => TRUE)",
                         [sql.Identifier(schema, table).as_string(connection), time_index_name],
                     )
-                _own(cursor, schema, table)
             connection.commit()
         except TimescaleError:
             connection.rollback()
