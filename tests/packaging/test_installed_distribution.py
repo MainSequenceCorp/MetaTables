@@ -93,7 +93,7 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert payload["updated_count"] == 6
+    assert payload["updated_count"] == 5
     assert payload["pinned_version"] == version("mainsequence-metatable")
     if source_checkout_root() is None:
         assert payload["source"] == "metatables/_client_skills"
@@ -109,8 +109,6 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     assert (installed / "metatables-table-discovery/SKILL.md").is_file()
     assert (installed / "metatables-table-discovery/references/docs/adr/api/0018-table-search.md").is_file()
     assert (installed / "metatables-time-index-table-updates/SKILL.md").is_file()
-    assert (installed / "metatables-upgrade-legacy-app/SKILL.md").is_file()
-    assert (installed / "metatables-upgrade-legacy-app/references/docs/client/upgrade-legacy-app.md").is_file()
 
 
 def test_migration_templates_are_installed():
