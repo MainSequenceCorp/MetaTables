@@ -21,7 +21,6 @@ SKILLS = {
     "metatables-migrations",
     "metatables-table-discovery",
     "metatables-time-index-table-updates",
-    "metatables-upgrade-legacy-app",
 }
 
 
