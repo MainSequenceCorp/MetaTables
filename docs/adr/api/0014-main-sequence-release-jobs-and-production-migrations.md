@@ -73,6 +73,14 @@ resolve declaration and Secret
   -> commit; fresh registration/reference verification; release bootstrap lock
 ```
 
+The bootstrap lock is a session lock held on its own connection (amended
+2026-10-15, [MetaTables #65](https://github.com/mainsequence-projects/MetaTables/issues/65)).
+A heartbeat queries that connection every 30 seconds so a tunnel or NAT does not
+drop it as idle. The registration commit happens only while the lock is held: if
+the connection was lost, the bootstrap fails before committing. A connection
+dropped after the commit means the server already released the lock, so its
+release is a warning and never fails the committed migration.
+
 Hosted configuration defers database inspection to the authoritative preflight
 inside the bootstrap lock. The local path retains its pre-lock check, so an old
 store cannot be replaced or a new file created before compatibility is checked.

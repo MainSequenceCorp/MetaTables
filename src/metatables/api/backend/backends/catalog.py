@@ -1,5 +1,7 @@
 """Catalog connection, lock and migration mechanics for bound backends."""
 
+import logging
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -8,6 +10,61 @@ from sqlalchemy.engine import URL
 
 from metatables.api.backend.backends import catalog_ddl  # register reserved-schema renderers
 from metatables.api.backend.backends.contracts import CatalogConfigurationError
+
+logger = logging.getLogger(__name__)
+
+# The lock's connection is otherwise idle for the whole bootstrap; a tunnel or NAT
+# drops idle TCP connections, and with the connection the server drops the lock.
+BOOTSTRAP_LOCK_HEARTBEAT_SECONDS = 30
+
+
+class BootstrapLockLost(RuntimeError):
+    """The bootstrap lock's connection, and so the lock, was lost before a commit."""
+
+
+class HeldLock:
+    """A session lock held on its own connection for a whole bootstrap (MetaTables #65).
+
+    A heartbeat keeps the connection in use so it is not dropped as idle.
+    ``check()`` fails before a commit if the connection was lost anyway. At
+    release a lost connection means the server already released the lock: a
+    warning, never a failure of work that committed.
+    """
+
+    def __init__(self, connection=None, release_sql=None, *, interval=BOOTSTRAP_LOCK_HEARTBEAT_SECONDS):
+        self.connection, self.release_sql, self.lost = connection, release_sql, None
+        self._stop, self._use = threading.Event(), threading.Lock()
+        self._heartbeat = None
+        if connection is not None:
+            self._heartbeat = threading.Thread(target=self._beat, args=(interval,), daemon=True,
+                                               name="metatables-bootstrap-lock")
+            self._heartbeat.start()
+
+    def _beat(self, interval):
+        while not self._stop.wait(interval):
+            with self._use:
+                try:
+                    self.connection.exec_driver_sql("SELECT 1")
+                except Exception as exc:
+                    self.lost = exc
+                    return
+
+    def check(self):
+        if self.lost is not None:
+            raise BootstrapLockLost("The bootstrap lock's connection was lost before commit; "
+                                    "nothing was committed. Retry the migration.") from self.lost
+
+    def release(self):
+        if self.connection is None:
+            return
+        self._stop.set()
+        self._heartbeat.join()
+        try:
+            with self._use:
+                self.connection.exec_driver_sql(self.release_sql)
+        except Exception:
+            logger.warning("The bootstrap lock's connection was lost; the server released the lock with it.",
+                           exc_info=True)
 
 
 class PostgreSQLCatalog:
@@ -161,12 +218,11 @@ class PostgreSQLCatalog:
         with engine.connect() as connection:
             connection.exec_driver_sql("SET LOCAL statement_timeout = '30s'")
             connection.exec_driver_sql("SELECT pg_advisory_lock(hashtext('metatables:bootstrap'))")
+            lock = HeldLock(connection, "SELECT pg_advisory_unlock(hashtext('metatables:bootstrap'))")
             try:
-                yield
+                yield lock
             finally:
-                connection.exec_driver_sql(
-                    "SELECT pg_advisory_unlock(hashtext('metatables:bootstrap'))"
-                )
+                lock.release()
 
     @contextmanager
     def migration_connection(self, engine):
@@ -250,7 +306,8 @@ class SQLiteCatalog(PostgreSQLCatalog):
                     if time.monotonic() >= deadline:
                         raise CatalogConfigurationError("bootstrap_lock_unavailable") from exc
                     time.sleep(0.05)
-            yield
+            # A local file lock cannot be dropped by the network.
+            yield HeldLock()
 
     def lock_shared(self, session, *, write=False):
         # WAL readers do not block permission publication. Keep SQLite's native

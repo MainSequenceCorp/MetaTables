@@ -115,10 +115,10 @@ def test_deployment_validates_schema_once_under_lock_and_reapplies_access(sqlite
     @contextmanager
     def lock(catalog, engine):
         nonlocal locked
-        with original_lock(catalog, engine):
+        with original_lock(catalog, engine) as held:
             locked = True
             try:
-                yield
+                yield held
                 # Registration is verified before the validation's lock expires.
                 assert target.status == "ready"
             finally:
@@ -215,10 +215,10 @@ def test_hosted_migration_inspects_once_under_lock_and_rechecks_registration(sql
     @contextmanager
     def lock(catalog, engine):
         nonlocal inside
-        with original_lock(catalog, engine):
+        with original_lock(catalog, engine) as held:
             inside = True
             try:
-                yield
+                yield held
             finally:
                 inside = False
 
