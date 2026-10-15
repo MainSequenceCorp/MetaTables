@@ -164,9 +164,10 @@ def test_hosted_workload_caller_is_admitted_with_its_signed_facts(platform_calle
 
     app.dependency_overrides[admit_request] = record
     client = TestClient(app)
+    platform_caller_assertions.members[str(workload)] = set(teams)
     for admin in (False, True):
         response = client.get(PURE_ROUTE, headers=platform_caller_assertions.headers(
-            workload, team_uids=teams, is_organization_admin=admin))
+            workload, is_organization_admin=admin))
         assert response.status_code == 200, response.text
     # Only teams MetaTables grants name are asked about, once a day per person (SDK #225).
     assert [(caller.user_uid, caller.active_team_uids, caller.is_admin) for caller in callers] == [
@@ -191,7 +192,8 @@ def test_hosted_delegated_call_reads_as_its_requester_only(platform_caller_asser
     app.dependency_overrides[admit_request] = record
     app.add_api_route("/write-probe/", lambda caller=Depends(admit_request): {}, methods=["POST"])
     client = TestClient(app)
-    requester = {"sub": str(person), "team_uids": teams, "is_organization_admin": True}
+    platform_caller_assertions.members[str(person)] = set(teams)
+    requester = {"sub": str(person), "is_organization_admin": True}
     delegated = platform_caller_assertions.headers(agent, is_organization_admin=True, requester=requester)
 
     assert client.get(PURE_ROUTE, headers=delegated).status_code == 200
