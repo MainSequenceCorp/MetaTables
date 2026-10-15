@@ -156,6 +156,40 @@ def test_catalog_and_schema_are_inaccessible(secured, source):
             secured.execute(query, user=secured.writer, write=True)
 
 
+def test_stored_teams_change_only_from_a_fresh_membership_answer(engine, backend, secured):
+    """A pod's day-old membership answer cannot flip a login's database roles (SDK #225)."""
+    from metatables.api.backend.domain.permission_rules import WRITE_MEMBERSHIP_MAX_AGE_SECONDS
+    from metatables.api.backend.persistence.models import SQLPrincipal
+
+    asked = []
+
+    def admit(cached, fresh, *, write=False):
+        def check(max_age):
+            asked.append(max_age)
+            return frozenset(fresh if max_age == 0 else cached)
+        with Session(engine) as session:
+            backend.access.admit_committed(
+                session, TrustedActorFacts(secured.outsider, True, frozenset(cached), check_teams=check),
+                write=write)
+            session.commit()
+
+    def stored():
+        with Session(engine) as session:
+            return session.get(SQLPrincipal, secured.outsider).teams
+
+    team = secured.team
+    admit([team], [team])  # A first login stores a fresh answer.
+    assert asked == [0] and stored() == [str(team)]
+    asked.clear()
+    admit([team], [])  # A cached answer that matches reads without asking.
+    assert asked == []
+    admit([], [team])  # One that disagrees asks once; the fresh answer decides.
+    assert asked == [0] and stored() == [str(team)]
+    asked.clear()
+    admit([team], [team], write=True)  # A write accepts an answer at most a minute old.
+    assert asked == [WRITE_MEMBERSHIP_MAX_AGE_SECONDS]
+
+
 def test_team_namespace_membership_is_revoked(secured):
     secured.execute(
         "UPDATE allowed SET value=8", user=secured.outsider, write=True, teams=[secured.team]

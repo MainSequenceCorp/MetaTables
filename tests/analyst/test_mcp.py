@@ -51,13 +51,13 @@ def test_mcp_requires_a_verified_caller(platform_caller_assertions, search_api):
 
 
 def test_each_tool_declares_how_long_an_agent_should_wait(platform_caller_assertions, search_api):  # noqa: F811
-    # ms-tau-sdk 2.0.9 reads a tool's limit from its `_meta`; an undeclared tool would get 60 s.
+    # ms-tau-sdk reads a tool's limit from its `_meta`; an undeclared tool would get 60 s.
     from mcp import types
-    from ms_tau_sdk.tools.mcp_applications import _declared_timeout
+    from ms_tau_sdk.tools.mcp_connection import declared_timeout
 
     headers = platform_caller_assertions.headers(search_api.user_uid)
     listed = rpc(search_api.http, headers, "tools/list")["tools"]
-    declared = {tool["name"]: _declared_timeout("metatables", types.Tool.model_validate(tool))
+    declared = {tool["name"]: declared_timeout(types.Tool.model_validate(tool), invalid_event="invalid")
                 for tool in listed}
     assert declared == {tool.name: float(tool.timeout_seconds) for tool in analysis.TOOLS}
     assert declared["deep_search"] == 300 and declared["run_sql"] == 120

@@ -66,6 +66,8 @@ The minimum and lockfile now select published SDK `9.0.19`. SDK 9.0.14 is the fi
 caller and to name workloads
 ([ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md)).
 SDK 9.0.10 is the first whose `User` reads workload User rows.
+The repository requires SDK 9.0.26, whose request identity asks Team membership on
+demand with `in_teams()` (SDK #225); caller assertions stop carrying Team UIDs.
 SDK 9.0.9 is the first whose request identity exposes the caller's signed Team UIDs
 and admin flag; hosted admission needs them to admit workload Users
 ([#37](https://github.com/mainsequence-projects/MetaTables/issues/37)). SDK 9.0.4 is the first

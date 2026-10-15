@@ -57,8 +57,10 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     # The API serves the read tools over MCP and the hosted agent uses them as the person
     # each turn serves (ADR 0020, ADR 0021).
     assert api["spec"]["mcp_enabled"] is True
-    # The API sees its branch's Analyst, to name it in /runtime-context/ (ADR 0019).
-    assert api["access"]["resources"] == [{"key": "metatables-analyst-agent", "level": "view"}]
+    # The API sees its branch's Analyst, to name it in /runtime-context/ (ADR 0019), and
+    # starts the daily security check from the Admin (ADR 0023).
+    assert api["access"]["resources"] == [{"key": "metatables-analyst-agent", "level": "view"},
+                                          {"key": "check-security", "level": "edit"}]
     assert resource["spec"]["mcp_applications"] == [{"resource": "metatables"}]
     assert resource["acts_for_requester"] is True
     steps = workflow["execution"]["steps"]

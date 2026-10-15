@@ -37,22 +37,21 @@ class ApiCallError(RuntimeError):
 
 def install_metatables_mcp(app) -> None:
     """Serve the read tools at ``/mcp``; request identity must already be installed."""
-    server = Server("MetaTables", instructions=INSTRUCTIONS)
     tools = {tool.name: tool for tool in TOOLS}
 
-    @server.list_tools()
-    async def list_tools() -> list[types.Tool]:
-        # `_meta` is the field's wire alias; `meta=` would be dropped as an unknown key.
-        return [types.Tool(name=tool.name, title=tool.label, description=tool.description,
-                           inputSchema=tool.parameters,
-                           **{"_meta": {TIMEOUT_META_KEY: tool.timeout_seconds}}) for tool in TOOLS]
+    async def list_tools(ctx, params) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=[
+            types.Tool(name=tool.name, title=tool.label, description=tool.description,
+                       input_schema=tool.parameters, meta={TIMEOUT_META_KEY: tool.timeout_seconds})
+            for tool in TOOLS
+        ])
 
-    @server.call_tool()
-    async def call_tool(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-        tool = tools.get(name)
+    async def call_tool(ctx, params: types.CallToolRequestParams) -> types.CallToolResult:
+        tool = tools.get(params.name)
         if tool is None:
-            raise ValueError(f"Unknown tool: {name}.")
-        assertion = server.request_context.request.headers.get(ASSERTION_HEADER)
+            raise ValueError(f"Unknown tool: {params.name}.")
+        arguments: dict[str, Any] = dict(params.arguments or {})
+        assertion = ctx.request.headers.get(ASSERTION_HEADER)
         loop = asyncio.get_running_loop()
 
         def api(method: str, path: str, *, params: dict | None = None, json: Any = None) -> Any:
@@ -67,9 +66,10 @@ def install_metatables_mcp(app) -> None:
             result = {"error": str(exc)}
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=json.dumps(result, default=str))],
-            isError="error" in result,
+            is_error="error" in result,
         )
 
+    server = Server("MetaTables", instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call_tool)
     manager = StreamableHTTPSessionManager(app=server, json_response=True, stateless=True)
     install_mcp(app, manager.handle_request, lifespan=manager.run)
 
