@@ -364,3 +364,39 @@ def test_check_policy_change_applies_only_grant_difference_and_one_manifest_writ
     ]
     assert len(s.updates) == 1
     assert s.session.get(SQLSecurityState, 1).manifest == s.expected
+
+
+@pytest.mark.parametrize("count", [2, 20])
+def test_policy_refresh_queries_do_not_grow_with_tables(count):
+    from metatables.api.backend.backends.access import DatabaseAccess
+    from metatables.api.backend.persistence.models import Base, MetaTable, SQLTablePolicy
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    source = SimpleNamespace(uid=uuid4(), connection=SimpleNamespace(default_schema="public"))
+    with Session(engine) as session:
+        for n in range(count):
+            table = MetaTable(uid=uuid4(), data_source_uid=source.uid, kind="relational",
+                              management_mode="platform_managed", schema_management_mode="alembic_managed",
+                              protect_from_deletion=True, provisioning_status="active",
+                              physical_schema="public", physical_table_name=f"t{n}", identifier=f"t{n}")
+            session.add(table)
+            session.flush()
+            session.add(SQLTablePolicy(table_uid=table.uid, schema_name="public", table_name=f"t{n}",
+                                       writable=False, cascade_targets=[]))
+        session.commit()
+
+    class Access(DatabaseAccess):
+        def inspect_tables(self, connection, tables):
+            return {table.uid: (False, set()) for table in tables}
+
+    statements = []
+    event.listen(engine, "before_cursor_execute",
+                 lambda connection, cursor, statement, *args: statements.append(statement))
+    access = Access(SimpleNamespace(source=source, catalog=SimpleNamespace(
+        registration_schema=lambda source, name: name or "public")))
+    with Session(engine) as session:
+        access.refresh_policies(session)
+    # One read of the tables and one of their policies; unchanged policies write nothing.
+    assert len(statements) == 2
+    engine.dispose()

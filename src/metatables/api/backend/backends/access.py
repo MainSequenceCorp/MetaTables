@@ -182,15 +182,18 @@ class DatabaseAccess:
             policies = policies.where(SQLTablePolicy.table_uid.in_(tables))
         tables = list(session.scalars(query))
         current = {t.uid for t in tables}
-        for old in session.scalars(policies):
-            if old.table_uid not in current:
+        # Hold the loaded rows: the session's identity map keeps unmodified rows
+        # only weakly, so looking each up again would cost a query per table.
+        existing = {policy.table_uid: policy for policy in session.scalars(policies)}
+        for uid, old in existing.items():
+            if uid not in current:
                 session.delete(old)
         inspected = self.inspect_tables(
             session.connection(), [t for t in tables if t.provisioning_status == "active"]
         )
         for table in tables:
             if table.provisioning_status != "active":
-                old = session.get(SQLTablePolicy, table.uid)
+                old = existing.get(table.uid)
                 if old:
                     session.delete(old)
                 continue
@@ -201,7 +204,7 @@ class DatabaseAccess:
                 and table.alembic_version_meta_table_uid is None
             ):
                 writable = False
-            policy = session.get(SQLTablePolicy, table.uid)
+            policy = existing.get(table.uid)
             if policy is None:
                 policy = SQLTablePolicy(table_uid=table.uid)
                 session.add(policy)
