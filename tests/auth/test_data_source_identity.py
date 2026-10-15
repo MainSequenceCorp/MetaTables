@@ -33,7 +33,7 @@ def test_deployment_registers_the_declared_runtime_and_follows_its_declaration(t
     # and schema-access setup, which the engine contract tests cover separately.
     monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
     monkeypatch.setattr("metatables.api.backend.backends.registry.backend_for", lambda source:
-        SimpleNamespace(access=SimpleNamespace(initialize=lambda session: None)))
+        SimpleNamespace(access=SimpleNamespace(initialize=lambda session, revisions: None)))
 
     def inspect_registration(*, validate_schema=True):
         with bootstrap.factory() as session:
@@ -86,7 +86,7 @@ def test_setup_reports_the_database_privilege_error_without_sql_or_parameters(tm
     # A TimescaleDB runtime whose extension objects belong to the superuser.
     denied = SimpleNamespace(pgcode="42501", diag=SimpleNamespace(message_primary="permission denied for table job_errors"))
 
-    def initialize(session):
+    def initialize(session, revisions):
         raise ProgrammingError('REVOKE ALL ON ALL TABLES IN SCHEMA "_timescaledb_internal" FROM PUBLIC',
                                {"password": "do-not-show"}, denied)
 

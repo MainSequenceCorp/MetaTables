@@ -18,7 +18,7 @@ class SQLiteAccess(DatabaseAccess):
     def cancel(self, connection, cursor):
         connection.interrupt()
 
-    def initialize(self, session):
+    def initialize(self, session, *, revisions=None):
         state = session.get(SQLSecurityState, 1)
         if state is None:
             state = SQLSecurityState(id=1, ready=True, pending=True, manifest={})

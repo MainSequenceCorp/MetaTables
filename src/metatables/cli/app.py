@@ -257,6 +257,22 @@ def _upgrade_runtime() -> dict:
     return deploy_runtime_database(resolve_sdk_user_identity().user_uid)
 
 
+@runtime.command("check-security")
+def runtime_check_security(
+    trigger: str = typer.Option("schedule", "--trigger", help="schedule or admin; recorded with the outcome."),
+) -> None:
+    """Run the full database security check on the runtime database this deployment declares."""
+    if trigger not in {"schedule", "admin"}:
+        raise typer.BadParameter("Use schedule or admin.", param_hint="--trigger")
+    _execute(lambda: _check_runtime_security(trigger))
+
+
+def _check_runtime_security(trigger: str) -> dict:
+    # The daily security check Job; the Admin starts it with --trigger admin (ADR 0023).
+    from metatables.api.app.bootstrap import check_runtime_security
+    return check_runtime_security(trigger)
+
+
 @contextmanager
 def _client_transport():
     """Configure only MetaTables models; do not redirect SDK platform calls."""

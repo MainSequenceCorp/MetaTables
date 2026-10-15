@@ -133,6 +133,7 @@ class RecordingConnection:
         self.round_trips = 0
         self.roles, self.state = list(roles), list(state)
         self.engine = SimpleNamespace(hide_parameters=False)
+        self.info = {}
 
     def exec_driver_sql(self, statement):
         # A batch sends its statements, separated by ";\n", in one round trip.

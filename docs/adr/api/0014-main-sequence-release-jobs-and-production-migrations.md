@@ -37,6 +37,11 @@ Every run executes the same steps:
    next deployment. The conditional reconciliation amendment below replaces
    unconditional rebuilding on every deployment.
 
+[ADR 0023](0023-daily-security-check.md) (2026-10-15) narrows step 4: the Job sets
+up the owner role, sets login passwords again after a rotation and applies pending
+changes. It runs the full security check only on first setup or after system
+migrations; a daily Job runs it otherwise.
+
 The first deployment therefore initializes the database. A missing declaration
 or Secret, an unreachable database or unmet prerequisites fail the Job and block
 the rollout. The deployment workflow is the authority, so no admin caller is
@@ -96,6 +101,9 @@ The security-state row stays locked until commit to serialize with catalog
 changes and caller admission.
 
 All registered table policies are freshly checked even on the unchanged path.
+(Superseded by [ADR 0023](0023-daily-security-check.md): an unchanged deployment no
+longer checks table policies, compares grants or probes logins; the daily security
+check does.)
 Unchanged table owners and `PUBLIC` grants cause no ownership/revoke writes.
 Policies and grant differences still apply when a trigger or catalog change
 affects access. Grants changed outside MetaTables are found by the comparison

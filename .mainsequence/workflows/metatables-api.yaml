@@ -32,6 +32,9 @@ resources:
       resources:
         - key: metatables-analyst-agent
           level: view
+        # The Admin's "Run security check now" starts the daily check (ADR 0023).
+        - key: check-security
+          level: edit
 
   - key: metatables-analyst-agent
     kind: harness_agent
@@ -71,6 +74,30 @@ resources:
       automatic_redeployment:
         enabled: true
         tag_regex: null
+    access:
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          level: view
+
+  # The full database security check, outside the deployment (ADR 0023). Not a
+  # workflow step: every push activates its image, and it skips while the
+  # database still awaits that image's system migrations.
+  - key: check-security
+    kind: job
+    spec:
+      name: MetaTables security check
+      execution_path: jobs/check_security.py
+      cpu_request: "1"
+      memory_request: "1"
+      max_runtime_seconds: 1800
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+      task_schedule:
+        schedule:
+          type: crontab
+          # Daily at 03:00 UTC.
+          expression: "0 3 * * *"
     access:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE

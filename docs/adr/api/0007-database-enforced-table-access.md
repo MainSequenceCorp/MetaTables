@@ -74,6 +74,12 @@
 > login may grant them. Login passwords are set again only on credential
 > rotation, failed login validation, pending or uninitialized state.
 
+> Amendment (2026-10-15, [ADR 0023](0023-daily-security-check.md)): The full sweep
+> no longer runs in every deployment's migration Job. It runs as a daily Job, which
+> administrators can also start from the Admin; the admin repair that paused caller
+> SQL is removed. A deployment runs it only on first setup or after system migrations,
+> so grants changed outside MetaTables are repaired within a day.
+
 > Amendment (2026-10-09): [ADR 0022](0022-concurrent-requests-and-connection-reuse.md)
 > reuses login-role connections within a pod, only by the login role that opened them
 > and never through `SET ROLE`; no session state carries over from one use to the next.

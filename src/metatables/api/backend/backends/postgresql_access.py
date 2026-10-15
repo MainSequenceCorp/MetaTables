@@ -72,6 +72,14 @@ STATE = (
     "WHERE d.datname = current_database() AND (" + OWNED.format(owner="d.datdba")
     + " OR has_database_privilege(d.oid, 'CONNECT WITH GRANT OPTION'))"
 )
+# A full check counts every statement it sends on its connection, for its record.
+SENT = "metatables_security_statements"
+
+
+def _counted(connection, count):
+    if SENT in connection.info:
+        connection.info[SENT] += count
+    return count
 
 
 class PostgreSQLAccess(DatabaseAccess):
@@ -99,36 +107,80 @@ class PostgreSQLAccess(DatabaseAccess):
             problems.append(f'{login} cannot create tables in schema "{schema}"')
         return problems
 
-    def initialize(self, session):
+    def initialize(self, session, *, revisions=None):
+        """What a deployment needs before the new release serves, and nothing more (ADR 0023).
+
+        The first setup, and a deployment whose system migrations moved the
+        catalog to new ``revisions``, run the full check: those migrations change
+        catalog rows without the hooks that keep grants in step. A rotated
+        DataSource password sets every login password again, and pending changes
+        are applied. Grants changed outside MetaTables are the daily check's.
+        """
         self.identity_secret()
         connection = session.connection()
-        # Serialize this evidence with catalog mutations and caller admission.
-        # Refresh after acquiring the singleton lock, even if the ORM had read it.
+        # Serialize with catalog mutations and caller admission. Refresh after
+        # acquiring the singleton lock, even if the ORM had read it.
         with bootstrap_phase("security_lock_wait"):
             state = session.get(SQLSecurityState, 1, with_for_update=True, populate_existing=True)
         manifest = (state.manifest if state else None) or {}
-        with bootstrap_phase("credential_validation"):
-            if state is None or not state.ready:
-                reason = "not_initialized"
-            elif state.pending:
-                reason = "pending_reconciliation"
-            elif manifest.get("credentials") != self.credential_revision():
-                reason = "credential_rotation"
-            elif not self.logins_valid(session):
-                reason = "login_validation_requires_repair"
-            else:
-                reason = None
+        first = state is None or not state.ready or "roles" not in manifest
+        migrated = revisions is not None and manifest.get("revisions") != sorted(revisions)
+        rotated = manifest.get("credentials") != self.credential_revision()
         self._send(connection, self._owner_role_statements(connection))
         if state is None:
             state = SQLSecurityState(id=1, ready=True, pending=True, manifest={})
             session.add(state)
         state.ready = True
         session.flush()
-        # Deployment and the admin repair compare the database with the plan and
-        # change only what differs; login passwords are set only when needed.
-        sent = self.reconcile(session, inspect_objects=True, passwords=reason is not None)
-        logger.info("Deployment security reconciliation: %s statements (passwords %s)",
-                    sent, f"set, reason {reason}" if reason else "verified")
+        if first or migrated:
+            sent = self.reconcile(session, inspect_objects=True, passwords=first or rotated, revisions=revisions)
+            path = "full check after " + ("first setup" if first else "system migrations")
+        else:
+            sent = self._reset_passwords(session, state) if rotated else 0
+            if state.pending:
+                sent += self.reconcile(session)
+            path = "setup only" + (", passwords set after rotation" if rotated else "")
+        logger.info("Deployment security: %s, %s statements", path, sent)
+
+    def check(self, session, *, revisions=None):
+        """The full check: repair whatever differs from the plan, outside changes included (ADR 0023).
+
+        Returns the number of statements sent; zero means nothing differed.
+        """
+        self.identity_secret()
+        # The login probe only reads and opens a connection per login: run it
+        # before taking the lock that makes caller admission wait.
+        logins_valid = self.logins_valid(session)
+        connection = session.connection()
+        with bootstrap_phase("security_lock_wait"):
+            state = session.get(SQLSecurityState, 1, with_for_update=True, populate_existing=True)
+        manifest = (state.manifest if state else None) or {}
+        first = state is None or not state.ready or "roles" not in manifest
+        rotated = manifest.get("credentials") != self.credential_revision()
+        connection.info[SENT] = 0
+        try:
+            self._send(connection, self._owner_role_statements(connection))
+            if state is None:
+                state = SQLSecurityState(id=1, ready=True, pending=True, manifest={})
+                session.add(state)
+            state.ready = True
+            session.flush()
+            self.reconcile(session, inspect_objects=True, passwords=first or rotated or not logins_valid,
+                           revisions=revisions)
+            return connection.info[SENT]
+        finally:
+            connection.info.pop(SENT, None)
+
+    def _reset_passwords(self, session, state):
+        """A rotated DataSource password changes every login's derived password."""
+        connection = session.connection()
+        manifest = state.manifest or {}
+        logins = {name for name, definition in manifest.get("roles", {}).items() if definition.get("login")}
+        statements, credentials = self._roles(connection, logins, logins, passwords=True)
+        sent = self._send(connection, statements) + self._set_passwords(connection, credentials)
+        state.manifest = {**manifest, "credentials": self.credential_revision()}
+        session.flush()
+        return sent
 
     def credential_revision(self):
         # A domain-separated checksum, never the database password or a login's
@@ -165,7 +217,7 @@ class PostgreSQLAccess(DatabaseAccess):
         """Send statements that return nothing in batches, one round trip each (MetaTables #66)."""
         for start in range(0, len(statements), STATEMENT_BATCH):
             connection.exec_driver_sql(";\n".join(statements[start:start + STATEMENT_BATCH]))
-        return len(statements)
+        return _counted(connection, len(statements))
 
     def _owner_role_statements(self, connection):
         """``mt_owner`` is a plain role this login belongs to; return only the changes it needs."""
@@ -235,7 +287,7 @@ class PostgreSQLAccess(DatabaseAccess):
                 text(f"ALTER ROLE {quote(name)} LOGIN VALID UNTIL 'infinity' PASSWORD :password"),
                 {"password": self.password(name)},
             )
-        return len(names)
+        return _counted(connection, len(names))
 
     def owned_schemas(self, connection):
         return connection.exec_driver_sql(
@@ -417,7 +469,9 @@ class PostgreSQLAccess(DatabaseAccess):
             "))"
         )).scalar()
 
-    def reconcile(self, session, *, inspect_objects=False, tables=None, full=None, passwords=False):
+    def reconcile(self, session, *, inspect_objects=False, tables=None, full=None, passwords=False,
+                  revisions=None):
+        """``revisions``: the system migration heads a full check runs at, kept in the manifest."""
         state = session.get(SQLSecurityState, 1)
         if state is None or not state.ready:
             raise SQLExecutionError(code="sql_security_not_initialized")
@@ -439,6 +493,9 @@ class PostgreSQLAccess(DatabaseAccess):
             sent = self.apply(session, desired, manifest, full=full, passwords=passwords)
         desired.update(objects=self.object_fingerprint(connection),
                        credentials=self.credential_revision() if full else manifest.get("credentials"))
+        revisions = sorted(revisions) if revisions is not None else manifest.get("revisions")
+        if revisions is not None:
+            desired["revisions"] = revisions
         self.save_manifest(session, state, desired)
         return sent
 

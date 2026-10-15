@@ -1,0 +1,10 @@
+# Generated release notes (`gh release create --generate-notes`).
+changelog:
+  categories:
+    # A deployment does not apply these; run the security check after deploying (ADR 0023).
+    - title: "Access rule changes: run the security check after deploying"
+      labels:
+        - access-rules
+    - title: Other changes
+      labels:
+        - "*"

@@ -31,6 +31,16 @@ Development releases are selected explicitly:
 python -m pip install --pre mainsequence-metatable
 ```
 
+## Access rule changes
+
+A deployment does not apply a change to how MetaTables computes access; the daily
+security check, or an administrator running it, does
+([ADR 0023](../adr/api/0023-daily-security-check.md)). Access rules are `plan()`, the
+table policy checks, the grant and revoke statements, routine securing and the owner
+role in `src/metatables/api/backend/backends/`. Label a pull request that changes them
+`access-rules`. `.github/release.yml` lists such pull requests under "Access rule
+changes: run the security check after deploying" in the generated release notes.
+
 ## Release prerequisites
 
 MetaTables and the Main Sequence SDK use the MIT License. Package metadata

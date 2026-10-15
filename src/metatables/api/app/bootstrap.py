@@ -445,7 +445,8 @@ class RuntimeBootstrap:
                         from metatables.api.backend.backends.registry import backend_for
                         session.flush()
                     with bootstrap_phase("security_reconciliation"):
-                        backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(session)
+                        backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(
+                            session, revisions=self.expected)
                     with bootstrap_phase("credential_store"):
                         credentials = bind_store(self.credential_store, session, user_uid)
                         if hasattr(credentials, "initialize"):
@@ -584,8 +585,9 @@ def deploy_runtime_database(user_uid):
     """The deployment gate: verify, migrate and register the declared runtime database.
 
     The workflow's migration Job runs this from the candidate image before the
-    API rolls out, every time; any failure blocks the rollout. Access setup is
-    freshly checked too; drift and rotated credentials are repaired as needed.
+    API rolls out, every time; any failure blocks the rollout. It sets up access
+    only as far as the new release needs (a rotated password, pending changes, a
+    full check after system migrations); outside drift is the daily check's.
     """
     from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
     from metatables.api.app.runtime import RuntimeConfig
@@ -601,6 +603,41 @@ def deploy_runtime_database(user_uid):
         revisions = sorted(target.current)
         status = "initialized" if not previous else "upgraded" if previous != revisions else "up_to_date"
         return dict(status=status, previous_revisions=previous, revisions=revisions, data_source_uid=str(target.uid))
+    finally:
+        target.close()
+
+
+def check_runtime_security(trigger="schedule"):
+    """The daily security check Job, which the Admin can also start (ADR 0023).
+
+    It holds the bootstrap lock, so it waits for a running migration, and skips
+    while the declared database still awaits this image's migrations: a run that
+    lands mid-rollout never checks one release's catalog with another's rules.
+    Any other state that is not ready fails the run.
+    """
+    from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
+    from metatables.api.app.runtime import RuntimeConfig
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.operations.security_check import run_security_check
+    target = RuntimeBootstrap(RuntimeConfig(local_mode=False, configuration_path=DEPLOYMENT_CONFIGURATION), None)
+    try:
+        candidate = target.initial_candidate()
+        if candidate is None:
+            raise BootstrapError(target.error)
+        target.configure(candidate, None, validate_schema=False, inspect_database=False)
+        engine = target.open_engine()
+        if engine is None:
+            return dict(status="skipped", reason="migration_required")
+        with target.backend.catalog.bootstrap_lock(engine):
+            target.inspect(validate_schema=False)
+            if target.status == "migration_required":
+                return dict(status="skipped", reason="migration_required")
+            if target.status != "ready":
+                raise BootstrapError(target.error or f"The runtime database is {target.status}.")
+            access = backend_for(replace(target.backend.source, uid=target.uid)).access
+            with bootstrap_phase("security_check"), target.factory() as session:
+                record = run_security_check(session, access, trigger=trigger, revisions=target.current)
+        return dict(status=record["outcome"], statements=record["statements"], revisions=sorted(target.current))
     finally:
         target.close()
 

@@ -505,9 +505,11 @@ def test_postgresql_createrole_without_superuser(engine, source):
         limited.dispose()
 
 
-def test_admin_repair_failure_keeps_sql_disabled(
+def test_failed_security_check_is_recorded_and_never_pauses_sql(
     api_client, source, backend, physical_table, monkeypatch
 ):
+    from metatables.api.app.routes.security import security_check_starter
+    from metatables.api.backend.operations.security_check import run_security_check
     from metatables.api.backend.persistence.models import SQLSecurityState
 
     registered = api_client.http.post(
@@ -532,33 +534,48 @@ def test_admin_repair_failure_keeps_sql_disabled(
         },
     )
     assert registered.status_code == 201, registered.text
+    outcomes = []
+
+    def job():
+        # The daily check Job, run in-process: Hosted starts it on the platform (ADR 0023).
+        with api_client.factory() as session:
+            try:
+                outcomes.append(run_security_check(session, backend.access, trigger="admin")["outcome"])
+            except RuntimeError:
+                outcomes.append("failed")
+        return {"job_uid": "test", "requested_at": "now"}
+
+    api_client.app.dependency_overrides[security_check_starter] = lambda: job
     access_type = type(backend.access)
-    original = access_type.initialize
+    original = access_type.check
 
-    def interrupted(self, session):
-        raise RuntimeError("injected permission repair interruption")
+    def interrupted(self, session, **kwargs):
+        raise RuntimeError("injected security check interruption")
 
-    monkeypatch.setattr(access_type, "initialize", interrupted)
-    result = api_client.http.post("/security/reconcile/")
-    assert result.status_code == 503
+    monkeypatch.setattr(access_type, "check", interrupted)
+    assert api_client.http.post("/security/checks/").status_code == 202
     with api_client.factory() as session:
-        assert not session.get(SQLSecurityState, 1).ready
+        state = session.get(SQLSecurityState, 1)
+        assert state.ready and state.last_check["outcome"] == "failed"
     query = {
         "data_source_uid": str(source.uid),
         "sql": "SELECT COUNT(*) AS total FROM observations",
     }
-    assert api_client.http.post("/meta-tables/run-query/", json=query).status_code == 503
-    monkeypatch.setattr(access_type, "initialize", original)
-    assert api_client.http.post("/security/reconcile/").status_code == 200
-    restored = api_client.http.post("/meta-tables/run-query/", json=query)
-    assert restored.status_code == 200, restored.text
-    assert restored.json()["results"] == [{"total": 0}]
+    # A failed check never pauses caller SQL.
+    allowed = api_client.http.post("/meta-tables/run-query/", json=query)
+    assert allowed.status_code == 200, allowed.text
+    monkeypatch.setattr(access_type, "check", original)
+    assert api_client.http.post("/security/checks/").status_code == 202
+    assert outcomes[0] == "failed" and outcomes[1] in {"passed", "repaired"}
+    checked = api_client.http.post("/meta-tables/run-query/", json=query)
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["results"] == [{"total": 0}]
     from metatables.api.app.auth.boundary import trusted_actor_facts
 
     api_client.app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
         api_client.user, True, frozenset(), False
     )
-    assert api_client.http.post("/security/reconcile/").status_code == 403
+    assert api_client.http.post("/security/checks/").status_code == 403
 
 
 def test_namespace_deletion_revokes_inherited_database_access(engine, backend, secured):

@@ -24,7 +24,7 @@ def literal(value):
 
 
 class HostedAccess(DatabaseAccess):
-    def initialize(self, session):
+    def initialize(self, session, *, revisions=None):
         self.identity_secret()
         self.secure_defaults(session.connection())
         state = session.get(SQLSecurityState, 1)

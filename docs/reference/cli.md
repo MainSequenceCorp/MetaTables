@@ -26,6 +26,7 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables migrations revision` | --message/-m, --autogenerate, --provider, --rev-id, --head, --timeout, --ttl-seconds, --sqlalchemy-url, --json | Create a normal Alembic revision for the selected provider. |
 | `metatables migrations scaffold` | --package, --namespace, --metadata, --module, --code-repository-root, --source-root, --base, --models, --alembic-version-name, --alembic-version-identifier, --alembic-version-schema, --alembic-version-table-name, --force, --json | Create a MetaTables migration package skeleton. |
 | `metatables migrations upgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic upgrade and finalize its catalog tables. |
+| `metatables runtime check-security` | --trigger | Run the full database security check on the runtime database this deployment declares. |
 | `metatables runtime initialize` |  | Explicitly apply a Local API's system migrations; hosted deployments migrate their declared database. |
 | `metatables runtime status` |  | Read bootstrap state and effective runtime, including before initialization. |
 | `metatables runtime upgrade` |  | Verify, migrate and register the runtime database this deployment declares, before a rollout. |

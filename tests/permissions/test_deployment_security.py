@@ -1,4 +1,4 @@
-"""Deployment security compares the database with the plan; no drift means no writes.
+"""Deployment setup does only what a new release needs; the daily check repairs the rest (ADR 0023).
 
 Use a real disposable SQLite ORM transaction and a recording PostgreSQL
 connection. No server/container is required by this focused contract test.
@@ -23,6 +23,8 @@ from tests.permissions.test_incremental_security import (
 )
 
 PASSWORD = "ALTER ROLE \"login_a\" LOGIN VALID UNTIL 'infinity' PASSWORD :password"
+REVISIONS = ["0013_security_check"]
+GRANT = 'GRANT SELECT ON TABLE "public"."prices" TO "ns_r"'
 
 
 @pytest.fixture
@@ -38,7 +40,8 @@ def security(monkeypatch):
     monkeypatch.setattr(adapter, "refresh_policies", lambda session, **kwargs: checks.append("policies"))
     monkeypatch.setattr(adapter, "secure_routines", lambda *args: checks.append("routines"))
     monkeypatch.setattr(adapter, "logins_valid", lambda session: checks.append("logins") or True)
-    expected = {**deepcopy(BASE), "objects": "objects", "credentials": adapter.credential_revision()}
+    expected = {**deepcopy(BASE), "objects": "objects", "credentials": adapter.credential_revision(),
+                "revisions": REVISIONS}
     with Session(engine) as session:
         session.add(SQLSecurityState(id=1, ready=True, pending=False, manifest=deepcopy(expected)))
         session.commit()
@@ -48,8 +51,12 @@ def security(monkeypatch):
             if statement.startswith("UPDATE sql_security_state"):
                 updates.append(statement)
 
-        proxy = SimpleNamespace(get=session.get, add=session.add, flush=session.flush,
-                                connection=lambda: connection)
+        def get(*args, **kwargs):
+            if kwargs.get("with_for_update"):
+                checks.append("lock")
+            return session.get(*args, **kwargs)
+
+        proxy = SimpleNamespace(get=get, add=session.add, flush=session.flush, connection=lambda: connection)
         yield SimpleNamespace(adapter=adapter, session=session, proxy=proxy, checks=checks,
                               updates=updates, connection=connection, expected=expected)
     engine.dispose()
@@ -60,53 +67,68 @@ def prices_select(connection):
                 if row.object_name == "prices" and row.privilege == "SELECT")
 
 
-def test_unchanged_deployment_compares_without_writes(security):
+def deploy(s, revisions=REVISIONS):
+    s.checks.clear()
+    s.adapter.initialize(s.proxy, revisions=revisions)
+    s.session.commit()
+
+
+def test_unchanged_deployment_reads_nothing_and_writes_nothing(security):
     s = security
     for _ in range(2):
-        s.adapter.initialize(s.proxy)
-        s.session.commit()
-    assert s.checks == ["logins", "routines", "policies"] * 2
-    assert s.connection.changes() == s.updates == []
+        deploy(s)
+        # No login probe, routine sweep, table policies or grant comparison.
+        assert s.checks == ["lock"]
+    assert s.connection.statements == s.updates == []
     assert s.session.get(SQLSecurityState, 1).manifest == s.expected
 
 
-@pytest.mark.parametrize("damage", ["grant", "credentials", "pending", "unready", "legacy", "password"])
-def test_drift_rotation_and_legacy_state_repair_then_converge(security, monkeypatch, damage):
+@pytest.mark.parametrize("cause", ["system_migrations", "first_setup", "no_recorded_revisions"])
+def test_first_setup_and_system_migrations_run_the_full_check_once(security, cause):
     s = security
     state = s.session.get(SQLSecurityState, 1)
-    removed = prices_select(s.connection)
-    if damage == "grant":
-        s.connection.state.remove(removed)
-    elif damage == "credentials":
-        state.manifest = {**state.manifest, "credentials": "old"}
-    elif damage == "pending":
-        state.pending = True
-    elif damage == "unready":
+    revisions = REVISIONS
+    if cause == "system_migrations":
+        # System migrations change catalog rows without the hooks that keep grants in step.
+        revisions = ["0014_next"]
+    elif cause == "first_setup":
         state.ready = False
-    elif damage == "legacy":
-        state.manifest = deepcopy(BASE)
-    elif damage == "password":
-        monkeypatch.setattr(s.adapter, "logins_valid", lambda session: False)
-    s.session.commit()
-    s.updates.clear()
-    s.adapter.initialize(s.proxy)
-    s.session.commit()
-    if damage == "grant":
-        # Only the drifted grant is restored; no password is set.
-        assert s.connection.changes() == ['GRANT SELECT ON TABLE "public"."prices" TO "ns_r"']
-        s.connection.state.append(removed)
     else:
-        assert s.connection.changes() == [PASSWORD]
-    assert s.session.get(SQLSecurityState, 1).manifest == s.expected
-    monkeypatch.setattr(s.adapter, "logins_valid", lambda session: True)
-    s.connection.statements.clear()
-    s.updates.clear()
-    s.adapter.initialize(s.proxy)
+        state.manifest = {key: value for key, value in s.expected.items() if key != "revisions"}
     s.session.commit()
-    assert s.connection.changes() == s.updates == []
+    s.updates.clear()
+    deploy(s, revisions)
+    assert s.checks == ["lock", "routines", "policies"]
+    # Only the first setup sets login passwords; the database already matches the plan.
+    assert s.connection.changes() == ([PASSWORD] if cause == "first_setup" else [])
+    assert s.session.get(SQLSecurityState, 1).manifest == {**s.expected, "revisions": revisions}
+    s.connection.statements.clear()
+    deploy(s, revisions)
+    assert s.checks == ["lock"] and s.connection.statements == []
 
 
-def test_failed_repair_does_not_checkpoint_success_and_retry_repairs(security, monkeypatch):
+def test_rotated_password_sets_login_passwords_without_a_full_check(security):
+    s = security
+    s.session.get(SQLSecurityState, 1).manifest = {**s.expected, "credentials": "old"}
+    s.session.commit()
+    deploy(s)
+    assert s.checks == ["lock"]
+    assert s.connection.changes() == [PASSWORD]
+    assert s.session.get(SQLSecurityState, 1).manifest == s.expected
+
+
+def test_pending_changes_are_applied_without_a_full_check(security):
+    s = security
+    s.session.get(SQLSecurityState, 1).pending = True
+    s.session.commit()
+    deploy(s)
+    assert s.checks == ["lock"]
+    assert s.connection.changes() == []
+    state = s.session.get(SQLSecurityState, 1)
+    assert not state.pending and state.manifest == s.expected
+
+
+def test_failed_password_reset_does_not_checkpoint_and_the_retry_repairs(security, monkeypatch):
     s = security
     s.session.get(SQLSecurityState, 1).manifest = {**s.expected, "credentials": "old"}
     s.session.commit()
@@ -117,29 +139,61 @@ def test_failed_repair_does_not_checkpoint_success_and_retry_repairs(security, m
     original = s.adapter._set_passwords
     monkeypatch.setattr(s.adapter, "_set_passwords", fail)
     with pytest.raises(SQLExecutionError):
-        s.adapter.initialize(s.proxy)
+        s.adapter.initialize(s.proxy, revisions=REVISIONS)
     s.session.rollback()
     assert s.session.get(SQLSecurityState, 1).manifest["credentials"] == "old"
     monkeypatch.setattr(s.adapter, "_set_passwords", original)
     s.connection.statements.clear()
-    s.adapter.initialize(s.proxy)
-    s.session.commit()
+    deploy(s)
     assert s.connection.changes() == [PASSWORD]
     assert s.session.get(SQLSecurityState, 1).manifest == s.expected
 
 
-def test_outside_drift_is_left_to_the_next_deployment(security):
+def test_outside_drift_is_left_to_the_daily_check(security):
     s = security
     s.connection.state.remove(prices_select(s.connection))
-    # A catalog change applies only what it changed.
+    # A catalog change applies only what it changed, and a deployment does not sweep.
     s.adapter.reconcile(s.proxy)
-    s.session.commit()
+    deploy(s)
     assert s.connection.changes() == []
-    s.adapter.initialize(s.proxy)
-    assert s.connection.changes() == ['GRANT SELECT ON TABLE "public"."prices" TO "ns_r"']
+    assert s.adapter.check(s.proxy, revisions=REVISIONS) == 1
+    assert s.connection.changes() == [GRANT]
 
 
-def test_fresh_login_failure_requires_repair_but_network_failure_fails_closed(security, monkeypatch):
+@pytest.mark.parametrize(("damage", "changes"), [
+    ("none", []), ("grant", [GRANT]), ("credentials", [PASSWORD]), ("password", [PASSWORD]),
+])
+def test_check_probes_logins_before_the_lock_and_counts_its_repairs(security, monkeypatch, damage, changes):
+    s = security
+    if damage == "grant":
+        s.connection.state.remove(prices_select(s.connection))
+    elif damage == "credentials":
+        s.session.get(SQLSecurityState, 1).manifest = {**s.expected, "credentials": "old"}
+        s.session.commit()
+    elif damage == "password":
+        monkeypatch.setattr(s.adapter, "logins_valid", lambda session: s.checks.append("logins") and False)
+    s.updates.clear()
+    assert s.adapter.check(s.proxy, revisions=REVISIONS) == len(changes)
+    s.session.commit()
+    # The probe opens a connection per login, so it runs before callers must wait.
+    assert s.checks == ["logins", "lock", "routines", "policies"]
+    assert s.connection.changes() == changes
+    assert s.session.get(SQLSecurityState, 1).manifest == s.expected
+    assert len(s.updates) == (1 if damage == "credentials" else 0)
+
+
+def test_check_restores_a_missing_security_state(security):
+    s = security
+    s.session.delete(s.session.get(SQLSecurityState, 1))
+    s.session.commit()
+    assert s.adapter.check(s.proxy, revisions=REVISIONS) == 1
+    s.session.commit()
+    state = s.session.get(SQLSecurityState, 1)
+    assert state.ready and not state.pending and state.manifest == s.expected
+    assert s.connection.changes() == [PASSWORD]
+
+
+def test_check_login_network_failure_fails_closed(security, monkeypatch):
     from metatables.api.backend.backends.adapters import postgresql_connection as adapter
     from metatables.api.backend.backends.postgresql_access import PostgreSQLAccess
 
@@ -159,12 +213,12 @@ def test_fresh_login_failure_requires_repair_but_network_failure_fails_closed(se
     assert s.adapter.logins_valid(s.proxy) is False
     error.sqlstate = None
     with pytest.raises(SQLExecutionError) as failure:
-        s.adapter.initialize(s.proxy)
+        s.adapter.check(s.proxy, revisions=REVISIONS)
     assert failure.value.code == "sql_identity_validation_unavailable"
     assert s.connection.changes() == s.updates == []
 
 
-def test_busy_login_conservatively_sets_passwords(security, monkeypatch):
+def test_check_busy_login_conservatively_sets_passwords(security, monkeypatch):
     from metatables.api.backend.backends.adapters import postgresql_connection as adapter
     from metatables.api.backend.backends.postgresql_access import PostgreSQLAccess
 
@@ -178,11 +232,11 @@ def test_busy_login_conservatively_sets_passwords(security, monkeypatch):
         raise Busy()
 
     monkeypatch.setattr(adapter, "validate_login", busy)
-    s.adapter.initialize(s.proxy)
+    s.adapter.check(s.proxy, revisions=REVISIONS)
     assert s.connection.changes() == [PASSWORD]
 
 
-def test_connection_authentication_error_without_sqlstate_requires_repair(security, monkeypatch):
+def test_check_connection_authentication_error_without_sqlstate_sets_passwords(security, monkeypatch):
     import psycopg
 
     from metatables.api.backend.backends.adapters import postgresql_connection as adapter
@@ -196,7 +250,7 @@ def test_connection_authentication_error_without_sqlstate_requires_repair(securi
         raise psycopg.OperationalError("test-only connection failure")
 
     monkeypatch.setattr(adapter, "validate_login", fail)
-    s.adapter.initialize(s.proxy)
+    s.adapter.check(s.proxy, revisions=REVISIONS)
     assert s.connection.changes() == [PASSWORD]
 
 
@@ -283,7 +337,7 @@ def test_failed_phase_timing_does_not_log_exception_material(caplog):
     assert "private-connection-material" not in caplog.text
 
 
-def test_fresh_policy_change_applies_only_grant_difference_and_one_manifest_write(security, monkeypatch):
+def test_check_policy_change_applies_only_grant_difference_and_one_manifest_write(security, monkeypatch):
     from tests.permissions.test_incremental_security import grant
 
     s = security
@@ -291,7 +345,8 @@ def test_fresh_policy_change_applies_only_grant_difference_and_one_manifest_writ
     desired = deepcopy(before)
     s.connection.state += [grant("ns_r", "TABLE", "public", "prices", privilege)
                            for privilege in ("INSERT", "UPDATE", "DELETE")]
-    s.session.get(SQLSecurityState, 1).manifest = {**before, **{k: s.expected[k] for k in ("objects", "credentials")}}
+    s.session.get(SQLSecurityState, 1).manifest = {
+        **before, **{k: s.expected[k] for k in ("objects", "credentials", "revisions")}}
     s.session.commit()
     s.updates.clear()
     monkeypatch.setattr(s.adapter, "plan", lambda session: deepcopy(desired))
@@ -301,7 +356,7 @@ def test_fresh_policy_change_applies_only_grant_difference_and_one_manifest_writ
         desired["privileges"] = deepcopy(BASE["privileges"])
 
     monkeypatch.setattr(s.adapter, "refresh_policies", inspect)
-    s.adapter.initialize(s.proxy)
+    assert s.adapter.check(s.proxy, revisions=REVISIONS) == 2
     s.session.commit()
     assert s.connection.changes() == [
         'REVOKE ALL ON TABLE "public"."prices" FROM "ns_r"',

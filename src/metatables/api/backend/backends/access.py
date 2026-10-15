@@ -98,7 +98,7 @@ class DatabaseAccess:
     """Backend facet for setup, mirroring and restricted session admission."""
 
     # A catalog change applies only what it changed; the full sweep stays for
-    # initialization and repair (ADR 0007, amended 2026-10-09).
+    # the first setup and the daily security check (ADRs 0007 and 0023).
     incremental = False
 
     def __init__(self, backend):
@@ -129,8 +129,18 @@ class DatabaseAccess:
         """Read-only reasons this login cannot secure the database; checked before setup."""
         return []
 
-    def initialize(self, session):
+    def initialize(self, session, *, revisions=None):
+        """Deployment setup; ``revisions`` are the system migration heads it runs at."""
         raise NotImplementedError
+
+    def check(self, session, *, revisions=None):
+        """The full check (ADR 0023): repair whatever differs from the plan.
+
+        Where initialization already is a full check, repeat it. Returns the
+        number of statements sent, or None where they are not counted.
+        """
+        self.backend.catalog.lock(session)
+        self.initialize(session, revisions=revisions)
 
     def complete(self, cursor):
         pass
