@@ -18,7 +18,11 @@ from uuid import UUID
 from fastapi import HTTPException, Request
 from mainsequence.server.caller_assertions import ASSERTION_HEADER
 
-from metatables.api.app.platform_cache import PLATFORM_FACTS_TTL_SECONDS, PlatformCache
+from metatables.api.app.platform_cache import (
+    GRANT_TEAMS_SECONDS,
+    PLATFORM_FACTS_TTL_SECONDS,
+    PlatformCache,
+)
 from metatables.api.backend.integrations.catalog_data_sources import CatalogDataSourceProvider
 from metatables.api.backend.integrations.credential_store import (
     CredentialStore,
@@ -223,6 +227,9 @@ class RuntimeState:
         default_factory=PlatformCache, repr=False, compare=False)
     agent_cache: PlatformCache[UUID, HostedAgent] = field(
         default_factory=PlatformCache, repr=False, compare=False)
+    # The teams this catalog's grants name, keyed by the local grant generation.
+    grant_teams: PlatformCache[int, frozenset[str]] = field(
+        default_factory=lambda: PlatformCache(ttl=GRANT_TEAMS_SECONDS), repr=False, compare=False)
 
     @property
     def workspace(self) -> LocalWorkspace | None:

@@ -397,6 +397,10 @@ class DatabaseAccess:
             ).encode()
         ).hexdigest()
         teams = sorted(str(t) for t in actor.active_team_uids)
+        if actor.check_teams is not None and (principal is None or principal.teams != teams):
+            # A login's stored teams change only from a fresh answer, so pods holding
+            # answers of different ages cannot flip its database roles back and forth.
+            teams = sorted(str(t) for t in actor.check_teams(0))
         if not reconcile and (state.pending or principal is None or principal.teams != teams
                               or principal.credential_revision != revision):
             raise SQLExecutionError(code="sql_admission_refresh_required")
@@ -449,7 +453,9 @@ class DatabaseAccess:
         The guard lives until the caller transaction ends. Never upgrade it:
         release the read-only transaction before exclusive reconciliation.
         """
+        from metatables.api.backend.domain.permission_rules import current_team_facts
         from metatables.transfer_contract import remaining_seconds
+        actor = current_team_facts(actor, write=write)
         for _ in range(3):
             remaining_seconds()
             session.expire_all()

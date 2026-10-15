@@ -6,8 +6,12 @@ the authenticated local SDK session. Team membership and administration facts ar
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from uuid import UUID
+
+# A write acts on a team membership answer at most this old (SDK #225).
+WRITE_MEMBERSHIP_MAX_AGE_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -16,3 +20,24 @@ class TrustedActorFacts:
     user_active: bool
     active_team_uids: frozenset[UUID]
     is_admin: bool = False
+    # Asks the platform again with a maximum answer age; None outside hosted requests.
+    check_teams: Callable[[float | None], frozenset[UUID]] | None = field(
+        default=None, compare=False, repr=False)
+
+
+def current_team_facts(actor: TrustedActorFacts, *, write: bool) -> TrustedActorFacts:
+    """The actor for one SQL admission: a write's teams at most a minute old, and at
+    most one fresh check however often the admission repeats."""
+    if actor.check_teams is None:
+        return actor
+    ask, fresh = actor.check_teams, []
+
+    def check(max_age: float | None) -> frozenset[UUID]:
+        if max_age != 0:
+            return ask(max_age)
+        if not fresh:
+            fresh.append(ask(0))
+        return fresh[0]
+
+    teams = check(WRITE_MEMBERSHIP_MAX_AGE_SECONDS) if write else actor.active_team_uids
+    return replace(actor, active_team_uids=teams, check_teams=check)

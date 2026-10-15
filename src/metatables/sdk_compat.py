@@ -36,8 +36,11 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             if not (callable(install_request_identity) and issubclass(RequestIdentityError, Exception)
                     and callable(getattr(User, "get_logged_user", None))):
                 raise ImportError("SDK FastAPI request identity is unavailable")
-            if not {"team_uids", "is_organization_admin"} <= set(RequestUserIdentity.model_fields):
-                raise ImportError("SDK request identity does not carry the caller's Team and admin facts")
+            import inspect
+            if ("is_organization_admin" not in RequestUserIdentity.model_fields
+                    or not callable(getattr(RequestUserIdentity, "in_teams", None))
+                    or "team_membership_cache_seconds" not in inspect.signature(install_request_identity).parameters):
+                raise ImportError("SDK request identity does not check Team membership on demand")
             if not callable(getattr(User, "get_requester", None)):
                 raise ImportError("SDK request identity does not name the requester of a delegated call")
     except ImportError as exc:

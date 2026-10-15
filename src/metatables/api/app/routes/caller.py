@@ -12,8 +12,9 @@ def admitted_caller(request: Request, caller: AdmittedCaller = Depends(admit_req
     """Who this request runs as: the User, Teams and admin flag the API admitted, named
     through the platform directory as that User sees it.
 
-    Hosted, the identity comes from the platform-signed caller assertion (ADR 0017);
-    Local and developer runtimes admit the developer's own SDK session.
+    Hosted, the identity comes from the platform-signed caller assertion (ADR 0017),
+    and the Teams are those MetaTables grants name that the caller belongs to (SDK
+    #225); Local and developer runtimes admit the developer's own SDK session.
     """
     config = request.app.state.runtime.config
     user = describe_user(caller.user_uid)

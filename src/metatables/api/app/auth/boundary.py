@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
 
+from metatables.api.app.auth.team_membership import request_max_age, team_checker
 from metatables.api.app.runtime import RuntimeState
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.request_timing import thread_started
@@ -22,6 +24,8 @@ class AdmittedCaller:
     environment_uid: UUID | None = None
     active_team_uids: frozenset[UUID] = frozenset()
     is_admin: bool = False
+    check_teams: Callable[[float | None], frozenset[UUID]] | None = field(
+        default=None, compare=False, repr=False)
 
 
 def admit_request(request: Request) -> AdmittedCaller:
@@ -55,13 +59,16 @@ def admit_request(request: Request) -> AdmittedCaller:
         route = getattr(request.scope.get("route"), "path", None)
         if request.method not in {"GET", "HEAD", "OPTIONS"} and route not in DELEGATED_READ_POSTS:
             raise HTTPException(403, "A call made for a person by another application can only read.")
+        check = team_checker(request, requester)
         return AdmittedCaller(
             user_uid=UUID(requester.uid), environment_uid=environment_uid,
-            active_team_uids=frozenset(UUID(uid) for uid in requester.team_uids),
+            active_team_uids=check(request_max_age(request)), check_teams=check,
         )
+    # The assertion no longer lists teams: ask about the teams MetaTables grants name.
+    check = team_checker(request, caller)
     return AdmittedCaller(
         user_uid=UUID(caller.uid), is_admin=caller.is_organization_admin,
-        active_team_uids=frozenset(UUID(uid) for uid in caller.team_uids),
+        active_team_uids=check(request_max_age(request)), check_teams=check,
         environment_uid=environment_uid,
     )
 
@@ -70,9 +77,9 @@ def logged_user():
     """Return the caller that the SDK request identity verified for this request.
 
     The SDK verifies the platform-signed caller assertion once, before any route
-    runs, and answers missing or invalid proof itself. The assertion also carries
-    the caller's active Team UIDs and admin flag, so hosted admission needs no User
-    lookup and admits people and workload Users alike. When no caller is bound, for
+    runs, and answers missing or invalid proof itself. The assertion carries the
+    caller's admin flag; team membership is asked of the platform on demand (SDK
+    #225). Admission admits people and workload Users alike. When no caller is bound, for
     example on a hosted API started without the platform's trust configuration,
     admission fails; there is no header or process-account fallback.
     """
@@ -103,7 +110,8 @@ def platform_facts(identity):
 
 def trusted_actor_facts(caller: AdmittedCaller = Depends(admit_request)) -> TrustedActorFacts:
     return TrustedActorFacts(user_uid=caller.user_uid, user_active=True,
-                             active_team_uids=caller.active_team_uids, is_admin=caller.is_admin)
+                             active_team_uids=caller.active_team_uids, is_admin=caller.is_admin,
+                             check_teams=caller.check_teams)
 
 
 def require_admin(caller: AdmittedCaller = Depends(admit_request)) -> AdmittedCaller:

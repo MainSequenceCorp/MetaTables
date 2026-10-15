@@ -49,6 +49,13 @@ def admitted(monkeypatch):
     return users
 
 
+def granting(monkeypatch, teams):
+    """The teams the catalog's grants name, without a catalog."""
+    from metatables.api.app.auth import team_membership
+
+    monkeypatch.setattr(team_membership, "grant_teams", lambda request: frozenset(teams))
+
+
 @pytest.fixture
 def hosted_entrypoint(monkeypatch):
     """Import the module the platform launcher loads, under this test's environment."""
@@ -142,12 +149,14 @@ def test_hosted_rejects_anonymous_and_invalid_callers_before_admission(platform_
         assert admitted == []
 
 
-def test_hosted_workload_caller_is_admitted_with_its_signed_facts(platform_caller_assertions, admitted):
+def test_hosted_workload_caller_is_admitted_with_its_signed_facts(platform_caller_assertions, admitted, monkeypatch):
     """Workload Users are never in the platform User directory (MetaTables #37)."""
     from metatables.api.app.auth.boundary import admit_request
 
     workload, teams = uuid4(), sorted(str(uuid4()) for _ in range(2))
+    granted = {teams[0], str(uuid4())}
     app, callers = create_app(RuntimeConfig(local_mode=False)), []
+    granting(monkeypatch, granted)
 
     def record(request: Request):
         callers.append(admit_request(request))
@@ -159,17 +168,21 @@ def test_hosted_workload_caller_is_admitted_with_its_signed_facts(platform_calle
         response = client.get(PURE_ROUTE, headers=platform_caller_assertions.headers(
             workload, team_uids=teams, is_organization_admin=admin))
         assert response.status_code == 200, response.text
+    # Only teams MetaTables grants name are asked about, once a day per person (SDK #225).
     assert [(caller.user_uid, caller.active_team_uids, caller.is_admin) for caller in callers] == [
-        (workload, frozenset(map(UUID, teams)), admin) for admin in (False, True)]
+        (workload, frozenset({UUID(teams[0])}), admin) for admin in (False, True)]
+    assert [(person, set(asked)) for person, asked in platform_caller_assertions.memberships] == [
+        (str(workload), granted)]
     assert admitted == [workload, workload]
 
 
-def test_hosted_delegated_call_reads_as_its_requester_only(platform_caller_assertions, admitted):
+def test_hosted_delegated_call_reads_as_its_requester_only(platform_caller_assertions, admitted, monkeypatch):
     """An Agent's call for a person has that person's grants, no admin flag, and reads only (ADR 0020)."""
     from metatables.api.app.auth.boundary import admit_request
 
     agent, person, teams = uuid4(), uuid4(), sorted(str(uuid4()) for _ in range(2))
     app, callers = create_app(RuntimeConfig(local_mode=False)), []
+    granting(monkeypatch, set(teams))
 
     def record(request: Request):
         callers.append(admit_request(request))
@@ -184,6 +197,8 @@ def test_hosted_delegated_call_reads_as_its_requester_only(platform_caller_asser
     assert client.get(PURE_ROUTE, headers=delegated).status_code == 200
     assert (callers[-1].user_uid, callers[-1].active_team_uids, callers[-1].is_admin) == (
         person, frozenset(map(UUID, teams)), False)
+    # The person's membership is asked, never the acting application's.
+    assert {asked for asked, _ in platform_caller_assertions.memberships} == {str(person)}
     callers.clear()
     response = client.post("/meta-tables/run-query/", headers=delegated,
                            json={"data_source_uid": str(uuid4()), "sql": "select 1"})

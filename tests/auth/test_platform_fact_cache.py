@@ -18,7 +18,7 @@ from metatables.api.app.runtime import LocalIdentity, RuntimeConfig, RuntimeStat
 def hosted_request():
     state = RuntimeState(config=RuntimeConfig(local_mode=False))
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=state)),
-                           state=SimpleNamespace())
+                           state=SimpleNamespace(), scope={}, method="GET")
 
 
 @pytest.fixture
@@ -94,17 +94,36 @@ def test_runtime_replacement_does_not_reuse_another_runtimes_facts(caller):
     assert len(f.calls) == 2
 
 
-def test_hosted_facts_come_from_each_verified_assertion_without_user_lookup(monkeypatch):
-    """A workload User is never in the platform User directory (MetaTables #37)."""
+def test_hosted_admin_comes_from_the_assertion_and_teams_from_membership_checks(monkeypatch):
+    """A workload User is never in the platform User directory (MetaTables #37); its
+    teams are asked of the platform, only for the teams MetaTables grants name (SDK #225)."""
     from mainsequence.client import RequestIdentityError
-    from mainsequence.client.models_user import RequestUserIdentity, User
+    from mainsequence.client.models_user import User
+
+    from metatables.api.app.auth import team_membership
 
     def lookup(cls, *args, **kwargs):
         pytest.fail("Hosted admission must not look up the caller")
     monkeypatch.setattr(User, "get_by_uid", classmethod(lookup))
     monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(lookup))
-    workload, team = uuid4(), uuid4()
-    verified = [RequestUserIdentity(uid=str(workload), team_uids=[str(team)], is_organization_admin=True)]
+    workload, team, other = uuid4(), uuid4(), uuid4()
+    granted = frozenset({str(team), str(other)})
+    monkeypatch.setattr(team_membership, "grant_teams", lambda request: granted)
+    asked = []
+
+    class Caller:
+        uid, is_organization_admin = str(workload), True
+
+        def in_teams(self, teams, *, max_age_seconds=None):
+            asked.append((frozenset(teams), max_age_seconds))
+            return frozenset(teams) & {str(team)}
+
+    class Unavailable(Caller):
+        def in_teams(self, teams, *, max_age_seconds=None):
+            raise RuntimeError("The platform cannot answer.")
+
+    verified = [Caller()]
+
     def logged_user(cls):
         if verified[0] is None:
             raise RequestIdentityError("No authenticated request user is available.")
@@ -114,10 +133,17 @@ def test_hosted_facts_come_from_each_verified_assertion_without_user_lookup(monk
     request = hosted_request()
     caller = boundary.admit_request(request)
     assert (caller.user_uid, caller.active_team_uids, caller.is_admin) == (workload, frozenset({team}), True)
-    # Nothing is cached: each request's assertion states the caller's current facts.
-    verified[0] = RequestUserIdentity(uid=str(workload))
-    caller = boundary.admit_request(request)
-    assert (caller.active_team_uids, caller.is_admin) == (frozenset(), False)
+    assert asked == [(granted, None)]
+    # A route that must see a removal at once asks the platform now.
+    fresh = SimpleNamespace(**{**vars(request), "method": "POST",
+                               "scope": {"route": SimpleNamespace(path="/meta-tables/finalize-managed/")}})
+    boundary.admit_request(fresh)
+    assert asked[-1] == (granted, 0)
+    # A failed check fails the request; it never means "not a member".
+    verified[0] = Unavailable()
+    with pytest.raises(HTTPException) as error:
+        boundary.admit_request(request)
+    assert error.value.status_code == 503
     verified[0] = None  # No verified caller is bound to the request.
     with pytest.raises(HTTPException) as error:
         boundary.admit_request(request)

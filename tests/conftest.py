@@ -77,6 +77,20 @@ def platform_caller_assertions(monkeypatch):
 
     monkeypatch.setattr(CallerAssertionVerifier, "_fetch_public_keys", fetch_public_keys)
     monkeypatch.setattr(CallerAssertionVerifier, "verify", verify)
+    from mainsequence.client import User
+
+    memberships = []
+
+    def team_memberships(person_uid, team_uids, assertion):
+        # The platform's membership answer (SDK #225): the test signs a person's
+        # teams into the assertion, for the caller or for its requester.
+        memberships.append((person_uid, tuple(team_uids)))
+        claims = jwt.decode(assertion, options={"verify_signature": False})
+        requester = claims.get("requester") or {}
+        teams = requester.get("team_uids") if requester.get("sub") == person_uid else claims.get("team_uids")
+        return set(team_uids) & set(teams or ())
+
+    monkeypatch.setattr(User, "_team_memberships", classmethod(lambda cls, *args: team_memberships(*args)))
     env = {
         "MAINSEQUENCE_CALLER_AUTH_MODE": "assertion",
         "MAINSEQUENCE_CALLER_ASSERTION_ISSUER": issuer,
@@ -106,6 +120,7 @@ def platform_caller_assertions(monkeypatch):
         env=env, release=release, environment=environment, header=ASSERTION_HEADER,
         sign=sign, headers=lambda user, **claims: {ASSERTION_HEADER: sign(user, **claims)},
         keys=document, fetches=fetches, verified=verified, available=available,
+        memberships=memberships,
     )
 
 

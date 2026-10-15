@@ -128,7 +128,9 @@ def install_hosted_request_identity(service: FastAPI, config: RuntimeConfig) -> 
         return
     if not any(os.environ.get(name) for name in PLATFORM_CALLER_AUTHENTICATION):
         return
-    install_request_identity(service)
+    from metatables.api.app.auth.team_membership import TEAM_MEMBERSHIP_CACHE_SECONDS
+    # Membership answers are reused for a day; writes and credentials ask sooner (SDK #225).
+    install_request_identity(service, team_membership_cache_seconds=TEAM_MEMBERSHIP_CACHE_SECONDS)
     if service.state.mainsequence_request_identity["mode"] != "assertion":
         raise RuntimeError(
             "The hosted MetaTables API accepts only platform caller assertions. "
