@@ -210,6 +210,60 @@ def test_missing_local_key_leaves_settings_readable_and_blocks_save(bootstrap_cl
         assert not key.exists()
 
 
+def _lock(monkeypatch, *, lost=False):
+    """A bootstrap lock whose connection is lost before commit, or dropped at release."""
+    from contextlib import contextmanager
+
+    from metatables.api.backend.backends import catalog
+
+    class Connection:
+        def exec_driver_sql(self, statement):
+            if lost or statement != "SELECT 1":
+                raise ConnectionError("SSL SYSCALL error: EOF detected")
+
+    released = []
+
+    class Lock(catalog.HeldLock):
+        def __init__(self):
+            super().__init__(Connection(), "SELECT release", interval=3600)
+            self.lost = ConnectionError("SSL SYSCALL error: EOF detected") if lost else None
+
+        def release(self):
+            super().release()  # The dropped connection only warns.
+            released.append(True)
+
+    @contextmanager
+    def bootstrap_lock(self, engine):
+        lock = Lock()
+        try:
+            yield lock
+        finally:
+            lock.release()
+
+    monkeypatch.setattr(catalog.SQLiteCatalog, "bootstrap_lock", bootstrap_lock)
+    return released
+
+
+def test_a_lock_lost_before_commit_fails_without_registering(bootstrap_client, monkeypatch):
+    """MetaTables #65: the bootstrap stops before commit when its lock is gone."""
+    client, path, _ = bootstrap_client
+    _lock(monkeypatch, lost=True)
+    response = client.post("/runtime-bootstrap/migrate/")
+    assert response.status_code == 409 and "BootstrapLockLost" in response.text
+    assert not client.get("/runtime-context/").json()["bootstrap"]["active"]
+    with client.app.state.runtime.bootstrap.factory() as session:
+        assert session.scalar(select(DataSource)) is None
+
+
+def test_a_lock_connection_dropped_after_commit_keeps_the_migration(bootstrap_client, monkeypatch):
+    """MetaTables #65: a dropped lock connection after commit is a warning, not a failure."""
+    client, path, _ = bootstrap_client
+    released = _lock(monkeypatch)
+    response = client.post("/runtime-bootstrap/migrate/")
+    assert response.status_code == 200, response.text
+    assert response.json()["active"] is True and released == [True]
+
+
 def test_failed_migration_never_activates(bootstrap_client, monkeypatch):
     client, path, _ = bootstrap_client
     import metatables.api.app.bootstrap as boot

@@ -233,12 +233,12 @@ class MySQLCatalog(HostedCatalog):
                 != 1
             ):
                 raise CatalogConfigurationError("bootstrap_lock_unavailable")
+            from metatables.api.backend.backends.catalog import HeldLock
+            lock = HeldLock(connection, "SELECT RELEASE_LOCK(CONCAT(DATABASE(), ':metatables:bootstrap'))")
             try:
-                yield
+                yield lock
             finally:
-                connection.execute(
-                    sa.text("SELECT RELEASE_LOCK(CONCAT(DATABASE(), ':metatables:bootstrap'))")
-                )
+                lock.release()
 
     def column_type_matches(self, expected, actual, dialect):
         if isinstance(expected, sa.Boolean):

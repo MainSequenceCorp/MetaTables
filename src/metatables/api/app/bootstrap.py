@@ -400,8 +400,8 @@ class RuntimeBootstrap:
     @contextmanager
     def migration_lock(self):
         engine = self.open_engine(create=True)
-        with self.backend.catalog.bootstrap_lock(engine):
-            yield
+        with self.backend.catalog.bootstrap_lock(engine) as lock:
+            yield lock
 
     def migrate(self, user_uid):
         if not self.candidate:
@@ -416,7 +416,7 @@ class RuntimeBootstrap:
                     raise BootstrapError(self.error or "The selected database cannot be migrated.")
             with ExitStack() as locks:
                 with bootstrap_phase("lock_wait"):
-                    locks.enter_context(self.migration_lock())
+                    lock = locks.enter_context(self.migration_lock())
                 with bootstrap_phase("locked_preflight"):
                     self.inspect(validate_schema=False)
                 if self.status not in {"migration_required", "registration_required", "ready"}:
@@ -452,6 +452,8 @@ class RuntimeBootstrap:
                         if hasattr(credentials, "initialize"):
                             credentials.initialize()
                     with bootstrap_phase("registration_commit"):
+                        # Commit only while the lock is still held (MetaTables #65).
+                        lock.check()
                         session.commit()
                 # upgrade_catalog already verified the complete system schema.
                 # Recheck registration before releasing the lock, without

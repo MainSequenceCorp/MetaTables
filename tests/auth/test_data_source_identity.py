@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from metatables.api.app.bootstrap import RuntimeBootstrap
 from metatables.api.app.runtime import RuntimeConfig
+from metatables.api.backend.backends.catalog import HeldLock
 from metatables.api.backend.persistence.database import create_catalog_engine, upgrade_catalog
 from metatables.api.backend.persistence.models import DataSource
 
@@ -31,7 +32,7 @@ def test_deployment_registers_the_declared_runtime_and_follows_its_declaration(t
     bootstrap.backend = SimpleNamespace(source=Source())
     # Keep the actual migration/registration transaction; isolate hosted driver
     # and schema-access setup, which the engine contract tests cover separately.
-    monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
+    monkeypatch.setattr(bootstrap, "migration_lock", lambda: nullcontext(HeldLock()))
     monkeypatch.setattr("metatables.api.backend.backends.registry.backend_for", lambda source:
         SimpleNamespace(access=SimpleNamespace(initialize=lambda session, revisions: None)))
 
@@ -81,7 +82,7 @@ def test_setup_reports_the_database_privilege_error_without_sql_or_parameters(tm
         uid: UUID | None = None
 
     bootstrap.backend = SimpleNamespace(source=Source())
-    monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
+    monkeypatch.setattr(bootstrap, "migration_lock", lambda: nullcontext(HeldLock()))
     monkeypatch.setattr(bootstrap, "inspect", lambda **_: setattr(bootstrap, "status", "registration_required"))
     # A TimescaleDB runtime whose extension objects belong to the superuser.
     denied = SimpleNamespace(pgcode="42501", diag=SimpleNamespace(message_primary="permission denied for table job_errors"))
@@ -127,7 +128,7 @@ def test_unsecurable_database_is_blocked_before_any_setup_ddl(tmp_path, monkeypa
     ])
     # Hosted prerequisite inspection now runs after taking the read-only
     # bootstrap lock; isolate that lock along with this fixture's hosted adapter.
-    monkeypatch.setattr(bootstrap, "migration_lock", nullcontext)
+    monkeypatch.setattr(bootstrap, "migration_lock", lambda: nullcontext(HeldLock()))
     monkeypatch.setattr("metatables.api.app.bootstrap.upgrade_catalog",
                         lambda engine: pytest.fail("Setup DDL ran on a database the login cannot secure"))
     try:
