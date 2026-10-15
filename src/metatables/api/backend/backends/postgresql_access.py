@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections import defaultdict
 from contextlib import contextmanager
 from hashlib import sha256
 
@@ -23,7 +24,54 @@ def quote(value):
 # membership (mt_owner). PUBLIC access to anything else in the database is its
 # administrator's responsibility (ADR 0007, amended 2026-10-02).
 OWNED = "pg_has_role(current_user, {owner}, 'MEMBER')"
-USER_SCHEMA = "{schema} !~ '^pg_' AND {schema} <> 'information_schema'"
+# TimescaleDB's internal schemas are never read or changed: chunks inherit their
+# hypertable's grants, and MetaTables does nothing related to them (MetaTables #66).
+MANAGED_SCHEMA = "{schema} !~ '^(pg_|_timescaledb_)' AND {schema} <> 'information_schema'"
+# Statements that return nothing go to the server in batches, one round trip each.
+STATEMENT_BATCH = 500
+WRITE = ("SELECT", "INSERT", "UPDATE", "DELETE")
+ORDER = ("USAGE", "CONNECT", *WRITE)
+ACTIONS = {"a": "no action", "r": "restrict", "c": "cascade", "n": "set null", "d": "set default"}
+# What the named roles actually hold, in one query: whether they own anything,
+# their memberships, and their grants on the database, on schemas, and on the
+# relations this login owns or the plan names (a column row carries the column
+# name as its privilege).
+STATE = (
+    "WITH managed AS (SELECT oid, rolname FROM pg_roles WHERE rolname = ANY(CAST(:roles AS text[]))), "
+    "scoped AS (SELECT to_regclass(format('%I.%I', value->>0, value->>1)) AS oid "
+    "FROM jsonb_array_elements(CAST(:relations AS jsonb))), "
+    "relations AS (SELECT c.oid, c.relacl, c.relkind, n.nspname, c.relname, "
+    + OWNED.format(owner="c.relowner") + " AS owned FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND " + MANAGED_SCHEMA.format(schema="n.nspname")
+    + " AND (" + OWNED.format(owner="c.relowner") + " OR c.oid IN (SELECT oid FROM scoped))) "
+    "SELECT 'owner' AS kind, m.rolname AS role, NULL AS object_kind, NULL AS schema_name, NULL AS object_name, "
+    "NULL AS privilege, false AS grantable, true AS owned FROM managed m "
+    "WHERE EXISTS (SELECT 1 FROM pg_class WHERE relowner = m.oid) "
+    "OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspowner = m.oid) "
+    "OR EXISTS (SELECT 1 FROM pg_proc WHERE proowner = m.oid) "
+    "OR EXISTS (SELECT 1 FROM pg_database WHERE datdba = m.oid) "
+    "UNION ALL SELECT 'member', m.rolname, NULL, NULL, p.rolname, NULL, false, true "
+    "FROM pg_auth_members a JOIN managed m ON m.oid = a.member JOIN pg_roles p ON p.oid = a.roleid "
+    "UNION ALL SELECT 'grant', m.rolname, CASE WHEN r.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, "
+    "r.nspname, r.relname, acl.privilege_type, acl.is_grantable, r.owned "
+    "FROM relations r CROSS JOIN LATERAL aclexplode(r.relacl) acl JOIN managed m ON m.oid = acl.grantee "
+    "UNION ALL SELECT 'column', m.rolname, 'TABLE', r.nspname, r.relname, a.attname, false, r.owned "
+    "FROM relations r JOIN pg_attribute a ON a.attrelid = r.oid AND a.attnum > 0 AND a.attacl IS NOT NULL "
+    "CROSS JOIN LATERAL aclexplode(a.attacl) acl JOIN managed m ON m.oid = acl.grantee "
+    "UNION ALL SELECT 'grant', m.rolname, 'SCHEMA', n.nspname, NULL, acl.privilege_type, acl.is_grantable, "
+    + OWNED.format(owner="n.nspowner") + " FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl "
+    "JOIN managed m ON m.oid = acl.grantee WHERE " + MANAGED_SCHEMA.format(schema="n.nspname") + " "
+    "UNION ALL SELECT 'grant', m.rolname, 'DATABASE', NULL, NULL, acl.privilege_type, acl.is_grantable, true "
+    "FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) acl JOIN managed m ON m.oid = acl.grantee "
+    "WHERE d.datname = current_database() "
+    # Where this login may grant at all; elsewhere a GRANT changes nothing.
+    "UNION ALL SELECT 'authority', NULL, 'SCHEMA', n.nspname, NULL, NULL, false, true FROM pg_namespace n "
+    "WHERE " + MANAGED_SCHEMA.format(schema="n.nspname") + " AND (" + OWNED.format(owner="n.nspowner")
+    + " OR has_schema_privilege(n.oid, 'USAGE WITH GRANT OPTION')) "
+    "UNION ALL SELECT 'authority', NULL, 'DATABASE', NULL, NULL, NULL, false, true FROM pg_database d "
+    "WHERE d.datname = current_database() AND (" + OWNED.format(owner="d.datdba")
+    + " OR has_database_privilege(d.oid, 'CONNECT WITH GRANT OPTION'))"
+)
 
 
 class PostgreSQLAccess(DatabaseAccess):
@@ -59,39 +107,28 @@ class PostgreSQLAccess(DatabaseAccess):
         with bootstrap_phase("security_lock_wait"):
             state = session.get(SQLSecurityState, 1, with_for_update=True, populate_existing=True)
         manifest = (state.manifest if state else None) or {}
-        with bootstrap_phase("native_security_validation"):
+        with bootstrap_phase("credential_validation"):
             if state is None or not state.ready:
                 reason = "not_initialized"
             elif state.pending:
                 reason = "pending_reconciliation"
-            elif not {"credentials", "native", "objects"} <= manifest.keys():
-                reason = "evidence_missing"
-            elif manifest["credentials"] != self.credential_revision():
+            elif manifest.get("credentials") != self.credential_revision():
                 reason = "credential_rotation"
-            elif manifest["native"] != self.security_fingerprint(session):
-                reason = "native_security_changed"
             elif not self.logins_valid(session):
                 reason = "login_validation_requires_repair"
             else:
-                reason = "unchanged"
-            verified = reason == "unchanged"
-        if not verified:
-            self._role(connection, "mt_owner")
-            api = connection.exec_driver_sql("SELECT current_user").scalar()
-            connection.exec_driver_sql(f"GRANT mt_owner TO {quote(api)}")
-            if connection.exec_driver_sql(
-                "SELECT has_schema_privilege(oid, 'CREATE WITH GRANT OPTION') FROM pg_namespace WHERE nspname='public'"
-            ).scalar():
-                connection.exec_driver_sql("GRANT USAGE, CREATE ON SCHEMA public TO mt_owner")
-            connection.exec_driver_sql("REVOKE ALL ON SCHEMA metatables FROM PUBLIC")
+                reason = None
+        self._send(connection, self._owner_role_statements(connection))
         if state is None:
             state = SQLSecurityState(id=1, ready=True, pending=True, manifest={})
             session.add(state)
         state.ready = True
         session.flush()
-        self.reconcile(session, inspect_objects=True, full=not verified)
-        logger.info("Deployment security reconciliation: %s (reason %s)",
-                    "validated incremental" if verified else "full repair", reason)
+        # Deployment and the admin repair compare the database with the plan and
+        # change only what differs; login passwords are set only when needed.
+        sent = self.reconcile(session, inspect_objects=True, passwords=reason is not None)
+        logger.info("Deployment security reconciliation: %s statements (passwords %s)",
+                    sent, f"set, reason {reason}" if reason else "verified")
 
     def credential_revision(self):
         # A domain-separated checksum, never the database password or a login's
@@ -124,80 +161,85 @@ class PostgreSQLAccess(DatabaseAccess):
                     raise SQLExecutionError(code="sql_identity_validation_unavailable") from exc
         return True
 
-    def security_fingerprint(self, session):
-        """Fresh native evidence for every object the full security sweep touches.
+    def _send(self, connection, statements):
+        """Send statements that return nothing in batches, one round trip each (MetaTables #66)."""
+        for start in range(0, len(statements), STATEMENT_BATCH):
+            connection.exec_driver_sql(";\n".join(statements[start:start + STATEMENT_BATCH]))
+        return len(statements)
 
-        Compare actual role attributes, memberships, owners, ACLs (including
-        column/routine/default grants), routine definitions and table policies.
-        Exclude table data/statistics and password verifiers. Login credentials
-        are independently checked by fresh authentication at deployment.
-        """
-        state = session.get(SQLSecurityState, 1)
-        previous = (state.manifest if state else None) or {}
-        desired = self.plan(session)
-        names = set(desired["roles"]) | set(previous.get("roles", {}))
-        names |= {"mt_owner", self.role("invoker", "routines")}
-        targets = sorted({(schema, table) for _, schema, table, _ in
-                          list(desired["privileges"]) + list(previous.get("privileges", []))})
-        schemas = {"metatables", "public", self.source.connection.default_schema or "public"}
-        schemas.update(schema for schema, _ in targets)
-        # The login can have grant authority in a schema it does not own. Its
-        # declared/granted schemas and tables must be checked as well as owned
-        # objects, or revoked USAGE/table grants there would escape validation.
-        owned = "(" + OWNED.format(owner="n.nspowner") + " OR n.nspname=ANY(CAST(:schemas AS text[])))"
-        relations = "(" + OWNED.format(owner="c.relowner") + " OR c.oid IN (SELECT oid FROM scoped))"
-        routines = OWNED.format(owner="p.proowner")
-        return session.connection().execute(text(
-            "WITH scoped AS (SELECT to_regclass(format('%I.%I', value->>0, value->>1)) AS oid "
-            "FROM jsonb_array_elements(CAST(:relations AS jsonb))), "
-            "managed AS (SELECT oid FROM pg_roles WHERE rolname=ANY(CAST(:roles AS text[])) "
-            "OR rolname=current_user), evidence AS ("
-            "SELECT 'role' AS kind, r.oid AS id, to_jsonb(r)::text AS value FROM pg_roles r WHERE r.oid IN (SELECT oid FROM managed) "
-            "UNION ALL SELECT 'membership', m.member, to_jsonb(m)::text FROM pg_auth_members m "
-            "WHERE m.member IN (SELECT oid FROM managed) OR m.roleid IN (SELECT oid FROM managed) "
-            "UNION ALL SELECT 'schema', n.oid, to_jsonb(n)::text FROM pg_namespace n WHERE " + owned +
-            " UNION ALL SELECT 'relation', c.oid, jsonb_build_array(c.relnamespace,c.relname,c.relowner,c.relkind,"
-            "c.relacl,c.relrowsecurity,c.relforcerowsecurity)::text FROM pg_class c WHERE " + relations +
-            " UNION ALL SELECT 'column', c.oid, jsonb_build_array(a.attnum,a.attname,a.atttypid,a.atttypmod,"
-            "a.attacl,a.attisdropped)::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid "
-            "WHERE a.attnum>0 AND " + relations +
-            " UNION ALL SELECT 'routine', p.oid, to_jsonb(p)::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
-            "WHERE " + USER_SCHEMA.format(schema="n.nspname") + " AND " + routines +
-            " UNION ALL SELECT 'default', d.oid, to_jsonb(d)::text FROM pg_default_acl d WHERE " + OWNED.format(owner="d.defaclrole") +
-            " UNION ALL SELECT 'database', d.oid, jsonb_build_array(d.datdba,d.datacl)::text FROM pg_database d WHERE d.datname=current_database() "
-            "UNION ALL SELECT 'policy', p.oid, to_jsonb(p)::text FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid WHERE " + relations +
-            ") SELECT md5('metatables/native-security/v1|' || COALESCE(string_agg(kind || ':' || id::text || ':' || value, '|' ORDER BY kind,id,value),'')) FROM evidence"
-        ), {"roles": sorted(names), "schemas": sorted(schemas), "relations": json.dumps(targets)}).scalar()
-
-    def _role(self, connection, name, password=None):
-        exists = connection.execute(
-            text("SELECT 1 FROM pg_roles WHERE rolname=:name"), {"name": name}
-        ).scalar()
-        if not exists:
-            connection.exec_driver_sql(f"CREATE ROLE {quote(name)} NOLOGIN")
-        elevated = connection.execute(
-            text(
-                "SELECT rolsuper OR rolreplication OR rolbypassrls OR rolcreatedb FROM pg_roles WHERE rolname=:name"
-            ),
-            {"name": name},
-        ).scalar()
-        if elevated:
+    def _owner_role_statements(self, connection):
+        """``mt_owner`` is a plain role this login belongs to; return only the changes it needs."""
+        row = connection.execute(text(
+            "SELECT current_user AS login, (SELECT jsonb_build_array("
+            "rolsuper OR rolreplication OR rolbypassrls OR rolcreatedb, rolcreaterole, rolinherit, "
+            "rolconnlimit, rolcanlogin)::text FROM pg_roles WHERE rolname = 'mt_owner') AS attributes, "
+            "EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid = m.roleid "
+            "WHERE p.rolname = 'mt_owner' AND m.member = (SELECT oid FROM pg_roles WHERE rolname = current_user)"
+            ") AS member, (SELECT has_schema_privilege(oid, 'CREATE WITH GRANT OPTION') FROM pg_namespace "
+            "WHERE nspname = 'public') AS public_grantable, (SELECT count(DISTINCT acl.privilege_type) "
+            "FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl JOIN pg_roles r ON r.oid = acl.grantee "
+            "WHERE n.nspname = 'public' AND r.rolname = 'mt_owner' AND acl.privilege_type IN ('USAGE', 'CREATE')"
+            ") AS public_privileges, EXISTS (SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl "
+            "WHERE n.nspname = 'metatables' AND acl.grantee = 0) AS catalog_public"
+        )).one()
+        statements = []
+        attributes = json.loads(row.attributes) if row.attributes else None
+        if attributes is None:
+            statements.append('CREATE ROLE "mt_owner" NOLOGIN')
+        elif attributes[0]:
             raise SQLExecutionError(code="sql_principal_permission_drift")
-        # Even NOSUPERUSER on an ordinary role requires superuser on PostgreSQL
-        # 16+. Verify those attributes; only change attributes CREATEROLE owns.
-        connection.exec_driver_sql(
-            f"ALTER ROLE {quote(name)} NOCREATEROLE INHERIT CONNECTION LIMIT 8"
-        )
-        if password is not None:
+        if attributes is None or attributes[1] or not attributes[2] or attributes[3] != 8:
+            statements.append('ALTER ROLE "mt_owner" NOCREATEROLE INHERIT CONNECTION LIMIT 8')
+        if attributes is not None and attributes[4]:
+            statements.append('ALTER ROLE "mt_owner" NOLOGIN')
+        if not row.member:
+            statements.append(f'GRANT "mt_owner" TO {quote(row.login)}')
+        if row.public_grantable and row.public_privileges != 2:
+            statements.append('GRANT USAGE, CREATE ON SCHEMA public TO "mt_owner"')
+        if row.catalog_public:
+            statements.append("REVOKE ALL ON SCHEMA metatables FROM PUBLIC")
+        return statements
+
+    def _roles(self, connection, names, logins, *, passwords):
+        """Create missing roles and correct only differing attributes.
+
+        Returns the statements and the login roles whose passwords must be set.
+        """
+        rows = {row.rolname: row for row in connection.execute(text(
+            "SELECT rolname, rolsuper OR rolreplication OR rolbypassrls OR rolcreatedb AS elevated, "
+            "rolcreaterole, rolinherit, rolconnlimit, rolcanlogin, rolvaliduntil = 'infinity' AS forever "
+            "FROM pg_roles WHERE rolname = ANY(CAST(:names AS text[]))"
+        ), {"names": sorted(names)}).all()}
+        statements, credentials = [], []
+        for name in sorted(names):
+            row = rows.get(name)
+            if row is None:
+                statements.append(f"CREATE ROLE {quote(name)} NOLOGIN")
+            elif row.elevated:
+                raise SQLExecutionError(code="sql_principal_permission_drift")
+            # Even NOSUPERUSER on an ordinary role requires superuser on PostgreSQL
+            # 16+. Verify those attributes; only change attributes CREATEROLE owns.
+            if row is None or row.rolcreaterole or not row.rolinherit or row.rolconnlimit != 8:
+                statements.append(f"ALTER ROLE {quote(name)} NOCREATEROLE INHERIT CONNECTION LIMIT 8")
+            if name in logins:
+                if passwords or row is None or not row.rolcanlogin or not row.forever:
+                    credentials.append(name)
+            elif row is not None and row.rolcanlogin:
+                statements.append(f"ALTER ROLE {quote(name)} NOLOGIN")
+        return statements, credentials
+
+    def _set_passwords(self, connection, names):
+        # Parameterized one by one: a password never appears in statement text.
+        for name in names:
             connection.execute(
-                text(f"ALTER ROLE {quote(name)} LOGIN VALID UNTIL 'infinity' PASSWORD :password"), {"password": password}
+                text(f"ALTER ROLE {quote(name)} LOGIN VALID UNTIL 'infinity' PASSWORD :password"),
+                {"password": self.password(name)},
             )
-        else:
-            connection.exec_driver_sql(f"ALTER ROLE {quote(name)} NOLOGIN")
+        return len(names)
 
     def owned_schemas(self, connection):
         return connection.exec_driver_sql(
-            "SELECT nspname FROM pg_namespace WHERE " + USER_SCHEMA.format(schema="nspname")
+            "SELECT nspname FROM pg_namespace WHERE " + MANAGED_SCHEMA.format(schema="nspname")
             + " AND " + OWNED.format(owner="nspowner")
         ).scalars().all()
 
@@ -205,137 +247,152 @@ class PostgreSQLAccess(DatabaseAccess):
         """Inspect only at initialization/schema changes/reconciliation.
 
         Covers the objects this login owns; other owners' objects are left to
-        the database administrator.
+        the database administrator. Reads the current ACLs and changes only
+        what differs.
         """
         invoker = self.role("invoker", "routines")
-        self._role(connection, invoker)
-        for schema in self.owned_schemas(connection):
-            if schema != "metatables":
-                connection.exec_driver_sql(
-                    f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(invoker)}"
-                )
+        statements, _ = self._roles(connection, {invoker}, set(), passwords=False)
+        schemas = MANAGED_SCHEMA.format(schema="n.nspname")
+        missing_usage = connection.execute(text(
+            "SELECT n.nspname FROM pg_namespace n WHERE " + schemas + " AND " + OWNED.format(owner="n.nspowner")
+            + " AND n.nspname <> 'metatables' AND NOT EXISTS (SELECT 1 FROM aclexplode(n.nspacl) acl "
+            "JOIN pg_roles r ON r.oid = acl.grantee WHERE r.rolname = :invoker AND acl.privilege_type = 'USAGE')"
+        ), {"invoker": invoker}).scalars().all()
+        for schema in missing_usage:
+            statements.append(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(invoker)}")
         public_tables = connection.exec_driver_sql(
             "SELECT DISTINCT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
             "CROSS JOIN LATERAL aclexplode(c.relacl) acl WHERE acl.grantee=0 AND c.relkind IN ('r','p','v','m','f') AND "
-            + USER_SCHEMA.format(schema="n.nspname") + " AND " + OWNED.format(owner="c.relowner")
+            + schemas + " AND " + OWNED.format(owner="c.relowner")
         ).all()
         for schema, table in public_tables:
-            connection.exec_driver_sql(f"REVOKE ALL ON TABLE {quote(schema)}.{quote(table)} FROM PUBLIC")
+            statements.append(f"REVOKE ALL ON TABLE {quote(schema)}.{quote(table)} FROM PUBLIC")
         public_columns = connection.exec_driver_sql(
             "SELECT n.nspname, c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid "
             "JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(a.attacl) acl "
-            "WHERE acl.grantee=0 AND n.nspname !~ '^pg_' AND " + OWNED.format(owner="c.relowner")
+            "WHERE acl.grantee=0 AND " + schemas + " AND " + OWNED.format(owner="c.relowner")
         ).all()
         for schema, table, column in public_columns:
-            connection.exec_driver_sql(
-                f"REVOKE ALL ({quote(column)}) ON TABLE {quote(schema)}.{quote(table)} FROM PUBLIC"
-            )
-        owners = connection.exec_driver_sql(
+            statements.append(f"REVOKE ALL ({quote(column)}) ON TABLE {quote(schema)}.{quote(table)} FROM PUBLIC")
+        owners = set(connection.exec_driver_sql(
             "SELECT DISTINCT r.rolname FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner "
-            "JOIN pg_namespace n ON n.oid=p.pronamespace WHERE " + USER_SCHEMA.format(schema="n.nspname")
+            "JOIN pg_namespace n ON n.oid=p.pronamespace WHERE " + schemas
             + " AND " + OWNED.format(owner="p.proowner")
-        ).scalars().all()
-        owners = set(owners) | {
-            "mt_owner",
-            connection.exec_driver_sql("SELECT current_user").scalar(),
-        }
-        for owner in owners:
-            # Defaults must be global; per-schema defaults cannot revoke a global grant.
-            connection.exec_driver_sql(
-                f"ALTER DEFAULT PRIVILEGES FOR ROLE {quote(owner)} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC"
-            )
-            connection.exec_driver_sql(
-                f"ALTER DEFAULT PRIVILEGES FOR ROLE {quote(owner)} REVOKE ALL ON TABLES FROM PUBLIC"
-            )
-        existing = set(connection.exec_driver_sql("SELECT rolname FROM pg_roles").scalars())
-        grantees = "PUBLIC, " + ", ".join(
-            quote(role) for role in sorted((set(managed_roles) | {invoker}) & existing)
-        )
+        ).scalars().all()) | {"mt_owner", connection.exec_driver_sql("SELECT current_user").scalar()}
+        # Defaults must be global; per-schema defaults cannot revoke a global grant.
+        # Without a global function default, PUBLIC executes new functions.
+        defaults = connection.execute(text(
+            "SELECT r.rolname, NOT EXISTS (SELECT 1 FROM pg_default_acl d WHERE d.defaclrole = r.oid "
+            "AND d.defaclnamespace = 0 AND d.defaclobjtype = 'f' AND NOT EXISTS ("
+            "SELECT 1 FROM aclexplode(d.defaclacl) acl WHERE acl.grantee = 0)) AS functions, "
+            "EXISTS (SELECT 1 FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) acl "
+            "WHERE d.defaclrole = r.oid AND d.defaclnamespace = 0 AND d.defaclobjtype = 'r' AND acl.grantee = 0) AS tables "
+            "FROM pg_roles r WHERE r.rolname = ANY(CAST(:owners AS text[]))"
+        ), {"owners": sorted(owners)}).all()
+        for owner, functions, tables in defaults:
+            if functions:
+                statements.append(f"ALTER DEFAULT PRIVILEGES FOR ROLE {quote(owner)} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC")
+            if tables:
+                statements.append(f"ALTER DEFAULT PRIVILEGES FOR ROLE {quote(owner)} REVOKE ALL ON TABLES FROM PUBLIC")
+        existing = set(connection.execute(
+            text("SELECT rolname FROM pg_roles WHERE rolname = ANY(CAST(:names AS text[]))"),
+            {"names": sorted(set(managed_roles))},
+        ).scalars().all())
+        grantees = "PUBLIC, " + ", ".join(quote(role) for role in sorted(existing | {invoker}))
         # Restricted callers never execute routines with elevated owner privileges.
-        routines = connection.exec_driver_sql(
-            "SELECT n.nspname, p.proname, pg_get_function_identity_arguments(p.oid), p.prosecdef "
+        routines = connection.execute(text(
+            "SELECT n.nspname, p.proname, pg_get_function_identity_arguments(p.oid), p.prosecdef, "
+            "p.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) acl LEFT JOIN pg_roles r "
+            "ON r.oid = acl.grantee WHERE acl.grantee = 0 OR (r.rolname = ANY(CAST(:managed AS text[])) "
+            "AND r.rolname <> :invoker)) AS exposed, EXISTS (SELECT 1 FROM aclexplode(p.proacl) acl "
+            "JOIN pg_roles r ON r.oid = acl.grantee WHERE r.rolname = :invoker) AS executes "
             "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE "
-            + USER_SCHEMA.format(schema="n.nspname") + " AND " + OWNED.format(owner="p.proowner")
-        ).all()
-        for schema, name, arguments, elevated in routines:
+            + schemas + " AND " + OWNED.format(owner="p.proowner")
+        ), {"managed": sorted(existing), "invoker": invoker}).all()
+        for schema, name, arguments, elevated, exposed, executes in routines:
             target = f"{quote(schema)}.{quote(name)}({arguments})"
-            connection.exec_driver_sql(f"REVOKE ALL ON ROUTINE {target} FROM {grantees}")
-            if schema != "metatables" and not elevated:
-                connection.exec_driver_sql(f"GRANT EXECUTE ON ROUTINE {target} TO {quote(invoker)}")
+            allowed = schema != "metatables" and not elevated
+            if exposed or (executes and not allowed):
+                statements.append(f"REVOKE ALL ON ROUTINE {target} FROM {grantees}")
+                executes = False
+            if allowed and not executes:
+                statements.append(f"GRANT EXECUTE ON ROUTINE {target} TO {quote(invoker)}")
+        self._send(connection, statements)
 
-    def validate_table(self, connection, table):
-        schema = table.physical_schema or "public"
-        if schema in {"metatables", "information_schema"} or schema.startswith(
-            ("pg_", "_timescaledb_")
+    def inspect_tables(self, connection, tables):
+        """Inspect every table's policy in one query; write only owner or PUBLIC repairs."""
+        if not tables:
+            return {}
+        requested = []
+        for table in tables:
+            schema = table.physical_schema or "public"
+            if schema in {"metatables", "information_schema"} or schema.startswith(
+                ("pg_", "_timescaledb_")
+            ):
+                raise SQLExecutionError(code="catalog_table_registration_denied")
+            requested.append([schema, table.physical_table_name])
+        rows = connection.execute(text(
+            "WITH requested AS (SELECT value->>0 AS schema_name, value->>1 AS table_name, "
+            "to_regclass(format('%I.%I', value->>0, value->>1)) AS oid "
+            "FROM jsonb_array_elements(CAST(:relations AS jsonb))) "
+            "SELECT q.schema_name, q.table_name, current_user AS login, c.relkind, "
+            "pg_get_userbyid(c.relowner) AS owner, " + OWNED.format(owner="c.relowner") + " AS owned, "
+            "EXISTS (SELECT 1 FROM aclexplode(c.relacl) acl WHERE acl.grantee = 0) AS public_grants, "
+            "EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid WHERE t.tgrelid = c.oid "
+            "AND NOT t.tgisinternal AND p.prosecdef) AS definer_trigger, "
+            # Partition copies (conparentid) act on behalf of the top-level constraint;
+            # a hypertable's own constraint stands for its chunks' copies.
+            "(SELECT json_agg(json_build_array(n.nspname, s.relname, k.confdeltype, k.confupdtype)) "
+            "FROM pg_constraint k JOIN pg_class s ON s.oid = k.conrelid JOIN pg_namespace n ON n.oid = s.relnamespace "
+            "WHERE k.contype = 'f' AND k.conparentid = 0 AND k.confrelid = c.oid AND n.nspname !~ '^_timescaledb_' "
+            "AND (k.confdeltype NOT IN ('a','r') OR k.confupdtype NOT IN ('a','r'))) AS cascades "
+            "FROM requested q LEFT JOIN pg_class c ON c.oid = q.oid"
+        ), {"relations": json.dumps(requested)}).all()
+        found = {(row.schema_name, row.table_name): row for row in rows}
+        hypertables = set()
+        if self.source.class_type == "timescale_db" and any(
+            table.management_mode == "platform_managed" for table in tables
         ):
-            raise SQLExecutionError(code="catalog_table_registration_denied")
-        relation = f"{quote(schema)}.{quote(table.physical_table_name)}"
-        row = connection.execute(
-            text("SELECT oid, relkind, pg_get_userbyid(relowner) AS owner, " + OWNED.format(owner="relowner") +
-                 " AS owned, EXISTS(SELECT 1 FROM aclexplode(relacl) acl WHERE acl.grantee=0) AS public_grants "
-                 "FROM pg_class WHERE oid=to_regclass(:relation)"),
-            {"relation": relation},
-        ).first()
-        if row is not None and row.relkind == "v":
-            if table.table_contract.get("physical", {}).get("relation_kind", "table") != "view":
-                raise SQLExecutionError(code="relation_kind_mismatch")
-            self.backend.tables.relations.validate_runtime_view(connection, schema, table.physical_table_name)
-            return False
-        if row is None or row.relkind not in {"r", "p"}:
-            raise SQLExecutionError(code="ordinary_table_required")
-        trigger = connection.execute(
-            text(
-                "SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE t.tgrelid=:oid AND NOT t.tgisinternal AND p.prosecdef LIMIT 1"
-            ),
-            {"oid": row.oid},
-        ).first()
-        if row.owned and row.public_grants:
-            connection.exec_driver_sql(f"REVOKE ALL ON TABLE {relation} FROM PUBLIC")
-        if table.management_mode == "platform_managed":
-            # Timescale runs policy jobs as the hypertable owner, which must log in (ADR 0015).
-            from metatables.api.backend.backends.timescale import is_hypertable
+            hypertables = self._hypertables(connection)
+        statements, results = [], {}
+        for table in tables:
+            schema = table.physical_schema or "public"
+            row = found.get((schema, table.physical_table_name))
+            relation = f"{quote(schema)}.{quote(table.physical_table_name)}"
+            if row is not None and row.relkind == "v":
+                if table.table_contract.get("physical", {}).get("relation_kind", "table") != "view":
+                    raise SQLExecutionError(code="relation_kind_mismatch")
+                self.backend.tables.relations.validate_runtime_view(connection, schema, table.physical_table_name)
+                writable = False
+            else:
+                if row is None or row.relkind not in {"r", "p"}:
+                    raise SQLExecutionError(code="ordinary_table_required")
+                if row.owned and row.public_grants:
+                    statements.append(f"REVOKE ALL ON TABLE {relation} FROM PUBLIC")
+                if table.management_mode == "platform_managed":
+                    # Timescale runs policy jobs as the hypertable owner, which must log in (ADR 0015).
+                    hypertable = (schema, table.physical_table_name) in hypertables
+                    if row.owner != (row.login if hypertable else "mt_owner"):
+                        statements.append(
+                            f"ALTER TABLE {relation} OWNER TO {'CURRENT_USER' if hypertable else 'mt_owner'}"
+                        )
+                writable = not row.definer_trigger
+            targets = {
+                (target_schema, name, ACTIONS[delete], ACTIONS[update])
+                for target_schema, name, delete, update in (row.cascades or [])
+            } if row is not None else set()
+            results[table.uid] = (writable, targets)
+        self._send(connection, statements)
+        return results
 
-            hypertable = self.source.class_type == "timescale_db" and is_hypertable(
-                connection, schema, table.physical_table_name
-            )
-            owner = "CURRENT_USER" if hypertable else "mt_owner"
-            expected = connection.exec_driver_sql("SELECT current_user").scalar() if hypertable else "mt_owner"
-            if row.owner != expected:
-                connection.exec_driver_sql(f"ALTER TABLE {relation} OWNER TO {owner}")
-        return trigger is None
-
-    def cascade_targets(self, connection, table):
-        relation = f"{quote(table.physical_schema or 'public')}.{quote(table.physical_table_name)}"
-        # Partition copies (conparentid) act on behalf of the top-level constraint.
-        rows = connection.execute(
-            text(
-                "SELECT n.nspname, c.relname, k.confdeltype, k.confupdtype "
-                "FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid "
-                "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE k.contype='f' AND k.conparentid=0 "
-                "AND k.confrelid=to_regclass(:relation) "
-                "AND (k.confdeltype NOT IN ('a','r') OR k.confupdtype NOT IN ('a','r'))"
-            ),
-            {"relation": relation},
-        ).all()
-        actions = {"a": "no action", "r": "restrict", "c": "cascade", "n": "set null", "d": "set default"}
-        targets = {(schema, name, actions[delete], actions[update]) for schema, name, delete, update in rows}
-        if targets and connection.execute(
-            text("SELECT to_regclass('_timescaledb_catalog.chunk') IS NOT NULL")
-        ).scalar():
-            # Chunk constraints modify their hypertable's rows.
-            for schema, name, delete, update in list(targets):
-                hypertable = connection.execute(
-                    text(
-                        "SELECT h.schema_name, h.table_name FROM _timescaledb_catalog.chunk c "
-                        "JOIN _timescaledb_catalog.hypertable h ON h.id=c.hypertable_id "
-                        "WHERE c.schema_name=:schema AND c.table_name=:name"
-                    ),
-                    {"schema": schema, "name": name},
-                ).first()
-                if hypertable:
-                    targets.discard((schema, name, delete, update))
-                    targets.add((*hypertable, delete, update))
-        return targets
+    def _hypertables(self, connection):
+        if connection.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")).first() is None:
+            return set()
+        return {
+            (schema, name) for schema, name in connection.execute(text(
+                "SELECT hypertable_schema, hypertable_name FROM timescaledb_information.hypertables"
+            )).all()
+        }
 
     def object_fingerprint(self, connection):
         """What the routine sweep secures: owned schemas and routines, and PUBLIC grants.
@@ -343,7 +400,7 @@ class PostgreSQLAccess(DatabaseAccess):
         A change to any of them, such as a migration that adds a routine or grants
         to PUBLIC, makes the next reconciliation sweep them again.
         """
-        schemas = USER_SCHEMA.format(schema="n.nspname")
+        schemas = MANAGED_SCHEMA.format(schema="n.nspname")
         return connection.execute(text(
             "SELECT md5(concat_ws('|', "
             "(SELECT string_agg(n.oid::text, ',' ORDER BY n.oid) FROM pg_namespace n WHERE "
@@ -356,21 +413,17 @@ class PostgreSQLAccess(DatabaseAccess):
             + schemas + " AND " + OWNED.format(owner="c.relowner") + "), "
             "(SELECT count(*)::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid "
             "JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(a.attacl) acl "
-            "WHERE acl.grantee=0 AND n.nspname !~ '^pg_' AND " + OWNED.format(owner="c.relowner") + ")"
+            "WHERE acl.grantee=0 AND " + schemas + " AND " + OWNED.format(owner="c.relowner") + ")"
             "))"
         )).scalar()
 
-    def reconcile(self, session, *, inspect_objects=False, tables=None, full=None):
+    def reconcile(self, session, *, inspect_objects=False, tables=None, full=None, passwords=False):
         state = session.get(SQLSecurityState, 1)
         if state is None or not state.ready:
             raise SQLExecutionError(code="sql_security_not_initialized")
         manifest = (state.manifest if state else None) or {}
         connection = session.connection()
         full = inspect_objects if full is None else full
-        # Only a full repair or a freshly verified baseline may establish new
-        # native evidence. An ordinary incremental update must not bless grants
-        # changed outside MetaTables and hide them from the next deployment.
-        native_verified = full or manifest.get("native") == self.security_fingerprint(session)
         objects = self.object_fingerprint(connection)
         if full or manifest.get("objects") != objects:
             roles = set(self.plan(session)["roles"]) | set(manifest.get("roles", {}))
@@ -383,127 +436,128 @@ class PostgreSQLAccess(DatabaseAccess):
             self.refresh_policies(session, tables=self.policy_scope(session, tables))
         desired = self.plan(session)
         with bootstrap_phase("security_roles_and_grants"):
-            self.apply(session, desired, manifest, full=full)
+            sent = self.apply(session, desired, manifest, full=full, passwords=passwords)
         desired.update(objects=self.object_fingerprint(connection),
-                       native=self.security_fingerprint(session) if native_verified else manifest.get("native"),
                        credentials=self.credential_revision() if full else manifest.get("credentials"))
         self.save_manifest(session, state, desired)
+        return sent
 
-    def apply(self, session, desired, previous, *, full=True):
+    def apply(self, session, desired, previous, *, full=True, passwords=False):
         connection = session.connection()
         connection.engine.hide_parameters = True
         invoker = self.role("invoker", "routines")
         database = connection.exec_driver_sql("SELECT current_database()").scalar()
         changes = None if full else manifest_changes(previous, desired)
         if changes is None:
-            return self._apply_all(connection, desired, previous, database=database, invoker=invoker)
-        roles = desired["roles"]
-        for name in sorted(changes.reset):
-            self._role(connection, name, self.password(name) if roles[name]["login"] else None)
-        for name in sorted(changes.reset | changes.retired):
-            login = name in roles and bool(roles[name]["login"])
-            self._reset_role(connection, name, login=login, database=database, invoker=invoker)
-        for member, parent in changes.revoke_memberships:
-            connection.exec_driver_sql(f"REVOKE {quote(parent)} FROM {quote(member)}")
+            before = previous.get("roles") if isinstance(previous, dict) else None
+            names = set(desired["roles"]) | set(before if isinstance(before, dict) else ()) | {invoker}
+            return self._converge(connection, desired, names, passwords=passwords,
+                                  database=database, invoker=invoker)
+        # New, changed and retired roles are compared completely; the others
+        # change only by the memberships and privileges that differ.
+        rebuilt = changes.reset | changes.retired
+        sent = self._converge(connection, desired, rebuilt, passwords=True,
+                              database=database, invoker=invoker) if rebuilt else 0
+        statements = [f"REVOKE {quote(parent)} FROM {quote(member)}"
+                      for member, parent in changes.revoke_memberships]
         for name, schema, table, _ in changes.revoke_privileges:
             relation = f"{quote(schema)}.{quote(table)}"
             # A dropped table took its grants with it.
             if connection.execute(text("SELECT to_regclass(:relation) IS NOT NULL"), {"relation": relation}).scalar():
-                connection.exec_driver_sql(f"REVOKE ALL ON TABLE {relation} FROM {quote(name)}")
+                statements.append(f"REVOKE ALL ON TABLE {relation} FROM {quote(name)}")
         for name, schema in changes.revoke_schemas:
             if connection.execute(text("SELECT to_regnamespace(:schema) IS NOT NULL"), {"schema": quote(schema)}).scalar():
-                connection.exec_driver_sql(f"REVOKE USAGE ON SCHEMA {quote(schema)} FROM {quote(name)}")
-        for member, parent in changes.grant_memberships:
-            connection.exec_driver_sql(f"GRANT {quote(parent)} TO {quote(member)}")
+                statements.append(f"REVOKE USAGE ON SCHEMA {quote(schema)} FROM {quote(name)}")
+        statements += [f"GRANT {quote(parent)} TO {quote(member)}"
+                       for member, parent in changes.grant_memberships if member not in rebuilt]
         for schema in sorted({schema for _, schema, _, _ in changes.grant_privileges} - {"metatables"}):
-            connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(invoker)}")
-        self._grant_privileges(connection, changes.grant_privileges)
+            statements.append(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(invoker)}")
+        statements += self._grant_statements(row for row in changes.grant_privileges if row[0] not in rebuilt)
+        return sent + self._send(connection, statements)
 
-    def _apply_all(self, connection, desired, previous, *, database, invoker):
-        """The full rebuild: every role is reset and granted again, repairing drift."""
-        roles = desired["roles"]
-        self._role(connection, invoker)
-        for name, definition in roles.items():
-            self._role(connection, name, self.password(name) if definition["login"] else None)
-        names = set(roles) | set(previous.get("roles", {})) | {invoker}
-        schemas = self.owned_schemas(connection)
-        for name in sorted(names):
-            login = name in roles and bool(roles[name]["login"])
-            self._reset_role(connection, name, login=login, database=database, invoker=invoker)
-        for schema in schemas:
-            if schema != "metatables":
-                connection.exec_driver_sql(
-                    f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(invoker)}"
-                )
-        for member, parent in desired["memberships"]:
-            connection.exec_driver_sql(f"GRANT {quote(parent)} TO {quote(member)}")
-        self._grant_privileges(connection, desired["privileges"])
-
-    def _grant_privileges(self, connection, privileges):
+    def _grant_statements(self, privileges):
+        statements = []
         for name, schema, table, write in privileges:
-            connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(name)}")
+            statements.append(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(name)}")
             permissions = "SELECT, INSERT, UPDATE, DELETE" if write else "SELECT"
-            connection.exec_driver_sql(
-                f"GRANT {permissions} ON TABLE {quote(schema)}.{quote(table)} TO {quote(name)}"
-            )
+            statements.append(f"GRANT {permissions} ON TABLE {quote(schema)}.{quote(table)} TO {quote(name)}")
+        return statements
 
-    def _reset_role(self, connection, name, *, login, database, invoker):
-        """Leave ``name`` with only CONNECT and the routine invoker, if it logs in."""
-        owned = connection.execute(
-            text(
-                "SELECT 1 FROM pg_class WHERE relowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_namespace WHERE nspowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_proc WHERE proowner=(SELECT oid FROM pg_roles WHERE rolname=:name) UNION ALL SELECT 1 FROM pg_database WHERE datdba=(SELECT oid FROM pg_roles WHERE rolname=:name)"
-            ),
-            {"name": name},
-        ).first()
-        if owned:
-            raise SQLExecutionError(code="sql_principal_permission_drift")
-        # Repair inherited drift as well as direct table privileges.
-        parents = (
-            connection.execute(
-                text(
-                    "SELECT parent.rolname FROM pg_auth_members m JOIN pg_roles child ON child.oid=m.member JOIN pg_roles parent ON parent.oid=m.roleid WHERE child.rolname=:name"
-                ),
-                {"name": name},
-            )
-            .scalars()
-            .all()
-        )
-        for parent in parents:
-            connection.exec_driver_sql(f"REVOKE {quote(parent)} FROM {quote(name)}")
-        connection.exec_driver_sql(
-            f"REVOKE ALL ON DATABASE {quote(database)} FROM {quote(name)}"
-        )
-        # Revoke this role's grants on owned objects; other owners' grants are theirs.
-        granted = connection.execute(
-            text(
-                "SELECT 'SCHEMA', quote_ident(n.nspname) FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl "
-                "JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND " + OWNED.format(owner="n.nspowner")
-                + " UNION SELECT CASE WHEN c.relkind='S' THEN 'SEQUENCE' ELSE 'TABLE' END, "
-                "quote_ident(n.nspname) || '.' || quote_ident(c.relname) FROM pg_class c "
-                "JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) acl "
-                "JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND " + OWNED.format(owner="c.relowner")
-            ),
-            {"name": name},
-        ).all()
-        for kind, target in granted:
-            connection.exec_driver_sql(f"REVOKE ALL ON {kind} {target} FROM {quote(name)}")
-        # Table-level REVOKE does not remove separately granted column ACLs.
-        columns = connection.execute(
-            text(
-                "SELECT n.nspname, c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(a.attacl) acl JOIN pg_roles r ON r.oid=acl.grantee WHERE r.rolname=:name AND n.nspname !~ '^pg_' AND "
-                + OWNED.format(owner="c.relowner")
-            ),
-            {"name": name},
-        ).all()
-        for schema, table, column in columns:
-            connection.exec_driver_sql(
-                f"REVOKE ALL ({quote(column)}) ON TABLE {quote(schema)}.{quote(table)} FROM {quote(name)}"
-            )
-        if login:
-            connection.exec_driver_sql(
-                f"GRANT CONNECT ON DATABASE {quote(database)} TO {quote(name)}"
-            )
-            connection.exec_driver_sql(f"GRANT {quote(invoker)} TO {quote(name)}")
+    def _converge(self, connection, desired, names, *, passwords, database, invoker):
+        """Make the named roles' actual grants equal the plan; send only the differences.
+
+        One query reads what these roles hold: their attributes, memberships and
+        grants on the database, on schemas and on relations this login owns or the
+        plan names. TimescaleDB's internal schemas are never read: chunks inherit
+        their hypertable's grants (MetaTables #66). Grants on objects owned by
+        others are only added, never revoked; other owners' grants are theirs.
+        """
+        roles = desired["roles"]
+        names = set(names)
+        ensured = names & (set(roles) | {invoker})
+        logins = {name for name in ensured if name in roles and roles[name]["login"]}
+        role_statements, credentials = self._roles(connection, ensured, logins, passwords=passwords)
+        privileges = [row for row in desired["privileges"] if row[0] in names]
+        want = defaultdict(set)
+        for name, schema, table, write in privileges:
+            want[(name, "TABLE", schema, table)] |= set(WRITE if write else ("SELECT",))
+            want[(name, "SCHEMA", schema, None)].add("USAGE")
+        if invoker in names:
+            schemas = set(self.owned_schemas(connection)) | {schema for _, schema, _, _ in desired["privileges"]}
+            for schema in schemas - {"metatables"}:
+                want[(invoker, "SCHEMA", schema, None)].add("USAGE")
+        for login in logins:
+            want[(login, "DATABASE", None, None)].add("CONNECT")
+        memberships = {(member, parent) for member, parent in desired["memberships"] if member in names}
+        memberships |= {(login, invoker) for login in logins}
+        rows = connection.execute(text(STATE), {
+            "roles": sorted(names),
+            "relations": json.dumps(sorted({(schema, table) for _, schema, table, _ in privileges})),
+        }).all()
+        have, owned, members, columns, authority = defaultdict(set), {}, set(), [], set()
+        for row in rows:
+            if row.kind == "owner":
+                raise SQLExecutionError(code="sql_principal_permission_drift")
+            if row.kind == "member":
+                members.add((row.role, row.object_name))
+            elif row.kind == "column":
+                columns.append(row)
+            elif row.kind == "authority":
+                authority.add((row.object_kind, row.schema_name))
+            else:
+                key = (row.role, row.object_kind, row.schema_name, row.object_name)
+                have[key].add(row.privilege + ("*" if row.grantable else ""))
+                owned[key] = row.owned
+        # Schema usage and CONNECT are wanted only where this login may grant them;
+        # elsewhere the database administrator decides (ADR 0007, amended 2026-10-02).
+        for key in [key for key in want if key[1] in {"SCHEMA", "DATABASE"}]:
+            if (key[1], key[2]) not in authority:
+                del want[key]
+        for key in owned:
+            if key[1] == "DATABASE":
+                owned[key] = ("DATABASE", None) in authority
+        statements = [f"REVOKE {quote(parent)} FROM {quote(member)}" for member, parent in sorted(members - memberships)]
+        statements += [f"GRANT {quote(parent)} TO {quote(member)}" for member, parent in sorted(memberships - members)]
+        for key in sorted(set(have) | set(want), key=lambda key: tuple(part or "" for part in key)):
+            role, kind, schema, name = key
+            current, wanted = have.get(key, set()), want.get(key, set())
+            if current == wanted:
+                continue
+            target = (quote(database) if kind == "DATABASE" else quote(schema) if kind == "SCHEMA"
+                      else f"{quote(schema)}.{quote(name)}")
+            missing = wanted - current
+            if current - wanted and owned.get(key, True):
+                statements.append(f"REVOKE ALL ON {kind} {target} FROM {quote(role)}")
+                missing = wanted
+            if missing:
+                granted = ", ".join(privilege for privilege in ORDER if privilege in missing)
+                statements.append(f"GRANT {granted} ON {kind} {target} TO {quote(role)}")
+        for row in columns:
+            if row.owned:
+                statements.append(f"REVOKE ALL ({quote(row.privilege)}) ON TABLE "
+                                  f"{quote(row.schema_name)}.{quote(row.object_name)} FROM {quote(row.role)}")
+        sent = self._send(connection, role_statements) + self._set_passwords(connection, credentials)
+        return sent + self._send(connection, statements)
 
     @contextmanager
     def connection(self, identity, *, write, timeout):

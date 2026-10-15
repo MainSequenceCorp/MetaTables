@@ -152,6 +152,13 @@ class DatabaseAccess:
         deleted or their keys updated, as (schema, table, on_delete, on_update)."""
         raise NotImplementedError
 
+    def inspect_tables(self, connection, tables):
+        """Each table's (writable, cascade targets), keyed by UID; may repair owners or PUBLIC grants."""
+        return {
+            table.uid: (self.validate_table(connection, table), self.cascade_targets(connection, table))
+            for table in tables
+        }
+
     def refresh_policies(self, session, tables=None):
         """Inspect every table's policy, or only those of the table UIDs in ``tables``."""
         query = (
@@ -168,13 +175,16 @@ class DatabaseAccess:
         for old in session.scalars(policies):
             if old.table_uid not in current:
                 session.delete(old)
+        inspected = self.inspect_tables(
+            session.connection(), [t for t in tables if t.provisioning_status == "active"]
+        )
         for table in tables:
             if table.provisioning_status != "active":
                 old = session.get(SQLTablePolicy, table.uid)
                 if old:
                     session.delete(old)
                 continue
-            writable = self.validate_table(session.connection(), table)
+            writable, targets = inspected[table.uid]
             # The provider root is its Alembic version table.
             if (
                 table.schema_management_mode == "alembic_managed"
@@ -192,9 +202,7 @@ class DatabaseAccess:
             # Recorded for every table: the impact pre-flight shows them to readers too.
             policy.cascade_targets = [
                 dict(schema=schema, table=name, on_delete=on_delete, on_update=on_update)
-                for schema, name, on_delete, on_update in sorted(
-                    self.cascade_targets(session.connection(), table)
-                )
+                for schema, name, on_delete, on_update in sorted(targets)
             ]
         session.flush()
 
