@@ -98,7 +98,7 @@ class DatabaseAccess:
     """Backend facet for setup, mirroring and restricted session admission."""
 
     # A catalog change applies only what it changed; the full sweep stays for
-    # initialization and repair (ADR 0007, amended 2026-10-09).
+    # the first setup and the daily security check (ADRs 0007 and 0023).
     incremental = False
 
     def __init__(self, backend):
@@ -129,8 +129,18 @@ class DatabaseAccess:
         """Read-only reasons this login cannot secure the database; checked before setup."""
         return []
 
-    def initialize(self, session):
+    def initialize(self, session, *, revisions=None):
+        """Deployment setup; ``revisions`` are the system migration heads it runs at."""
         raise NotImplementedError
+
+    def check(self, session, *, revisions=None):
+        """The full check (ADR 0023): repair whatever differs from the plan.
+
+        Where initialization already is a full check, repeat it. Returns the
+        number of statements sent, or None where they are not counted.
+        """
+        self.backend.catalog.lock(session)
+        self.initialize(session, revisions=revisions)
 
     def complete(self, cursor):
         pass
@@ -152,6 +162,13 @@ class DatabaseAccess:
         deleted or their keys updated, as (schema, table, on_delete, on_update)."""
         raise NotImplementedError
 
+    def inspect_tables(self, connection, tables):
+        """Each table's (writable, cascade targets), keyed by UID; may repair owners or PUBLIC grants."""
+        return {
+            table.uid: (self.validate_table(connection, table), self.cascade_targets(connection, table))
+            for table in tables
+        }
+
     def refresh_policies(self, session, tables=None):
         """Inspect every table's policy, or only those of the table UIDs in ``tables``."""
         query = (
@@ -165,23 +182,29 @@ class DatabaseAccess:
             policies = policies.where(SQLTablePolicy.table_uid.in_(tables))
         tables = list(session.scalars(query))
         current = {t.uid for t in tables}
-        for old in session.scalars(policies):
-            if old.table_uid not in current:
+        # Hold the loaded rows: the session's identity map keeps unmodified rows
+        # only weakly, so looking each up again would cost a query per table.
+        existing = {policy.table_uid: policy for policy in session.scalars(policies)}
+        for uid, old in existing.items():
+            if uid not in current:
                 session.delete(old)
+        inspected = self.inspect_tables(
+            session.connection(), [t for t in tables if t.provisioning_status == "active"]
+        )
         for table in tables:
             if table.provisioning_status != "active":
-                old = session.get(SQLTablePolicy, table.uid)
+                old = existing.get(table.uid)
                 if old:
                     session.delete(old)
                 continue
-            writable = self.validate_table(session.connection(), table)
+            writable, targets = inspected[table.uid]
             # The provider root is its Alembic version table.
             if (
                 table.schema_management_mode == "alembic_managed"
                 and table.alembic_version_meta_table_uid is None
             ):
                 writable = False
-            policy = session.get(SQLTablePolicy, table.uid)
+            policy = existing.get(table.uid)
             if policy is None:
                 policy = SQLTablePolicy(table_uid=table.uid)
                 session.add(policy)
@@ -192,9 +215,7 @@ class DatabaseAccess:
             # Recorded for every table: the impact pre-flight shows them to readers too.
             policy.cascade_targets = [
                 dict(schema=schema, table=name, on_delete=on_delete, on_update=on_update)
-                for schema, name, on_delete, on_update in sorted(
-                    self.cascade_targets(session.connection(), table)
-                )
+                for schema, name, on_delete, on_update in sorted(targets)
             ]
         session.flush()
 

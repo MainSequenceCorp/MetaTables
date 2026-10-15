@@ -122,24 +122,36 @@ class Result:
 
 
 class RecordingConnection:
-    """Answers the catalog queries apply makes and records every statement."""
+    """Answers the catalog queries apply makes and records every statement.
 
-    def __init__(self):
+    ``roles`` and ``state`` are what the role and security-state reads return;
+    left empty, the database has no MetaTables roles or grants yet.
+    """
+
+    def __init__(self, roles=(), state=()):
         self.statements = []
+        self.round_trips = 0
+        self.roles, self.state = list(roles), list(state)
         self.engine = SimpleNamespace(hide_parameters=False)
+        self.info = {}
 
     def exec_driver_sql(self, statement):
-        self.statements.append(statement)
+        # A batch sends its statements, separated by ";\n", in one round trip.
+        self.round_trips += 1
+        self.statements.extend(statement.split(";\n"))
         if statement == "SELECT current_database()":
             return Result("metatables")
         return Result(rows=[])
 
     def execute(self, statement, parameters=None):
+        self.round_trips += 1
         sql = str(statement)
         self.statements.append(sql)
         if "rolsuper OR" in sql:
-            return Result(False)
-        if sql.startswith(("SELECT 1 FROM pg_roles", "SELECT to_reg")):
+            return Result(rows=self.roles)
+        if "'member'" in sql:
+            return Result(rows=self.state)
+        if sql.startswith("SELECT to_reg"):
             return Result(True)
         return Result(rows=[])
 
@@ -156,10 +168,43 @@ def access():
     return PostgreSQLAccess(SimpleNamespace(source=source))
 
 
-def apply(previous, desired, *, full):
-    connection = RecordingConnection()
+def apply(previous, desired, *, full, roles=(), state=()):
+    connection = RecordingConnection(roles, state)
     access().apply(SimpleNamespace(connection=lambda: connection), desired, previous, full=full)
     return connection.changes()
+
+
+def role_row(name, login=False):
+    return SimpleNamespace(rolname=name, elevated=False, rolcreaterole=False, rolinherit=True,
+                           rolconnlimit=8, rolcanlogin=login, forever=login)
+
+
+def state_row(kind, role, object_kind=None, schema=None, name=None, privilege=None, *, owned=True):
+    return SimpleNamespace(kind=kind, role=role, object_kind=object_kind, schema_name=schema,
+                           object_name=name, privilege=privilege, grantable=False, owned=owned)
+
+
+def grant(role, kind, schema, name, privilege, *, owned=True):
+    return state_row("grant", role, kind, schema, name, privilege, owned=owned)
+
+
+# This login may grant on the public schema and the database.
+AUTHORITY = [state_row("authority", None, "SCHEMA", "public"), state_row("authority", None, "DATABASE")]
+
+
+def matching(plan):
+    """The roles and grants a database holds once ``plan`` is applied."""
+    invoker = access().role("invoker", "routines")
+    logins = [name for name, definition in plan["roles"].items() if definition["login"]]
+    roles = [role_row(name, name in logins) for name in plan["roles"]] + [role_row(invoker)]
+    state = [*AUTHORITY, *(state_row("member", member, name=parent) for member, parent in plan["memberships"])]
+    state += [state_row("member", login, name=invoker) for login in logins]
+    state += [grant(login, "DATABASE", None, None, "CONNECT") for login in logins]
+    for name, schema, table, write in plan["privileges"]:
+        state += [grant(name, "TABLE", schema, table, privilege)
+                  for privilege in (("SELECT", "INSERT", "UPDATE", "DELETE") if write else ("SELECT",))]
+        state += [grant(name, "SCHEMA", schema, None, "USAGE"), grant(invoker, "SCHEMA", schema, None, "USAGE")]
+    return roles, state
 
 
 def test_postgresql_incremental_apply_issues_only_the_new_grant():
@@ -190,9 +235,70 @@ def test_postgresql_incremental_apply_revokes_a_removed_table():
     ]
 
 
-def test_postgresql_full_apply_still_rebuilds_every_role():
-    statements = apply(BASE, BASE, full=True)
-    for name in ("login_a", "user_a", "ns_r"):
-        assert f'REVOKE ALL ON DATABASE "metatables" FROM "{name}"' in statements
-    assert 'GRANT SELECT ON TABLE "public"."prices" TO "ns_r"' in statements
+def test_postgresql_full_apply_creates_missing_roles_and_grants_the_plan():
+    invoker = access().role("invoker", "routines")
+    statements = apply(BASE, BASE, full=True, state=AUTHORITY)
+    for name in ("login_a", "user_a", "ns_r", invoker):
+        assert f'CREATE ROLE "{name}" NOLOGIN' in statements
+    assert 'ALTER ROLE "login_a" LOGIN VALID UNTIL \'infinity\' PASSWORD :password' in statements
     assert 'GRANT "user_a" TO "login_a"' in statements
+    assert f'GRANT "{invoker}" TO "login_a"' in statements
+    assert 'GRANT CONNECT ON DATABASE "metatables" TO "login_a"' in statements
+    assert 'GRANT SELECT ON TABLE "public"."prices" TO "ns_r"' in statements
+
+
+def test_postgresql_full_apply_of_a_matching_database_sends_nothing():
+    roles, state = matching(BASE)
+    assert apply(BASE, BASE, full=True, roles=roles, state=state) == []
+
+
+def test_postgresql_full_apply_changes_only_what_drifted():
+    roles, state = matching(BASE)
+    state = [row for row in state if (row.kind, row.object_name) != ("member", "user_a")]
+    state += [
+        grant("ns_r", "TABLE", "public", "other", "SELECT"),  # outside grant on an owned table
+        grant("ns_r", "TABLE", "public", "prices", "INSERT"),  # widened outside MetaTables
+        grant("ns_r", "TABLE", "shared", "foreign", "SELECT", owned=False),  # another owner's grant
+    ]
+    assert apply(BASE, BASE, full=True, roles=roles, state=state) == [
+        'GRANT "user_a" TO "login_a"',
+        'REVOKE ALL ON TABLE "public"."other" FROM "ns_r"',
+        'REVOKE ALL ON TABLE "public"."prices" FROM "ns_r"',
+        'GRANT SELECT ON TABLE "public"."prices" TO "ns_r"',
+    ]
+
+
+def test_postgresql_full_apply_leaves_usage_and_connect_it_cannot_grant_to_the_administrator():
+    # As in production: postgres owns the database and public; PUBLIC has both.
+    roles, state = matching(BASE)
+    state = [row for row in state if row.kind != "authority" and row.object_kind not in {"SCHEMA", "DATABASE"}]
+    assert apply(BASE, BASE, full=True, roles=roles, state=state) == []
+
+
+def test_postgresql_full_apply_reads_once_and_never_timescale_internals():
+    roles, state = matching(BASE)
+    connection = RecordingConnection(roles, state)
+    access().apply(SimpleNamespace(connection=lambda: connection), BASE, BASE, full=True)
+    [read] = [s for s in connection.statements if "'member'" in s]
+    assert "_timescaledb_" in read
+    # current_database, roles, owned schemas and the security state: no per-grant trips.
+    assert connection.round_trips == 4
+
+
+def test_postgresql_full_apply_sends_a_large_plan_in_few_round_trips():
+    desired = {**BASE, "privileges": [["ns_r", "public", f"t{n}", n % 2 == 0] for n in range(1000)]}
+    connection = RecordingConnection()
+    access().apply(SimpleNamespace(connection=lambda: connection), desired, BASE, full=True)
+    assert sum(s.startswith("GRANT SELECT") for s in connection.changes()) == 1000
+    assert connection.round_trips < 15
+
+
+def test_postgresql_full_apply_refuses_a_managed_role_that_owns_objects():
+    import pytest
+
+    from metatables.api.backend.backends.contracts import SQLExecutionError
+
+    roles, state = matching(BASE)
+    with pytest.raises(SQLExecutionError) as failure:
+        apply(BASE, BASE, full=True, roles=roles, state=[*state, state_row("owner", "ns_r")])
+    assert failure.value.code == "sql_principal_permission_drift"

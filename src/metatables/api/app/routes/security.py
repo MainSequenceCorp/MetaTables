@@ -2,7 +2,7 @@
 from hashlib import sha256
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -52,6 +52,7 @@ def database_permission_status(actor=Depends(require_admin_actor), session: Sess
     return dict(status=status, sql_enabled=ready, synchronization_pending=pending,
         data_source_uid=str(source.uid), data_source_name=source.display_name, engine=source.class_type,
         enforcement="sqlite_authorizer" if source.class_type == "sqlite" else "database_roles",
+        last_check=state.last_check if state else None,
         active_tables=len(tables), covered_tables=len(tables) - missing, missing_policies=missing,
         tables=[dict(uid=str(table.uid), name=table.physical_table_name,
             schema=policies[table.uid].schema_name if table.uid in policies else table.physical_schema,
@@ -59,28 +60,37 @@ def database_permission_status(actor=Depends(require_admin_actor), session: Sess
             writes_supported=bool(table.uid in policies and policies[table.uid].writable)) for table in tables])
 
 
-@router.post("/security/reconcile/")
-def reconcile_database_permissions(actor=Depends(require_admin_actor),
-        session: Session = Depends(catalog_session), sources=Depends(data_source_provider)):
-    """Repair native grants; a failed repair leaves SQL admission disabled."""
+def security_check_starter():
+    """Starts the daily security check Job (ADR 0023); tests replace it."""
+    from metatables.api.backend.integrations.security_check_job import start_security_check_job
+    return start_security_check_job
+
+
+@router.post("/security/checks/")
+def run_security_check_now(request: Request, response: Response, actor=Depends(require_admin_actor),
+        session: Session = Depends(catalog_session), sources=Depends(data_source_provider),
+        start_job=Depends(security_check_starter)):
+    """Run the full security check now; caller SQL keeps running (ADR 0023).
+
+    Hosted starts the daily check Job and answers 202; its outcome appears in the
+    permission state when it finishes. Local runs the check in this request.
+    """
+    from metatables.api.backend.integrations.security_check_job import SecurityCheckUnavailable
+    if not request.app.state.runtime.config.local_mode:
+        try:
+            started = start_job()
+        except SecurityCheckUnavailable as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
+        response.status_code = 202
+        return {"status": "started", **started}
     from metatables.api.backend.backends.registry import backend_for
-    from metatables.api.backend.persistence.models import SQLSecurityState
+    from metatables.api.backend.operations.security_check import run_security_check
     backend = backend_for(sources.get(sources.default_uid()))
-    lock_catalog(session)
-    state = session.get(SQLSecurityState, 1)
-    if state is None:
-        state = SQLSecurityState(id=1, ready=False, pending=True, manifest={})
-        session.add(state)
-    state.ready = False
-    session.info["sql_security_maintenance"] = True
-    session.commit()
     try:
-        backend.access.initialize(session)
-        session.commit()
+        record = run_security_check(session, backend.access, trigger="admin")
     except Exception as exc:
-        session.rollback()
-        raise HTTPException(503, "Database permission reconciliation failed; caller SQL remains disabled.") from exc
-    return {"ok": True, "data_source_uid": str(backend.source.uid)}
+        raise HTTPException(503, "The security check failed; its error code is in the permission state.") from exc
+    return {"status": "finished", "last_check": record}
 
 
 class Principals(BaseModel):

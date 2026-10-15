@@ -67,6 +67,8 @@ class SQLSecurityState(Base):
     ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     manifest: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # The last full security check: trigger, outcome, times, statements or error (ADR 0023).
+    last_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class SQLPrincipal(Base):

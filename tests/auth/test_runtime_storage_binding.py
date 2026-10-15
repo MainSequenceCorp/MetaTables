@@ -227,29 +227,41 @@ def test_database_permission_status_identifies_missing_table_policies(local):
         ("checked", True, False), ("missing", False, False)]
 
 
-def test_failed_database_permission_repair_is_visible_until_successful_repair(local, monkeypatch):
+def test_failed_security_check_is_recorded_and_never_pauses_sql(local, monkeypatch):
     from metatables.api.backend.backends.sqlite_access import SQLiteAccess
     with monkeypatch.context() as patch:
-        def fail(*args):
+        def fail(*args, **kwargs):
             raise RuntimeError("private diagnostic")
         patch.setattr(SQLiteAccess, "initialize", fail)
-        response = local.client.post("/security/reconcile/")
+        response = local.client.post("/security/checks/")
         assert response.status_code == 503 and "private diagnostic" not in response.text
     data = local.client.get("/security/database-permissions/").json()
-    assert data["status"] == "repair_required" and not data["sql_enabled"]
-    assert local.client.post("/security/reconcile/").status_code == 200
+    assert data["status"] == "ready" and data["sql_enabled"]
+    assert data["last_check"]["outcome"] == "failed" and data["last_check"]["error"] == "RuntimeError"
+    response = local.client.post("/security/checks/")
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "finished"
     data = local.client.get("/security/database-permissions/").json()
     assert data["status"] == "ready" and data["sql_enabled"]
+    assert data["last_check"] == response.json()["last_check"]
+    assert data["last_check"]["outcome"] == "passed" and data["last_check"]["trigger"] == "admin"
 
 
-def test_missing_database_permission_state_can_be_repaired(local):
+def test_missing_database_permission_state_is_restored_by_the_security_check(local):
     from metatables.api.backend.persistence.models import SQLSecurityState
     with local.factory() as session:
         session.delete(session.get(SQLSecurityState, 1)); session.commit()
     data = local.client.get("/security/database-permissions/").json()
-    assert data["status"] == "repair_required" and not data["sql_enabled"]
-    assert local.client.post("/security/reconcile/").status_code == 200
-    assert local.client.get("/security/database-permissions/").json()["status"] == "ready"
+    assert data["status"] == "repair_required" and not data["sql_enabled"] and data["last_check"] is None
+    assert local.client.post("/security/checks/").status_code == 200
+    data = local.client.get("/security/database-permissions/").json()
+    assert data["status"] == "ready" and data["last_check"]["outcome"] == "passed"
+
+
+def test_security_check_is_admin_only(local):
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+    local.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=uuid4())
+    assert local.client.post("/security/checks/").status_code == 403
 
 
 def test_database_permission_state_is_admin_only(local):

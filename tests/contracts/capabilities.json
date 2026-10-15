@@ -3435,6 +3435,17 @@
       ]
     },
     {
+      "command": "runtime check-security",
+      "hidden": false,
+      "status": "tested",
+      "note": "The daily security check Job (ADR 0023): compare everything MetaTables secures with the plan, repair what differs and record the outcome; the Admin starts it with --trigger admin.",
+      "tests": [
+        "tests/permissions/test_security_check.py::test_job_checks_under_the_bootstrap_lock_at_the_current_revisions",
+        "tests/permissions/test_security_check.py::test_job_skips_while_the_database_awaits_this_images_migrations",
+        "tests/permissions/test_security_check.py::test_cli_accepts_only_known_triggers"
+      ]
+    },
+    {
       "command": "admin repair",
       "hidden": false,
       "status": "tested",
