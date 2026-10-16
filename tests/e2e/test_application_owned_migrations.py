@@ -15,42 +15,55 @@ from metatables.migrations.scaffold import scaffold_migration_package
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 
 
+def scaffold_provider(root, name, *, models=1):
+    """An application package ``name`` whose provider has ``models`` tables."""
+    scaffold = scaffold_migration_package(
+        code_repository_root=root,
+        package=name,
+        module=f"{name}.migrations",
+        namespace=name,
+        metadata_ref=f"{name}.models:Base.metadata",
+        alembic_version_schema=None,
+        alembic_version_table_name=f"{name}_version",
+        alembic_version_identifier=f"{name}.version",
+    )
+    (scaffold.root.parent / "__init__.py").touch()
+    classes = [f"Item{suffix}" for suffix in ["", *map(str, range(1, models))]]
+    (scaffold.root.parent / "models.py").write_text("""
+from sqlalchemy import MetaData, Integer, Column
+from sqlalchemy.orm import declarative_base
+from metatables import PlatformManagedMetaTable
+Base = declarative_base(metadata=MetaData())
+""" + "".join(f"""
+class {cls}(PlatformManagedMetaTable, Base):
+    __tablename__ = '{name}_{cls.lower()}'
+    __metatable_identifier__ = '{name}.{cls.lower()}'
+    __metatable_namespace__ = '{name}'
+    id = Column(Integer, primary_key=True)
+""" for cls in classes))
+    (scaffold.root / "registry.py").write_text(
+        f"from {name}.models import {', '.join(classes)}\n"
+        f"def metatable_provider_models():\n    return [{', '.join(classes)}]\n"
+    )
+
+
+def forget(names):
+    """Drop imported application packages, as a new process would not have them."""
+    for module in list(sys.modules):
+        if any(module == name or module.startswith(name + ".") for name in names):
+            sys.modules.pop(module)
+
+
 @pytest.fixture
 def providers(tmp_path, monkeypatch):
     providers = []
     names = ("client_ledger", "client_inventory")
     monkeypatch.syspath_prepend(str(tmp_path / "src"))
     for name in names:
-        scaffold = scaffold_migration_package(
-            code_repository_root=tmp_path,
-            package=name,
-            module=f"{name}.migrations",
-            namespace=name,
-            metadata_ref=f"{name}.models:Base.metadata",
-            alembic_version_schema=None,
-            alembic_version_table_name=f"{name}_version",
-            alembic_version_identifier=f"{name}.version",
-        )
-        (scaffold.root.parent / "__init__.py").touch()
-        (scaffold.root.parent / "models.py").write_text(f"""
-from sqlalchemy import MetaData, Integer, Column
-from sqlalchemy.orm import declarative_base
-from metatables import PlatformManagedMetaTable
-Base = declarative_base(metadata=MetaData())
-class Item(PlatformManagedMetaTable, Base):
-    __tablename__ = '{name}_item'
-    __metatable_identifier__ = '{name}.item'
-    __metatable_namespace__ = '{name}'
-    id = Column(Integer, primary_key=True)
-""")
-        (scaffold.root / "registry.py").write_text(
-            f"from {name}.models import Item\ndef metatable_provider_models():\n    return [Item]\n"
-        )
+        scaffold_provider(tmp_path, name)
         providers.append(importlib.import_module(f"{name}.migrations").migration)
     yield providers
-    for module in list(sys.modules):
-        if any(module == name or module.startswith(name + ".") for name in names):
-            sys.modules.pop(module)
+    forget(names)
 
 
 def author(provider, *, message="initial", autogenerate=True):
@@ -173,6 +186,58 @@ def test_unchanged_upgrade_has_no_metadata_writes_and_refreshes_security(
                        for sql in statements)
     finally:
         event.remove(engine, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_runtime_context_lookups_do_not_grow_with_unbound_models(
+    api_runtime, tmp_path, monkeypatch
+):
+    # A migration Job imports unbound models; it asks the API for their DataSource
+    # once, however many models the provider has (MetaTables #63).
+    from mainsequence.client import utils
+
+    send, lookups = utils.make_request, []
+
+    def counted(*args, **kwargs):
+        lookups.append(str(kwargs.get("url", "")).rstrip("/").endswith("/runtime-context"))
+        return send(*args, **kwargs)
+
+    monkeypatch.setattr(utils, "make_request", counted)
+    monkeypatch.syspath_prepend(str(tmp_path / "src"))
+    names, counts = ("narrow_ledger", "wide_ledger"), {}
+    try:
+        for name, models in zip(names, (1, 5), strict=True):
+            scaffold_provider(tmp_path, name, models=models)
+            author(importlib.import_module(f"{name}.migrations").migration)
+            for run in ("first", "repeat"):
+                forget([name])
+                lookups.clear()
+                result = run_migration(f"{name}.migrations:migration")
+                assert result["ok"] and result["migrated"] is (run == "first")
+                assert len(result["meta_table_uids"]) == models
+                counts[name, run] = sum(lookups)
+    finally:
+        forget(names)
+    assert counts == {(name, run): 1 for name in names for run in ("first", "repeat")}
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_explicit_binding_must_match_the_source_of_unbound_models(
+    api_runtime, tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(tmp_path / "src"))
+    try:
+        scaffold_provider(tmp_path, "mixed_ledger", models=2)
+        author(importlib.import_module("mixed_ledger.migrations").migration)
+        forget(["mixed_ledger"])
+        migration = importlib.import_module("mixed_ledger.migrations").migration
+        unbound, bound = migration.metatable_models
+        assert unbound.__metatable_data_source_uid__ is None
+        bound.__metatable_data_source_uid__ = "00000000-0000-0000-0000-000000000001"
+        with pytest.raises(ValueError, match="must share one data source uid"):
+            run_migration(migration)
+    finally:
+        forget(["mixed_ledger"])
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)

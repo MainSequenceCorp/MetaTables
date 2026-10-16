@@ -11,7 +11,8 @@ import math
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal, TypedDict
 from urllib.parse import urlsplit
@@ -4844,10 +4845,14 @@ def _with_current_metatable_code_repository_context(payload):
     payload_json = _payload_json(payload)
     if "code_repository_context" in payload_json:
         raise ValueError("Code repository context cannot be supplied by the caller.")
-    from metatables.runtime_context import get_runtime_context
-    context = get_runtime_context()
+    pinned = _operation_data_source.get()
+    if pinned is None:
+        from metatables.runtime_context import get_runtime_context
+        effective = get_runtime_context().require_data_source_uid()
+    else:
+        effective = str(pinned.uid)
     selected = payload_json.get("data_source_uid")
-    if selected and str(selected) != context.require_data_source_uid():
+    if selected and str(selected) != effective:
         raise ValueError("Requested DataSource differs from the effective API DataSource.")
     return payload_json
 
@@ -4861,19 +4866,45 @@ class PodDataSource:
     """Session view of the API-selected DataSource; contains no storage engine."""
     data_source: DataSource | None = None
 
-    def set_remote_db(self):
-        from metatables.runtime_context import get_runtime_context
-        context = get_runtime_context()
+    def set_remote_db(self, context=None):
+        if context is None:
+            from metatables.runtime_context import get_runtime_context
+            context = get_runtime_context()
         uid = context.require_data_source_uid()
         self.data_source = DataSource(**{**context.data_source, "uid": uid})
         return self.data_source
 
 
 SessionDataSource = PodDataSource()
+# The source one operation selected; the next operation asks the API again.
+_operation_data_source: ContextVar[DataSource | None] = ContextVar(
+    "metatables_operation_data_source", default=None
+)
 
 
 def get_session_data_source() -> DataSource:
-    return SessionDataSource.set_remote_db()
+    pinned = _operation_data_source.get()
+    return pinned if pinned is not None else SessionDataSource.set_remote_db()
+
+
+@contextmanager
+def operation_data_source(context=None):
+    """Answer every session-source lookup in the block with one API selection.
+
+    A migration resolves its unbound models' DataSource once instead of once per
+    model (MetaTables #63). ``context`` is a runtime context the caller already
+    read; a nested block keeps the outer selection.
+    """
+    pinned = _operation_data_source.get()
+    if pinned is not None:
+        yield pinned
+        return
+    source = SessionDataSource.set_remote_db(context)
+    token = _operation_data_source.set(source)
+    try:
+        yield source
+    finally:
+        _operation_data_source.reset(token)
 
 
 TimeIndexTableUpdateDetails.model_rebuild()
