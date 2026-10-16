@@ -147,7 +147,9 @@ its branch to discover the API; declare it on the Job:
 
 `upgrade_application()` waits up to five minutes for the API to wake or finish
 replacing its pods before it fails with `ApiResolutionError`; other client calls
-wait 30 seconds.
+wait 30 seconds. Within the same budget, the runtime-context request is retried
+while the API answers 502, 503 or 504, for example while it cannot yet verify
+callers; the final error keeps the API's last detail.
 
 Team membership takes effect on the workload's next request, in the catalog and in
 the database. When a workload User changes, add the new one to the Team; nothing

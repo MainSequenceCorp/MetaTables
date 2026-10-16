@@ -137,3 +137,74 @@ def test_api_runtime_response_validates_source_before_returning(monkeypatch, sou
     with api_endpoint_scope(ApiEndpoint("https://runtime.test")):
         with pytest.raises(DataSourceResolutionError, match="DataSource"):
             get_runtime_context()
+
+
+def answer_runtime_context(monkeypatch, *statuses):
+    """Answer each runtime-context GET with the next status on a fake clock."""
+    import json
+
+    from mainsequence.client import utils
+    from requests import Response
+
+    import metatables.runtime_context as runtime_context
+    from metatables.models import _MetaTablesBaseObjectOrm
+
+    now, sent = [0.0], []
+
+    def request(**kwargs):
+        status = statuses[min(len(sent), len(statuses) - 1)]
+        sent.append(now[0])
+        response = Response()
+        response.status_code = status
+        body = context().model_dump() if status == 200 else {"detail": "Caller authentication is unavailable."}
+        response._content = json.dumps(body).encode()
+        return response
+
+    def sleep(delay):
+        now[0] += delay
+
+    monkeypatch.setattr(utils, "make_request", request)
+    monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(lambda cls: object()))
+    monkeypatch.setattr(runtime_context.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(runtime_context.time, "sleep", sleep)
+    return sent
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_runtime_context_waits_out_an_unavailable_api(monkeypatch, status):
+    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.runtime_context import get_runtime_context
+
+    sent = answer_runtime_context(monkeypatch, status, status, 200)
+    with api_endpoint_scope(ApiEndpoint("https://runtime.test")):
+        assert get_runtime_context().data_source["uid"] == SOURCE_UID
+    assert sent == [0.0, 0.5, 1.5]
+
+
+@pytest.mark.parametrize("budget", [None, 300.0])
+def test_runtime_context_reports_the_last_unavailable_answer_within_its_budget(monkeypatch, budget):
+    from mainsequence.client.exceptions import ServerError
+
+    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.runtime_context import get_runtime_context
+
+    sent = answer_runtime_context(monkeypatch, 503)
+    with api_endpoint_scope(ApiEndpoint("https://runtime.test"), discovery_timeout=budget):
+        with pytest.raises(ServerError, match="Caller authentication is unavailable"):
+            get_runtime_context()
+    # Migrations get five minutes, every other call the 30 s discovery budget.
+    limit = budget or 30.0
+    assert limit - 5 <= sent[-1] < limit
+
+
+def test_runtime_context_does_not_retry_other_server_errors(monkeypatch):
+    from mainsequence.client.exceptions import ServerError
+
+    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.runtime_context import get_runtime_context
+
+    sent = answer_runtime_context(monkeypatch, 500)
+    with api_endpoint_scope(ApiEndpoint("https://runtime.test")):
+        with pytest.raises(ServerError):
+            get_runtime_context()
+    assert sent == [0.0]
