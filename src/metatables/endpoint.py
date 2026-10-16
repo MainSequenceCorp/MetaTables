@@ -254,9 +254,8 @@ def resolve_api_endpoint() -> ApiEndpoint:
         pending, generation = _pending, _generation
     if owner:
         try:
-            budget = operation.discovery_timeout if operation is not None else DISCOVERY_TIMEOUT
             endpoint = (ApiEndpoint(explicit, generation=generation) if explicit
-                        else _discover(generation, environment_uid, budget))
+                        else _discover(generation, environment_uid, discovery_budget()))
         except BaseException as exc:
             pending.set_exception(exc)
             with _lock:
@@ -273,6 +272,12 @@ def resolve_api_endpoint() -> ApiEndpoint:
 
 def get_api_url() -> str:
     return resolve_api_endpoint().url
+
+
+def discovery_budget() -> float:
+    """How long the current operation waits for a waking or restarting API."""
+    operation = _operation.get()
+    return operation.discovery_timeout if operation is not None else DISCOVERY_TIMEOUT
 
 
 @contextmanager
