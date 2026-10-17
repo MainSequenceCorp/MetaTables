@@ -34,5 +34,4 @@ def read_cursor(connection, *, timeout=30000):
             yield setup
         else:
             with connection.cursor(name="mt_read_" + uuid4().hex, cursor_factory=RealDictCursor) as cursor:
-                cursor.itersize = 1
                 yield cursor

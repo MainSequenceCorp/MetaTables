@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import gzip
+import itertools
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from uuid import uuid4
@@ -28,6 +29,17 @@ from metatables.transfer import (
 )
 
 
+def cursor(rows, sizes=None):
+    """A DB-API ``fetchmany`` over ``rows`` that records each requested size."""
+    source = iter(rows)
+
+    def fetchmany(size):
+        if sizes is not None:
+            sizes.append(size)
+        return list(itertools.islice(source, size))
+    return fetchmany
+
+
 def test_byte_short_page_keeps_continuation_and_rejects_zero_progress(monkeypatch):
     from metatables.api.backend.backends import pages
     small = DEFAULT_LIMITS.model_copy(update={"max_response_bytes": 100, "envelope_reserve_bytes": 20,
@@ -37,19 +49,36 @@ def test_byte_short_page_keeps_continuation_and_rejects_zero_progress(monkeypatc
     result = []
     offset = 0
     while True:
-        source = iter(rows[offset:])
-        batch, more = collect_page(lambda: next(source, None), 5)
+        batch, more = collect_page(cursor(rows[offset:]), 5)
         result.extend(batch)
         offset += len(batch)
         if not more:
             break
     assert result == rows
-    source = iter([{"value": "a" * 100}])
     with pytest.raises(TransferLimitError):
-        collect_page(lambda: next(source, None), 5)
-    source = iter(rows)
+        collect_page(cursor([{"value": "a" * 100}]), 5)
     with pytest.raises(TransferLimitError):
-        collect_page(lambda: next(source, None), 5, latest=True)
+        collect_page(cursor(rows), 5, latest=True)
+
+
+def test_a_page_costs_the_same_fetches_however_many_rows_it_holds():
+    # Each fetch is a database round trip; one per row made a 198-row page take
+    # 28 s through a 140 ms link (MetaTables #74).
+    def fetches(count, limit, *, width=20):
+        rows, sizes = [{"id": n, "value": "x" * width} for n in range(count)], []
+        page, more = collect_page(cursor(rows, sizes), limit)
+        assert page == rows[:len(page)] and more is (len(page) < count)
+        return len(page), sizes
+
+    for count in (10, 198, 2000, 5000):
+        assert fetches(count, 5000) == (count, [7, 4994])
+    assert fetches(10_000, 500) == (500, [7, 494])
+    # Large rows end the page at the byte budget: a batch asks for no more rows
+    # than the response still holds, and the last one checks that none fits.
+    width = 100_000
+    rows, sizes = fetches(200, 500, width=width)
+    room = DEFAULT_LIMITS.max_response_bytes - DEFAULT_LIMITS.envelope_reserve_bytes
+    assert (rows, sizes) == (83, [7, 76, 1]) and rows * width <= room
 
 
 def test_collection_limits_do_not_return_partial_success():
