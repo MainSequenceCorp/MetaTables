@@ -4866,10 +4866,11 @@ class PodDataSource:
     """Session view of the API-selected DataSource; contains no storage engine."""
     data_source: DataSource | None = None
 
-    def set_remote_db(self, context=None):
-        if context is None:
-            from metatables.runtime_context import get_runtime_context
-            context = get_runtime_context()
+    def set_remote_db(self):
+        from metatables.runtime_context import get_runtime_context
+        return self._select(get_runtime_context())
+
+    def _select(self, context):
         uid = context.require_data_source_uid()
         self.data_source = DataSource(**{**context.data_source, "uid": uid})
         return self.data_source
@@ -4899,7 +4900,7 @@ def operation_data_source(context=None):
     if pinned is not None:
         yield pinned
         return
-    source = SessionDataSource.set_remote_db(context)
+    source = SessionDataSource.set_remote_db() if context is None else SessionDataSource._select(context)
     token = _operation_data_source.set(source)
     try:
         yield source
