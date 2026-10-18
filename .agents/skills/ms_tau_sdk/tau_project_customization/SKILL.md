@@ -161,7 +161,7 @@ async def revenue_by_region(tool_call_id, arguments, signal=None, on_update=None
 - `current_requester()` returns the person the turn serves, with `uid` and
   `await in_teams(team_uids, *, max_age_seconds=None)`, or `None`. `in_teams()` answers while the
   person is the verified caller of the turn's request (see `tau_security_and_access`, "Checking the
-  person's teams"); `team_uids` is deprecated. The platform names that person when the turn
+  person's teams"); the person carries no team list. The platform names that person when the turn
   starts, whoever called; it is `None` when the platform names nobody, in local mode, and in code
   outside a turn. Only it names the requester: never take a person's UID from tool arguments, the
   prompt, history, or a header.
@@ -184,7 +184,7 @@ Rules for tools that act for the requester:
   a URL, and never sets `Authorization` or an `X-MainSequence-*` header.
 - A delegated call uses the person's ordinary permissions, including administrative ones; any other
   call uses the Agent's own. Each operation decides what it needs. Never infer write permission
-  from view access.
+  from read access.
 - Return to the model only business results, such as rows, numbers, and names. Never return the
   response object, its headers, a token, a proof, or a raw error body.
 - Keep nothing for another turn or another person. The delegation ends with the turn, and a task
