@@ -59,8 +59,8 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     assert api["spec"]["mcp_enabled"] is True
     # The API sees its branch's Analyst, to name it in /runtime-context/ (ADR 0019), and
     # starts the daily security check from the Admin (ADR 0023).
-    assert api["access"]["resources"] == [{"key": "metatables-analyst-agent", "level": "view"},
-                                          {"key": "check-security", "level": "edit"}]
+    assert api["access"]["resources"] == [{"key": "metatables-analyst-agent", "policy": "viewer"},
+                                          {"key": "check-security", "policy": "editor"}]
     assert resource["spec"]["mcp_applications"] == [{"resource": "metatables"}]
     assert resource["acts_for_requester"] is True
     steps = workflow["execution"]["steps"]
@@ -68,7 +68,7 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     assert steps["deploy_agent"] == {"deploy": "metatables-analyst-agent", "image_from": "agent_image",
                                      "needs": ["agent_image", "deploy_api"]}
     # The agent never reads Secrets.
-    assert resource["access"] == {"branch": "view"}
+    assert resource["access"] == {"branch": "reader"}
     spec = resource["spec"]
     assert spec["source_path"] == "api/tau/main.py"
     assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai-codex", "gpt-5.6-luna", "medium")
