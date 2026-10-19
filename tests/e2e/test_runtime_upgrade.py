@@ -139,10 +139,10 @@ def test_deployment_validates_schema_once_under_lock_and_reapplies_access(sqlite
     monkeypatch.setattr(SQLiteAccess, "initialize", initialize)
     result = deploy_runtime_database(USER)
     assert result["status"] == {"fresh": "initialized", "current": "up_to_date", "pending": "upgraded"}[state]
-    assert result["revisions"] == ["0014_access_roles"]
+    assert result["revisions"] == ["0015_namespace_creator"]
     assert len(checks) == len(access_updates) == 1
     # Access setup learns the system migration heads it runs at (ADR 0023).
-    assert access_updates == [["0014_access_roles"]]
+    assert access_updates == [["0015_namespace_creator"]]
 
 
 @pytest.mark.parametrize(("damage", "error"), [
@@ -235,7 +235,7 @@ def test_hosted_migration_inspects_once_under_lock_and_rechecks_registration(sql
     monkeypatch.setattr(SQLiteCatalog, "bootstrap_lock", lock)
     monkeypatch.setattr(target, "inspect", inspect)
     monkeypatch.setattr(target, "inspect_registration", registration)
-    assert target.migrate(USER) == ["0014_access_roles"]
+    assert target.migrate(USER) == ["0015_namespace_creator"]
     assert len(checks) == 1 and len(registrations) == 2
 
 

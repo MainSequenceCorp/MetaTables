@@ -26,7 +26,7 @@ from metatables.api.backend.persistence.models import (
 )
 
 INITIAL_REVISION = "0001_initial"
-HEAD_REVISION = "0014_access_roles"
+HEAD_REVISION = "0015_namespace_creator"
 VERSION_TABLE = "metatables_catalog_version"
 
 
@@ -67,7 +67,7 @@ def catalog(empty_catalog):
 def test_catalog_history_has_one_initial_revision():
     script = ScriptDirectory.from_config(migration_config())
     revisions = list(script.walk_revisions())
-    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0013_security_check", "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
+    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0014_access_roles", "0013_security_check", "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
     for current, previous in zip(revisions, revisions[1:]):
         assert current.down_revision == previous.revision
     assert revisions[-1].down_revision is None
@@ -291,12 +291,11 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
         command.upgrade(config, INITIAL_REVISION)
     writer, copy_only, live_reader, team_uid = (uuid4() for _ in range(4))
     with Session(engine) as session:
-        namespace = Namespace(name='research')
-        session.add(namespace); session.flush()
         # A Core insert names only the columns of the revision under test.
-        table_uid, namespace_uid = uuid4(), namespace.uid
+        table_uid, namespace_uid = uuid4(), uuid4()
+        session.execute(sa.insert(Namespace).values(uid=namespace_uid, name='research'))
         session.execute(sa.insert(MetaTable).values(
-            uid=table_uid, data_source_uid=uuid4(), namespace_uid=namespace.uid,
+            uid=table_uid, data_source_uid=uuid4(), namespace_uid=namespace_uid,
             physical_table_name='legacy', kind='relational',
             management_mode='external_registered', schema_management_mode='external_registered',
             provisioning_status='active'))
@@ -368,3 +367,22 @@ def test_table_creator_upgrade_attributes_the_first_self_grant(empty_catalog):
     with Session(engine) as session:
         creators = dict(session.execute(sa.select(MetaTable.uid, MetaTable.created_by_user_uid)).all())
     assert creators == {attributed: creator, granted_by_admin: None}
+
+
+def test_namespace_creator_upgrade_leaves_existing_namespaces_to_their_owners(empty_catalog):
+    """Existing namespaces have no creating workload; the downgrade drops the column."""
+    engine = empty_catalog
+    config = migration_config()
+    with catalog_migration_connection(engine) as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0014_access_roles")
+    existing = uuid4()
+    with engine.begin() as connection:
+        connection.execute(sa.insert(Namespace).values(uid=existing, name="research"))
+    upgrade_catalog(engine)
+    with engine.connect() as connection:
+        assert connection.execute(sa.select(Namespace.created_by_workload_uid)).scalars().all() == [None]
+    with catalog_migration_connection(engine) as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0014_access_roles")
+    assert "created_by_workload_uid" not in {c["name"] for c in sa.inspect(engine).get_columns("namespace")}

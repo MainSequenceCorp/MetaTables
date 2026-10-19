@@ -46,29 +46,28 @@ migrations. Read `docs/client/deploy-application-migrations.md`.
 1. **Develop locally.** Author the revision and apply it to verified local SQLite
    with the [local development skill](../metatables-local-development/SKILL.md).
 2. **Commit the revision with the code that needs it.**
-3. **Give the Job access.** Any person admitted to the Environment sets it up; no
-   Organization admin is needed. Follow "Give the Job access" in
-   `docs/client/deploy-application-migrations.md`, in this order, in each
-   Environment:
-   1. Before the first push, create each namespace the provider creates tables in:
-      **Create namespace** in that Environment's Admin, or `Namespace.create(name)`
-      from the person's own session connected to it. The creator becomes `owner`.
-   2. Push the workflow file. It creates the Job's and the other resources' workload
-      Users before any step runs, so the first migration may stop with
-      `namespace_access_required`.
-   3. As owner, grant the migration Job's workload User `editor`, and `data_writer` to
-      resources that only read and write rows, in the namespace's Access panel (find
-      a workload by its Job or release name) or with `grant_role` and its
-      `workload_user_uid`. A Team the owner belongs to, holding the roles with the
-      workloads as members, is optional; it saves granting again when a Job is
-      recreated.
-   4. Re-run the migration Job.
+3. **Give the Job access.** Nothing is created by hand and no Organization admin is
+   needed. Follow "Give the Job access" in `docs/client/deploy-application-migrations.md`,
+   in each Environment:
+   1. Push the workflow file. It creates the Job's and the other resources' workload
+      Users before any step runs.
+   2. The first migration registers the provider's tables. A namespace they name that
+      does not exist yet is created by that registration, and the Job gets `editor` on
+      it. Do not tell the user to create the namespace before the push.
+   3. A person who manages the Job in the platform then manages the namespace's
+      access: grant `data_writer` to resources that only read and write rows, and
+      `owner` to themselves or to a Team they belong to, in the namespace's Access
+      panel (find a workload by its Job or release name) or with `grant_role` and its
+      `workload_user_uid`. A Team holding the roles with the workloads as members is
+      optional; it saves granting again when a Job or release is recreated.
 
-   These are the person's actions, made in MetaTables, not in the repository. Tell
-   the user the steps; with their explicit go-ahead you may run `Namespace.create`
-   and `grant_role` from their session against the target Environment. Never put them
-   in the migration Job: workloads are refused. A namespace created before ADR 0024
-   has no owner until an Organization admin grants one. Recommend one namespace per
+   Step 3 is the person's action, made in MetaTables, not in the repository. Tell the
+   user the step; with their explicit go-ahead you may run `grant_role` from their
+   session against the target Environment. Never put grants in the migration Job:
+   workloads are refused. If the namespace name is already taken, the first run stops
+   with `namespace_access_required`; an owner grants the Job `editor`, or the
+   application uses another namespace. A namespace created before ADR 0024 has no
+   owner until an Organization admin grants one. Recommend one namespace per
    application; it is not required (see "Namespaces and applications" in
    `docs/security/ownership-and-sharing.md`).
 4. **Deploy.** The application's `.mainsequence/workflows/` file declares a
@@ -268,10 +267,10 @@ Read `docs/operations/recovery-and-observability.md`.
   another install overwrote it. Move the provider under an application-owned
   module (see [Provider placement](#provider-placement)), preserving its provider
   identity and applied revision history. Do not edit files in `site-packages`.
-- If reservation fails with `namespace_not_found` (403), create the namespace and
-  grant the Job `editor`, as in step 3. `namespace_access_required` is expected on a
-  new application's first run: an owner the error lists grants the `caller_user_uid`
-  `editor` on the namespace, or adds it to a Team that holds it, then the Job is
+- If reservation fails with `namespace_access_required` (403), the namespace already
+  exists: it is taken, or the Job was recreated with a new workload User. An owner the
+  error lists, or a manager of the workload that created the namespace, grants the
+  `caller_user_uid` `editor`, or adds it to a Team that holds it, then the Job is
   re-run. With `namespace_required`, set the table's namespace. With
   `table_not_editable`, an owner of the table or its namespace grants `editor`. Do
   not change code or physical names to get around it.

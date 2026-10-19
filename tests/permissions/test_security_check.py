@@ -91,7 +91,7 @@ class Source:
 @pytest.fixture
 def job_runtime(monkeypatch):
     """The Job's bootstrap, with the database replaced by its observable steps."""
-    calls, runtime = [], SimpleNamespace(status="ready", current=["0014_access_roles"], error=None)
+    calls, runtime = [], SimpleNamespace(status="ready", current=["0015_namespace_creator"], error=None)
     source = Source()
     uid = uuid4()
 
@@ -133,9 +133,9 @@ def _session(calls):
 
 def test_job_checks_under_the_bootstrap_lock_at_the_current_revisions(job_runtime):
     assert check_runtime_security("admin") == {"status": "passed", "statements": 0,
-                                               "revisions": ["0014_access_roles"]}
+                                               "revisions": ["0015_namespace_creator"]}
     assert job_runtime.calls == ["lock", ("inspect", False), "session",
-                                 ("check", job_runtime.uid, "admin", ["0014_access_roles"]), "unlock", "close"]
+                                 ("check", job_runtime.uid, "admin", ["0015_namespace_creator"]), "unlock", "close"]
 
 
 def test_job_skips_while_the_database_awaits_this_images_migrations(job_runtime):

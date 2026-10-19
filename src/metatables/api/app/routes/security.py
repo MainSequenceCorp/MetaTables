@@ -5,13 +5,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from metatables.api.app.auth.boundary import require_admin_actor, trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_introspection import data_source_provider
 from metatables.api.backend.domain.access_roles import (
+    CREATOR_MANAGER_ACTIONS,
     OWNER_ROLE,
     ROLE_RANK,
     catalog,
@@ -27,6 +28,7 @@ from metatables.api.backend.integrations.platform_principals import (
     search_principals,
     team_member_uids,
     validate_principal,
+    workloads_managed_by_caller,
 )
 from metatables.api.backend.integrations.platform_principals import is_workload as is_workload_user
 from metatables.api.backend.persistence.grants import GrantRepository, principal_predicate
@@ -128,6 +130,39 @@ class AccessChanges(BaseModel):
     revoke: list[PrincipalRef] = Field(default_factory=list, max_length=500)
 
 
+def managed_workloads(session, actor, workload_uids):
+    """Which of ``workload_uids`` the caller manages, asked of the platform once per request.
+
+    Workloads manage none.
+    """
+    if not actor.user_active or is_workload(actor):
+        return frozenset()
+    answers = session.info.setdefault("managed_workloads", {})
+    missing = {uid for uid in workload_uids if uid not in answers}
+    if missing:
+        managed = workloads_managed_by_caller(missing)
+        answers.update((uid, uid in managed) for uid in missing)
+    return frozenset(uid for uid in workload_uids if answers[uid])
+
+
+def creator_managed(session, actor, namespace):
+    """Whether the caller manages the workload that created ``namespace`` (ADR 0024)."""
+    creator = getattr(namespace, "created_by_workload_uid", None)
+    return creator is not None and bool(managed_workloads(session, actor, (creator,)))
+
+
+def visible_namespaces_predicate(session, actor):
+    """SQL over ``Namespace``: the caller may see it through a role, as an admin, or as a
+    manager of the workload that created it."""
+    predicate = GrantRepository.namespace_view_predicate(actor)
+    if actor.is_admin or not actor.user_active or is_workload(actor):
+        return predicate
+    creators = session.scalars(select(Namespace.created_by_workload_uid).where(
+        Namespace.created_by_workload_uid.is_not(None), ~predicate).distinct()).all()
+    managed = managed_workloads(session, actor, creators)
+    return or_(predicate, Namespace.created_by_workload_uid.in_(managed)) if managed else predicate
+
+
 def holds(session, actor, kind, uid, action):
     repo = GrantRepository(session)
     if kind == "table":
@@ -137,7 +172,8 @@ def holds(session, actor, kind, uid, action):
         return actor.is_admin or session.scalar(select(NamespaceGrant.uid).where(
             NamespaceGrant.namespace_uid == uid, NamespaceGrant.inherited_allowing(action),
             principal_predicate(NamespaceGrant, actor))) is not None
-    return repo.may_access_namespace(namespace_uid=uid, actor=actor, action=action)
+    return (repo.may_access_namespace(namespace_uid=uid, actor=actor, action=action)
+            or action in CREATOR_MANAGER_ACTIONS and creator_managed(session, actor, session.get(Namespace, uid)))
 
 
 def caller_role(session, actor, kind, row):
@@ -157,8 +193,7 @@ def authorize(session, actor, kind, uid, action=None):
         raise HTTPException(404, "Resource not found.")
     if action is None:
         visible = (GrantRepository(session).may_access_table(table_uid=uid, actor=actor) if kind == "table" else
-                   session.scalar(select(Namespace.uid).where(
-                       Namespace.uid == uid, GrantRepository.namespace_view_predicate(actor))) is not None)
+                   holds(session, actor, kind, uid, SEE[kind]))
         if not visible:
             raise HTTPException(404, "Resource not found.")
     elif not holds(session, actor, kind, uid, action):
@@ -181,16 +216,25 @@ def binding(g, source="direct"):
                 created_at=g.created_at, updated_at=g.updated_at)
 
 
-def me_document(session, actor, kind, row):
+def me_document(session, actor, kind, row, managed=None):
+    """The caller's role and actions on the object and where they come from.
+
+    ``managed`` says whether the subject manages the namespace's creating workload; by
+    default the caller's answer, which the platform gives only for the caller.
+    """
     role = caller_role(session, actor, kind, row)
     sources = (GrantRepository(session).contributions(table=row, actor=actor) if kind == "table" else
                [binding(g, "direct") | {"grant_uid": str(g.uid)} for g in session.scalars(select(NamespaceGrant).where(
                    NamespaceGrant.namespace_uid == row.uid, principal_predicate(NamespaceGrant, actor)))])
+    actions = list(role_actions(KIND_OF[kind], role)) if role else []
     if actor.is_admin:
         sources = [*sources, {"source": "admin", "role": "owner"}]
+    if kind == "namespace" and (creator_managed(session, actor, row) if managed is None else managed):
+        sources = [*sources, {"source": "manager", "role": None, "actions": list(CREATOR_MANAGER_ACTIONS),
+                              "workload_user_uid": str(row.created_by_workload_uid)}]
+        actions += [action for action in CREATOR_MANAGER_ACTIONS if action not in actions]
     # The revision lets a workload's manager, who need not see every binding, change theirs.
-    return dict(role=role, allowed_actions=list(role_actions(KIND_OF[kind], role)) if role else [], sources=sources,
-                revision=revision(grant_rows(session, kind, row.uid)))
+    return dict(role=role, allowed_actions=actions, sources=sources, revision=revision(grant_rows(session, kind, row.uid)))
 
 
 def access_document(session, actor, kind, row):
@@ -208,8 +252,10 @@ def access_document(session, actor, kind, row):
         # A non-admin grants roles only to Teams they belong to (ADR 0024).
         members = caller_team_memberships([t["uid"] for t in teams], actor.active_team_uids)
         teams = [t for t in teams if UUID(t["uid"]) in members]
+    creator = getattr(row, "created_by_workload_uid", None) if kind == "namespace" else None
     return dict(kind=kind, uid=str(row.uid), revision=revision(rows), can_manage=can_manage,
                 bindings=[binding(g) for g in rows], inherited=inherited, me=me_document(session, actor, kind, row),
+                created_by_workload_uid=str(creator) if creator else None,
                 candidate_users=users, candidate_teams=teams)
 
 
@@ -222,6 +268,9 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     if len(grants) != len(body.grant) or len(revokes) != len(body.revoke) or grants.keys() & revokes:
         raise HTTPException(422, "Each principal appears once in one change.")
     manager = holds(session, actor, kind, uid, SET_ACCESS[kind])
+    # The managers of a namespace's creating workload grant any role, owner included, to
+    # people and Teams (ADR 0024).
+    creator_manager = kind == "namespace" and creator_managed(session, actor, row)
     own_role = caller_role(session, actor, kind, row)
     own_rank = ROLE_RANK[own_role] if own_role else -1
     team_uids = [principal for principal_kind, principal in grants if principal_kind == "team"]
@@ -236,7 +285,7 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
             raise HTTPException(422, "A workload User is never granted owner.")
         if principal_kind == "team" and not actor.is_admin and principal_uid not in my_teams:
             raise HTTPException(403, "You grant roles only to Teams you belong to.")
-        if ROLE_RANK[role] > own_rank:
+        if ROLE_RANK[role] > own_rank and not creator_manager:
             raise HTTPException(403, "You can grant only roles whose actions you hold.")
         if not manager and not (workload and getattr(principal, "managed_by_caller", None) is True):
             # Without set_access, a caller grants only to a workload they manage, up to their own role.
@@ -288,10 +337,14 @@ def explain(session, actor, kind, row, user_uid, action):
         members, unreadable = team_member_uids(granted)
         teams = frozenset(team for team, uids in members.items() if str(user_uid) in uids)
         subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams)
-    me = me_document(session, subject, kind, row)
+    # Whether another User manages the creating workload is not shown: the platform tells
+    # only the caller which workloads they manage.
+    me = me_document(session, subject, kind, row, managed=None if subject is actor else False)
     return {"user_uid": str(subject.user_uid), "action": action, "allowed": action in me["allowed_actions"],
             "role": me["role"], "sources": me["sources"], "unreadable_team_uids": [str(t) for t in unreadable],
-            "admin_status": "not shown for other Users" if subject is not actor else bool(actor.is_admin)}
+            "admin_status": "not shown for other Users" if subject is not actor else bool(actor.is_admin),
+            "manager_status": "not shown for other Users" if subject is not actor else any(
+                source["source"] == "manager" for source in me["sources"])}
 
 
 @router.get("/access/roles/")

@@ -152,6 +152,9 @@ class Namespace(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+    # The workload whose registration created it, if one did. The people who manage that
+    # workload manage the namespace's access (ADR 0024); it grants nothing else.
+    created_by_workload_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
 
 
 class MetaTable(Base):

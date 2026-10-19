@@ -23,7 +23,7 @@ from tests.permissions.test_incremental_security import (
 )
 
 PASSWORD = "ALTER ROLE \"login_a\" LOGIN VALID UNTIL 'infinity' PASSWORD :password"
-REVISIONS = ["0014_access_roles"]
+REVISIONS = ["0015_namespace_creator"]
 GRANT = 'GRANT SELECT ON TABLE "public"."prices" TO "ns_r"'
 
 

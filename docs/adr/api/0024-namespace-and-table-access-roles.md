@@ -3,7 +3,8 @@
 Status: Accepted.
 
 Implementation status: implemented on development, in the API and in the MetaTables
-Admin's Access panels. Non-container tests pass. The container matrix passes on SQLite;
+Admin's Access panels. Namespaces created by a workload's registration (sections 3 and 5)
+are implemented in the API; the Admin does not yet label the `manager` source. Non-container tests pass. The container matrix passes on SQLite;
 on PostgreSQL, TimescaleDB, SQL Server and MySQL one runtime-bootstrap test fails, as it
 did before this change. Hosted deployment is pending. The user guides are
 [Ownership, roles, and inheritance](../../security/ownership-and-sharing.md) and the
@@ -52,8 +53,8 @@ instance contains namespaces, and a namespace contains tables.
 - A principal holds at most one binding per object; granting another role replaces
   it. Because roles are nested, its access is the strongest role among its own, its
   Teams' and its namespace's bindings. There is no explicit deny.
-- Organization admins, Team membership and namespace inheritance are **computed**, never
-  stored.
+- Organization admins, Team membership, namespace inheritance and the managers of a
+  namespace's creating workload are **computed**, never stored.
 - The API checks actions, never role names. One evaluator answers both single checks
   and list filters, so a list never shows what a check would refuse.
 - Each action has a level: `read` (see metadata), `use` (read data), `write` (change
@@ -206,6 +207,10 @@ workload Users, Teams.
 - A person who creates a namespace is granted `owner` on it (source `creator`). A taken
   name is refused and never adopted; the refusal names its owners when the caller may
   see them.
+- Registering a table into a namespace that does not exist creates it. A person who
+  does so is granted `owner`. A workload User is granted `editor`, and the namespace
+  records it as its **creating workload**: the people who manage that workload manage
+  the namespace's access. An existing namespace needs `tables.create`, whoever created it.
 - A person who creates a table outside any namespace is granted `owner` on it.
 - A table created in a namespace gets no binding: the namespace's roles cover it.
 
@@ -216,12 +221,17 @@ workload Users, Teams.
 | Every action on every object | Organization admin, from the platform on each request | `admin` |
 | The roles granted to a Team | the caller's current Team membership, from the platform | `team`, with the Team |
 | The table role of the same name | a role on the table's current namespace | `namespace`, with the namespace |
+| `namespaces.get`, `namespaces.get_access`, `namespaces.set_access` on a namespace | managing its creating workload, from the platform on each request | `manager`, with the workload |
+
+Managing the creating workload is access management only. It gives no role: no access
+to the namespace's tables, no `namespaces.update` and no table-level bindings.
 
 **Constraints** that no role overrides:
 
-- A workload User is never granted `owner`, never grants or revokes a role, never
-  creates a namespace and never creates a table outside a namespace. A Team holding
-  `owner` gives its workload members no access management.
+- A workload User is never granted `owner`, never grants or revokes a role and never
+  creates a table outside a namespace. It creates a namespace only by registering a
+  table into a free name, and then holds `editor`. A Team holding `owner` gives its
+  workload members no access management.
 - A non-admin grants roles only to Teams they belong to, checked with the platform at
   that moment, and to people and workload Users they can find in their own platform
   directory.
@@ -233,7 +243,9 @@ workload Users, Teams.
 
 1. hold `set_access` on the object and every action of the role on it (owners and
    admins always do); or
-2. manage the target workload User and hold every action of the role on the object.
+2. manage the target workload User and hold every action of the role on the object; or
+3. manage the namespace's creating workload: any role, `owner` included, on that
+   namespace.
 
 Revoking your own binding, and lowering or revoking a binding of a workload you manage,
 are always allowed. Revoking the last owner leaves the admins. Every grant and revoke is
@@ -264,45 +276,44 @@ tables and whose FastAPI `crm-api` reads and writes them. Nothing exists yet.
 ```text
  Ana (no admin role)                          MetaTables of the Environment
  ───────────────────                          ─────────────────────────────
- 1. create namespace crm  ──────────────────► namespace crm      Ana: owner (creator)
-    (namespaces.create, through member)
+ 1. push the workflow file ──► the platform creates migrate-crm and crm-api
+                               and their workload Users; Ana manages them
 
- 2. push the workflow file ──► the platform creates migrate-crm and crm-api
-                               and their workload Users
+ 2. deploy: migrate-crm  ───────────────────► namespace crm      migrate-crm: editor
+            registers its tables in crm                          (creating workload)
+                                              its tables (no binding of their own)
 
- 3. grant on crm  ──────────────────────────► migrate-crm: editor
-    (owner of crm)                            crm-api:     data_writer
-                                              directly, or to a Team
-                                              Ana belongs to that contains them
+ 3. grant on crm  ──────────────────────────► crm-api:     data_writer
+    (manages migrate-crm)                     Ana or a Team she belongs to: owner
 
- 4. deploy:  migrate-crm ───────────────────► creates its tables in crm
-                                              (no binding of their own)
-             crm-api     ───────────────────► reads and writes their rows
+ 4. crm-api  ───────────────────────────────► reads and writes their rows
 ```
 
-1. **Namespace.** Ana creates `crm` with `namespaces.create`, which every person holds
-   through `member`, and becomes its `owner`.
-2. **Workloads.** Applying the workflow file creates both workload Users before any of
-   its Jobs run.
-3. **Access.** As `owner`, Ana grants `editor` to the migration Job's workload User and
-   `data_writer` to the FastAPI's, either directly or through a Team she belongs to that
-   contains them.
-4. **Deploy.** The Job creates and migrates its tables; the FastAPI uses them.
+1. **Workloads.** Applying the workflow file creates both workload Users before any of
+   its Jobs run. The platform reports that Ana manages them.
+2. **Namespace and tables.** The first deployment's migration Job registers its tables
+   in `crm`. The namespace does not exist, so the registration creates it, grants the
+   Job `editor` and records it as the creating workload.
+3. **Access.** Because she manages `migrate-crm`, Ana manages `crm`'s access. She grants
+   `data_writer` to the FastAPI's workload User, and `owner` to herself or to a Team she
+   belongs to, so the namespace keeps an owner if the Job is recreated.
+4. **Use.** The FastAPI reads and writes rows; its requests before step 3 were refused,
+   and succeed on the next request after it, with no redeployment.
 
 This completes without an administrator:
 
-- Every step needs only `member`, held by every person, or the `owner` binding Ana
-  received in step 1.
-- A Team is optional. With direct bindings, a recreated workload's new User needs the
-  owner to grant its role again. With a Team, it needs only Team membership.
-- The workload Users exist only once step 2 applies the file. If the first migration
-  runs before step 3, it stops with `namespace_access_required`, naming the Job's
-  workload User, the namespace, the missing action and the namespace's owners; re-running
-  it after step 3 succeeds. If step 1 is missing, it stops with `namespace_not_found`.
+- Every step needs only the push, the registration in step 2, or managing the Job.
+- No namespace is created by hand, and the first migration succeeds.
+- A Team is optional. With direct bindings, a recreated workload's new User needs an
+  owner, or a manager of the creating workload, to grant its role again. With a Team,
+  it needs only Team membership.
+- A taken name stops the migration with `namespace_access_required`, naming the Job's
+  workload User, the namespace, the missing action and the owners when the Job may see
+  them. An owner grants the Job `editor`, or the application uses another namespace.
 - Least privilege holds from the start: the FastAPI writes rows but cannot migrate,
-  delete or share.
-- Each Environment has its own MetaTables. Another Environment repeats steps 1 and 3
-  there, done by someone the platform admits to it.
+  delete or share, and the Job never decides access.
+- Each Environment has its own MetaTables. The first deployment there creates the
+  namespace; step 3 is repeated by someone who manages the Job in that Environment.
 
 ### 6. API and clients
 
@@ -310,13 +321,15 @@ This completes without an administrator:
   texts. The role documentation is generated from it.
 - `POST /namespaces/` creates a namespace (replaces `POST /security/namespaces/`).
 - `GET /namespaces/{uid}/access/` and `GET /meta-tables/{uid}/access/` return the
-  bindings with their source, who granted each and when.
+  bindings with their source, who granted each and when. A namespace's document also
+  names its creating workload.
 - `POST .../access/changes/` grants and revokes roles in one request, checked against
   the access revision the caller read.
 - `GET .../access/me/` returns the caller's allowed actions; the Admin shows only the
   buttons they allow.
 - `GET .../access/explain/?user_uid=...&action=...` explains why someone can or cannot
-  do something.
+  do something. The `manager` source is shown only for the caller: the platform tells
+  only the caller which workloads they manage.
 - Removed: `PUT /meta-tables/{uid}/permissions`, `PUT /namespaces/{uid}/permissions`,
   `POST /security/namespaces/` and the Reader/Writer assignment documents.
 - The Python client gets `Namespace.create()`, `get_access()`, `grant_role()`,
@@ -337,7 +350,8 @@ One new system migration converts every grant, with no compatibility layer:
 | Namespace Writer | `editor` |
 | Namespace without an owner | none; admins hold it until they grant an owner |
 
-Access history is kept.
+Access history is kept. A second migration records each namespace's creating workload;
+existing namespaces have none, and their owners and admins manage them.
 
 ## Consequences
 
@@ -348,8 +362,11 @@ Access history is kept.
   that person's access.
 - A workload can no longer create a table outside a namespace. Updater Jobs that do so
   today must set a namespace.
-- Any person may claim a free namespace name. Admins can rename a namespace or change its
-  owners.
+- Any person, or a workload by registering a table, may claim a free namespace name.
+  Admins can rename a namespace or change its owners.
+- The people who manage a namespace's creating workload manage its access for as long as
+  the platform reports that they manage it. A namespace whose creating workload nobody
+  manages any more keeps its owners, and admins.
 - The catalog stores bindings instead of Reader/Writer flags, every route checks an
   action, and database reconciliation gains the admin role.
 - This amends ADR 0002 (namespace access is no longer admin-only; Reader/Writer become
@@ -363,5 +380,7 @@ Access history is kept.
 - The conversion migration on a catalog with every kind of existing grant.
 - The deployment of section 5 end to end as a non-admin, with direct bindings and with a
   Team; a recreated workload; a namespace name already taken.
+- A workload's registration creates the namespace with `editor`; a manager of the Job
+  grants any role; anyone else is refused.
 - In the database: `data_viewer` gets `SELECT` only; `data_writer` writes rows but its
   migration admission is refused; an admin reads a table without a binding.

@@ -40,6 +40,7 @@ class CatalogRepository:
         *,
         name: str,
         description: str | None = None,
+        created_by_workload_uid=None,
     ) -> tuple[Namespace, bool]:
         normalized = normalize_namespace_name(name)
         lock_catalog(self.session)
@@ -53,6 +54,7 @@ class CatalogRepository:
         namespace = Namespace(
             name=normalized,
             description=description,
+            created_by_workload_uid=created_by_workload_uid,
         )
         self.session.add(namespace)
         self.session.flush()

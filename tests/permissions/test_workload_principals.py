@@ -83,6 +83,27 @@ def test_a_workload_user_is_validated_like_a_person(monkeypatch):
         principals.validate_principal("user", uid)
 
 
+def test_managed_workloads_are_read_in_one_call_and_survive_deactivation(directory):
+    """A namespace's creating workload stays managed after its workload is deleted."""
+    mine, gone, other = uuid4(), uuid4(), uuid4()
+    directory["workloads"] = [workload(mine, job=uuid4(), managed=True),
+                              workload(gone, job=uuid4(), active=False, managed=True),
+                              workload(other, job=uuid4(), managed=False)]
+    assert principals.workloads_managed_by_caller([mine, gone, other]) == {mine, gone}
+    assert directory["filters"] == [("users", None, {"uid__in": sorted(str(u) for u in (mine, gone, other)),
+                                                     "identity_type": "workload"})]
+    assert principals.workloads_managed_by_caller([]) == frozenset()
+    assert len(directory["filters"]) == 1
+
+
+def test_a_failed_managed_workload_read_grants_nothing(monkeypatch):
+    def unavailable(cls, max_items=None, **filters):
+        raise RuntimeError("platform down")
+
+    monkeypatch.setattr(User, "iter_filter", classmethod(unavailable))
+    assert principals.workloads_managed_by_caller([uuid4()]) == frozenset()
+
+
 def test_candidates_list_people_teams_and_the_callers_workloads(directory):
     ana, own, job_workload, job, gone, research = uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
     # The default list holds people and the caller's own row, here a workload.
