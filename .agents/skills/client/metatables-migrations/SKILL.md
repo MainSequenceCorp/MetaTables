@@ -74,7 +74,8 @@ migrations. Read `docs/client/deploy-application-migrations.md`.
 4. **Deploy.** The application's `.mainsequence/workflows/` file declares a
    migration Job that calls `upgrade_application` for each provider, in
    dependency order, from the candidate image. The Job and every resource that
-   uses MetaTables declare `access.branches: [{repository: MetaTables, level: view}]`.
+   uses MetaTables declare `access.branches: [{repository: MetaTables, policy: reader}]`
+   (workflow API `3.0.0`; the platform refuses `2.3.0` files and `level:` entries).
    Every deployed resource that reads or writes the tables (FastAPI,
    `harness_agent` and others) has a deploy step with `needs: [migrate]`. A failed
    migration blocks the rollout.

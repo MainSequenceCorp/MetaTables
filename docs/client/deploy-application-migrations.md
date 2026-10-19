@@ -73,7 +73,7 @@ for provider in ("ledger.migrations:migration",):
 Gate the deployments on it in `.mainsequence/workflows/<application>.yaml`:
 
 ```yaml
-api_version: "2.3.0"
+api_version: "3.0.0"
 name: ledger
 resources:
   - key: ledger-api
@@ -161,8 +161,9 @@ from then on that owner manages it.
 One namespace per application is the recommended layout, not a rule; see
 [Namespaces and applications](../security/ownership-and-sharing.md#namespaces-and-applications).
 
-The Job also needs platform `view` on the Environment's `metatables` release and
-its branch to discover the API; declare it on the Job:
+The Job also needs the platform's `reader` policy on the MetaTables branch, which
+gives it `viewer` on the branch's `metatables` release, to discover the API. Declare it
+on the Job (workflow API `3.0.0`):
 
 ```yaml
   - key: migrate-ledger
@@ -173,7 +174,7 @@ its branch to discover the API; declare it on the Job:
     access:
       branches:
         - repository: MetaTables
-          level: view
+          policy: reader
 ```
 
 `upgrade_application()` waits up to five minutes for the API to wake or finish

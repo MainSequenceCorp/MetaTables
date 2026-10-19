@@ -1,4 +1,4 @@
-api_version: "2.3.0"
+api_version: "3.0.0"
 name: metatables-api
 resources:
   - key: metatables
@@ -27,14 +27,14 @@ resources:
     access:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE
-          level: view
+          policy: value_reader
       # /runtime-context/ tells applications this branch's Analyst (ADR 0019).
       resources:
         - key: metatables-analyst-agent
-          level: view
+          policy: viewer
         # The Admin's "Run security check now" starts the daily check (ADR 0023).
         - key: check-security
-          level: edit
+          policy: editor
 
   - key: metatables-analyst-agent
     kind: harness_agent
@@ -61,7 +61,7 @@ resources:
     # The Analyst reads only as the person it serves (ADR 0020); it holds no grants.
     acts_for_requester: true
     access:
-      branch: view
+      branch: reader
 
   - key: migrate-system
     kind: job
@@ -77,7 +77,7 @@ resources:
     access:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE
-          level: view
+          policy: value_reader
 
   # The full database security check, outside the deployment (ADR 0023). Not a
   # workflow step: every push activates its image, and it skips while the
@@ -101,7 +101,7 @@ resources:
     access:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE
-          level: view
+          policy: value_reader
 
 execution:
   steps:
