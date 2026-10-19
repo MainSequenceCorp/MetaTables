@@ -105,14 +105,14 @@ def build_snapshot(session, actor, root_uid, plan):
     _require(len(tables) == len(table_uids), "Run plan contains unavailable tables")
     grants = GrantRepository(session)
     for uid in table_uids:
-        _require(grants.may_access_table(table_uid=uid, actor=actor), "Run input is unavailable")
+        _require(grants.may_access_table(table_uid=uid, actor=actor, action="tables.get_data"), "Run input is unavailable")
     nodes, edges = [], []
     for uid, (table, namespace) in sorted(tables.items()):
         nodes.append({"id": f"table:{uid}", "uid": uid,
                       "kind": "time_index_table" if table.kind == "time_index" else "table",
                       "label": table.physical_table_name or table.identifier or uid, "namespace": namespace})
     for uid, update in sorted(updates.items()):
-        _require(grants.may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True),
+        _require(grants.may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters"),
                  "Run updater is unavailable")
         nodes.append({"id": f"update:{uid}", "uid": uid, "kind": "update", "label": updater_label(update),
                       "update_hash": update.update_hash, "output_table_uid": str(update.output_table_uid),
@@ -161,7 +161,8 @@ def admit_dependency(session, actor, root_uid, update_uid, trace_id):
         if edge["target"] == node["id"]:
             parent = by_id[edge["source"]]
             table_uid = UUID(parent.get("output_table_uid") or parent["uid"])
-            _require(grants.may_access_table(table_uid=table_uid, actor=actor), "Run input is unavailable")
+            _require(grants.may_access_table(table_uid=table_uid, actor=actor, action="tables.get_data"),
+                     "Run input is unavailable")
     _ready(graph, f"update:{update_uid}")
     return graph
 

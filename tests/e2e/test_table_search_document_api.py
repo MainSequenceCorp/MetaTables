@@ -71,8 +71,7 @@ def description_api(request, tmp_path):
             tables[name] = table.uid
         for name in ("prices", "asset", "relational"):
             GrantRepository(session).set_table_grant(
-                table_uid=tables[name], principal_kind="user", principal_uid=user_uid,
-                can_view=True, can_edit=False,
+                table_uid=tables[name], principal_kind="user", principal_uid=user_uid, role="data_viewer",
             )
         session.commit()
 

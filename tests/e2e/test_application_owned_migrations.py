@@ -445,7 +445,8 @@ def test_connection_checks_provider_identity_and_all_catalog_writers(api_runtime
     import requests
 
     from metatables import MetaTable
-    from metatables.api.backend.persistence.models import MetaTableGrant
+    from metatables.api.backend.persistence.grants import GrantRepository
+    from metatables.api.backend.persistence.models import MetaTableGrant, NamespaceGrant
 
     migration = providers[0]
     author(migration)
@@ -458,10 +459,17 @@ def test_connection_checks_provider_identity_and_all_catalog_writers(api_runtime
         url, headers=headers, json={"migration_provider_key": "wrong:provider"}, timeout=5
     )
     assert mismatch.status_code == 409 and "uri" not in mismatch.json()
-    with api_runtime.app.state.runtime.bootstrap.factory() as session:
-        for grant in session.query(MetaTableGrant).filter_by(meta_table_uid=UUID(table.uid)):
-            grant.access_level = "reader"
+    runtime = api_runtime.app.state.runtime
+    with runtime.bootstrap.factory() as session:
+        for grant in [*session.query(MetaTableGrant).filter_by(meta_table_uid=UUID(table.uid)),
+                      *session.query(NamespaceGrant).all()]:
+            grant.access_level = "data_viewer"
+        # The root stays migratable, so the refusal comes from the other catalog table.
+        GrantRepository(session).set_table_grant(table_uid=UUID(root.uid), principal_kind="user",
+                                                 principal_uid=runtime.identity.user_uid, role="editor")
         session.commit()
+    # As an ordinary person: admins hold every action (ADR 0024).
+    runtime.actor_facts_cache.seed(runtime.identity.user_uid, (frozenset(), False), expires_at=float("inf"))
     denied = requests.post(url, headers=headers, json={}, timeout=5)
     assert denied.status_code == 403 and "uri" not in denied.json()
 

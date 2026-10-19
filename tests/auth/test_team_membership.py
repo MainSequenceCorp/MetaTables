@@ -22,8 +22,10 @@ def test_grant_teams_are_read_once_and_again_after_a_local_grant_change(monkeypa
     with factory() as session:
         session.add(Namespace(uid=namespace, name="shared"))
         session.flush()
-        session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="team", principal_uid=first))
-        session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="user", principal_uid=uuid4()))
+        session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="team", principal_uid=first,
+                                    access_level="data_viewer"))
+        session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="user", principal_uid=uuid4(),
+                                    access_level="data_viewer"))
         session.commit()
     reads = []
     event.listen(engine, "before_cursor_execute",
@@ -34,7 +36,8 @@ def test_grant_teams_are_read_once_and_again_after_a_local_grant_change(monkeypa
     assert team_membership.grant_teams(request) == {str(first)}
     assert len(reads) == 1
     with Session(engine) as session:
-        session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="team", principal_uid=second))
+        session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="team", principal_uid=second,
+                                    access_level="data_viewer"))
         session.commit()
     # The pod that wrote a grant sees it at once; other pods within GRANT_TEAMS_SECONDS.
     assert team_membership.grant_teams(request) == {str(first), str(second)}

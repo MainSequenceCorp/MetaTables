@@ -47,8 +47,7 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=user_uid,
-            can_view=True,
-            can_edit=False,
+            role="data_viewer",
         )
         session.commit()
 
@@ -104,8 +103,7 @@ def test_client_introspection_checks_grant_and_persists_snapshot(tmp_path, monke
                     table_uid=table_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=True,
+                    role="owner",
                 )
                 session.commit()
             public_table = MetaTable(

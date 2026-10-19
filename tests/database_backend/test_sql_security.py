@@ -60,12 +60,12 @@ def secured(engine, source, backend):
         )
         session.flush()
         grants = GrantRepository(session)
-        grants.set_table_grant(table_uid=table_uid, principal_kind="user", principal_uid=reader)
+        grants.set_table_grant(table_uid=table_uid, principal_kind="user", principal_uid=reader, role="data_viewer")
         grants.set_table_grant(
-            table_uid=table_uid, principal_kind="user", principal_uid=writer, can_edit=True
+            table_uid=table_uid, principal_kind="user", principal_uid=writer, role="owner"
         )
         grants.set_namespace_grant(
-            namespace_uid=namespace, principal_kind="team", principal_uid=team, can_edit=True
+            namespace_uid=namespace, principal_kind="team", principal_uid=team, role="editor"
         )
         backend.access.initialize(session)
         session.commit()
@@ -518,7 +518,7 @@ def test_postgresql_createrole_without_superuser(engine, source):
             )
             session.flush()
             GrantRepository(session).set_table_grant(
-                table_uid=uid, principal_kind="user", principal_uid=user
+                table_uid=uid, principal_kind="user", principal_uid=user, role="data_viewer"
             )
             backend.access.initialize(session)
             identity = backend.access.admit(

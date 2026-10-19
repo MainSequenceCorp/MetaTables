@@ -104,7 +104,7 @@ def get_table_updates_and_set_updates(
     }
     if len(updates) != len(requested) or any(
         not GrantRepository(session).may_access_table(
-            table_uid=update.output_table_uid, actor=actor, edit=True
+            table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters"
         )
         for update in updates.values()
     ):

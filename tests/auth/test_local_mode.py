@@ -166,6 +166,13 @@ def test_shared_api_accepts_clients_from_any_checkout_and_api_commits(monkeypatc
         assert client.get("/runtime-context/", headers={"X-MetaTables-Git-Source": json.dumps(other)}).status_code == 200
 
 
+def as_person(monkeypatch, client=None):
+    """Continue as an ordinary person: admins hold every action (ADR 0024)."""
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), False))
+    if client is not None:
+        client.app.state.runtime.actor_facts_cache._values.clear()
+
+
 def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(monkeypatch, make_local_identity):
     from metatables.api.backend.persistence.models import Namespace, NamespaceGrant
 
@@ -174,6 +181,7 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
     with local_client(local_config()) as client:
         migrated = client.post("/runtime-bootstrap/migrate/")
         assert migrated.status_code == 200, migrated.text
+        as_person(monkeypatch, client)
         engine = create_engine(identity.workspace.catalog_url)
         try:
             with Session(engine) as session:
@@ -183,7 +191,7 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
                 session.add_all((shown, empty, hidden, foreign))
                 session.flush()
                 session.add_all(NamespaceGrant(namespace_uid=row.uid, principal_kind="user",
-                    principal_uid=identity.user_uid, access_level="reader") for row in (empty,))
+                    principal_uid=identity.user_uid, access_level="data_viewer") for row in (empty,))
                 namespace_uid, hidden_uid, foreign_uid = shown.uid, hidden.uid, foreign.uid
                 for name, granted in (("visible", True), ("inaccessible", False)):
                     table = CatalogRepository(session).register_table(TableRegistration(
@@ -196,7 +204,7 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
                     ))
                     if granted:
                         GrantRepository(session).set_table_grant(table_uid=table.uid,
-                             principal_kind="user", principal_uid=identity.user_uid, can_view=True, can_edit=False)
+                             principal_kind="user", principal_uid=identity.user_uid, role="data_viewer")
                 session.commit()
             page = client.get("/namespaces/?limit=200&offset=0").json()
             assert page["count"] == 2
@@ -226,6 +234,7 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
     environment_uid, user_uid = uuid4(), uuid4()
     identity = make_local_identity(user_uid, environment_uid)
     monkeypatch.setattr(runtime, "resolve_sdk_identity", lambda: identity)
+    as_person(monkeypatch)
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     contract = {
@@ -248,8 +257,7 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
             table_uid=table.uid,
             principal_kind="user",
             principal_uid=user_uid,
-            can_view=True,
-            can_edit=False,
+            role="data_viewer",
         )
         session.commit()
         table_uid = table.uid
@@ -284,8 +292,7 @@ def test_local_protected_route_needs_no_seed_and_keeps_current_grant_checks(monk
                     table_uid=table_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=False,
+                    role="data_viewer",
                 )
                 pass
                 session.commit()

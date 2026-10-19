@@ -49,8 +49,7 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=user_uid,
-            can_view=True,
-            can_edit=True,
+            role="owner",
         )
         session.commit()
 

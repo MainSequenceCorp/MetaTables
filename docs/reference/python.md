@@ -59,6 +59,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `MetaTableSchemaManagementMode` | `typing` | constant |
 | `MetaTableStatementPayload` | `metatables.models` | class |
 | `MetaTableValidateContractRequest` | `metatables.models` | class |
+| `Namespace` | `metatables.models` | class |
 | `POSTGRES_IDENTIFIER_MAX_LENGTH` | `metatables` | constant |
 | `PlatformManagedMetaTable` | `metatables.sqlalchemy_contracts` | class |
 | `PlatformTimeIndexMetaTable` | `metatables.sqlalchemy_contracts` | class |

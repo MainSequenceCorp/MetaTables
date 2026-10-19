@@ -40,8 +40,7 @@ def table_updates_app(tmp_path, stub_source_metadata):
             tables[name] = table.uid
             if not name.startswith('hidden'):
                 GrantRepository(session).set_table_grant(
-                    table_uid=table.uid, principal_kind='user', principal_uid=user,
-                    can_view=True, can_edit=False,
+                    table_uid=table.uid, principal_kind='user', principal_uid=user, role="data_viewer",
                 )
             for index in range(2 if name == 'selected' else 1 if name in {'other', 'hidden'} else 0):
                 update = UpdateRepository(session).register_update(
@@ -161,8 +160,7 @@ def test_table_updates_recheck_revoked_reader_and_current_team_grants(table_upda
         session.commit()
     assert f.http.get(path).status_code == 404
     with Session(f.engine) as session:
-        GrantRepository(session).set_table_grant(table_uid=uid, principal_kind='team', principal_uid=f.team,
-                                                 can_view=True, can_edit=False)
+        GrantRepository(session).set_table_grant(table_uid=uid, principal_kind='team', principal_uid=f.team, role="data_viewer")
         session.commit()
     assert f.http.get(path).json()['count'] == 2
 

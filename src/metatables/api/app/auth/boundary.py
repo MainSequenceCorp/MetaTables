@@ -26,6 +26,27 @@ class AdmittedCaller:
     is_admin: bool = False
     check_teams: Callable[[float | None], frozenset[UUID]] | None = field(
         default=None, compare=False, repr=False)
+    check_workload: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+
+
+def workload_checker(uid: str) -> Callable[[], bool]:
+    """Ask the platform once, when first needed, whether ``uid`` is a workload User."""
+    answer: list[bool] = []
+
+    def check() -> bool:
+        if not answer:
+            from metatables.api.backend.integrations.platform_principals import (
+                PrincipalUnavailable,
+                is_workload,
+                validate_principal,
+            )
+            try:
+                answer.append(is_workload(validate_principal("user", UUID(uid))))
+            except PrincipalUnavailable as exc:
+                raise HTTPException(503, "The caller's platform identity is unavailable.") from exc
+        return answer[0]
+
+    return check
 
 
 def admit_request(request: Request) -> AdmittedCaller:
@@ -69,7 +90,7 @@ def admit_request(request: Request) -> AdmittedCaller:
     return AdmittedCaller(
         user_uid=UUID(caller.uid), is_admin=caller.is_organization_admin,
         active_team_uids=check(request_max_age(request)), check_teams=check,
-        environment_uid=environment_uid,
+        environment_uid=environment_uid, check_workload=workload_checker(caller.uid),
     )
 
 
@@ -111,7 +132,7 @@ def platform_facts(identity):
 def trusted_actor_facts(caller: AdmittedCaller = Depends(admit_request)) -> TrustedActorFacts:
     return TrustedActorFacts(user_uid=caller.user_uid, user_active=True,
                              active_team_uids=caller.active_team_uids, is_admin=caller.is_admin,
-                             check_teams=caller.check_teams)
+                             check_teams=caller.check_teams, check_workload=caller.check_workload)
 
 
 def require_admin(caller: AdmittedCaller = Depends(admit_request)) -> AdmittedCaller:

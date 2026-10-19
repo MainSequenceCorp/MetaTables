@@ -50,7 +50,8 @@ def caller_table_source(source, session, actor, *, write=False, table_uid=None, 
             session.get(TimeIndexTable, table_uid, with_for_update=True, populate_existing=True)
         table = session.get(MetaTable, table_uid)
         if (table is None or table.data_source_uid != source.uid or table.provisioning_status != "active"
-                or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=write)):
+                or not GrantRepository(session).may_access_table(
+                    table_uid=table_uid, actor=actor, action="tables.update_data" if write else "tables.get_data")):
             raise DataSourceAdmissionError("table_access_changed", "Table access changed.", status_code=404)
     return replace(source, execution_identity=identity)
 

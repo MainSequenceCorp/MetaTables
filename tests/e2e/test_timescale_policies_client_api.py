@@ -75,8 +75,7 @@ def catalog(tmp_path):
         ))
         for user, edit in ((writer, True), (reader, False)):
             GrantRepository(session).set_table_grant(
-                table_uid=table.uid, principal_kind="user", principal_uid=user,
-                can_view=True, can_edit=edit,
+                table_uid=table.uid, principal_kind="user", principal_uid=user, role=("owner" if edit else "data_viewer"),
             )
         session.commit()
         table_uid = table.uid

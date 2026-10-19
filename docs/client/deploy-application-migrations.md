@@ -15,9 +15,9 @@ before anything that uses the tables rolls out. See
    [Local storage](local-storage.md).
 2. **Commit the revision with the code that needs it.** Applied revisions are
    immutable; every later schema change is a new revision.
-3. **Give a Team the tables.** Before the first hosted migration in each
-   Environment, set up the Team that owns the application's tables
-   ([below](#give-the-job-access-through-a-team)).
+3. **Give the Job access.** Before the first hosted migration in each Environment,
+   create the application's namespace and grant the Job `editor` on it
+   ([below](#give-the-job-access)). No Organization admin is needed.
 4. **Deploy.** The application's workflow runs its migration Job from the
    candidate image, then deploys the resources that read or write the tables.
 
@@ -109,26 +109,37 @@ Give every other deployed resource that reads or writes the tables, such as a
 `harness_agent`, its own deploy step with `needs: [migrate]`. Validate the file
 against the branch's workflow template before committing it.
 
-## Give the Job access through a Team
+## Give the Job access
 
-The Job runs as its own workload User, and each Environment, and each recreated
-Job, has a new one. A table owned by one workload User is lost to the next, so the
-application's tables belong to a platform Team instead:
+The Job runs as its own workload User. Workload Users never create namespaces or own
+tables, so a person sets up the application's namespace once per Environment
+([ADR 0024](../adr/api/0024-namespace-and-table-access-roles.md)):
 
-1. **Create one Team per Environment** for the application, for example
-   `ledger-development` and `ledger-production`. A shared Team would make one
-   Environment's workloads Writers in another.
-2. **Add the workload Users.** Add the migration Job's workload User, and the
-   workload User of every resource that reads or writes the tables (FastAPI
-   release, Agent, other Jobs). Each resource's `workload_user_uid` names it.
-3. **Grant the Team its namespaces.** For each namespace the tables are
-   registered in, an Organization admin creates it in that Environment's
-   MetaTables if it doesn't exist yet, under **Security** or with
-   `POST /security/namespaces/`, and grants the Team Writer on it
-   (`PUT /namespaces/{uid}/permissions`). Every table registered in the namespace
-   inherits the grant. One namespace per application is the recommended layout,
-   not a rule; see
-   [Namespaces and applications](../security/ownership-and-sharing.md#namespaces-and-applications).
+1. **Create the namespace.** Any person can, in that Environment's MetaTables (the
+   Admin's namespace page, or `Namespace.create("ledger")` from Python). The creator
+   becomes its `owner`.
+2. **Grant the workloads their roles.** As owner, grant `editor` to the migration
+   Job's workload User and `data_writer` to resources that only read and write rows,
+   such as the FastAPI release. Each resource's `workload_user_uid` names it, and its
+   workload User exists as soon as the workflow file is applied.
+3. **Optionally use a Team.** Instead of the workload Users, grant the roles to a
+   Team you belong to and add the workload Users to it. A recreated Job then needs
+   only Team membership, not a new grant. Teams are Organization-wide and a workload
+   reaches only its own Environment's MetaTables, so one Team can hold the roles in
+   every Environment.
+
+```python
+from metatables import Namespace
+
+ledger = Namespace.create("ledger")
+ledger.grant_role(migration_job_workload_user_uid, "editor")
+ledger.grant_role(api_workload_user_uid, "data_writer")
+```
+
+Every table the Job creates in the namespace is covered by these roles and gets no
+binding of its own. One namespace per application is the recommended layout, not a
+rule; see
+[Namespaces and applications](../security/ownership-and-sharing.md#namespaces-and-applications).
 
 The Job also needs platform `view` on the Environment's `metatables` release and
 its branch to discover the API; declare it on the Job:
@@ -152,21 +163,23 @@ while the API answers 502, 503 or 504, for example while it cannot yet verify
 callers; the final error keeps the API's last detail.
 
 Team membership takes effect on the workload's next request, in the catalog and in
-the database. When a workload User changes, add the new one to the Team; nothing
-in MetaTables changes. A table registered in a namespace the caller already
-writes gets no grant of its own, so the Team stays its only owner.
+the database.
 
 ### When registration is refused
 
-- **`namespace_not_writable`**: the namespace does not exist in this Environment,
-  or the caller is not its Writer. Do steps 1 to 3 for the `caller_user_uid` the
-  error names.
-- **`table_not_editable`**: the table is already registered and the caller is not
-  its Writer. Add the `caller_user_uid` to the Team with Writer on the table's
-  namespace. When the table was registered before the Team existed, its only
-  Writer may be a workload User that no longer runs: an Organization admin
-  grants the Team Writer on the namespace, and the table inherits it. The error
-  lists the table's Writers when the caller can read the table.
+- **`namespace_not_found`**: the namespace does not exist in this Environment.
+  Create it (step 1) and grant the role (step 2).
+- **`namespace_access_required`**: the namespace exists, but the `caller_user_uid`
+  the error names lacks `tables.create` on it. The error lists the namespace's owners
+  when the caller can see the namespace; one of them grants `editor` (step 2).
+- **`namespace_required`**: a workload tried to create a table outside any namespace.
+  Set the table's namespace.
+- **`table_not_editable`**: the table already exists and the caller lacks
+  `tables.update` on it. Ask an owner of the table or its namespace to grant `editor`.
+
+The first deployment of a new application can run its migration before step 2: the
+workload Users exist only once the workflow file is applied. Re-run the Job after
+granting the role.
 
 ## What the Job guarantees
 
@@ -179,8 +192,8 @@ writes gets no grant of its own, so the Team stays its only owner.
 - The Job finds the Environment's MetaTables API the same way any client does
   ([installation and connection](installation-and-connection.md)). That API must
   be deployed with its system migrations applied; otherwise the Job fails. Its
-  workload User needs Writer, through the Team above, on every namespace the
-  provider registers tables in.
+  workload User needs `editor`, directly or through a Team, on every namespace the
+  provider creates tables in.
 
 ## Keep each release compatible with the previous one
 

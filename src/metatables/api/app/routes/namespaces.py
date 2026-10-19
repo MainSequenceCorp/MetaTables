@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -12,9 +12,15 @@ from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_response import project_table_response
 from metatables.api.app.routes.update_crud import page_records
-from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
-from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.domain.catalog_rules import (
+    CatalogInvariantError,
+    normalize_namespace_name,
+)
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts, is_workload
+from metatables.api.backend.operations.register_catalog import namespace_owners
+from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import MetaTable, Namespace
 from metatables.api.backend.persistence.table_body_filter import filter_visible_tables
 
@@ -85,6 +91,40 @@ def list_namespaces(request: Request, actor: TrustedActorFacts = Depends(trusted
     return page_records(request, session, statement, lambda rows: namespace_payloads(session, actor, rows))
 
 
+class NamespaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = None
+
+
+@router.post("", status_code=201, response_model=NamespaceRecord, include_in_schema=False)
+@router.post("/", status_code=201, response_model=NamespaceRecord)
+def create_namespace(payload: NamespaceCreate, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                     session: Session = Depends(catalog_session)):
+    """Any person creates a namespace whose name is free and becomes its owner (ADR 0024)."""
+    if is_workload(actor):
+        raise HTTPException(403, "Workloads never create namespaces.")
+    try:
+        name = normalize_namespace_name(payload.name)
+    except (CatalogInvariantError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    repository = CatalogRepository(session)
+    lock_catalog(session)
+    if session.scalar(select(Namespace.uid).where(Namespace.name == name)) is not None:
+        existing = session.scalar(select(Namespace).where(Namespace.name == name))
+        raise HTTPException(409, {"code": "namespace_name_taken", "namespace": name,
+                                  "owners": namespace_owners(session, existing, actor)})
+    namespace, _ = repository.get_or_create_namespace(name=name, description=(payload.description or "").strip() or None)
+    GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
+                                                 principal_uid=actor.user_uid, role="owner",
+                                                 granted_by_user_uid=actor.user_uid)
+    session.flush()
+    result = namespace_payloads(session, actor, (namespace,))[0]
+    session.commit()
+    return result
+
+
 @router.get("/{namespace_uid}/", response_model=NamespaceRecord)
 def retrieve_namespace(namespace_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_facts),
                        session: Session = Depends(catalog_session)):
@@ -101,10 +141,11 @@ class NamespacePatch(BaseModel):
 def patch_namespace(namespace_uid: UUID, payload: NamespacePatch,
                     actor: TrustedActorFacts = Depends(trusted_actor_facts),
                     session: Session = Depends(catalog_session)):
-    """Describe the namespace's application or source; its Writers and admins may edit it."""
+    """Describe the namespace's application or source; needs namespaces.update."""
     namespace = visible_namespace(session, actor, namespace_uid)
-    if not GrantRepository(session).may_assign_namespace(namespace_uid=namespace_uid, actor=actor):
-        raise HTTPException(403, "Writer access to the namespace is required.")
+    if not GrantRepository(session).may_access_namespace(namespace_uid=namespace_uid, actor=actor,
+                                                         action="namespaces.update"):
+        raise HTTPException(403, "namespaces.update on the namespace is required.")
     if "description" in payload.model_fields_set:
         namespace.description = (payload.description or "").strip() or None
     session.flush()

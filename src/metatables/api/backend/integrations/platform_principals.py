@@ -152,3 +152,20 @@ def team_member_uids(team_uids):
     """Members of each Team the caller can see; Teams it cannot see are returned apart."""
     teams, unreadable = readable_teams(team_uids)
     return {uid: team["members"] for uid, team in teams.items()}, unreadable
+
+
+def caller_team_memberships(team_uids, local_teams=frozenset()):
+    """Which of ``team_uids`` the caller belongs to, asked of the platform now.
+
+    Outside a hosted request the local SDK identity's Teams answer. A failure fails
+    the request; it is never read as "not a member".
+    """
+    from mainsequence.client import RequestIdentityError
+    team_uids = [UUID(str(uid)) for uid in team_uids]
+    if not team_uids:
+        return frozenset()
+    try:
+        caller = User.get_logged_user()
+    except RequestIdentityError:
+        return frozenset(uid for uid in team_uids if uid in local_teams)
+    return frozenset(UUID(uid) for uid in caller.in_teams([str(uid) for uid in team_uids], max_age_seconds=0))

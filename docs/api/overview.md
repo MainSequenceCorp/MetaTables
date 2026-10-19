@@ -65,6 +65,6 @@ See [migration connections](tables-and-migrations.md#migration-connection).
 Admin system migrations remain separate.
 
 The [Security section](../security/ownership-and-sharing.md#http-interface)
-documents table/namespace sharing, effective-access explanations, audit history,
+documents roles on tables and namespaces, access explanations, audit history,
 and admin resource recovery. Table responses include effective access and action
 permissions; UI visibility does not replace API enforcement.

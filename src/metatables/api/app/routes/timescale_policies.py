@@ -189,7 +189,7 @@ def get_timescale_policies(
         state = read(source=source, **_physical(table, specialization, source))
     except _FAILURES as exc:
         raise _unavailable(exc) from exc
-    writer = GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, edit=True)
+    writer = GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, action="tables.update")
     return _response(table, source, state, writer=writer)
 
 
@@ -206,7 +206,7 @@ def put_timescale_policies(
 ) -> TimescaleTablePolicies:
     """Replace both policies. Writers only; the change is journaled with the caller."""
     table, specialization = _time_index_table(session, table_uid, actor)
-    if not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, edit=True):
+    if not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, action="tables.update"):
         raise HTTPException(status_code=403, detail="write_access_required")
     try:
         source = _timescale_source(sources, table)

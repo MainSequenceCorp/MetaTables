@@ -23,6 +23,13 @@ class TrustedActorFacts:
     # Asks the platform again with a maximum answer age; None outside hosted requests.
     check_teams: Callable[[float | None], frozenset[UUID]] | None = field(
         default=None, compare=False, repr=False)
+    # Asks the platform whether the caller is a workload User; None means a person.
+    check_workload: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+
+
+def is_workload(actor: TrustedActorFacts) -> bool:
+    """Workloads use access but never manage it (ADR 0024); asked only where that matters."""
+    return actor.check_workload is not None and actor.check_workload()
 
 
 def current_team_facts(actor: TrustedActorFacts, *, write: bool) -> TrustedActorFacts:

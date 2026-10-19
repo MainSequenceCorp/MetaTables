@@ -37,7 +37,8 @@ def graph_app(catalog, monkeypatch):
                     time_index_name="time", index_names=("time",), columns_by_name={"time": "timestamptz"})))
             tables[name] = table.uid
             GrantRepository(session).set_table_grant(table_uid=table.uid, principal_kind="user",
-                principal_uid=actor.user_uid, can_view=True, can_edit=True)
+                principal_uid=actor.user_uid,
+                role="owner")
             if name != "input":
                 updates[name] = repository.register_update(output_table_uid=table.uid, update_hash=name,
                     build_configuration={"configuration_schema_version": 2,
@@ -272,7 +273,8 @@ def test_dependency_only_root_and_readers_cannot_record_progress(graph_app):
     assert root_node['state'] == 'skipped' and root_node['started_at'] is None
     with Session(f.engine) as session:
         GrantRepository(session).set_table_grant(table_uid=f.tables['root'], principal_kind='user',
-            principal_uid=f.actor.user_uid, can_view=True, can_edit=False)
+            principal_uid=f.actor.user_uid,
+            role="data_viewer")
         session.commit()
     assert graph(f, root)['outcome'] == 'succeeded'
     assert f.http.patch(f"/table-update-runs/{root['uid']}/node-state/", json={'state': 'running'}).status_code == 404

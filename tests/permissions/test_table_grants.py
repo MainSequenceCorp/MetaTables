@@ -58,20 +58,18 @@ def test_direct_grant_default_deny_edit_and_revocation(catalog):
         table_uid=table_uid,
         principal_kind="user",
         principal_uid=person.user_uid,
-        can_view=True,
-        can_edit=False,
+        role="data_viewer",
     )
     assert repo.may_access_table(table_uid=table_uid, actor=person)
-    assert not repo.may_access_table(table_uid=table_uid, actor=person, edit=True)
+    assert not repo.may_access_table(table_uid=table_uid, actor=person, action="tables.update")
     updated = repo.set_table_grant(
         table_uid=table_uid,
         principal_kind="user",
         principal_uid=person.user_uid,
-        can_view=True,
-        can_edit=True,
+        role="owner",
     )
     assert updated.uid == grant.uid
-    assert repo.may_access_table(table_uid=table_uid, actor=person, edit=True)
+    assert repo.may_access_table(table_uid=table_uid, actor=person, action="tables.update")
     assert repo.revoke_table_grant(
         table_uid=table_uid,
         principal_kind="user",
@@ -93,11 +91,10 @@ def test_team_grant_requires_current_membership_and_active_actor(catalog):
         table_uid=table_uid,
         principal_kind="team",
         principal_uid=team_uid,
-        can_view=True,
-        can_edit=True,
+        role="owner",
     )
     person = actor(teams=(team_uid,))
-    assert repo.may_access_table(table_uid=table_uid, actor=person, edit=True)
+    assert repo.may_access_table(table_uid=table_uid, actor=person, action="tables.update")
     assert not repo.may_access_table(
         table_uid=table_uid,
         actor=actor(user_uid=person.user_uid),
@@ -125,24 +122,21 @@ def test_missing_resources_and_invalid_grants_rejected(catalog):
                 table_uid=missing_uid,
                 principal_kind="user",
                 principal_uid=uuid4(),
-                can_view=True,
-                can_edit=False,
+                role="data_viewer",
             )
-    with pytest.raises(CatalogInvariantError, match="Reader or Writer"):
+    with pytest.raises(CatalogInvariantError, match="Unknown role"):
         repo.set_table_grant(
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=uuid4(),
-            can_view=False,
-            can_edit=True,
+            role="writer",
         )
     with pytest.raises(CatalogInvariantError, match="principal"):
         repo.set_table_grant(
             table_uid=table_uid,
             principal_kind="unsupported",
             principal_uid=uuid4(),
-            can_view=True,
-            can_edit=False,
+            role="data_viewer",
         )
     assert session.scalar(select(MetaTableGrant.uid)) is None
 
@@ -155,8 +149,7 @@ def test_database_constraints_and_cascade(catalog):
         table_uid=table_uid,
         principal_kind="team",
         principal_uid=team_uid,
-        can_view=True,
-        can_edit=False,
+        role="data_viewer",
     )
     session.commit()
     with pytest.raises(IntegrityError):
@@ -166,7 +159,7 @@ def test_database_constraints_and_cascade(catalog):
                     meta_table_uid=table_uid,
                     principal_kind="team",
                     principal_uid=team_uid,
-                    access_level="reader",
+                    access_level="data_viewer",
                 )
             )
             session.flush()
@@ -207,8 +200,7 @@ def test_collection_count_and_page_filter_before_pagination(catalog):
         table_uid=visible_uid,
         principal_kind="user",
         principal_uid=person.user_uid,
-        can_view=True,
-        can_edit=False,
+        role="data_viewer",
     )
     predicate = repo.table_access_predicate(person)
     assert session.scalar(select(func.count()).select_from(MetaTable).where(predicate)) == 1

@@ -1,6 +1,6 @@
 ---
 name: metatables-migrations
-description: "Create and evolve managed application tables through Alembic migration providers with the installed MetaTables Python client. Covers provider scope and placement, scaffolding, revision authoring, local execution, the deployment-workflow migration Job for hosted runtimes, the Team that owns an application's tables in each Environment, and reservation or finalization failures. Excludes API catalog migrations, client-library implementation, API/server changes and repository tooling."
+description: "Create and evolve managed application tables through Alembic migration providers with the installed MetaTables Python client. Covers provider scope and placement, scaffolding, revision authoring, local execution, the deployment-workflow migration Job for hosted runtimes, the namespace and roles that give the Job access in each Environment, and reservation or finalization failures. Excludes API catalog migrations, client-library implementation, API/server changes and repository tooling."
 ---
 
 # MetaTables client application migrations
@@ -46,17 +46,15 @@ migrations. Read `docs/client/deploy-application-migrations.md`.
 1. **Develop locally.** Author the revision and apply it to verified local SQLite
    with the [local development skill](../metatables-local-development/SKILL.md).
 2. **Commit the revision with the code that needs it.**
-3. **Give a Team the tables.** Before the first hosted migration in each
-   Environment, the application's tables need an owning Team: one platform Team
-   per Environment (for example `ledger-development`), whose members are the
-   migration Job's workload User and the workload User of every resource that
-   reads or writes the tables. An Organization admin creates, in that
-   Environment, each namespace the provider registers tables in, and grants the
-   Team Writer on it. Recommend one namespace per application, owned by its Team;
-   it is not required (see "Namespaces and applications" in
-   `docs/security/ownership-and-sharing.md`).
-   Tell the user these steps; they are made in the platform and in MetaTables
-   Security, not in the repository.
+3. **Give the Job access.** Before the first hosted migration in each
+   Environment, a person (no admin needed) creates each namespace the provider
+   creates tables in, with `Namespace.create(name)` or the Admin, and becomes its
+   `owner`. As owner they grant `editor` to the migration Job's workload User and
+   `data_writer` to resources that only read and write rows, directly or through a
+   Team they belong to that contains those workloads. Recommend one namespace per
+   application; it is not required (see "Namespaces and applications" in
+   `docs/security/ownership-and-sharing.md`). Tell the user these steps; they are
+   made in MetaTables (and, for a Team, the platform), not in the repository.
 4. **Deploy.** The application's `.mainsequence/workflows/` file declares a
    migration Job that calls `upgrade_application` for each provider, in
    dependency order, from the candidate image. The Job and every resource that
@@ -78,13 +76,14 @@ Rules:
   during and after a failed rollout. Add first; drop or rename in a later release.
 - Redeploying an older image does not roll back the schema. Downgrade is never a
   deployment step.
-- Tables belong to the Team, never to one workload User. Workload Users change
-  with each Environment and each recreated Job; a new one needs Team membership
-  only. Do not ask for direct table grants to a workload User, and do not run the
-  Job as an Organization admin to get around a refusal.
-- A table registered in a namespace the caller already writes gets no grant of
-  its own; the namespace's Writers own it. The Team needs Writer on every
-  namespace the provider uses.
+- Tables belong to their namespace's roles, never to one workload User. A table
+  created in a namespace gets no binding of its own. Workloads cannot create tables
+  outside a namespace (`namespace_required`). Workload Users change with each
+  Environment and each recreated Job: a direct role needs granting again, a Team
+  only membership. Do not run the Job as an Organization admin to get around a
+  refusal.
+- The Job needs `editor` on every namespace the provider uses; resources that only
+  read and write rows need `data_writer`.
 
 ## Source and runtime context
 
@@ -182,7 +181,7 @@ branch on `op.get_bind().dialect.name`.
 The client imports and executes application revisions, using the connection
 resolved for the selected environment. Environment operators supply the database
 login's DDL privileges. MetaTables does not mint migration roles or sandbox DDL.
-API Writer checks govern connection admission and provider catalog operations.
+API `tables.migrate` checks govern connection admission and provider catalog operations.
 The client reserves catalog entries, runs Alembic, closes its physical connection,
 and finalizes contracts through the API. Treat connection material as private.
 
@@ -252,13 +251,12 @@ Read `docs/operations/recovery-and-observability.md`.
   another install overwrote it. Move the provider under an application-owned
   module (see [Provider placement](#provider-placement)), preserving its provider
   identity and applied revision history. Do not edit files in `site-packages`.
-- If reservation fails with `namespace_not_writable` or `table_not_editable`
-  (403), the caller lacks Writer through the owning Team. Add the
-  `caller_user_uid` from the error to the Team with Writer on the namespace, or,
-  when the namespace or Team is missing, set them up as in step 3. A table
-  registered before the Team existed may have only a retired workload User as
-  Writer; an Organization admin grants the Team Writer on its namespace. Do not
-  change code or physical names to get around it.
+- If reservation fails with `namespace_not_found` (403), create the namespace and
+  grant the Job `editor`, as in step 3. With `namespace_access_required`, an owner
+  the error lists grants the `caller_user_uid` `editor` on the namespace, or adds it
+  to a Team that holds it. With `namespace_required`, set the table's namespace.
+  With `table_not_editable`, an owner of the table or its namespace grants `editor`.
+  Do not change code or physical names to get around it.
 - If reservation fails otherwise, compare provider scope and physical identities
   before changing code. Do not create a second catalog row for the same table.
 - If Alembic succeeds but finalization fails, physical DDL may already be
@@ -296,5 +294,5 @@ Read `docs/operations/recovery-and-observability.md`.
 Verify provider scope and placement, revision content, the selected environment
 connection, repeat execution, and final active bindings. Check that the deployment
 workflow runs the migration Job before every resource that uses the tables, and
-that each Environment has its owning Team with the Job's workload User. Report
+that each Environment's namespaces grant the Job's workload User `editor`. Report
 separately what was checked offline and what was exercised against a configured API.

@@ -55,8 +55,7 @@ def test_body_filter_scopes_before_count_and_pagination(catalog):
     for table in (visible,):
         GrantRepository(catalog).set_table_grant(
             table_uid=table.uid,
-            principal_kind="user", principal_uid=user_uid,
-            can_view=True, can_edit=False,
+            principal_kind="user", principal_uid=user_uid, role="data_viewer",
         )
     LabelRepository(catalog).mutate_target(
         kind="meta_table", target_uid=visible.uid,

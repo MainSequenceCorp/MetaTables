@@ -34,7 +34,7 @@ through Settings; startup never runs Alembic.
 
 - [Install and connect](docs/client/installation-and-connection.md), including the complete local CLI workflow.
 - [Understand the concepts](docs/concepts/architecture.md) and [identity and scope](docs/concepts/identity-and-scope.md).
-- [Understand the security model](docs/security/index.md): administration, Reader/Writer table ownership, sharing, and implementation status.
+- [Understand the security model](docs/security/index.md): administration, roles on namespaces and tables, and implementation status.
 - [Follow the market-data tutorial](docs/client/tutorial.md) with its complete examples folder.
 - [Define and migrate managed tables](docs/client/define-and-migrate-tables.md).
 - [Register existing tables](docs/client/register-existing-tables.md).

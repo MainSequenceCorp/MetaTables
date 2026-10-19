@@ -282,8 +282,8 @@ counted; local runtimes log nothing.
 ## Application grants
 
 Platform Users, Teams and their membership are resolved through the SDK. MetaTables
-stores Reader/Writer grants on tables and namespaces. Manage those grants through
-Admin and the [security API](../security/permissions.md), and configure deletion
+stores role bindings on tables and namespaces. Manage them through the Admin's
+Access panels and the [access API](../security/ownership-and-sharing.md), and configure deletion
 protection on individual tables. The [permission model](../concepts/permissions-namespaces-labels.md)
 describes live inheritance and revocation.
 

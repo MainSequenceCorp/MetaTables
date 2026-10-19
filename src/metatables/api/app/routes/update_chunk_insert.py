@@ -113,7 +113,7 @@ def insert_data_into_table(
     table = session.get(MetaTable, update.output_table_uid) if update else None
     specialization = session.get(TimeIndexTable, table.uid) if table else None
     if (
-        update is None or table is None or specialization is None or (table.provisioning_status != 'active') or (not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, edit=True))
+        update is None or table is None or specialization is None or (table.provisioning_status != 'active') or (not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, action="tables.operate_updaters"))
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     records = _decode_chunk(payload.data)
@@ -210,7 +210,7 @@ def upload_receipt_status(
     receipt = session.get(UploadReceipt, chunk_key)
     if (receipt is None or receipt.actor_uid != actor.user_uid or receipt.update_uid != update_uid
             or not GrantRepository(session).may_access_table(
-                table_uid=receipt.table_uid, actor=actor, edit=True)):
+                table_uid=receipt.table_uid, actor=actor, action="tables.operate_updaters")):
         raise HTTPException(404, "upload_receipt_not_found")
     return dict(chunk_key=str(receipt.key), operation_id=str(receipt.operation_uid),
                 status=receipt.status, updated_at=receipt.updated_at,
@@ -244,14 +244,14 @@ def reconcile_upload_receipt(
         raise HTTPException(403, "upload_reconciliation_requires_admin")
     receipt = session.get(UploadReceipt, chunk_key)
     if (receipt is None or receipt.update_uid != update_uid
-            or not GrantRepository(session).may_access_table(table_uid=receipt.table_uid, actor=actor, edit=True)):
+            or not GrantRepository(session).may_access_table(table_uid=receipt.table_uid, actor=actor, action="tables.operate_updaters")):
         raise HTTPException(404, "upload_receipt_not_found")
     source = sources.get(receipt.source_uid)
     backend_for(source).catalog.lock(session)  # Wait for active admissions to finish.
     session.refresh(receipt, with_for_update=True)
     if receipt.status == "applied":
         raise HTTPException(409, "upload_already_applied")
-    if not GrantRepository(session).may_access_table(table_uid=receipt.table_uid, actor=actor, edit=True):
+    if not GrantRepository(session).may_access_table(table_uid=receipt.table_uid, actor=actor, action="tables.operate_updaters"):
         raise HTTPException(404, "upload_receipt_not_found")
     receipt.attempt_uid = uuid4()  # Fences an intent waiting to acquire admission.
     receipt.status = "applied" if payload.outcome == "applied" else "failed"

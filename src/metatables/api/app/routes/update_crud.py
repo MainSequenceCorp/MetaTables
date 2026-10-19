@@ -32,9 +32,9 @@ from metatables.update_configuration_contract import validate_canonical_configur
 
 router = APIRouter(tags=['TimeIndexTableUpdates'])
 
-def admitted_update(session, actor, uid, *, edit=False):
+def admitted_update(session, actor, uid, *, action="tables.get"):
     node = session.scalar(select(UpdateNode).join(MetaTable, MetaTable.uid == UpdateNode.output_table_uid)
-        .where(UpdateNode.uid == uid, GrantRepository.table_access_predicate(actor, edit=edit)))
+        .where(UpdateNode.uid == uid, GrantRepository.table_access_predicate(actor, action)))
     if node is None:
         raise HTTPException(404, 'TimeIndexTableUpdate not found.')
     return node
@@ -236,7 +236,7 @@ def delete_update(update_uid: UUID, actor: TrustedActorFacts = Depends(trusted_a
                   session: Session = Depends(catalog_session)):
     from metatables.api.backend.persistence.locking import lock_catalog
     lock_catalog(session)
-    node = admitted_update(session, actor, update_uid, edit=True)
+    node = admitted_update(session, actor, update_uid, action="tables.operate_updaters")
     details = session.get(UpdateDetails, node.uid)
     if details is not None and details.active_update:
         raise HTTPException(409, 'Update execution is active.')
@@ -262,7 +262,7 @@ def patch_update(update_uid: UUID, payload: UpdatePatchRequest, request: Request
                  session: Session = Depends(catalog_session)):
     from metatables.api.backend.persistence.locking import lock_catalog
     lock_catalog(session)
-    node = admitted_update(session, actor, update_uid, edit=True)
+    node = admitted_update(session, actor, update_uid, action="tables.operate_updaters")
     values = payload.model_dump(exclude_unset=True)
     for name in ('update_hash', 'build_configuration', 'ogm_dependencies_linked'):
         if name in values and values[name] is None:

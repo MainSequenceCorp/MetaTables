@@ -29,7 +29,7 @@ def introspect_table(
     """Inspect one visible table, rechecking its binding before catalog update."""
     with session_factory() as session:
         table = TableQueryRepository(session).get_visible(
-            table_uid=table_uid, actor=actor, edit=True
+            table_uid=table_uid, actor=actor, action="tables.update"
         )
         if table is None or not authorize_operation(actor, table):
             raise CatalogInvariantError("MetaTable introspection is not authorized")
@@ -68,7 +68,7 @@ def introspect_table(
     ):
         lock_catalog(session)
         table = TableQueryRepository(session).get_visible(
-            table_uid=table_uid, actor=actor, edit=True
+            table_uid=table_uid, actor=actor, action="tables.update"
         )
         if table is None or not authorize_operation(actor, table):
             raise CatalogInvariantError("MetaTable introspection is no longer authorized")

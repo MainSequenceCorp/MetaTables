@@ -24,6 +24,9 @@ from metatables.api.backend.persistence.models import (
     SQLTablePolicy,
 )
 
+# The one admin group role: Organization admins' login roles are its members (ADR 0024).
+ADMINS = "admins"
+
 
 @dataclass(frozen=True)
 class ExecutionIdentity:
@@ -312,23 +315,30 @@ class DatabaseAccess:
                 )
             )
 
+        # Roles map onto the two privilege sets (ADR 0024): data_viewer reads, data_writer
+        # and above also write; metadata_viewer gives no database privilege.
         for grant in session.scalars(select(NamespaceGrant)):
+            if not grant.inherits("tables.get_data"):
+                continue
             for write in (False, True):
                 principal = role(grant.principal_kind, grant.principal_uid, write)
-                namespace = role("namespace", grant.namespace_uid, write and grant.can_edit)
+                namespace = role("namespace", grant.namespace_uid, write and grant.inherits("tables.update_data"))
                 memberships.add((principal, namespace))
         for table in tables.values():
             if table.namespace_uid:
                 for write in (False, True):
                     privilege(role("namespace", table.namespace_uid, write), table, write)
+            # Organization admins hold every table's data.
+            for write in (False, True):
+                privilege(role("admins", ADMINS, write), table, write)
         for grant in session.scalars(select(MetaTableGrant)):
             table = tables.get(grant.meta_table_uid)
-            if table:
+            if table and grant.allows("tables.get_data"):
                 for write in (False, True):
                     privilege(
                         role(grant.principal_kind, grant.principal_uid, write),
                         table,
-                        write and grant.can_edit,
+                        write and grant.allows("tables.update_data"),
                     )
         for principal in session.scalars(select(SQLPrincipal)):
             for write in (False, True):
@@ -336,6 +346,8 @@ class DatabaseAccess:
                 memberships.add((login, role("user", principal.user_uid, write)))
                 for team in principal.teams:
                     memberships.add((login, role("team", team, write)))
+                if principal.is_admin:
+                    memberships.add((login, role("admins", ADMINS, write)))
         return dict(roles=roles, memberships=sorted(memberships), privileges=sorted(privileges))
 
     def reconcile(self, session, *, inspect_objects=False, tables=None, full=None):
@@ -401,17 +413,20 @@ class DatabaseAccess:
             # A login's stored teams change only from a fresh answer, so pods holding
             # answers of different ages cannot flip its database roles back and forth.
             teams = sorted(str(t) for t in actor.check_teams(0))
+        # The platform signs admin status on every request; a demoted admin loses the admin
+        # role at their next statement.
+        admin = bool(actor.is_admin)
         if not reconcile and (state.pending or principal is None or principal.teams != teams
-                              or principal.credential_revision != revision):
+                              or principal.is_admin != admin or principal.credential_revision != revision):
             raise SQLExecutionError(code="sql_admission_refresh_required")
         if principal is None:
             principal = SQLPrincipal(
-                user_uid=actor.user_uid, teams=teams, credential_revision=revision
+                user_uid=actor.user_uid, teams=teams, is_admin=admin, credential_revision=revision
             )
             session.add(principal)
             state.pending = True
-        elif principal.teams != teams or principal.credential_revision != revision:
-            principal.teams, principal.credential_revision = teams, revision
+        elif principal.teams != teams or principal.is_admin != admin or principal.credential_revision != revision:
+            principal.teams, principal.is_admin, principal.credential_revision = teams, admin, revision
             state.pending = True
         session.flush()
         if state.pending:
@@ -440,7 +455,7 @@ class DatabaseAccess:
 
     def admit_relation_read(self, session, actor, table, *, external):
         from metatables.api.backend.persistence.grants import GrantRepository
-        if not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor):
+        if not GrantRepository(session).may_access_table(table_uid=table.uid, actor=actor, action="tables.get_data"):
             raise SQLExecutionError(code="relation_read_denied")
         require_data_source_access(self.source, access="read")
         if table.data_source_uid != self.source.uid:

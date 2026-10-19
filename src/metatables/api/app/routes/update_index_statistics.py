@@ -49,7 +49,7 @@ def set_last_update_index_time(
 ) -> dict:
     """Keep the inherited client path; its UID refers to the output table."""
     table = TableQueryRepository(session).get_visible(
-        table_uid=table_uid, actor=actor, edit=True
+        table_uid=table_uid, actor=actor, action="tables.operate_updaters"
     )
     specialization = session.get(TimeIndexTable, table_uid) if table is not None else None
     if table is None or specialization is None or table.provisioning_status != "active":
@@ -87,7 +87,7 @@ def set_last_update_index_time(
     current = session.get(MetaTable, table_uid, with_for_update=True)
     specialization = session.get(TimeIndexTable, table_uid, with_for_update=True)
     if (
-        current is None or specialization is None or current.data_source_uid != source_uid or (current.physical_schema != physical_schema) or (current.physical_table_name != physical_table_name) or (specialization.time_index_name != time_index_name) or (tuple(specialization.index_names[1:]) != identity_dimensions) or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True))
+        current is None or specialization is None or current.data_source_uid != source_uid or (current.physical_schema != physical_schema) or (current.physical_table_name != physical_table_name) or (specialization.time_index_name != time_index_name) or (tuple(specialization.index_names[1:]) != identity_dimensions) or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, action="tables.operate_updaters"))
     ):
         session.rollback()
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")

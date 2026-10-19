@@ -70,8 +70,7 @@ def test_client_detail_validation_uses_platform_membership_and_revocation(tmp_pa
             table_uid=table_uid,
             principal_kind="team",
             principal_uid=team_uid,
-            can_view=True,
-            can_edit=False,
+            role="data_viewer",
         )
         session.commit()
 
@@ -116,8 +115,7 @@ def test_client_detail_validation_uses_platform_membership_and_revocation(tmp_pa
                     table_uid=hidden_source_uid,
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=False,
+                    role="data_viewer",
                 )
                 session.commit()
             visible_graph = public_table.get_schema_graph(include_incoming=True)

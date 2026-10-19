@@ -148,6 +148,7 @@ _CLIENT_EXPORTS = (
     'MetaTableMigrationConnectionRequest',
     'MetaTableColumnContract',
     'MetaTableColumnPayload',
+    'Namespace',
     'MetaTableCompiledSQLOperation',
     'MetaTableCompiledSQLDialect',
     'MetaTableCompiledSQLParamstyle',

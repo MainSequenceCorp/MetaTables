@@ -278,7 +278,7 @@ def test_migration_connection_holds_runtime_until_released(runtime, monkeypatch)
             session.add(table); session.flush()
             uid = table.uid
             session.add(MetaTableGrant(meta_table_uid=uid, principal_kind="user", principal_uid=owner,
-                                       access_level="writer"))
+                                       access_level="owner"))
             session.commit()
         result = runtime.client.post(f"/meta-tables/{uid}/migration-connection/", json={})
         assert result.status_code == 200, result.text

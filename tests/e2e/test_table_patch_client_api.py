@@ -43,8 +43,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=user_uid,
-            can_view=True,
-            can_edit=True,
+            role="owner",
         )
         session.commit()
 
@@ -82,7 +81,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
             )
             with Session(engine) as session:
                 namespace, _ = CatalogRepository(session).get_or_create_namespace(name="Research")
-                GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user", principal_uid=user_uid, can_edit=True)
+                GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user", principal_uid=user_uid, role="editor")
                 session.commit()
             changed = public.patch(
                 identifier="observations_v2",

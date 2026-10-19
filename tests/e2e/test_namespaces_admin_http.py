@@ -38,8 +38,7 @@ def namespaces_app(tmp_path, stub_source_metadata):
             ("Alpha", "user", user), ("Beta", "team", team),
         ):
             GrantRepository(session).set_namespace_grant(
-                namespace_uid=rows[name], principal_kind=principal_kind, principal_uid=principal_uid,
-                can_view=True, can_edit=False,
+                namespace_uid=rows[name], principal_kind=principal_kind, principal_uid=principal_uid, role="data_viewer",
             )
         session.commit()
 
@@ -68,7 +67,7 @@ def add_table(f, *, namespace="Alpha", name="prices", visible=True):
         ))
         if visible:
             GrantRepository(session).set_table_grant(
-                table_uid=table.uid, principal_kind="user", principal_uid=f.user, can_view=True, can_edit=False,
+                table_uid=table.uid, principal_kind="user", principal_uid=f.user, role="data_viewer",
             )
         session.commit()
         return table.uid

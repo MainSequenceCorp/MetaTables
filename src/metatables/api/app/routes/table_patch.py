@@ -62,7 +62,7 @@ def patch_meta_table(
     lock_catalog(session)
     table = session.get(MetaTable, table_uid, with_for_update=True)
     if (
-        table is None or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True)
+        table is None or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, action="tables.update")
     ):
         raise HTTPException(status_code=404, detail="MetaTable not found.")
     fields = payload.model_fields_set
@@ -75,8 +75,9 @@ def patch_meta_table(
             namespace_name = (payload.namespace or "").strip()
             if namespace_name:
                 namespace = session.scalar(select(Namespace).where(Namespace.name == namespace_name.lower()))
-                if not actor.is_admin and (namespace is None or not GrantRepository(session).may_assign_namespace(namespace_uid=namespace.uid, actor=actor)):
-                    raise HTTPException(403, "Writer access to the destination namespace is required.")
+                if not actor.is_admin and (namespace is None or not GrantRepository(session).may_access_namespace(
+                        namespace_uid=namespace.uid, actor=actor, action="tables.create")):
+                    raise HTTPException(403, "tables.create on the destination namespace is required.")
                 namespace, _created = CatalogRepository(session).get_or_create_namespace(
                     name=namespace_name,
                 )

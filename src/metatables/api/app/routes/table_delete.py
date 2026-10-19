@@ -72,7 +72,7 @@ def destroy_meta_table(
     lock_catalog(session)
     table = session.get(MetaTable, table_uid, with_for_update=True)
     if (
-        table is None or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True)
+        table is None or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, action="tables.delete")
     ):
         raise HTTPException(status_code=404, detail="MetaTable not found.")
     if table.schema_management_mode == "alembic_managed":

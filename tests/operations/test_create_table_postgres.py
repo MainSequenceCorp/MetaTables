@@ -104,8 +104,7 @@ def test_authorized_create_commits_catalog_journal_and_separate_physical_table()
                 table_uid=table_uid,
                 principal_kind="user",
                 principal_uid=actor.user_uid,
-                can_view=True,
-                can_edit=True,
+                role="owner",
             )
         outcome = create_catalog_table_physical(
             session_factory=factory,

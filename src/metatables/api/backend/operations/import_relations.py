@@ -65,7 +65,7 @@ def discover_import_relations(session, sources, actor, source_uid, physical_sche
         row = existing.get(name)
         importable = row is None or (
             row.management_mode == "external_registered" and row.kind == "relational"
-            and grants.may_access_table(table_uid=row.uid, actor=actor, edit=True)
+            and grants.may_access_table(table_uid=row.uid, actor=actor, action="tables.update")
         )
         relations.append(dict(
             name=name, relation_kind=kind,
@@ -143,7 +143,7 @@ def import_relations(session, sources, actor, command):
         if row is not None and (
             row.management_mode != "external_registered"
             or row.kind != "relational"
-            or not grants.may_access_table(table_uid=row.uid, actor=actor, edit=True)
+            or not grants.may_access_table(table_uid=row.uid, actor=actor, action="tables.update")
         ):
             failures[name] = "existing_relation_not_editable_or_external"
             del snapshots[name]
@@ -400,7 +400,7 @@ def refresh_snapshot(session, row, snapshot, actor):
             )
         )
         if target is None or not GrantRepository(session).may_access_table(
-            table_uid=target.uid, actor=actor
+            table_uid=target.uid, actor=actor, action="tables.get_data"
         ):
             continue
         value["foreign_keys"].append(
@@ -427,7 +427,7 @@ def finish(result):
 
 def read_relation(session, sources, actor, uid, selection):
     row = session.get(MetaTable, uid)
-    if row is None or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor):
+    if row is None or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.get_data"):
         raise RelationError("relation_not_found", 404)
     if row.provisioning_status != "active":
         raise RelationError("relation_not_active")

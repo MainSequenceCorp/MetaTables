@@ -46,8 +46,7 @@ def table_stats_api(request, tmp_path):
             tables[name] = table.uid
             if name != "hidden":
                 GrantRepository(session).set_table_grant(
-                    table_uid=table.uid, principal_kind="user", principal_uid=user_uid,
-                    can_view=True, can_edit=False,
+                    table_uid=table.uid, principal_kind="user", principal_uid=user_uid, role="data_viewer",
                 )
         session.commit()
 

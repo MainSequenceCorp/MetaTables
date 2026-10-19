@@ -22,14 +22,14 @@ this shared path and the two complete runtime configurations.
 ## Security model
 
 Application administration and table ownership are separate. Organization admins
-manage global Settings and Security; table Writers control and share their tables.
+manage global Settings and Security; anyone can create namespaces and tables and owns what they create.
 ADR 0002 records the permission model; ADR 0013 establishes application-owned
 migrations using the environment connection.
 
 - [Overview and implementation status](security/index.md): platform facts and application-owned permissions.
-- [Administration and table permissions](security/permissions.md): separate matrices for global operations and Reader/Writer table access.
+- [Administration, actions and roles](security/permissions.md): global operations and the roles on namespaces and tables.
 - [Ownership, sharing, and inheritance](security/ownership-and-sharing.md): the central grant model, User/Team access, revocation, and examples.
-- [Current API behavior](concepts/permissions-namespaces-labels.md): implemented grants and present limitations.
+- [Current API behavior](concepts/permissions-namespaces-labels.md): implemented roles and present limitations.
 
 ## Python client
 

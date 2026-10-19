@@ -94,7 +94,7 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
         schema=payload.physical_schema, contract=raw['table_contract'], create=create)
     for fk in raw['table_contract'].get('foreign_keys', []):
         target_uid = UUID(str(fk['target_meta_table_uid']))
-        if not GrantRepository(session).may_access_table(table_uid=target_uid, actor=actor):
+        if not GrantRepository(session).may_access_table(table_uid=target_uid, actor=actor, action="tables.get_data"):
             raise HTTPException(404, 'Foreign-key target was not found.')
     result = register_catalog_entry(session=session, actor=actor, source=source, payload=raw,
                                     time_indexed=indexed, allow_new=True)
@@ -104,7 +104,7 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
         root_uid = payload.alembic_version_meta_table_uid
         if root_uid is not None:
             root = session.get(MetaTable, root_uid)
-            if (root is None or root.data_source_uid != source.uid or root.alembic_version_meta_table_uid is not None or (root.schema_management_mode != 'alembic_managed') or (root.migration_provider_key != table.migration_provider_key) or (not GrantRepository(session).may_access_table(table_uid=root_uid, actor=actor, edit=True))):
+            if (root is None or root.data_source_uid != source.uid or root.alembic_version_meta_table_uid is not None or (root.schema_management_mode != 'alembic_managed') or (root.migration_provider_key != table.migration_provider_key) or (not GrantRepository(session).may_access_table(table_uid=root_uid, actor=actor, action="tables.migrate"))):
                 raise HTTPException(404, 'Alembic version table was not found.')
             if root_uid != table.uid:
                 table.alembic_version_meta_table_uid = root_uid

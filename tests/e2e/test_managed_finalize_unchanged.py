@@ -68,8 +68,7 @@ def finalized(tmp_path):
             ))
             uids.append(table.uid)
             GrantRepository(session).set_table_grant(
-                table_uid=table.uid, principal_kind="user", principal_uid=user,
-                can_view=True, can_edit=True,
+                table_uid=table.uid, principal_kind="user", principal_uid=user, role="owner",
             )
         session.commit()
 

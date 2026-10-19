@@ -61,8 +61,7 @@ def test_visibility_precedes_search_count_and_page(catalog):
                 table_uid=table.uid,
                 principal_kind="user",
                 principal_uid=actor.user_uid,
-                can_view=True,
-                can_edit=False,
+                role="data_viewer",
             )
         else:
             hidden_uid = table.uid
@@ -75,7 +74,7 @@ def test_visibility_precedes_search_count_and_page(catalog):
     assert [table.physical_table_name for table in next_page.results] == ["alpha_3"]
     assert query.get_visible(table_uid=hidden_uid, actor=actor) is None
     assert query.get_visible(table_uid=visible[0], actor=actor) is not None
-    assert query.get_visible(table_uid=visible[0], actor=actor, edit=True) is None
+    assert query.get_visible(table_uid=visible[0], actor=actor, action="tables.update") is None
     assert query.list_visible(actor=actor, search=str(hidden_uid)).count == 0
     assert query.list_visible(actor=actor, search=str(visible[0])).count == 1
     assert query.list_visible(actor=actor, search="%").count == 1

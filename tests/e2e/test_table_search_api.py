@@ -84,8 +84,7 @@ def seed(session, user_uid):
         ))
         labels.mutate_target(kind="meta_table", target_uid=table.uid, mode="replace", names=spec["labels"])
         if spec["visible"]:
-            grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=user_uid,
-                                   can_view=True, can_edit=name == "ledger_accounts")
+            grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=user_uid, role=("owner" if name == "ledger_accounts" else "data_viewer"))
         uids[name] = table.uid
     return uids
 
@@ -173,8 +172,7 @@ def test_namespace_description_is_written_by_its_writers_and_searchable(search_a
     assert search_api.http.patch(path, json={"description": "Vendor of valuation vectors."}).status_code == 403
     with Session(search_api.engine) as session:
         GrantRepository(session).set_namespace_grant(
-            namespace_uid=namespace.uid, principal_kind="user", principal_uid=search_api.user_uid,
-            can_view=True, can_edit=True)
+            namespace_uid=namespace.uid, principal_kind="user", principal_uid=search_api.user_uid, role="editor")
         session.commit()
     response = search_api.http.patch(path, json={"description": "Vendor of valuation vectors."})
     assert response.status_code == 200, response.text
@@ -215,7 +213,8 @@ def test_meaning_ranking_finds_tables_without_shared_words_and_ignores_stale_vec
     uid = search_api.uids["valmer_mx_sovereign_eod"]
     with Session(search_api.engine) as session:
         GrantRepository(session).set_table_grant(table_uid=uid, principal_kind="user",
-                                                 principal_uid=search_api.user_uid, can_view=True, can_edit=True)
+                                                 principal_uid=search_api.user_uid,
+                                                 role="owner")
         session.commit()
     assert search_api.http.patch(f"/meta-tables/{uid}/", json={"description": "Daily quotes."}).status_code == 200
     assert "valmer_mx_sovereign_eod" not in identifiers(

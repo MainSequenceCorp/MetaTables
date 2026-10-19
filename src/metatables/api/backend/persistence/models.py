@@ -19,12 +19,13 @@ from sqlalchemy import (
     false,
     text,
 )
-from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables.api.backend.backends.catalog_types import catalog_string as String
 from metatables.api.backend.backends.catalog_types import catalog_text as Text
 from metatables.api.backend.backends.catalog_types import credential_text, relation_name_type
+from metatables.api.backend.domain.access_roles import allows as action_allowed
+from metatables.api.backend.domain.access_roles import roles_allowing
 
 
 def utc_now() -> datetime:
@@ -77,6 +78,8 @@ class SQLPrincipal(Base):
     __tablename__ = "sql_principal"
     user_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     teams: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # Organization admins hold every table's data (ADR 0024) through the admin role.
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     credential_revision: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
@@ -239,31 +242,24 @@ class MetaTable(Base):
 
 
 class GrantAccess:
-    """Compatibility accessors for internal view/edit predicates."""
+    """A binding: one role (ADR 0024) granted to one User or Team on one object."""
 
-    @hybrid_property
-    def can_view(self):
-        return self.access_level in ("reader", "writer")
+    object_kind = ""
 
-    @can_view.inplace.expression
+    def allows(self, action):
+        return action_allowed(self.object_kind, self.access_level, action)
+
     @classmethod
-    def _view_expression(cls):
-        return cls.access_level.in_(("reader", "writer"))
-
-    @hybrid_property
-    def can_edit(self):
-        return self.access_level == "writer"
-
-    @can_edit.inplace.expression
-    @classmethod
-    def _edit_expression(cls):
-        return cls.access_level == "writer"
+    def allowing(cls, action):
+        """SQL: the binding's role includes ``action``."""
+        return cls.access_level.in_(roles_allowing(cls.object_kind, action))
 
 
 class MetaTableGrant(GrantAccess, Base):
     """Local object grant to a platform User or Team UID."""
 
     __tablename__ = "meta_table_grant"
+    object_kind = "table"
     __table_args__ = (
         UniqueConstraint(
             "meta_table_uid",
@@ -274,7 +270,7 @@ class MetaTableGrant(GrantAccess, Base):
         CheckConstraint(
             "principal_kind IN ('user', 'team')", name="ck_metatable_grant_principal_kind"
         ),
-        CheckConstraint("access_level IN ('reader', 'writer')", name="ck_metatable_grant_access_level"),
+        CheckConstraint("access_level IN ('metadata_viewer', 'data_viewer', 'data_writer', 'editor', 'owner')", name="ck_metatable_grant_access_level"),
         Index("ix_metatable_grant_principal", "principal_kind", "principal_uid"),
         Index("ix_metatable_grant_table", "meta_table_uid"),
     )
@@ -285,7 +281,7 @@ class MetaTableGrant(GrantAccess, Base):
     )
     principal_kind: Mapped[str] = mapped_column(String(8), nullable=False)
     principal_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    access_level: Mapped[str] = mapped_column(String(8), nullable=False, default="reader")
+    access_level: Mapped[str] = mapped_column(String(16), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     granted_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(
@@ -297,6 +293,17 @@ class NamespaceGrant(GrantAccess, Base):
     """Live Namespace access inherited by its current tables."""
 
     __tablename__ = "namespace_grant"
+    object_kind = "namespace"
+
+    def inherits(self, action):
+        """The table role of the same name, given to every table in the namespace, includes ``action``."""
+        return action_allowed("table", self.access_level, action)
+
+    @classmethod
+    def inherited_allowing(cls, action):
+        """SQL: the table role of the same name, which this binding gives every table in the
+        namespace, includes the table action ``action``."""
+        return cls.access_level.in_(roles_allowing("table", action))
     __table_args__ = (
         UniqueConstraint(
             "namespace_uid",
@@ -307,7 +314,7 @@ class NamespaceGrant(GrantAccess, Base):
         CheckConstraint(
             "principal_kind IN ('user', 'team')", name="ck_namespace_grant_principal_kind"
         ),
-        CheckConstraint("access_level IN ('reader', 'writer')", name="ck_namespace_grant_access_level"),
+        CheckConstraint("access_level IN ('metadata_viewer', 'data_viewer', 'data_writer', 'editor', 'owner')", name="ck_namespace_grant_access_level"),
         Index("ix_namespace_grant_principal", "principal_kind", "principal_uid"),
     )
 
@@ -317,7 +324,7 @@ class NamespaceGrant(GrantAccess, Base):
     )
     principal_kind: Mapped[str] = mapped_column(String(8), nullable=False)
     principal_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    access_level: Mapped[str] = mapped_column(String(8), nullable=False, default="reader")
+    access_level: Mapped[str] = mapped_column(String(16), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     granted_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(
@@ -335,8 +342,8 @@ class GrantAudit(Base):
     target_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     principal_kind: Mapped[str] = mapped_column(String(8), nullable=False)
     principal_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    previous_access: Mapped[str | None] = mapped_column(String(8))
-    new_access: Mapped[str | None] = mapped_column(String(8))
+    previous_access: Mapped[str | None] = mapped_column(String(16))
+    new_access: Mapped[str | None] = mapped_column(String(16))
     actor_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     reason: Mapped[str] = mapped_column(String(80), nullable=False, default="grant_change")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
