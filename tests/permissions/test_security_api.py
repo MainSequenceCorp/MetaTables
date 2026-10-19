@@ -1,7 +1,7 @@
-"""End-to-end sharing, administrative admission, recovery and audit invariants."""
+"""End-to-end roles (ADR 0024), administrative admission, recovery and audit invariants."""
 import os
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,8 +39,8 @@ def security(tmp_path, monkeypatch, request):
         table = CatalogRepository(session).register_table(TableRegistration(data_source_uid=uuid4(), physical_table_name="owned",
             management_mode="external_registered", schema_management_mode="external_registered", provisioning_status="active"))
         grants = GrantRepository(session)
-        grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=writer, can_edit=True, granted_by_user_uid=writer)
-        grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=reader, granted_by_user_uid=writer)
+        grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=writer, granted_by_user_uid=writer, role="owner")
+        grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=reader, granted_by_user_uid=writer, role="data_viewer")
         uid = table.uid
         session.commit()
     app = create_app()
@@ -54,6 +54,9 @@ def security(tmp_path, monkeypatch, request):
     monkeypatch.setattr('metatables.api.app.routes.security.granted_workload_candidates', lambda uids: [])
     monkeypatch.setattr('metatables.api.app.routes.security.team_member_uids', lambda uids: ({}, []))
     monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda *args: None)
+    # Teams a caller belongs to: in these tests, the Teams their admission carries.
+    monkeypatch.setattr('metatables.api.app.routes.security.caller_team_memberships',
+                        lambda uids, local: frozenset(UUID(str(uid)) for uid in uids if UUID(str(uid)) in local))
     with TestClient(app) as http:
         yield SimpleNamespace(http=http, app=app, caller=caller, writer=writer, reader=reader,
             stranger=stranger, admin=admin, team=team, uid=uid, engine=engine)
@@ -64,126 +67,157 @@ def security(tmp_path, monkeypatch, request):
         admin_engine.dispose()
 
 
-def test_writer_shares_and_audit_survives_revocation(security):
+def change(f, kind_path, *, grant=(), revoke=()):
+    """Apply grants and revokes against the revision the caller can read."""
+    me = f.http.get(f"{kind_path}/access/me/")
+    assert me.status_code == 200, me.text
+    return f.http.post(f"{kind_path}/access/changes/", json={
+        "revision": me.json()["revision"],
+        "grant": [{"principal_kind": kind, "principal_uid": str(uid), "role": role} for kind, uid, role in grant],
+        "revoke": [{"principal_kind": kind, "principal_uid": str(uid)} for kind, uid in revoke]})
+
+
+def roles(document):
+    return {(b["principal_kind"], b["principal_uid"]): b["role"] for b in document["bindings"]}
+
+
+def test_roles_catalog_lists_every_role_with_its_texts(security):
+    body = security.http.get("/access/roles/").json()
+    assert [r["role"] for r in body["tables"]["roles"]] == [
+        "metadata_viewer", "data_viewer", "data_writer", "editor", "owner"]
+    owner = body["tables"]["roles"][-1]
+    assert owner["principals"] == ["user", "team"] and owner["summary"] and owner["impact"] and owner["not_included"]
+    assert "tables.create" in next(r for r in body["namespaces"]["roles"] if r["role"] == "editor")["actions"]
+    assert {r["role"] for r in body["metatables"]["roles"]} == {"member", "administrator"}
+
+
+def test_owner_grants_and_audit_survives_revocation(security):
     f = security
-    path = f"/meta-tables/{f.uid}/permissions"
-    before = f.http.get(path).json()
-    assert before['effective_access'] == 'writer'
-    before['assignments']['view']['users'].append(str(f.stranger))
-    before['assignments']['edit']['users'].append(str(f.stranger))
-    payload = {'assignments': before['assignments'], 'revision': before['revision']}
-    saved = f.http.put(path, json=payload)
+    path = f"/meta-tables/{f.uid}"
+    before = f.http.get(f"{path}/access/").json()
+    assert before["me"]["role"] == "owner" and before["can_manage"]
+    saved = change(f, path, grant=[("user", f.stranger, "owner")])
     assert saved.status_code == 200, saved.text
-    assert f.http.put(path, json=payload).status_code == 409
+    assert roles(saved.json())[("user", str(f.stranger))] == "owner"
+    stale = f.http.post(f"{path}/access/changes/", json={"revision": before["revision"], "grant": [], "revoke": []})
+    assert stale.status_code == 409
     f.caller[0] = AdmittedCaller(f.stranger)
-    current = f.http.get(path).json()
-    assert current['effective_access'] == 'writer'
-    current['assignments']['view']['users'].remove(str(f.writer))
-    current['assignments']['edit']['users'].remove(str(f.writer))
-    assert f.http.put(path, json={'assignments': current['assignments'], 'revision': current['revision']}).status_code == 200
+    assert change(f, path, revoke=[("user", f.writer)]).status_code == 200
     f.caller[0] = AdmittedCaller(f.writer)
-    assert f.http.get(path).status_code == 404
+    assert f.http.get(f"{path}/access/").status_code == 404
     with Session(f.engine) as session:
         events = list(session.scalars(select(GrantAudit).where(GrantAudit.principal_uid == f.writer)))
-        assert [(e.previous_access, e.new_access) for e in events] == [(None, 'writer'), ('writer', None)]
+        assert [(e.previous_access, e.new_access) for e in events] == [(None, "owner"), ("owner", None)]
         assert session.scalar(select(MetaTableGrant).where(MetaTableGrant.principal_uid == f.writer)) is None
 
 
-def test_reader_cannot_share_and_admin_can_recover_without_implicit_table_rights(security):
+def test_data_viewer_cannot_manage_access_and_admins_hold_every_action(security):
     f = security
-    path = f"/meta-tables/{f.uid}/permissions"
+    path = f"/meta-tables/{f.uid}"
     f.caller[0] = AdmittedCaller(f.reader)
-    body = f.http.get(path).json()
-    assert body['effective_access'] == 'reader' and not body['can_edit']
-    assert f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']}).status_code == 404
-    assert f.http.get('/security/resources/').status_code == 403
+    me = f.http.get(f"{path}/access/me/").json()
+    assert me["role"] == "data_viewer" and "tables.get_data" in me["allowed_actions"]
+    assert "tables.update_data" not in me["allowed_actions"]
+    assert f.http.get(f"{path}/access/").status_code == 404
+    assert change(f, path, grant=[("user", f.stranger, "data_viewer")]).status_code == 404
+    assert f.http.get("/security/resources/").status_code == 403
     f.caller[0] = AdmittedCaller(f.admin, is_admin=True)
-    body = f.http.get(path).json()
-    assert body['can_edit'] and body['effective_access'] is None
-    assert f.http.get('/security/resources/').status_code == 200
-    body['assignments']['view']['users'].append(str(f.admin))
-    body['assignments']['edit']['users'].append(str(f.admin))
-    saved = f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']})
-    assert saved.json()['effective_access'] == 'writer'
+    body = f.http.get(f"{path}/access/").json()
+    assert body["can_manage"] and body["me"]["role"] == "owner"
+    assert {"source": "admin", "role": "owner"} in body["me"]["sources"]
+    assert f.http.get("/security/resources/").status_code == 200
+    saved = change(f, path, grant=[("user", f.admin, "owner")])
+    assert roles(saved.json())[("user", str(f.admin))] == "owner"
 
 
-def test_reader_sees_assigned_names_without_unrelated_directory_candidates(security, monkeypatch):
+def test_owners_see_only_the_teams_they_belong_to_as_candidates(security, monkeypatch):
     f = security
-    monkeypatch.setattr('metatables.api.app.routes.security.directory_candidates', lambda: ([
-        {'uid': str(f.writer), 'name': 'Alice Writer', 'email': 'alice@example.test'},
-        {'uid': str(f.reader), 'name': 'Bob Reader', 'email': 'bob@example.test'},
-        {'uid': str(f.stranger), 'name': 'Unrelated user', 'email': 'other@example.test'},
-    ], [{'uid': str(f.team), 'name': 'Unrelated team'}]))
-    f.caller[0] = AdmittedCaller(f.reader)
-    body = f.http.get(f'/meta-tables/{f.uid}/permissions').json()
-    assert not body['can_edit']
-    assert {user['name'] for user in body['candidate_users']} == {'Alice Writer', 'Bob Reader'}
-    assert body['candidate_teams'] == []
-    f.caller[0] = AdmittedCaller(f.writer)
-    body = f.http.get(f'/meta-tables/{f.uid}/permissions').json()
-    assert len(body['candidate_users']) == 3 and len(body['candidate_teams']) == 1
+    monkeypatch.setattr("metatables.api.app.routes.security.directory_candidates", lambda: ([
+        {"uid": str(f.stranger), "name": "Someone", "email": "someone@example.test"},
+    ], [{"uid": str(f.team), "name": "Research"}]))
+    path = f"/meta-tables/{f.uid}/access/"
+    assert f.http.get(path).json()["candidate_teams"] == []
+    assert change(f, f"/meta-tables/{f.uid}", grant=[("team", f.team, "data_viewer")]).status_code == 403
+    f.caller[0] = AdmittedCaller(f.writer, active_team_uids=frozenset({f.team}))
+    assert f.http.get(path).json()["candidate_teams"] == [{"uid": str(f.team), "name": "Research"}]
+    assert change(f, f"/meta-tables/{f.uid}", grant=[("team", f.team, "data_viewer")]).status_code == 200
 
 
-def test_writer_shares_with_a_workload_named_by_uid(security, monkeypatch):
-    """A workload User is granted like a person (ADR 0002) and named by its workload."""
+def test_owner_grants_a_workload_named_by_uid_and_explains_it(security, monkeypatch):
+    """A workload User is granted like a person and named by its workload."""
     f = security
     worker, job = uuid4(), uuid4()
-    named = {'uid': str(worker), 'name': f'Job {job} (workload)', 'email': None, 'identity_type': 'workload'}
-    monkeypatch.setattr('metatables.api.app.routes.security.granted_workload_candidates',
+    named = {"uid": str(worker), "name": f"Job {job} (workload)", "email": None, "identity_type": "workload"}
+    monkeypatch.setattr("metatables.api.app.routes.security.granted_workload_candidates",
                         lambda uids: [named] if str(worker) in uids else [])
-    path = f"/meta-tables/{f.uid}/permissions"
-    body = f.http.get(path).json()
-    assert named not in body['candidate_users']
-    body['assignments']['view']['users'].append(str(worker))
-    saved = f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']})
-    assert saved.status_code == 200, saved.text
-    assert named in f.http.get(path).json()['candidate_users']
-    f.caller[0] = AdmittedCaller(worker)  # The workload's own requests now read the table.
-    assert f.http.get(path).json()['effective_access'] == 'reader'
+    monkeypatch.setattr("metatables.api.app.routes.security.validate_principal", lambda kind, uid:
+                        SimpleNamespace(uid=str(uid), is_active=True, identity_type="workload"))
+    path = f"/meta-tables/{f.uid}"
+    assert change(f, path, grant=[("user", worker, "owner")]).status_code == 422  # Never owner.
+    assert change(f, path, grant=[("user", worker, "data_writer")]).status_code == 200
+    assert named in f.http.get(f"{path}/access/").json()["candidate_users"]
+    f.caller[0] = AdmittedCaller(worker)  # The workload's own requests now write rows.
+    assert f.http.get(f"{path}/access/me/").json()["role"] == "data_writer"
     f.caller[0] = AdmittedCaller(f.writer)
-    response = f.http.get(f'/meta-tables/{f.uid}/effective-access/', params={'user_uid': str(worker)})
-    assert response.status_code == 200 and response.json()['effective_access'] == 'reader'
+    for action, allowed in (("tables.update_data", True), ("tables.migrate", False)):
+        response = f.http.get(f"{path}/access/explain/", params={"user_uid": str(worker), "action": action})
+        assert response.status_code == 200 and response.json()["allowed"] is allowed
+    assert f.http.get(f"{path}/access/explain/", params={"action": "nonsense"}).status_code == 422
 
 
-def test_effective_access_names_granted_teams_the_caller_cannot_see(security, monkeypatch):
+def test_explain_names_bound_teams_the_caller_cannot_see(security, monkeypatch):
     f = security
-    path = f"/meta-tables/{f.uid}/permissions"
-    body = f.http.get(path).json()
-    body['assignments']['view']['teams'].append(str(f.team))
-    assert f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']}).status_code == 200
-    monkeypatch.setattr('metatables.api.app.routes.security.team_member_uids', lambda uids: ({}, list(uids)))
-    response = f.http.get(f'/meta-tables/{f.uid}/effective-access/', params={'user_uid': str(f.stranger)})
+    f.caller[0] = AdmittedCaller(f.writer, active_team_uids=frozenset({f.team}))
+    assert change(f, f"/meta-tables/{f.uid}", grant=[("team", f.team, "data_viewer")]).status_code == 200
+    monkeypatch.setattr("metatables.api.app.routes.security.team_member_uids", lambda uids: ({}, list(uids)))
+    response = f.http.get(f"/meta-tables/{f.uid}/access/explain/",
+                          params={"user_uid": str(f.stranger), "action": "tables.get_data"})
     assert response.status_code == 200
-    assert response.json()['effective_access'] is None and response.json()['unreadable_team_uids'] == [str(f.team)]
+    assert response.json()["allowed"] is False and response.json()["unreadable_team_uids"] == [str(f.team)]
 
 
-def test_a_workloads_manager_grants_it_up_to_their_own_access(security, monkeypatch):
-    """ADR-0048 section 5: a manager need not be a Writer to give their own workload Reader."""
+def test_a_workloads_manager_grants_it_up_to_their_own_role(security, monkeypatch):
+    """A manager need not be an owner to give their own workload a role they hold."""
     f = security
     mine, other = uuid4(), uuid4()
-    monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda kind, uid:
-                        SimpleNamespace(uid=str(uid), is_active=True, identity_type='workload',
+    monkeypatch.setattr("metatables.api.app.routes.security.validate_principal", lambda kind, uid:
+                        SimpleNamespace(uid=str(uid), is_active=True, identity_type="workload",
                                         managed_by_caller=uid == mine))
-    path = f"/meta-tables/{f.uid}/permissions"
+    path = f"/meta-tables/{f.uid}"
     f.caller[0] = AdmittedCaller(f.reader)
-
-    def save(change):
-        body = f.http.get(path).json()
-        change(body['assignments'])
-        return f.http.put(path, json={'assignments': body['assignments'], 'revision': body['revision']})
-
-    assert save(lambda a: a['view']['users'].append(str(mine))).status_code == 200
-    assert str(mine) in f.http.get(path).json()['assignments']['view']['users']
-    assert save(lambda a: (a['view']['users'].append(str(mine)), a['edit']['users'].append(str(mine)))).status_code == 403
-    assert save(lambda a: a['view']['users'].append(str(other))).status_code == 404  # Not theirs.
-    assert save(lambda a: a['view']['users'].append(str(f.stranger))).status_code == 404
-    assert save(lambda a: (a['view']['users'].remove(str(f.writer)),
-                           a['edit']['users'].remove(str(f.writer)))).status_code == 404  # Only Writers change others.
-    assert save(lambda a: a['view']['users'].remove(str(mine))).status_code == 200
-    assert str(mine) not in f.http.get(path).json()['assignments']['view']['users']
+    assert change(f, path, grant=[("user", mine, "data_viewer")]).status_code == 200
+    assert change(f, path, grant=[("user", mine, "data_writer")]).status_code == 403  # Above their own role.
+    assert change(f, path, grant=[("user", other, "data_viewer")]).status_code == 404  # Not theirs.
+    assert change(f, path, grant=[("user", f.stranger, "data_viewer")]).status_code == 404
+    assert change(f, path, revoke=[("user", f.writer)]).status_code == 404  # Only owners change others.
+    assert change(f, path, revoke=[("user", mine)]).status_code == 200
     with Session(f.engine) as session:
         actors = {e.actor_user_uid for e in session.scalars(select(GrantAudit).where(GrantAudit.principal_uid == mine))}
         assert actors == {f.reader}
+
+
+def test_workloads_never_manage_access_or_create_namespaces(security):
+    f = security
+    f.caller[0] = AdmittedCaller(f.writer, check_workload=lambda: True)
+    response = f.http.post(f"/meta-tables/{f.uid}/access/changes/", json={"revision": "any", "grant": []})
+    assert response.status_code == 403
+    assert f.http.post("/namespaces/", json={"name": "jobs"}).status_code == 403
+
+
+def test_any_person_creates_a_namespace_and_owns_it(security):
+    f = security
+    f.caller[0] = AdmittedCaller(f.stranger)
+    created = f.http.post("/namespaces/", json={"name": "CRM", "description": "Customer tables"})
+    assert created.status_code == 201, created.text
+    namespace = created.json()
+    assert namespace["name"] == "crm"
+    access = f.http.get(f"/namespaces/{namespace['uid']}/access/").json()
+    assert roles(access) == {("user", str(f.stranger)): "owner"}
+    taken = f.http.post("/namespaces/", json={"name": "crm"})
+    assert taken.status_code == 409
+    assert taken.json()["detail"]["owners"] == [{"principal_kind": "user", "principal_uid": str(f.stranger)}]
+    f.caller[0] = AdmittedCaller(f.reader)
+    assert f.http.post("/namespaces/", json={"name": "crm"}).json()["detail"]["owners"] == []
 
 
 def test_principal_search_reads_the_callers_directory(security, monkeypatch):
@@ -204,6 +238,7 @@ def test_principal_search_reads_the_callers_directory(security, monkeypatch):
     assert f.http.get('/security/principals/', params={'search': 'nightly'}).status_code == 503
 
 
+
 @pytest.mark.parametrize('method,path,body', [
     ('POST', '/runtime-bootstrap/configure/', {'class_type': 'sqlite', 'display_name': 'No'}),
     ('POST', '/runtime-bootstrap/migrate/', {}), ('POST', '/runtime-bootstrap/activate/', {}),
@@ -216,9 +251,6 @@ def test_principal_search_reads_the_callers_directory(security, monkeypatch):
     ('POST', '/data-sources/{uid}/validate/', {}),
     ('GET', '/security/resources/', None),
     ('GET', '/security/access-history/?kind=table&uid={uid}', None),
-    ('POST', '/security/namespaces/', {'name': 'unauthorized'}),
-    ('PUT', '/namespaces/{uid}/permissions', {'revision': 'forged', 'assignments': {
-        'view': {'users': [], 'teams': []}, 'edit': {'users': [], 'teams': []}}}),
 ])
 @pytest.mark.parametrize('role', ['writer', 'reader', 'stranger'])
 def test_admin_admission_precedes_catalog_and_bootstrap(security, method, path, body, role):
@@ -242,23 +274,18 @@ def test_live_team_and_namespace_contributions(security):
         namespace, _ = repo.get_or_create_namespace(name='research')
         repo.assign_namespace(table_uid=f.uid, namespace_uid=namespace.uid)
         grants = GrantRepository(session)
-        grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind='team', principal_uid=f.team, can_edit=True)
+        grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind='team', principal_uid=f.team, role="editor")
         session.commit()
         ns_uid = namespace.uid
     f.caller[0] = AdmittedCaller(f.stranger, active_team_uids=frozenset({f.team}))
-    path = f'/meta-tables/{f.uid}/permissions'
-    body = f.http.get(path).json()
-    assert body['effective_access'] == 'writer'
-    assert body['contributions'][0]['source'] == 'namespace'
+    me = f.http.get(f'/meta-tables/{f.uid}/access/me/').json()
+    assert me['role'] == 'editor' and me['sources'][0]['source'] == 'namespace'
     f.caller[0] = AdmittedCaller(f.stranger)
-    assert f.http.get(path).status_code == 404
+    assert f.http.get(f'/meta-tables/{f.uid}/access/me/').status_code == 404
     f.caller[0] = AdmittedCaller(f.admin, is_admin=True)
-    path_ns = f'/namespaces/{ns_uid}/permissions'
-    body = f.http.get(path_ns).json()
-    body['assignments'] = {'view': {'users': [], 'teams': []}, 'edit': {'users': [], 'teams': []}}
-    assert f.http.put(path_ns, json={'assignments': body['assignments'], 'revision': body['revision']}).status_code == 200
+    assert change(f, f'/namespaces/{ns_uid}', revoke=[('team', f.team)]).status_code == 200
     f.caller[0] = AdmittedCaller(f.stranger, active_team_uids=frozenset({f.team}))
-    assert f.http.get(path).status_code == 404
+    assert f.http.get(f'/meta-tables/{f.uid}/access/me/').status_code == 404
 
 
 def test_external_deletion_only_unregisters_and_retains_history(security):
@@ -270,6 +297,7 @@ def test_external_deletion_only_unregisters_and_retains_history(security):
     assert result.status_code == 204
     with Session(f.engine) as session:
         assert len(list(session.scalars(select(GrantAudit).where(GrantAudit.target_uid == f.uid)))) == 4
+
 
 
 def test_external_tables_cannot_request_migration_connections(security, monkeypatch):
@@ -287,11 +315,12 @@ def test_external_tables_cannot_request_migration_connections(security, monkeypa
     f.caller[0] = AdmittedCaller(f.reader)
     assert f.http.post(path, json={}).status_code == 404
     f.caller[0] = AdmittedCaller(f.admin, is_admin=True)
-    assert f.http.post(path, json={}).status_code == 404  # Admin needs table authority too.
+    assert f.http.post(path, json={}).status_code == 409  # Admins hold every action (ADR 0024).
+
 
 
 @pytest.mark.parametrize('model_name', ['MetaTable', 'TimeIndexMetaTable'])
-def test_public_client_access_roundtrip(security, monkeypatch, model_name):
+def test_public_client_role_roundtrip(security, monkeypatch, model_name):
     from urllib.parse import urlsplit
 
     from metatables import models
@@ -303,36 +332,12 @@ def test_public_client_access_roundtrip(security, monkeypatch, model_name):
         return f.http.request(r_type, urlsplit(url).path, json=payload.get('json'), params=payload.get('params'))
     monkeypatch.setattr(models, 'make_request', transport)
     table = cls.model_construct(uid=str(f.uid))
-    assert table.get_access()['effective_access'] == 'writer'
-    response = table.set_access(str(f.stranger), access_level='writer')
-    assert str(f.stranger) in response['assignments']['edit']['users']
-    response = table.set_access(str(f.stranger), access_level='reader')
-    assert str(f.stranger) not in response['assignments']['edit']['users']
-    assert table.get_effective_access()['effective_access'] == 'writer'
-    response = table.revoke_access(str(f.stranger))
-    assert str(f.stranger) not in response['assignments']['view']['users']
-
-
-def test_effective_access_previews_independent_contributions_without_mutation(security, monkeypatch):
-    f = security
-    with Session(f.engine) as session:
-        repo = CatalogRepository(session)
-        namespace, _ = repo.get_or_create_namespace(name='preview')
-        repo.assign_namespace(table_uid=f.uid, namespace_uid=namespace.uid)
-        grant, _ = GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid,
-            principal_kind='team', principal_uid=f.team, can_edit=True)
-        grant_uid = grant.uid
-        session.commit()
-    # The reader's Teams come from the members of the granted Teams the caller can see.
-    monkeypatch.setattr('metatables.api.app.routes.security.team_member_uids',
-                        lambda uids: ({team: {str(f.reader)} for team in uids}, []))
-    response = f.http.get(f'/meta-tables/{f.uid}/effective-access/',
-        params={'user_uid': str(f.reader), 'without_grant_uid': str(grant_uid)})
-    assert response.status_code == 200
-    assert response.json()['effective_access'] == 'writer'
-    assert response.json()['remaining_access'] == 'reader'
-    assert len(response.json()['remaining_contributions']) == 1
-    f.caller[0] = AdmittedCaller(f.reader, active_team_uids=frozenset({f.team}))
-    assert f.http.get(f'/meta-tables/{f.uid}/permissions').json()['effective_access'] == 'writer'
-    f.caller[0] = AdmittedCaller(f.reader)
-    assert f.http.get(f'/meta-tables/{f.uid}/effective-access/', params={'user_uid': str(f.writer)}).status_code == 404
+    assert table.get_access()['me']['role'] == 'owner'
+    assert 'tables.set_access' in table.allowed_actions()
+    response = table.grant_role(str(f.stranger), 'owner')
+    assert roles(response)[('user', str(f.stranger))] == 'owner'
+    response = table.grant_role(str(f.stranger), 'data_viewer')
+    assert roles(response)[('user', str(f.stranger))] == 'data_viewer'
+    assert table.explain('tables.update_data', user_uid=str(f.stranger))['allowed'] is False
+    response = table.revoke_role(str(f.stranger))
+    assert ('user', str(f.stranger)) not in roles(response)

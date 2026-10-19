@@ -32,12 +32,12 @@ class TableQueryRepository:
         self.session = session
 
     def get_visible(
-        self, *, table_uid: UUID, actor: TrustedActorFacts, edit: bool = False
+        self, *, table_uid: UUID, actor: TrustedActorFacts, action: str = "tables.get"
     ) -> MetaTable | None:
         return self.session.scalar(
             select(MetaTable).where(
                 MetaTable.uid == table_uid,
-                GrantRepository.table_access_predicate(actor, edit=edit),
+                GrantRepository.table_access_predicate(actor, action),
             )
         )
 

@@ -47,8 +47,7 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
         hidden_uid = hidden.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            principal_kind="user", principal_uid=user_uid,
-            can_view=True, can_edit=True,
+            principal_kind="user", principal_uid=user_uid, role="owner",
         )
         session.commit()
 
@@ -124,8 +123,7 @@ def test_physical_drop_failure_preserves_catalog(tmp_path):
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            principal_kind="user", principal_uid=user_uid,
-            can_view=True, can_edit=True,
+            principal_kind="user", principal_uid=user_uid, role="owner",
         )
         session.commit()
 
@@ -185,8 +183,7 @@ def test_delete_reconciles_if_protection_changes_during_physical_drop(tmp_path):
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            principal_kind="user", principal_uid=user_uid,
-            can_view=True, can_edit=True,
+            principal_kind="user", principal_uid=user_uid, role="owner",
         )
         session.commit()
 

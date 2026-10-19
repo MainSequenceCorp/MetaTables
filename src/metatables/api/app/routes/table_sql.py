@@ -33,10 +33,10 @@ def sql_executor() -> Callable:
     return execute_sql
 
 
-def authorized_table(session, actor, uid, *, edit=False, reserved_policy="reject"):
+def authorized_table(session, actor, uid, *, action="tables.get", reserved_policy="reject"):
     table = session.get(MetaTable, uid)
     if table is None or not GrantRepository(session).may_access_table(
-        table_uid=uid, actor=actor, edit=edit
+        table_uid=uid, actor=actor, action=action
     ):
         raise HTTPException(404, "MetaTable not found.")
     if table.provisioning_status != "active" and reserved_policy != "reconcile":

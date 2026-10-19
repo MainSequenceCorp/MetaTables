@@ -32,7 +32,7 @@ def read_time_index_tail(
 ) -> PhysicalSnapshotPage:
     """Read one visible active time-index table through its current DataSource."""
     with session_factory() as session:
-        table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor)
+        table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor, action="tables.get_data")
         specialization = session.get(TimeIndexTable, table_uid)
         if table is None or specialization is None:
             raise CatalogInvariantError("Time-index table does not exist in the catalog")

@@ -32,8 +32,8 @@ FRESH_ROUTES = frozenset({
     ("DELETE", "/meta-tables/{table_uid}/"),
     ("POST", "/meta-tables/{table_uid}/delete-with-cascade/"),
     ("POST", "/time-index-meta-tables/{table_uid}/delete-after-date/"),
-    ("PUT", "/meta-tables/{uid}/permissions"),
-    ("PUT", "/namespaces/{uid}/permissions"),
+    ("POST", "/meta-tables/{uid}/access/changes/"),
+    ("POST", "/namespaces/{uid}/access/changes/"),
 })
 
 _grant_changes = itertools.count()

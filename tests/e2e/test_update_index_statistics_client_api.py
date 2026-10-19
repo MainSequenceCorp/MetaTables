@@ -59,8 +59,7 @@ def test_public_client_refreshes_index_time_and_denies_revoked_actor(tmp_path, m
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=user_uid,
-            can_view=True,
-            can_edit=True,
+            role="owner",
         )
         session.commit()
 

@@ -54,6 +54,7 @@
     "MetaTableSchemaManagementMode",
     "MetaTableStatementPayload",
     "MetaTableValidateContractRequest",
+    "Namespace",
     "POSTGRES_IDENTIFIER_MAX_LENGTH",
     "PlatformManagedMetaTable",
     "PlatformTimeIndexMetaTable",
@@ -411,6 +412,22 @@
     },
     {
       "model": "MetaTable",
+      "method": "allowed_actions",
+      "defined_by": "_AccessRoles",
+      "status": "tested",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/access/me/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
       "method": "build_session",
       "defined_by": "_MetaTablesBaseObjectOrm",
       "status": "internal",
@@ -573,6 +590,22 @@
     },
     {
       "model": "MetaTable",
+      "method": "explain",
+      "defined_by": "_AccessRoles",
+      "status": "tested",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/access/explain/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
+      ]
+    },
+    {
+      "model": "MetaTable",
       "method": "filter",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
@@ -634,17 +667,17 @@
     {
       "model": "MetaTable",
       "method": "get_access",
-      "defined_by": "MetaTable",
+      "defined_by": "_AccessRoles",
       "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
       "routes": [
         {
           "method": "GET",
-          "path": "/meta-tables/{uid}/permissions"
+          "path": "/meta-tables/{uid}/access/"
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
       ]
     },
     {
@@ -690,18 +723,18 @@
     },
     {
       "model": "MetaTable",
-      "method": "get_effective_access",
+      "method": "get_impact",
       "defined_by": "MetaTable",
       "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
       "routes": [
         {
           "method": "GET",
-          "path": "/meta-tables/{uid}/effective-access/"
+          "path": "/meta-tables/{table_uid}/impact/"
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+        "tests/e2e/test_remaining_client_routes.py::test_public_impact_preflight_matches_cascade_rules"
       ]
     },
     {
@@ -729,22 +762,6 @@
     },
     {
       "model": "MetaTable",
-      "method": "get_impact",
-      "defined_by": "MetaTable",
-      "status": "tested",
-      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "/meta-tables/{table_uid}/impact/"
-        }
-      ],
-      "tests": [
-        "tests/e2e/test_remaining_client_routes.py::test_public_impact_preflight_matches_cascade_rules"
-      ]
-    },
-    {
-      "model": "MetaTable",
       "method": "get_schema_graph",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -757,6 +774,26 @@
       ],
       "tests": [
         "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "grant_role",
+      "defined_by": "_AccessRoles",
+      "status": "tested",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/access/me/"
+        },
+        {
+          "method": "POST",
+          "path": "/meta-tables/{uid}/access/changes/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
       ]
     },
     {
@@ -969,22 +1006,22 @@
     },
     {
       "model": "MetaTable",
-      "method": "revoke_access",
-      "defined_by": "MetaTable",
+      "method": "revoke_role",
+      "defined_by": "_AccessRoles",
       "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
       "routes": [
         {
           "method": "GET",
-          "path": "/meta-tables/{uid}/permissions"
+          "path": "/meta-tables/{uid}/access/me/"
         },
         {
-          "method": "PUT",
-          "path": "/meta-tables/{uid}/permissions"
+          "method": "POST",
+          "path": "/meta-tables/{uid}/access/changes/"
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
       ]
     },
     {
@@ -1027,26 +1064,6 @@
       "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
       "routes": [],
       "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "set_access",
-      "defined_by": "MetaTable",
-      "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "/meta-tables/{uid}/permissions"
-        },
-        {
-          "method": "PUT",
-          "path": "/meta-tables/{uid}/permissions"
-        }
-      ],
-      "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
-      ]
     },
     {
       "model": "MetaTable",
@@ -1375,6 +1392,22 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "allowed_actions",
+      "defined_by": "_AccessRoles",
+      "status": "tested",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/access/me/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "build_session",
       "defined_by": "_MetaTablesBaseObjectOrm",
       "status": "internal",
@@ -1496,38 +1529,6 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "get_timescale_policies",
-      "defined_by": "TimeIndexMetaTable",
-      "status": "tested",
-      "note": "Client/API behavior covered with an isolated catalog and a fake TimescaleDB adapter; live Timescale checks run in the container suite.",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "/meta-tables/{table_uid}/timescale-policies/"
-        }
-      ],
-      "tests": [
-        "tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled"
-      ]
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "set_timescale_policies",
-      "defined_by": "TimeIndexMetaTable",
-      "status": "tested",
-      "note": "Client/API behavior covered with an isolated catalog and a fake TimescaleDB adapter; live Timescale checks run in the container suite.",
-      "routes": [
-        {
-          "method": "PUT",
-          "path": "/meta-tables/{table_uid}/timescale-policies/"
-        }
-      ],
-      "tests": [
-        "tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled"
-      ]
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "delete_table",
       "defined_by": "TimeIndexMetaTable",
       "status": "implemented",
@@ -1594,6 +1595,22 @@
     },
     {
       "model": "TimeIndexMetaTable",
+      "method": "explain",
+      "defined_by": "_AccessRoles",
+      "status": "tested",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/access/explain/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
       "method": "filter",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
@@ -1655,17 +1672,17 @@
     {
       "model": "TimeIndexMetaTable",
       "method": "get_access",
-      "defined_by": "MetaTable",
+      "defined_by": "_AccessRoles",
       "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
       "routes": [
         {
           "method": "GET",
-          "path": "/meta-tables/{uid}/permissions"
+          "path": "/meta-tables/{uid}/access/"
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
       ]
     },
     {
@@ -1759,18 +1776,18 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "get_effective_access",
+      "method": "get_impact",
       "defined_by": "MetaTable",
       "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
       "routes": [
         {
           "method": "GET",
-          "path": "/meta-tables/{uid}/effective-access/"
+          "path": "/time-index-meta-tables/{table_uid}/impact/"
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+        "tests/e2e/test_remaining_client_routes.py::test_public_impact_preflight_matches_cascade_rules"
       ]
     },
     {
@@ -1830,22 +1847,6 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "get_impact",
-      "defined_by": "MetaTable",
-      "status": "tested",
-      "note": "Client/API behavior covered with isolated catalog and adapters; live storage checks are separate.",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "/time-index-meta-tables/{table_uid}/impact/"
-        }
-      ],
-      "tests": [
-        "tests/e2e/test_remaining_client_routes.py::test_public_impact_preflight_matches_cascade_rules"
-      ]
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "get_schema_graph",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -1858,6 +1859,42 @@
       ],
       "tests": [
         "tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "get_timescale_policies",
+      "defined_by": "TimeIndexMetaTable",
+      "status": "tested",
+      "note": "Client/API behavior covered with an isolated catalog and a fake TimescaleDB adapter; live Timescale checks run in the container suite.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{table_uid}/timescale-policies/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "grant_role",
+      "defined_by": "_AccessRoles",
+      "status": "tested",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/meta-tables/{uid}/access/me/"
+        },
+        {
+          "method": "POST",
+          "path": "/meta-tables/{uid}/access/changes/"
+        }
+      ],
+      "tests": [
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
       ]
     },
     {
@@ -2101,22 +2138,22 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "revoke_access",
-      "defined_by": "MetaTable",
+      "method": "revoke_role",
+      "defined_by": "_AccessRoles",
       "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "note": "Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks.",
       "routes": [
         {
           "method": "GET",
-          "path": "/meta-tables/{uid}/permissions"
+          "path": "/meta-tables/{uid}/access/me/"
         },
         {
-          "method": "PUT",
-          "path": "/meta-tables/{uid}/permissions"
+          "method": "POST",
+          "path": "/meta-tables/{uid}/access/changes/"
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+        "tests/permissions/test_security_api.py::test_public_client_role_roundtrip"
       ]
     },
     {
@@ -2162,22 +2199,18 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "set_access",
-      "defined_by": "MetaTable",
+      "method": "set_timescale_policies",
+      "defined_by": "TimeIndexMetaTable",
       "status": "tested",
-      "note": "Reader/Writer sharing through the application security API; changes require Writer or application admin, with revision conflict checks.",
+      "note": "Client/API behavior covered with an isolated catalog and a fake TimescaleDB adapter; live Timescale checks run in the container suite.",
       "routes": [
         {
-          "method": "GET",
-          "path": "/meta-tables/{uid}/permissions"
-        },
-        {
           "method": "PUT",
-          "path": "/meta-tables/{uid}/permissions"
+          "path": "/meta-tables/{table_uid}/timescale-policies/"
         }
       ],
       "tests": [
-        "tests/permissions/test_security_api.py::test_public_client_access_roundtrip"
+        "tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled"
       ]
     },
     {

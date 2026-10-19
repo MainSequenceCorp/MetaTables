@@ -95,7 +95,7 @@ def migration_connection(
     inspect_storage=Depends(provider_storage_inspector),
 ):
     lock_catalog(session)
-    table = authorized_table(session, actor, table_uid, edit=True, reserved_policy="reconcile")
+    table = authorized_table(session, actor, table_uid, action="tables.migrate", reserved_policy="reconcile")
     if (
         table.management_mode != "platform_managed"
         or table.schema_management_mode != "alembic_managed"
@@ -117,7 +117,7 @@ def migration_connection(
         )
     )
     if any(
-        not GrantRepository(session).may_access_table(table_uid=item.uid, actor=actor, edit=True)
+        not GrantRepository(session).may_access_table(table_uid=item.uid, actor=actor, action="tables.migrate")
         for item in tables
     ):
         raise HTTPException(403, "Writer access is required for every provider catalog table.")

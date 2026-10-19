@@ -17,7 +17,7 @@ def test_explicit_bootstrap_creates_complete_catalog(engine):
     with engine.connect() as connection:
         assert (
             connection.scalar(sa.text("SELECT version_num FROM metatables_catalog_version"))
-            == "0013_security_check"
+            == "0014_access_roles"
         )
 
 
@@ -100,7 +100,7 @@ def test_runtime_uniqueness_null_identifiers_and_catalog_cascade(engine):
                 meta_table_uid=rows[0].uid,
                 principal_kind="user",
                 principal_uid=user,
-                access_level="writer",
+                access_level="owner",
             )
         )
         session.commit()

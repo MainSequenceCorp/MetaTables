@@ -41,8 +41,7 @@ def test_pipeline_links_visibility_and_revocation(tmp_path):
                         "table_updater_class_import_path": {"module": "example", "qualname": name + "Updater"}})
                 updates[name] = update.uid
             if name != "hidden":
-                grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=user_uid,
-                                       can_view=True, can_edit=False)
+                grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=user_uid, role="data_viewer")
         updates["second"] = repository.register_update(output_table_uid=tables["root"], update_hash="second",
             build_configuration={"configuration_schema_version": 2,
                 "table_updater_class_import_path": {"module": "example", "qualname": "secondUpdater"}}).uid
@@ -123,8 +122,7 @@ def test_pipeline_links_visibility_and_revocation(tmp_path):
         assert len(isolated["nodes"]) == 1 and isolated["edges"] == []
         with Session(engine) as session:
             grants = GrantRepository(session)
-            grants.set_table_grant(table_uid=tables["hidden"], principal_kind="user", principal_uid=user_uid,
-                                   can_view=True, can_edit=False)
+            grants.set_table_grant(table_uid=tables["hidden"], principal_kind="user", principal_uid=user_uid, role="data_viewer")
             session.commit()
         expanded = client.get(path).json()
         assert f"update:{updates['behind_hidden']}" in {node["id"] for node in expanded["nodes"]}

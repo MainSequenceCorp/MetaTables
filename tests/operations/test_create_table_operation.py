@@ -55,8 +55,7 @@ def context():
             table_uid=table.uid,
             principal_kind="user",
             principal_uid=actor.user_uid,
-            can_view=True,
-            can_edit=True,
+            role="owner",
         )
         table_uid = table.uid
     source = RuntimeDataSource(

@@ -36,11 +36,11 @@ router = APIRouter(tags=["Namespaces"])
 TABLE_LIMIT = 100
 
 
-def _table(row, namespaces, writable, *, related):
+def _table(row, namespaces, roles, *, related):
     return {"uid": str(row.uid), "name": row.identifier or row.physical_table_name, "kind": row.kind,
             "namespace_uid": str(row.namespace_uid) if row.namespace_uid else None,
             "namespace_name": namespaces.get(row.namespace_uid), "related": related,
-            "viewer_access": "writer" if row.uid in writable else "reader"}
+            "viewer_role": roles.get(row.uid)}
 
 
 def _relationships(session, actor, focus):
@@ -81,8 +81,7 @@ def namespace_access_map(namespace_uid: UUID, relationships: bool = False,
     pairs, related_uids = _relationships(session, actor, focus) if relationships and focus else ([], set())
     related = list(session.scalars(select(MetaTable).where(MetaTable.uid.in_(related_uids)))) if related_uids else []
     shown = focus + [table.uid for table in related]
-    writable = set(session.scalars(select(MetaTable.uid).where(
-        MetaTable.uid.in_(shown), GrantRepository.table_access_predicate(actor, edit=True)))) if shown else set()
+    roles = GrantRepository(session).table_roles(table_uids=shown, actor=actor)
     namespaces = dict(session.execute(select(Namespace.uid, Namespace.name).where(
         Namespace.uid.in_({table.namespace_uid for table in tables + related} | {namespace.uid}))).all())
 
@@ -109,14 +108,14 @@ def namespace_access_map(namespace_uid: UUID, relationships: bool = False,
         "viewer": {"user_uid": str(actor.user_uid), "team_uids": sorted(str(uid) for uid in actor.active_team_uids)},
         "table_count": table_count,
         "tables_truncated": table_count > len(tables),
-        "tables": [_table(table, namespaces, writable, related=False) for table in tables]
-        + [_table(table, namespaces, writable, related=True)
+        "tables": [_table(table, namespaces, roles, related=False) for table in tables]
+        + [_table(table, namespaces, roles, related=True)
            for table in sorted(related, key=lambda row: (namespaces.get(row.namespace_uid) or "", str(row.uid)))],
         "principals": principals,
         "grants": [{"uid": str(g.uid), "target_kind": kind,
                     "target_uid": str(g.namespace_uid if kind == "namespace" else g.meta_table_uid),
                     "principal_kind": g.principal_kind, "principal_uid": str(g.principal_uid),
-                    "access_level": g.access_level} for kind, g in grants],
+                    "role": g.access_level} for kind, g in grants],
         "memberships": [{"team_uid": team, "user_uid": member} for team, member in memberships],
         "unreadable_team_uids": [str(uid) for uid in unreadable],
         "relationships": [{"kind": kind, "source_table_uid": str(source), "target_table_uid": str(target), "name": name}

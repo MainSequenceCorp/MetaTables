@@ -64,8 +64,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                     table_uid=table.uid,
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=False,
+                    role="data_viewer",
                 )
         updates.add_upstream_update(update_uid=nodes["root"], upstream_uid=nodes["first"])
         updates.add_upstream_update(update_uid=nodes["root"], upstream_uid=nodes["hidden"])
@@ -145,8 +144,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                     table_uid=tables["hidden"],
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=False,
+                    role="data_viewer",
                 )
                 session.commit()
             assert set(public_node.get_all_dependencies_update_priority()["update_node_uid"]) == {
@@ -186,8 +184,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                     table_uid=tables["root"],
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=False,
+                    role="data_viewer",
                 )
                 session.commit()
             assert client.delete(
@@ -198,8 +195,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                     table_uid=tables["root"],
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=True,
+                    role="owner",
                 )
                 session.commit()
             cleared = public_node.clear_dependencies()
@@ -265,8 +261,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                         table_uid=tables[name],
                         principal_kind="user",
                         principal_uid=user_uid,
-                        can_view=True,
-                        can_edit=True,
+                        role="owner",
                     )
                 session.commit()
             assert public_node.connect_update_dependency(str(nodes["first"])) is None
@@ -368,8 +363,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                     table_uid=tables["root"],
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=False,
+                    role="data_viewer",
                 )
                 session.commit()
             assert client.patch(

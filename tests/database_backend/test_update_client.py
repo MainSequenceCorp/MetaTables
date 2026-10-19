@@ -55,8 +55,7 @@ def test_client_chunk_read_grants_and_authoritative_statistics(
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=api_client.user,
-            can_view=True,
-            can_edit=True,
+            role="owner",
         )
         session.commit()
     api_client.app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
@@ -98,8 +97,7 @@ def test_client_chunk_read_grants_and_authoritative_statistics(
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=api_client.user,
-            can_view=True,
-            can_edit=False,
+            role="data_viewer",
         )
         session.commit()
     upload = f"/time-index-table-updates/{update_uid}/insert-data-into-table/"

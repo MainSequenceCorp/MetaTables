@@ -10,7 +10,7 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import inspect
 
 from metatables.endpoint import api_endpoint_scope
-from metatables.models import MetaTableMigrationConnectionRequest
+from metatables.models import MetaTableMigrationConnectionRequest, operation_data_source
 from metatables.runtime_context import get_runtime_context
 
 from .connection import migration_engine, require_default_schema_session, version_schema
@@ -45,43 +45,46 @@ def prepared_migration(
         runtime = get_runtime_context()
         if runtime.dialect not in migration.supported_dialects:
             raise ValueError(f"The application provider does not support {runtime.dialect}.")
-        registry = migration.ensure_alembic_registry(timeout=timeout)
-        prepared = (
-            migration.prepare_for_alembic(timeout=timeout)
-            if reserve_tables
-            else PreparedAlembicMetaTableMigration(
-                data_source_uid=str(registry.data_source_uid), meta_table_uids=[]
+        # Models without their own binding reuse this answer instead of asking
+        # the API once each (MetaTables #63).
+        with operation_data_source(runtime):
+            registry = migration.ensure_alembic_registry(timeout=timeout)
+            prepared = (
+                migration.prepare_for_alembic(timeout=timeout)
+                if reserve_tables
+                else PreparedAlembicMetaTableMigration(
+                    data_source_uid=str(registry.data_source_uid), meta_table_uids=[]
+                )
             )
-        )
-        with registry.issue_migration_connection(
-            MetaTableMigrationConnectionRequest(
-                package=migration.package,
-                migration_namespace=migration.migration_namespace,
-                migration_provider_key=migration.migration_provider_key,
-                ttl_seconds=ttl_seconds,
-            ),
-            timeout=timeout,
-        ) as connection:
-            if str(connection.data_source_uid) != prepared.data_source_uid:
-                raise RuntimeError("Migration connection differs from the selected DataSource.")
-            current = set(prepared.meta_table_uids)
-            provider_uids = [str(uid) for uid in getattr(connection, "meta_table_uids", [])]
-            prepared.meta_table_uids = list(dict.fromkeys([*prepared.meta_table_uids, *provider_uids]))
-            if reserve_tables:
-                # Provider tables that are no longer models were removed on purpose.
-                prepared.removed_meta_table_uids = [
-                    uid for uid in provider_uids if uid not in current
-                ]
-            config = alembic_config_for_provider(
-                migration, sqlalchemy_url=connection.uri, stdout=stdout, output_buffer=stdout
-            )
-            config.attributes["metatables_migration_tls"] = getattr(connection, "tls", None)
-            config.attributes["metatables_default_schema"] = getattr(
-                connection, "default_schema", None
-            )
-            logger.info("Application migration %s: preparation took %.3fs",
-                        migration.migration_provider_key, perf_counter() - started)
-            yield prepared, config
+            with registry.issue_migration_connection(
+                MetaTableMigrationConnectionRequest(
+                    package=migration.package,
+                    migration_namespace=migration.migration_namespace,
+                    migration_provider_key=migration.migration_provider_key,
+                    ttl_seconds=ttl_seconds,
+                ),
+                timeout=timeout,
+            ) as connection:
+                if str(connection.data_source_uid) != prepared.data_source_uid:
+                    raise RuntimeError("Migration connection differs from the selected DataSource.")
+                current = set(prepared.meta_table_uids)
+                provider_uids = [str(uid) for uid in getattr(connection, "meta_table_uids", [])]
+                prepared.meta_table_uids = list(dict.fromkeys([*prepared.meta_table_uids, *provider_uids]))
+                if reserve_tables:
+                    # Provider tables that are no longer models were removed on purpose.
+                    prepared.removed_meta_table_uids = [
+                        uid for uid in provider_uids if uid not in current
+                    ]
+                config = alembic_config_for_provider(
+                    migration, sqlalchemy_url=connection.uri, stdout=stdout, output_buffer=stdout
+                )
+                config.attributes["metatables_migration_tls"] = getattr(connection, "tls", None)
+                config.attributes["metatables_default_schema"] = getattr(
+                    connection, "default_schema", None
+                )
+                logger.info("Application migration %s: preparation took %.3fs",
+                            migration.migration_provider_key, perf_counter() - started)
+                yield prepared, config
 
 
 def _heads(connection, migration, config):

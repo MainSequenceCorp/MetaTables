@@ -23,6 +23,7 @@ from metatables.models import (
     SchemaManagementRequest,
     TimeIndexMetaTable,
     get_session_data_source,
+    operation_data_source,
 )
 from metatables.sqlalchemy_contracts import (
     PlatformManagedMetaTable,
@@ -556,8 +557,9 @@ class AlembicMetaTableMigration:
         reserved_policy: Literal["reconcile"] | None = None,
     ) -> list[MetaTable]:
         registered: list[MetaTable] = []
-        data_source_uid = self._resolve_provider_data_source_uid()
-        _validate_provider_runtime_data_source(data_source_uid=data_source_uid)
+        with operation_data_source():
+            data_source_uid = self._resolve_provider_data_source_uid()
+            _validate_provider_runtime_data_source(data_source_uid=data_source_uid)
         schema_management = self._schema_management_request(
             alembic_version_meta_table_uid=self.alembic_registry.get_meta_table_uid(),
         )
@@ -750,8 +752,9 @@ class AlembicMetaTableMigration:
         on_metatable_reservation_status: Callable[[str], Any] | None = None,
         on_metatable_reserved: Callable[[type[Any], Any], Any] | None = None,
     ) -> PreparedAlembicMetaTableMigration:
-        data_source_uid = self._resolve_provider_data_source_uid()
-        _validate_provider_runtime_data_source(data_source_uid=data_source_uid)
+        with operation_data_source():
+            data_source_uid = self._resolve_provider_data_source_uid()
+            _validate_provider_runtime_data_source(data_source_uid=data_source_uid)
         reserved_by_model: dict[type[Any], MetaTable] = {}
         reserved_tables: list[MetaTable] = []
         owner_role_name: str | None = None
@@ -885,6 +888,8 @@ class AlembicMetaTableMigration:
         )
 
     def _resolve_provider_data_source_uid(self) -> str:
+        # Unbound models resolve to the operation's source; an explicit binding
+        # that differs from it is rejected below.
         data_source_uids: list[str] = []
         registry_uid = self.alembic_registry.get_data_source_uid()
         if registry_uid not in (None, ""):

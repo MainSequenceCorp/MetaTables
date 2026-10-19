@@ -63,8 +63,7 @@ def test_namespace_grant_applies_existing_and_new_tables(catalog):
         namespace_uid=namespace.uid,
         principal_kind="team",
         principal_uid=team_uid,
-        can_view=True,
-        can_edit=False,
+        role="data_viewer",
     )
     assert table_count == 1
     second = register(
@@ -75,18 +74,17 @@ def test_namespace_grant_applies_existing_and_new_tables(catalog):
     person = actor(team_uid=team_uid)
     assert grant_repo.may_access_table(table_uid=existing.uid, actor=person)
     assert grant_repo.may_access_table(table_uid=second.uid, actor=person)
-    assert not grant_repo.may_access_table(table_uid=second.uid, actor=person, edit=True)
+    assert not grant_repo.may_access_table(table_uid=second.uid, actor=person, action="tables.update")
     same_grant, table_count = grant_repo.set_namespace_grant(
         namespace_uid=namespace.uid,
         principal_kind="team",
         principal_uid=team_uid,
-        can_view=True,
-        can_edit=True,
+        role="editor",
     )
     assert same_grant.uid == namespace_grant.uid
     assert table_count == 2
-    assert grant_repo.may_access_table(table_uid=existing.uid, actor=person, edit=True)
-    assert grant_repo.may_access_table(table_uid=second.uid, actor=person, edit=True)
+    assert grant_repo.may_access_table(table_uid=existing.uid, actor=person, action="tables.update")
+    assert grant_repo.may_access_table(table_uid=second.uid, actor=person, action="tables.update")
 
 
 def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
@@ -106,23 +104,21 @@ def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
         table_uid=table.uid,
         principal_kind="user",
         principal_uid=user_uid,
-        can_view=True,
-        can_edit=False,
+        role="data_viewer",
     )
     grant_repo.set_namespace_grant(
         namespace_uid=namespace.uid,
         principal_kind="team",
         principal_uid=team_uid,
-        can_view=True,
-        can_edit=True,
+        role="editor",
     )
-    assert grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
+    assert grant_repo.may_access_table(table_uid=table.uid, actor=person, action="tables.update")
     assert grant_repo.revoke_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team_uid)
-    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
+    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, action="tables.update")
     assert grant_repo.may_access_table(table_uid=table.uid, actor=person)
-    grant_repo.set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team_uid, can_edit=True)
+    grant_repo.set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team_uid, role="editor")
     catalog_repo.assign_namespace(table_uid=table.uid, namespace_uid=None)
-    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, edit=True)
+    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, action="tables.update")
     assert grant_repo.may_access_table(table_uid=table.uid, actor=person)
     catalog_repo.delete_namespace(namespace_uid=namespace.uid)
     grant_repo.revoke_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=user_uid)
@@ -139,4 +135,4 @@ def test_namespace_assignment_uses_catalog_resources(catalog):
     catalog_repo.assign_namespace(table_uid=foreign_table.uid, namespace_uid=namespace.uid)
     assert foreign_table.namespace_uid == namespace.uid
     with pytest.raises(CatalogInvariantError):
-        grant_repo.set_namespace_grant(namespace_uid=uuid4(), principal_kind="user", principal_uid=uuid4())
+        grant_repo.set_namespace_grant(namespace_uid=uuid4(), principal_kind="user", principal_uid=uuid4(), role="data_viewer")

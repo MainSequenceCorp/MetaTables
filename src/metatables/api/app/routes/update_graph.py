@@ -34,7 +34,7 @@ def _editable_update(
 ) -> UpdateNode:
     update = session.get(UpdateNode, update_uid)
     if (
-        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True)
+        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     return update

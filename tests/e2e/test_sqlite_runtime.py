@@ -399,7 +399,7 @@ def test_real_tutorial(api_runtime):
 @pytest.mark.parametrize("api_runtime", ["sqlite", "sqlite_override", "postgresql"], indirect=True)
 def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_runtime, monkeypatch):
     from metatables import MetaTable
-    from metatables.api.backend.persistence.models import MetaTableGrant
+    from metatables.api.backend.persistence.models import MetaTableGrant, NamespaceGrant
     from metatables.examples.scripts.setup_metatables import setup_metatables
     from metatables.examples.tutorial.operations import read_returns, seed_assets
     from metatables.examples.tutorial.updaters import run_pipeline
@@ -458,10 +458,13 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     response = requests.post(api_runtime.url + '/application-migrations/upgrade/', headers=headers,
                              json={'provider': 'market-tutorial', 'data_source_uid': str(uuid4())}, timeout=5)
     assert response.status_code == 404
-    with api_runtime.app.state.runtime.bootstrap.factory() as session:
-        for grant in session.query(MetaTableGrant).all():
-            grant.access_level = 'reader'
+    runtime = api_runtime.app.state.runtime
+    with runtime.bootstrap.factory() as session:
+        for grant in [*session.query(MetaTableGrant).all(), *session.query(NamespaceGrant).all()]:
+            grant.access_level = 'data_viewer'
         session.commit()
+    # As an ordinary person: admins hold every action (ADR 0024).
+    runtime.actor_facts_cache.seed(runtime.identity.user_uid, (frozenset(), False), expires_at=float('inf'))
     with pytest.raises(Exception):
         setup_metatables()
     assert len(read_returns('SPY')) == 22

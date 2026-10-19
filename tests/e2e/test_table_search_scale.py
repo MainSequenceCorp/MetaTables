@@ -77,7 +77,8 @@ def build_catalog(path, count):
     with Session(engine) as session:
         namespace, _ = CatalogRepository(session).get_or_create_namespace(name="bench")
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
-                                                     principal_uid=user_uid, can_view=True, can_edit=False)
+                                                     principal_uid=user_uid,
+                                                     role="data_viewer")
         for table in tables:
             table["uid"] = uuid4()
         session.execute(insert(MetaTable), [dict(

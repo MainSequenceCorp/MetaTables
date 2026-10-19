@@ -66,7 +66,7 @@ def delete_after_date(
     table = session.get(MetaTable, table_uid)
     specialization = session.get(TimeIndexTable, table_uid)
     if (
-        table is None or specialization is None or table.provisioning_status != 'active' or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, edit=True))
+        table is None or specialization is None or table.provisioning_status != 'active' or (not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor, action="tables.update_data"))
     ):
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")
     try:

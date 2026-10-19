@@ -53,8 +53,7 @@ def log_app(bootstrap_client, monkeypatch):
             table_uid=table.uid,
             principal_kind="user",
             principal_uid=state.identity.user_uid,
-            can_view=True,
-            can_edit=True,
+            role="owner",
         )
         update = UpdateRepository(session).register_update(
             output_table_uid=table.uid,
@@ -168,6 +167,8 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
     with f.make() as restarted:
         response = restarted.get(url, params={"event": "example.produced"})
         assert len(response.json()["rows"]) == 4
+    # As an ordinary person: admins hold every action (ADR 0024).
+    f.state.actor_facts_cache.seed(f.state.identity.user_uid, (frozenset(), False), expires_at=float("inf"))
     with f.state.bootstrap.factory() as session:
         GrantRepository(session).revoke_table_grant(
             table_uid=f.table_uid, principal_kind="user", principal_uid=f.state.identity.user_uid
@@ -192,7 +193,8 @@ def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app):
             time_index=TimeIndexSpec(time_index_name="time_index", index_names=("time_index",),
                                      columns_by_name={"time_index": "datetime"})))
         GrantRepository(session).set_table_grant(table_uid=table.uid, principal_kind="user",
-            principal_uid=f.state.identity.user_uid, can_view=True, can_edit=True)
+            principal_uid=f.state.identity.user_uid,
+            role="owner")
         repository = UpdateRepository(session)
         upstream = repository.register_update(output_table_uid=table.uid, update_hash="upstream",
             build_configuration={"configuration_schema_version": 2,
@@ -226,6 +228,8 @@ def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app):
     rest = f.http.get(url, params={"run_uid": root.uid, "limit": 1, "cursor": narrowed["next_cursor"]})
     assert rest.status_code == 200 and rest.json()["rows"][0]["run_uid"] == root.uid
     assert f.http.get(url, params={"run_uid": standalone.uid}).status_code == 422
+    # As an ordinary person: admins hold every action (ADR 0024).
+    f.state.actor_facts_cache.seed(f.state.identity.user_uid, (frozenset(), False), expires_at=float("inf"))
     with f.state.bootstrap.factory() as session:
         GrantRepository(session).revoke_table_grant(table_uid=upstream_table, principal_kind="user",
                                                     principal_uid=f.state.identity.user_uid)

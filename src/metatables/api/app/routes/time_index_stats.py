@@ -32,7 +32,7 @@ def get_time_index_stats(
     session: Session = Depends(catalog_session),
 ) -> TimeIndexStatsResponse:
     """Read stored statistics for a visible time-index table without recomputing them."""
-    table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor)
+    table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor, action="tables.get_data")
     specialization = session.get(TimeIndexTable, table_uid) if table is not None else None
     if specialization is None:
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")

@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from metatables.api.backend.domain.access_roles import role_actions
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import (
@@ -127,7 +128,7 @@ def project_meta_tables(
             "contract_fragment": foreign_key.contract_fragment,
         }
 
-    writable_uids = set(session.scalars(select(MetaTable.uid).where(MetaTable.uid.in_(uids), GrantRepository.table_access_predicate(actor, edit=True))))
+    roles = GrantRepository(session).table_roles(table_uids=uids, actor=actor)
     sources = sources or {}
     result = []
     for table in rows:
@@ -145,8 +146,8 @@ def project_meta_tables(
             }
         item = {
             "uid": str(table.uid),
-            "effective_access": "writer" if table.uid in writable_uids else "reader",
-            "permissions": {"read": True, "write": table.uid in writable_uids, "manage_access": actor.is_admin or table.uid in writable_uids},
+            "role": roles.get(table.uid),
+            "allowed_actions": list(role_actions("table", roles[table.uid])) if roles.get(table.uid) else [],
             "data_source": {
                 "uid": str(table.data_source_uid),
                 "data_source_uid": str(table.data_source_uid),

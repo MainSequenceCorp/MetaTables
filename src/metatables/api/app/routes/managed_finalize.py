@@ -173,7 +173,7 @@ def finalize_managed(
     }
     version_root = payload.alembic_version_meta_table_uid
     root_table = session.get(MetaTable, version_root) if version_root is not None else None
-    if version_root is not None and (root_table is None or root_table.management_mode != 'platform_managed' or root_table.schema_management_mode != 'alembic_managed' or (root_table.alembic_version_meta_table_uid is not None) or any((value is not None and getattr(root_table, field) != value for field, value in guards.items())) or (not GrantRepository(session).may_access_table(table_uid=version_root, actor=actor, edit=True))):
+    if version_root is not None and (root_table is None or root_table.management_mode != 'platform_managed' or root_table.schema_management_mode != 'alembic_managed' or (root_table.alembic_version_meta_table_uid is not None) or any((value is not None and getattr(root_table, field) != value for field, value in guards.items())) or (not GrantRepository(session).may_access_table(table_uid=version_root, actor=actor, action="tables.migrate"))):
         raise HTTPException(status_code=404, detail="Alembic version MetaTable was not found.")
     rows = []
     eligible = []
@@ -181,7 +181,7 @@ def finalize_managed(
     for uid in requested:
         table = session.get(MetaTable, uid, with_for_update=True)
         if (
-            table is None or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, edit=True)
+            table is None or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.migrate")
         ):
             rows.append(_row(None, uid, error={"code": "meta_table_not_found", "detail": "MetaTable was not found."}))
             continue

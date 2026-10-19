@@ -260,7 +260,7 @@ def test_hosted_registry_rejects_injected_sqlite_before_connection_or_secrets(re
             schema_management_mode='alembic_managed', provisioning_status='reserved', protect_from_deletion=True))
         session.flush()
         session.add(MetaTableGrant(meta_table_uid=table_uid, principal_kind='user', principal_uid=f.user,
-                                  access_level="writer"))
+                                  access_level="owner"))
         session.commit()
     # This hosted fixture uses SQLite: its source reader must not take the
     # catalog writer's BEGIN IMMEDIATE lock while the HTTP request holds it.

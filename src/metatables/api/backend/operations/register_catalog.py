@@ -16,7 +16,7 @@ from metatables.api.backend.domain.catalog_rules import (
     TableRegistration,
     TimeIndexSpec,
 )
-from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts, is_workload
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -26,6 +26,7 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableColumn,
     Namespace,
+    NamespaceGrant,
     TimeIndexTable,
 )
 
@@ -75,32 +76,41 @@ def not_editable(session: Session, table: MetaTable, *, actor: TrustedActorFacts
                  requested_namespace: str | None) -> CatalogAccessError:
     """Refuse re-registration with a recovery path, revealing only what the caller may read.
 
-    The table's namespace is named when the caller asked for it or can read the
-    table; its Writers only when the caller can read the table (ADR 0002).
+    The table's namespace is named when the caller asked for it or can see the
+    table; its owners only when the caller can see the table (ADR 0024).
     """
     grants = GrantRepository(session)
     caller = str(actor.user_uid)
-    readable = actor.is_admin or grants.may_access_table(table_uid=table.uid, actor=actor)
+    visible = grants.may_access_table(table_uid=table.uid, actor=actor)
     namespace = session.get(Namespace, table.namespace_uid) if table.namespace_uid else None
-    context = {"caller_user_uid": caller}
-    if namespace is not None and (readable or namespace.name == requested_namespace):
+    context = {"caller_user_uid": caller, "action": "tables.update"}
+    if namespace is not None and (visible or namespace.name == requested_namespace):
         context["namespace"] = namespace.name
-        recovery = f"Add {caller} to the Team with Writer on namespace {namespace.name!r}"
-    elif readable and namespace is None:
-        recovery = f"Ask a Writer of the table to grant {caller} Writer"
+        recovery = (f"Ask an owner of namespace {namespace.name!r} to grant {caller} editor on it, "
+                    "directly or through a Team")
     else:
-        recovery = f"Add {caller} to a Team with Writer on the table or its namespace"
-    if readable:
-        context["writers"] = [
+        recovery = f"Ask an owner of the table to grant {caller} editor, directly or through a Team"
+    if visible:
+        context["owners"] = [
             {key: item[key] for key in ("principal_kind", "principal_uid", "source")}
-            for item in grants.contributions(table=table) if item["access_level"] == "writer"
+            for item in grants.contributions(table=table) if item["role"] == "owner"
         ]
     return CatalogAccessError(
         "table_not_editable",
-        f"The table is already registered and caller {caller} is not its Writer. "
+        f"The table is already registered and caller {caller} lacks tables.update on it. "
         f"{recovery}, or ask an admin.",
         **context,
     )
+
+
+def namespace_owners(session: Session, namespace: Namespace, actor: TrustedActorFacts) -> list[dict]:
+    """The namespace's owners, when the caller can see the namespace."""
+    if session.scalar(select(Namespace.uid).where(
+            Namespace.uid == namespace.uid, GrantRepository.namespace_view_predicate(actor))) is None:
+        return []
+    return [{"principal_kind": grant.principal_kind, "principal_uid": str(grant.principal_uid)}
+            for grant in session.scalars(select(NamespaceGrant).where(
+                NamespaceGrant.namespace_uid == namespace.uid, NamespaceGrant.access_level == "owner"))]
 
 
 def update_descriptive_metadata(session: Session, table: MetaTable, *, payload: Mapping[str, Any],
@@ -220,7 +230,7 @@ def register_catalog_entry(
         MetaTable.physical_table_name == name,
     ).with_for_update())
     if existing is not None:
-        if not GrantRepository(session).may_access_table(table_uid=existing.uid, actor=actor, edit=True):
+        if not GrantRepository(session).may_access_table(table_uid=existing.uid, actor=actor, action="tables.update"):
             requested = payload.get("namespace")
             raise not_editable(session, existing, actor=actor, requested_namespace=(
                 requested.strip().lower() if isinstance(requested, str) else None))
@@ -240,26 +250,43 @@ def register_catalog_entry(
     namespace_uid: UUID | None = None
     namespace_name = payload.get("namespace")
     repository = CatalogRepository(session)
-    namespace_writer = False
+    caller = str(actor.user_uid)
     if isinstance(namespace_name, str) and namespace_name.strip():
-        namespace = session.scalar(select(Namespace).where(Namespace.name == namespace_name.strip().lower()))
-        namespace_writer = namespace is not None and session.scalar(select(Namespace.uid).where(
-            Namespace.uid == namespace.uid,
-            GrantRepository.namespace_access_predicate(actor, edit=True))) is not None
-        if not actor.is_admin and not namespace_writer:
-            caller = str(actor.user_uid)
+        requested = namespace_name.strip().lower()
+        namespace = session.scalar(select(Namespace).where(Namespace.name == requested))
+        if namespace is None and not actor.is_admin:
             raise CatalogAccessError(
-                "namespace_not_writable",
-                f"Namespace {namespace_name.strip().lower()!r} does not exist in this Environment or "
-                f"caller {caller} is not its Writer. Ask an admin to create the namespace "
-                f"and grant Writer to the Team that owns the application's tables, then add {caller} "
-                "to that Team.",
-                caller_user_uid=caller, namespace=namespace_name.strip().lower(),
+                "namespace_not_found",
+                f"Namespace {requested!r} does not exist in this Environment. Any person can create it "
+                f"and becomes its owner; then grant {caller} editor on it, directly or through a Team.",
+                caller_user_uid=caller, namespace=requested,
             )
-        namespace, _ = repository.get_or_create_namespace(
+        if namespace is not None and not GrantRepository(session).may_access_namespace(
+                namespace_uid=namespace.uid, actor=actor, action="tables.create"):
+            raise CatalogAccessError(
+                "namespace_access_required",
+                f"Caller {caller} lacks tables.create on namespace {requested!r}. Ask an owner of the "
+                f"namespace to grant {caller} editor on it, directly or through a Team.",
+                caller_user_uid=caller, namespace=requested, action="tables.create",
+                owners=namespace_owners(session, namespace, actor),
+            )
+        namespace, created = repository.get_or_create_namespace(
             name=namespace_name,
         )
         namespace_uid = namespace.uid
+        if created:
+            # Only an admin reaches here with a new name; like anyone who creates a
+            # namespace, they own it (ADR 0024).
+            GrantRepository(session).set_namespace_grant(
+                namespace_uid=namespace.uid, principal_kind="user", principal_uid=actor.user_uid,
+                role="owner", granted_by_user_uid=actor.user_uid)
+    elif is_workload(actor):
+        raise CatalogAccessError(
+            "namespace_required",
+            f"Workload {caller} creates tables only in a namespace where it holds tables.create. "
+            "Set the table's namespace.",
+            caller_user_uid=caller,
+        )
     alembic = schema_management.get("alembic") or {}
     if not isinstance(alembic, Mapping):
         raise CatalogInvariantError("schema_management.alembic must be an object")
@@ -285,15 +312,14 @@ def register_catalog_entry(
         table.protect_from_deletion
         or bool(payload.get("protect_from_deletion", False))
     )
-    if not namespace_writer:
-        # A namespace Writer, typically the application's Team, already controls the
-        # table; a creator grant would outlive the workload User that made it (ADR 0002).
+    if namespace_uid is None:
+        # A table in a namespace is covered by the namespace's roles and gets no binding;
+        # a person who creates one outside any namespace owns it (ADR 0024).
         GrantRepository(session).set_table_grant(
             table_uid=table.uid,
             principal_kind="user",
             principal_uid=actor.user_uid,
-            can_view=True,
-            can_edit=True,
+            role="owner",
             granted_by_user_uid=actor.user_uid,
         )
     labels = payload.get("labels") or []

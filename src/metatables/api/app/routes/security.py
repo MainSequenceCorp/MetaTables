@@ -1,5 +1,6 @@
-"""Table-owned sharing and separate application security administration."""
+"""Access roles on namespaces and tables (ADR 0024), and application security administration."""
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -10,22 +11,32 @@ from sqlalchemy.orm import Session
 from metatables.api.app.auth.boundary import require_admin_actor, trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_introspection import data_source_provider
+from metatables.api.backend.domain.access_roles import (
+    OWNER_ROLE,
+    ROLE_RANK,
+    catalog,
+    role_actions,
+    strongest,
+)
+from metatables.api.backend.domain.permission_rules import is_workload
 from metatables.api.backend.integrations.platform_principals import (
     PrincipalUnavailable,
+    caller_team_memberships,
     directory_candidates,
     granted_workload_candidates,
     search_principals,
     team_member_uids,
     validate_principal,
 )
-from metatables.api.backend.persistence.catalog import CatalogRepository
-from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.integrations.platform_principals import is_workload as is_workload_user
+from metatables.api.backend.persistence.grants import GrantRepository, principal_predicate
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import (
     DataSource,
     GrantAudit,
     MetaTable,
     Namespace,
+    NamespaceGrant,
     SQLSecurityState,
     SQLTablePolicy,
 )
@@ -93,34 +104,64 @@ def run_security_check_now(request: Request, response: Response, actor=Depends(r
     return {"status": "finished", "last_check": record}
 
 
-class Principals(BaseModel):
+KIND_OF = {"table": "table", "namespace": "namespace"}
+SET_ACCESS = {"table": "tables.set_access", "namespace": "namespaces.set_access"}
+GET_ACCESS = {"table": "tables.get_access", "namespace": "namespaces.get_access"}
+SEE = {"table": "tables.get", "namespace": "namespaces.get"}
+
+
+class PrincipalRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    users: list[UUID] = Field(default_factory=list, max_length=500)
-    teams: list[UUID] = Field(default_factory=list, max_length=500)
+    principal_kind: Literal["user", "team"]
+    principal_uid: UUID
 
 
-class Assignments(BaseModel):
+class RoleGrant(PrincipalRef):
+    role: Literal["metadata_viewer", "data_viewer", "data_writer", "editor", "owner"]
+
+
+class AccessChanges(BaseModel):
+    """Grants and revokes applied together, against the revision the caller read."""
     model_config = ConfigDict(extra="forbid")
-    view: Principals
-    edit: Principals
-
-
-class SharingUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    assignments: Assignments
     revision: str
+    grant: list[RoleGrant] = Field(default_factory=list, max_length=500)
+    revoke: list[PrincipalRef] = Field(default_factory=list, max_length=500)
 
 
-def authorize(session, actor, kind, uid, *, edit=False):
+def holds(session, actor, kind, uid, action):
     repo = GrantRepository(session)
+    if kind == "table":
+        return repo.may_access_table(table_uid=uid, actor=actor, action=action)
+    if action.startswith("tables."):
+        # A table action asked of a namespace: the table role its bindings give.
+        return actor.is_admin or session.scalar(select(NamespaceGrant.uid).where(
+            NamespaceGrant.namespace_uid == uid, NamespaceGrant.inherited_allowing(action),
+            principal_predicate(NamespaceGrant, actor))) is not None
+    return repo.may_access_namespace(namespace_uid=uid, actor=actor, action=action)
+
+
+def caller_role(session, actor, kind, row):
+    repo = GrantRepository(session)
+    if kind == "table":
+        return repo.table_role(table=row, actor=actor)
+    if actor.is_admin:
+        return "owner"
+    return strongest(session.scalars(select(NamespaceGrant.access_level).where(
+        NamespaceGrant.namespace_uid == row.uid, principal_predicate(NamespaceGrant, actor))))
+
+
+def authorize(session, actor, kind, uid, action=None):
+    """The object, when the caller holds ``action`` on it (by default: may see it); else 404."""
     row = session.get(MetaTable if kind == "table" else Namespace, uid)
     if row is None:
         raise HTTPException(404, "Resource not found.")
-    if actor.is_admin:
-        return row
-    allowed = (repo.may_access_table(table_uid=uid, actor=actor, edit=edit) if kind == "table" else
-        not edit and session.scalar(select(Namespace.uid).where(Namespace.uid == uid, repo.namespace_view_predicate(actor))) is not None)
-    if not allowed:
+    if action is None:
+        visible = (GrantRepository(session).may_access_table(table_uid=uid, actor=actor) if kind == "table" else
+                   session.scalar(select(Namespace.uid).where(
+                       Namespace.uid == uid, GrantRepository.namespace_view_predicate(actor))) is not None)
+        if not visible:
+            raise HTTPException(404, "Resource not found.")
+    elif not holds(session, actor, kind, uid, action):
         raise HTTPException(404, "Resource not found.")
     return row
 
@@ -134,116 +175,179 @@ def revision(rows):
     return sha256("\n".join(f"{g.uid}:{g.access_level}:{g.updated_at}" for g in rows).encode()).hexdigest()
 
 
-def may_edit(session, actor, kind, row):
-    return actor.is_admin or kind == "table" and GrantRepository(session).may_access_table(
-        table_uid=row.uid, actor=actor, edit=True)
+def binding(g, source="direct"):
+    return dict(uid=str(g.uid), source=source, principal_kind=g.principal_kind, principal_uid=str(g.principal_uid),
+                role=g.access_level, granted_by_user_uid=str(g.granted_by_user_uid) if g.granted_by_user_uid else None,
+                created_at=g.created_at, updated_at=g.updated_at)
 
 
-def document(session, actor, kind, row):
-    repo = GrantRepository(session)
+def me_document(session, actor, kind, row):
+    role = caller_role(session, actor, kind, row)
+    sources = (GrantRepository(session).contributions(table=row, actor=actor) if kind == "table" else
+               [binding(g, "direct") | {"grant_uid": str(g.uid)} for g in session.scalars(select(NamespaceGrant).where(
+                   NamespaceGrant.namespace_uid == row.uid, principal_predicate(NamespaceGrant, actor)))])
+    if actor.is_admin:
+        sources = [*sources, {"source": "admin", "role": "owner"}]
+    # The revision lets a workload's manager, who need not see every binding, change theirs.
+    return dict(role=role, allowed_actions=list(role_actions(KIND_OF[kind], role)) if role else [], sources=sources,
+                revision=revision(grant_rows(session, kind, row.uid)))
+
+
+def access_document(session, actor, kind, row):
     rows = grant_rows(session, kind, row.uid)
-    assignments = {"view": {"users": [], "teams": []}, "edit": {"users": [], "teams": []}}
-    for g in rows:
-        assignments["view"][g.principal_kind + "s"].append(str(g.principal_uid))
-        if g.can_edit:
-            assignments["edit"][g.principal_kind + "s"].append(str(g.principal_uid))
-    can_edit = may_edit(session, actor, kind, row)
-    contributions = repo.contributions(table=row, actor=actor) if kind == "table" else []
-    inherited = [g for g in repo.contributions(table=row) if g["source"] == "namespace"] if kind == "table" else []
-    users, teams = directory_candidates()
-    assigned = {str(g.principal_uid) for g in rows if g.principal_kind == "user"}
-    assigned.update(g["principal_uid"] for g in inherited + contributions if g["principal_kind"] == "user")
-    users += granted_workload_candidates(sorted(assigned - {u["uid"] for u in users}))
-    if not can_edit:
-        # Readers see the names of existing assignments, never unrelated sharing candidates,
-        # plus the workloads they manage, which they may grant up to Reader.
-        visible = {(g.principal_kind, str(g.principal_uid)) for g in rows}
-        visible.update((g["principal_kind"], g["principal_uid"]) for g in inherited + contributions)
-        users = [u for u in users if ("user", u["uid"]) in visible or kind == "table" and u.get("managed_by_caller")]
-        teams = [t for t in teams if ("team", t["uid"]) in visible]
-    return dict(assignments=assignments, revision=revision(rows), candidate_users=users, candidate_teams=teams,
-        can_edit=bool(can_edit), effective_access="writer" if any(g["access_level"] == "writer" for g in contributions) else "reader" if contributions else None,
-        contributions=contributions, inherited=inherited,
-        grants=[dict(uid=str(g.uid), principal_kind=g.principal_kind, principal_uid=str(g.principal_uid), access_level=g.access_level,
-                     granted_by_user_uid=str(g.granted_by_user_uid) if g.granted_by_user_uid else None, created_at=g.created_at, updated_at=g.updated_at) for g in rows])
+    inherited = []
+    if kind == "table" and row.namespace_uid:
+        inherited = [binding(g, "namespace") | {"namespace_uid": str(row.namespace_uid)}
+                     for g in grant_rows(session, "namespace", row.namespace_uid)]
+    can_manage = holds(session, actor, kind, row.uid, SET_ACCESS[kind])
+    users, teams = directory_candidates() if can_manage else ([], [])
+    named = {str(g.principal_uid) for g in rows if g.principal_kind == "user"}
+    named.update(g["principal_uid"] for g in inherited if g["principal_kind"] == "user")
+    users += granted_workload_candidates(sorted(named - {u["uid"] for u in users}))
+    if can_manage and not actor.is_admin:
+        # A non-admin grants roles only to Teams they belong to (ADR 0024).
+        members = caller_team_memberships([t["uid"] for t in teams], actor.active_team_uids)
+        teams = [t for t in teams if UUID(t["uid"]) in members]
+    return dict(kind=kind, uid=str(row.uid), revision=revision(rows), can_manage=can_manage,
+                bindings=[binding(g) for g in rows], inherited=inherited, me=me_document(session, actor, kind, row),
+                candidate_users=users, candidate_teams=teams)
 
 
-def replace_grants(session, actor, kind, uid, body):
-    # Directory checks cannot serve as proof of the acting caller's authority.
+def apply_changes(session, actor, kind, uid, body: AccessChanges):
+    if is_workload(actor):
+        raise HTTPException(403, "Workloads never grant or revoke roles.")
     row = authorize(session, actor, kind, uid)
-    desired = {}
-    for plural in ("users", "teams"):
-        readers, writers = set(getattr(body.assignments.view, plural)), set(getattr(body.assignments.edit, plural))
-        if not writers <= readers:
-            raise HTTPException(422, "Writer includes Reader.")
-        for principal in readers:
-            desired[(plural[:-1], principal)] = "writer" if principal in writers else "reader"
-    current = {(g.principal_kind, g.principal_uid): g.access_level for g in grant_rows(session, kind, uid)}
-    changed = sorted((key for key in desired.keys() | current.keys() if desired.get(key) != current.get(key)), key=str)
-    editor = may_edit(session, actor, kind, row)
-    managed = True
-    for principal_kind, principal_uid in changed:
-        value = None
-        if (principal_kind, principal_uid) in desired:
-            try:
-                value = validate_principal(principal_kind, principal_uid)
-            except PrincipalUnavailable as exc:
-                raise HTTPException(422, str(exc)) from exc
-        elif not editor and principal_kind == "user":
-            try:
-                value = validate_principal(principal_kind, principal_uid)
-            except PrincipalUnavailable:
-                pass
-        managed = managed and getattr(value, "managed_by_caller", None) is True
-    if not editor:
-        # ADR-0048 section 5: a workload's manager may grant it up to their own level on
-        # the table, and lower or remove that grant. Every other change needs a Writer.
-        if kind != "table" or not changed or not managed:
+    grants = {(g.principal_kind, g.principal_uid): g.role for g in body.grant}
+    revokes = {(r.principal_kind, r.principal_uid) for r in body.revoke}
+    if len(grants) != len(body.grant) or len(revokes) != len(body.revoke) or grants.keys() & revokes:
+        raise HTTPException(422, "Each principal appears once in one change.")
+    manager = holds(session, actor, kind, uid, SET_ACCESS[kind])
+    own_role = caller_role(session, actor, kind, row)
+    own_rank = ROLE_RANK[own_role] if own_role else -1
+    team_uids = [principal for principal_kind, principal in grants if principal_kind == "team"]
+    my_teams = caller_team_memberships(team_uids, actor.active_team_uids) if team_uids and not actor.is_admin else frozenset()
+    for (principal_kind, principal_uid), role in grants.items():
+        try:
+            principal = validate_principal(principal_kind, principal_uid)
+        except PrincipalUnavailable as exc:
+            raise HTTPException(422, str(exc)) from exc
+        workload = principal_kind == "user" and is_workload_user(principal)
+        if workload and role == OWNER_ROLE:
+            raise HTTPException(422, "A workload User is never granted owner.")
+        if principal_kind == "team" and not actor.is_admin and principal_uid not in my_teams:
+            raise HTTPException(403, "You grant roles only to Teams you belong to.")
+        if ROLE_RANK[role] > own_rank:
+            raise HTTPException(403, "You can grant only roles whose actions you hold.")
+        if not manager and not (workload and getattr(principal, "managed_by_caller", None) is True):
+            # Without set_access, a caller grants only to a workload they manage, up to their own role.
             raise HTTPException(404, "Resource not found.")
-        if any(desired.get(key) == "writer" for key in changed):
-            raise HTTPException(403, "A workload's manager can grant it only up to their own access, Reader.")
+    for principal_kind, principal_uid in revokes:
+        if manager or (principal_kind, principal_uid) == ("user", actor.user_uid):
+            continue
+        try:
+            principal = validate_principal(principal_kind, principal_uid)
+        except PrincipalUnavailable:
+            raise HTTPException(404, "Resource not found.") from None
+        if not (principal_kind == "user" and getattr(principal, "managed_by_caller", None) is True):
+            raise HTTPException(404, "Resource not found.")
     lock_catalog(session)
     session.expire_all()
-    row = authorize(session, actor, kind, uid, edit=editor)
     rows = grant_rows(session, kind, uid)
     if revision(rows) != body.revision:
         raise HTTPException(409, "Access changed. Reload before saving.")
     repo = GrantRepository(session)
-    for g in rows:
-        if (g.principal_kind, g.principal_uid) not in desired:
-            repo._revoke(kind, uid, g.principal_kind, g.principal_uid, actor.user_uid)
-    for (principal_kind, principal_uid), access in desired.items():
-        repo._set(kind, uid, principal_kind, principal_uid, True, access == "writer", actor.user_uid)
-    # The caller may revoke their own Writer grant; return the result of that
-    # admitted transaction, but future requests must pass authorization again.
-    result = document(session, actor, kind, row)
+    for principal_kind, principal_uid in sorted(revokes, key=str):
+        repo._revoke(kind, uid, principal_kind, principal_uid, actor.user_uid)
+    for (principal_kind, principal_uid), role in sorted(grants.items(), key=str):
+        repo._set(kind, uid, principal_kind, principal_uid, role, actor.user_uid)
+    # The caller may have revoked their own binding: return this admitted result; later
+    # requests are authorized again.
+    result = access_document(session, actor, kind, row)
     session.commit()
     return result
 
 
-@router.get("/meta-tables/{uid}/permissions")
-def table_permissions(uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
-    return document(session, actor, "table", authorize(session, actor, "table", uid))
+def explain(session, actor, kind, row, user_uid, action):
+    """Why ``user_uid`` can or cannot do ``action``: the bindings that apply to them."""
+    from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+    if action not in role_actions(KIND_OF[kind], "owner"):
+        raise HTTPException(422, f"{action!r} is not an action on a {kind}.")
+    subject, unreadable = actor, []
+    if user_uid not in (None, actor.user_uid):
+        authorize(session, actor, kind, row.uid, GET_ACCESS[kind])
+        try:
+            validate_principal("user", user_uid)
+        except PrincipalUnavailable as exc:
+            raise HTTPException(422, str(exc)) from exc
+        bound = grant_rows(session, kind, row.uid)
+        if kind == "table" and row.namespace_uid:
+            bound += grant_rows(session, "namespace", row.namespace_uid)
+        granted = sorted({g.principal_uid for g in bound if g.principal_kind == "team"}, key=str)
+        # Another User's Teams follow the caller's directory: the members of each Team bound
+        # here that the caller can see.
+        members, unreadable = team_member_uids(granted)
+        teams = frozenset(team for team, uids in members.items() if str(user_uid) in uids)
+        subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams)
+    me = me_document(session, subject, kind, row)
+    return {"user_uid": str(subject.user_uid), "action": action, "allowed": action in me["allowed_actions"],
+            "role": me["role"], "sources": me["sources"], "unreadable_team_uids": [str(t) for t in unreadable],
+            "admin_status": "not shown for other Users" if subject is not actor else bool(actor.is_admin)}
 
 
-@router.put("/meta-tables/{uid}/permissions")
-def set_table_permissions(uid: UUID, body: SharingUpdate, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
-    return replace_grants(session, actor, "table", uid, body)
+@router.get("/access/roles/")
+def access_roles(actor=Depends(trusted_actor_facts)):
+    """Object types, actions, roles and their texts (ADR 0024)."""
+    return catalog()
 
 
-@router.get("/namespaces/{uid}/permissions")
-def namespace_permissions(uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
-    return document(session, actor, "namespace", authorize(session, actor, "namespace", uid))
+@router.get("/meta-tables/{uid}/access/")
+def table_access(uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
+    return access_document(session, actor, "table", authorize(session, actor, "table", uid, "tables.get_access"))
 
 
-@router.put("/namespaces/{uid}/permissions")
-def set_namespace_permissions(uid: UUID, body: SharingUpdate, actor=Depends(require_admin_actor), session: Session = Depends(catalog_session)):
-    return replace_grants(session, actor, "namespace", uid, body)
+@router.get("/namespaces/{uid}/access/")
+def namespace_access(uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
+    return access_document(session, actor, "namespace",
+                           authorize(session, actor, "namespace", uid, "namespaces.get_access"))
+
+
+@router.post("/meta-tables/{uid}/access/changes/")
+def change_table_access(uid: UUID, body: AccessChanges, actor=Depends(trusted_actor_facts),
+                        session: Session = Depends(catalog_session)):
+    return apply_changes(session, actor, "table", uid, body)
+
+
+@router.post("/namespaces/{uid}/access/changes/")
+def change_namespace_access(uid: UUID, body: AccessChanges, actor=Depends(trusted_actor_facts),
+                            session: Session = Depends(catalog_session)):
+    return apply_changes(session, actor, "namespace", uid, body)
+
+
+@router.get("/meta-tables/{uid}/access/me/")
+def table_access_me(uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
+    return me_document(session, actor, "table", authorize(session, actor, "table", uid))
+
+
+@router.get("/namespaces/{uid}/access/me/")
+def namespace_access_me(uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
+    return me_document(session, actor, "namespace", authorize(session, actor, "namespace", uid))
+
+
+@router.get("/meta-tables/{uid}/access/explain/")
+def explain_table_access(uid: UUID, action: str, user_uid: UUID | None = None, actor=Depends(trusted_actor_facts),
+                         session: Session = Depends(catalog_session)):
+    return explain(session, actor, "table", authorize(session, actor, "table", uid), user_uid, action)
+
+
+@router.get("/namespaces/{uid}/access/explain/")
+def explain_namespace_access(uid: UUID, action: str, user_uid: UUID | None = None,
+                             actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
+    return explain(session, actor, "namespace", authorize(session, actor, "namespace", uid), user_uid, action)
 
 
 @router.get("/meta-tables/{uid}/access-history/")
 def table_access_history(uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session), limit: int = Query(100, ge=1, le=500)):
-    authorize(session, actor, "table", uid, edit=True)
+    authorize(session, actor, "table", uid, "tables.get_access")
     return audit_rows(session, "table", uid, limit)
 
 
@@ -264,18 +368,6 @@ def security_resources(actor=Depends(require_admin_actor), session: Session = De
             "namespaces": [{"uid": str(n.uid), "name": n.name} for n in listing(Namespace, Namespace.name)]}
 
 
-class NamespaceInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=255)
-
-
-@router.post("/security/namespaces/", status_code=201)
-def create_namespace(body: NamespaceInput, actor=Depends(require_admin_actor), session: Session = Depends(catalog_session)):
-    row, _ = CatalogRepository(session).get_or_create_namespace(name=body.name)
-    session.commit()
-    return {"uid": str(row.uid), "name": row.name}
-
-
 @router.get("/security/access-history/")
 def security_history(uid: UUID, kind: str = Query(pattern="^(table|namespace)$"), actor=Depends(require_admin_actor),
                      session: Session = Depends(catalog_session), limit: int = Query(100, ge=1, le=500)):
@@ -291,31 +383,3 @@ def principal_search(search: str = Query(min_length=1, max_length=200), actor=De
     except Exception as exc:
         raise HTTPException(503, "The platform directory is unavailable.") from exc
     return {"users": users, "teams": teams}
-
-
-@router.get("/meta-tables/{uid}/effective-access/")
-def effective_access(uid: UUID, user_uid: UUID | None = None, without_grant_uid: UUID | None = None,
-                     actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
-    from metatables.api.backend.domain.permission_rules import TrustedActorFacts
-    table = authorize(session, actor, "table", uid, edit=user_uid not in (None, actor.user_uid))
-    subject, unreadable = actor, []
-    if user_uid not in (None, actor.user_uid):
-        try:
-            validate_principal("user", user_uid)
-        except PrincipalUnavailable as exc:
-            raise HTTPException(422, str(exc)) from exc
-        # Another User's Teams follow the caller's directory: the members of each Team
-        # granted here that the caller can see (ADR-0048 section 7).
-        granted = sorted({UUID(g["principal_uid"]) for g in GrantRepository(session).contributions(table=table)
-                          if g["principal_kind"] == "team"}, key=str)
-        members, unreadable = team_member_uids(granted)
-        teams = frozenset(team for team, uids in members.items() if str(user_uid) in uids)
-        subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams)
-    contributions = GrantRepository(session).contributions(table=table, actor=subject)
-    remaining = [g for g in contributions if g['grant_uid'] != str(without_grant_uid)]
-    def level(items):
-        return 'writer' if any(g['access_level'] == 'writer' for g in items) else 'reader' if items else None
-    return {"user_uid": str(subject.user_uid), "effective_access": level(contributions), "contributions": contributions,
-            "without_grant_uid": str(without_grant_uid) if without_grant_uid else None,
-            "unreadable_team_uids": [str(team) for team in unreadable],
-            "remaining_access": level(remaining), "remaining_contributions": remaining}

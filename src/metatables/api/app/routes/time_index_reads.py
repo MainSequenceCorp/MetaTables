@@ -61,7 +61,7 @@ def physical_time_index_reader() -> Callable[..., dict | list]:
 def _visible_table(
     session: Session, *, table_uid: UUID, actor: TrustedActorFacts
 ) -> tuple[MetaTable, TimeIndexTable, tuple[str, ...]]:
-    table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor)
+    table = TableQueryRepository(session).get_visible(table_uid=table_uid, actor=actor, action="tables.get_data")
     specialization = session.get(TimeIndexTable, table_uid) if table is not None else None
     if table is None or specialization is None or table.provisioning_status != "active":
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")

@@ -11,7 +11,8 @@ import math
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal, TypedDict
 from urllib.parse import urlsplit
@@ -1313,53 +1314,97 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
         return df
 
 
-class MetaTable(
-    BasePydanticModel, LabelableObjectMixin, ShareableObjectMixin, _MetaTablesBaseObjectOrm,
-):
-    _request_detail_action = pin_api_endpoint(LabelableObjectMixin._request_detail_action)
+Role = Literal["metadata_viewer", "data_viewer", "data_writer", "editor", "owner"]
+
+
+class _AccessRoles:
+    """Roles on a namespace or table (ADR 0024): read, grant, revoke and explain."""
 
     @pin_api_endpoint
     def get_access(self, *, timeout=None) -> dict[str, Any]:
-        """Read direct grants, inherited contributions and your effective access."""
-        return self._access_request("GET", "permissions", timeout=timeout)
+        """Bindings on this object, inherited ones, your own role and the access revision.
+
+        Needs ``get_access`` on the object (``editor`` or ``owner``)."""
+        return self._access_request("GET", "access/", timeout=timeout)
 
     @pin_api_endpoint
-    def set_access(self, principal_uid: str, *, principal_kind: Literal["user", "team"] = "user",
-                   access_level: Literal["reader", "writer"], timeout=None) -> dict[str, Any]:
-        """Grant Reader or Writer; Writers own the table and may share it."""
-        if principal_kind not in {"user", "team"} or access_level not in {"reader", "writer"}:
-            raise ValueError("Expected a user/team principal and reader/writer access")
+    def grant_role(self, principal_uid: str, role: Role, *, principal_kind: Literal["user", "team"] = "user",
+                   timeout=None) -> dict[str, Any]:
+        """Grant ``role`` to a User or Team, replacing their current binding on this object."""
         uid = str(UUID(str(principal_uid)))
-        current = self.get_access(timeout=timeout)
-        assignments = current["assignments"]
-        key = principal_kind + "s"
-        assignments["view"][key] = sorted(set(assignments["view"][key]) | {uid})
-        assignments["edit"][key] = sorted((set(assignments["edit"][key]) - {uid}) | ({uid} if access_level == "writer" else set()))
-        return self._access_request("PUT", "permissions", body={"assignments": assignments, "revision": current["revision"]}, timeout=timeout)
+        current = self._access_request("GET", "access/me/", timeout=timeout)
+        return self._access_request("POST", "access/changes/", body={
+            "revision": current["revision"],
+            "grant": [{"principal_kind": principal_kind, "principal_uid": uid, "role": role}]}, timeout=timeout)
 
     @pin_api_endpoint
-    def revoke_access(self, principal_uid: str, *, principal_kind: Literal["user", "team"] = "user", timeout=None) -> dict[str, Any]:
-        """Remove a direct grant; independent Team and namespace access remains."""
-        if principal_kind not in {"user", "team"}:
-            raise ValueError("Expected a user or team principal")
+    def revoke_role(self, principal_uid: str, *, principal_kind: Literal["user", "team"] = "user",
+                    timeout=None) -> dict[str, Any]:
+        """Remove a User's or Team's binding; access through other bindings remains."""
         uid = str(UUID(str(principal_uid)))
-        current = self.get_access(timeout=timeout)
-        for level in ("view", "edit"):
-            current["assignments"][level][principal_kind + "s"] = [value for value in current["assignments"][level][principal_kind + "s"] if value != uid]
-        return self._access_request("PUT", "permissions", body={"assignments": current["assignments"], "revision": current["revision"]}, timeout=timeout)
+        current = self._access_request("GET", "access/me/", timeout=timeout)
+        return self._access_request("POST", "access/changes/", body={
+            "revision": current["revision"],
+            "revoke": [{"principal_kind": principal_kind, "principal_uid": uid}]}, timeout=timeout)
 
     @pin_api_endpoint
-    def get_effective_access(self, *, user_uid: str | None = None, without_grant_uid: str | None = None, timeout=None) -> dict[str, Any]:
-        """Explain current access and access remaining after one grant's removal."""
-        query = {key: str(UUID(value)) for key, value in {"user_uid": user_uid, "without_grant_uid": without_grant_uid}.items() if value is not None}
-        return self._access_request("GET", "effective-access/", params=query, timeout=timeout)
+    def allowed_actions(self, *, timeout=None) -> list[str]:
+        """The actions you hold on this object."""
+        return self._access_request("GET", "access/me/", timeout=timeout)["allowed_actions"]
+
+    @pin_api_endpoint
+    def explain(self, action: str, *, user_uid: str | None = None, timeout=None) -> dict[str, Any]:
+        """Why you, or another User, can or cannot do ``action`` on this object."""
+        params = {"action": action, **({"user_uid": str(UUID(str(user_uid)))} if user_uid else {})}
+        return self._access_request("GET", "access/explain/", params=params, timeout=timeout)
 
     def _access_request(self, method, action, *, body=None, params=None, timeout=None):
         payload = {"json": body} if body is not None else {"params": params or {}}
         response = make_request(s=type(self).build_session(), loaders=type(self).LOADERS, r_type=method,
-            url=f"{MetaTable.get_object_url().rstrip('/')}/{self._public_uid()}/{action}", payload=payload, time_out=timeout)
+            url=f"{self._access_base_url()}/{self._public_uid()}/{action}", payload=payload, time_out=timeout)
         raise_for_response(response, payload=payload)
         return response.json()
+
+
+class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
+    """A group of tables whose roles apply to every table in it (ADR 0024)."""
+    uid: str
+    name: str
+    description: str | None = None
+    created_at: datetime.datetime | None = None
+    relational_table_count: int = 0
+    time_index_table_count: int = 0
+
+    ROOT_URL: ClassVar[str | None] = None
+    ENDPOINT: ClassVar[str] = "namespaces"
+    FILTERSET_FIELDS: ClassVar[dict[str, list[str]]] = {"search": ["exact"]}
+
+    @classmethod
+    @pin_api_endpoint
+    def create(cls, name: str, *, description: str | None = None, timeout=None) -> "Namespace":
+        """Create a namespace whose name is free; you become its owner."""
+        payload = {"json": {"name": name, **({"description": description} if description else {})}}
+        response = make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
+                                url=f"{cls.get_object_url().rstrip('/')}/", payload=payload, time_out=timeout)
+        raise_for_response(response, payload=payload)
+        return cls(**response.json())
+
+    def _public_uid(self) -> str:
+        return str(UUID(str(self.uid)))
+
+    @classmethod
+    def _access_base_url(cls) -> str:
+        return cls.get_object_url().rstrip("/")
+
+
+class MetaTable(
+    _AccessRoles, BasePydanticModel, LabelableObjectMixin, ShareableObjectMixin, _MetaTablesBaseObjectOrm,
+):
+    _request_detail_action = pin_api_endpoint(LabelableObjectMixin._request_detail_action)
+
+    @classmethod
+    def _access_base_url(cls) -> str:
+        return MetaTable.get_object_url().rstrip("/")
 
     ROOT_URL: ClassVar[str | None] = None
     ENDPOINT: ClassVar[str] = "meta-tables"
@@ -4844,10 +4889,14 @@ def _with_current_metatable_code_repository_context(payload):
     payload_json = _payload_json(payload)
     if "code_repository_context" in payload_json:
         raise ValueError("Code repository context cannot be supplied by the caller.")
-    from metatables.runtime_context import get_runtime_context
-    context = get_runtime_context()
+    pinned = _operation_data_source.get()
+    if pinned is None:
+        from metatables.runtime_context import get_runtime_context
+        effective = get_runtime_context().require_data_source_uid()
+    else:
+        effective = str(pinned.uid)
     selected = payload_json.get("data_source_uid")
-    if selected and str(selected) != context.require_data_source_uid():
+    if selected and str(selected) != effective:
         raise ValueError("Requested DataSource differs from the effective API DataSource.")
     return payload_json
 
@@ -4863,17 +4912,44 @@ class PodDataSource:
 
     def set_remote_db(self):
         from metatables.runtime_context import get_runtime_context
-        context = get_runtime_context()
+        return self._select(get_runtime_context())
+
+    def _select(self, context):
         uid = context.require_data_source_uid()
         self.data_source = DataSource(**{**context.data_source, "uid": uid})
         return self.data_source
 
 
 SessionDataSource = PodDataSource()
+# The source one operation selected; the next operation asks the API again.
+_operation_data_source: ContextVar[DataSource | None] = ContextVar(
+    "metatables_operation_data_source", default=None
+)
 
 
 def get_session_data_source() -> DataSource:
-    return SessionDataSource.set_remote_db()
+    pinned = _operation_data_source.get()
+    return pinned if pinned is not None else SessionDataSource.set_remote_db()
+
+
+@contextmanager
+def operation_data_source(context=None):
+    """Answer every session-source lookup in the block with one API selection.
+
+    A migration resolves its unbound models' DataSource once instead of once per
+    model (MetaTables #63). ``context`` is a runtime context the caller already
+    read; a nested block keeps the outer selection.
+    """
+    pinned = _operation_data_source.get()
+    if pinned is not None:
+        yield pinned
+        return
+    source = SessionDataSource.set_remote_db() if context is None else SessionDataSource._select(context)
+    token = _operation_data_source.set(source)
+    try:
+        yield source
+    finally:
+        _operation_data_source.reset(token)
 
 
 TimeIndexTableUpdateDetails.model_rebuild()

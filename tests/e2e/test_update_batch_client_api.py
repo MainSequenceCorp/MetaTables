@@ -60,8 +60,7 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
                 table_uid=table.uid,
                 principal_kind="user",
                 principal_uid=user_uid,
-                can_view=True,
-                can_edit=True,
+                role="owner",
             )
             update_uids.append(update.uid)
             table_uids.append(table.uid)

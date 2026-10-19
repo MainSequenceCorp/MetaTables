@@ -47,8 +47,7 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
                     table_uid=table.uid,
                     principal_kind="user",
                     principal_uid=user_uid,
-                    can_view=True,
-                    can_edit=False,
+                    role="data_viewer",
                 )
         for name, column_name in (
             ("alpha_first", "temperature"),

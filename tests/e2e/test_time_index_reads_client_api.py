@@ -65,8 +65,7 @@ def test_public_time_index_reads_use_visible_table_and_update(tmp_path, monkeypa
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=user_uid,
-            can_view=True,
-            can_edit=False,
+            role="data_viewer",
         )
         session.commit()
 

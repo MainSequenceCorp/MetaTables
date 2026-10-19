@@ -62,8 +62,7 @@ def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path,
             table_uid=table_uid,
             principal_kind="user",
             principal_uid=user_uid,
-            can_view=True,
-            can_edit=True,
+            role="owner",
         )
         session.commit()
 

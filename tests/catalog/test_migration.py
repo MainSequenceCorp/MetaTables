@@ -26,7 +26,7 @@ from metatables.api.backend.persistence.models import (
 )
 
 INITIAL_REVISION = "0001_initial"
-HEAD_REVISION = "0013_security_check"
+HEAD_REVISION = "0014_access_roles"
 VERSION_TABLE = "metatables_catalog_version"
 
 
@@ -67,7 +67,7 @@ def catalog(empty_catalog):
 def test_catalog_history_has_one_initial_revision():
     script = ScriptDirectory.from_config(migration_config())
     revisions = list(script.walk_revisions())
-    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
+    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0013_security_check", "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
     for current, previous in zip(revisions, revisions[1:]):
         assert current.down_revision == previous.revision
     assert revisions[-1].down_revision is None
@@ -249,7 +249,7 @@ def test_initial_schema_enforces_foreign_keys_and_delete_actions(catalog):
         )
         connection.execute(
             grant.insert().values(
-                meta_table_uid=table_uid, principal_kind="user", principal_uid=uuid4()
+                meta_table_uid=table_uid, principal_kind="user", principal_uid=uuid4(), access_level="data_viewer"
             )
         )
         with pytest.raises(sa.exc.IntegrityError), connection.begin_nested():
@@ -322,11 +322,12 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
     upgrade_catalog(engine)
     with Session(engine) as session:
         grants = GrantRepository(session)
-        assert grants.may_access_table(table_uid=table_uid, actor=TrustedActorFacts(writer, True, frozenset()), edit=True)
+        assert grants.may_access_table(table_uid=table_uid, actor=TrustedActorFacts(writer, True, frozenset()),
+                                       action="tables.set_access")
         assert grants.may_access_table(table_uid=table_uid, actor=TrustedActorFacts(live_reader, True, frozenset()))
         assert not grants.may_access_table(table_uid=table_uid, actor=TrustedActorFacts(copy_only, True, frozenset()))
         direct = session.scalar(sa.select(MetaTableGrant))
-        assert direct.principal_uid == writer and direct.access_level == 'writer'
+        assert direct.principal_uid == writer and direct.access_level == 'owner'  # Writer becomes owner (0014).
         event = session.scalar(sa.select(GrantAudit))
         assert (event.principal_uid, event.previous_access, event.new_access, event.reason) == (copy_only, 'writer', None, 'retired_namespace_copy')
         assert 'application_team' not in sa.inspect(session.connection()).get_table_names()

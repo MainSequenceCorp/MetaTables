@@ -64,7 +64,8 @@ def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
             principal_kind="user",
-            principal_uid=user_uid, can_view=True, can_edit=True,
+            principal_uid=user_uid,
+            role="owner",
         )
         session.commit()
 

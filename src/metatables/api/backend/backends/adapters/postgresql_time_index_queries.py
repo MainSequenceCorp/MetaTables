@@ -261,7 +261,7 @@ def fetch_postgresql_time_index_query(
             from .table_cursor import read_cursor
             with read_cursor(conn) as cursor:
                 cursor.execute(statement, params)
-                fetched, has_more = collect_page(cursor.fetchone, 10_000 if latest else limit, latest=latest)
+                fetched, has_more = collect_page(cursor.fetchmany, 10_000 if latest else limit, latest=latest)
             conn.rollback()
         except (*DATABASE_ERRORS, TimeIndexQueryError) as exc:
             try:

@@ -89,7 +89,7 @@ class ImpactPlanner:
         rows = tuple(self.session.scalars(query.with_for_update() if lock else query))
         if len(rows) != len(planned):
             return rows, [Blocker("table_not_found", "MetaTable not found.", status=404)]
-        editable = self._uids(planned, edit=True)
+        editable = self._uids(planned, action="tables.delete")
         blockers = []
         for row in rows:
             node = str(row.uid)
@@ -140,12 +140,12 @@ class ImpactPlanner:
         graph.readers()
         return graph.payload(action)
 
-    def _uids(self, uids, *, edit=False):
+    def _uids(self, uids, *, action="tables.get"):
         return set(
             self.session.scalars(
                 select(MetaTable.uid).where(
                     MetaTable.uid.in_(uids),
-                    GrantRepository.table_access_predicate(self.actor, edit=edit),
+                    GrantRepository.table_access_predicate(self.actor, action),
                 )
             )
         )
@@ -178,7 +178,8 @@ class _Graph:
             )
         }
         # A table's write is its own grant; foreign keys that reference it never change it.
-        editable = self.planner._uids({policy.table_uid for policy in self.policies.values()}, edit=True)
+        editable = self.planner._uids({policy.table_uid for policy in self.policies.values()},
+                                      action="tables.update_data")
         self.writable = {
             policy.table_uid
             for policy in self.policies.values()
@@ -258,7 +259,7 @@ class _Graph:
             edge.update(name=key.name, on_delete=key.on_delete)
             self.edges.append(edge)
         # Dropping needs an edit grant on every table; database privileges do not apply.
-        editable = self.planner._uids(uids, edit=True)
+        editable = self.planner._uids(uids, action="tables.delete")
         for node in self.nodes.values():
             if node["type"] == "meta_table":
                 node["can_write"] = UUID(node["id"]) in editable
@@ -323,7 +324,7 @@ class _Graph:
                 edge = self._edge(key.source_table_uid, key.target_table_uid, "foreign_key", "restrict")
                 edge.update(name=key.name, on_delete=key.on_delete)
                 self.edges.append(edge)
-        if not self.planner._uids({self.root.uid}, edit=True):
+        if not self.planner._uids({self.root.uid}, action="tables.update_data"):
             self.blockers.append(
                 Blocker("table_not_writable", "You cannot write this table.", root_id)
             )

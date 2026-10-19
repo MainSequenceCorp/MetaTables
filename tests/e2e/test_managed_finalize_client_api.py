@@ -60,8 +60,7 @@ def test_finalization_batches_only_authorized_matching_bindings(tmp_path):
             uids.append(table.uid)
             if name != "denied":
                 GrantRepository(session).set_table_grant(
-                    table_uid=table.uid, principal_kind="user", principal_uid=user_uid,
-                    can_view=True, can_edit=True,
+                    table_uid=table.uid, principal_kind="user", principal_uid=user_uid, role="owner",
                 )
         session.commit()
     source_calls, batches = [], []
@@ -129,8 +128,7 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            principal_kind="user", principal_uid=user_uid,
-            can_view=True, can_edit=True,
+            principal_kind="user", principal_uid=user_uid, role="owner",
         )
         session.commit()
 
@@ -286,8 +284,7 @@ def test_finalize_managed_promotes_reserved_time_index_contract(tmp_path):
         table_uid = table.uid
         GrantRepository(session).set_table_grant(
             table_uid=table_uid,
-            principal_kind="user", principal_uid=user_uid,
-            can_view=True, can_edit=True,
+            principal_kind="user", principal_uid=user_uid, role="owner",
         )
         session.commit()
 
@@ -358,8 +355,7 @@ def test_finalize_managed_removes_only_named_tables_and_keeps_inaccessible_ones(
             ))
             uids[name] = table.uid
             GrantRepository(session).set_table_grant(
-                table_uid=table.uid, principal_kind="user", principal_uid=user_uid,
-                can_view=True, can_edit=True,
+                table_uid=table.uid, principal_kind="user", principal_uid=user_uid, role="owner",
             )
         session.commit()
 

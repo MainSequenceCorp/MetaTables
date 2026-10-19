@@ -109,7 +109,7 @@ def test_local_explicit_foreign_uid_and_migration_fail_before_secrets(local, mon
             protect_from_deletion=True))
         session.flush()
         session.add(MetaTableGrant(meta_table_uid=table_uid, principal_kind='user',
-            principal_uid=local.identity.user_uid, access_level="writer"))
+            principal_uid=local.identity.user_uid, access_level="owner"))
         session.commit()
     provider = local.app.state.runtime.data_sources
     with pytest.raises(RuntimeBindingError):

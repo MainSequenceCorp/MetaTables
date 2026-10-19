@@ -64,7 +64,7 @@ def patch_update_details(
     lock_catalog(session)
     update = session.get(UpdateNode, update_uid)
     if (
-        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True)
+        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdateDetails not found.")
     values = payload.model_dump(exclude_unset=True)
@@ -125,7 +125,7 @@ def batch_patch_update_details(
     )
     if len(updates) != len(patches) or any(
         not GrantRepository(session).may_access_table(
-            table_uid=update.output_table_uid, actor=actor, edit=True
+            table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters"
         )
         for update in updates
     ):

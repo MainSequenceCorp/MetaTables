@@ -62,7 +62,7 @@ def create_catalog_table_physical(
         ):
             raise CatalogInvariantError("MetaTable does not exist in the catalog")
         if not GrantRepository(session).may_access_table(
-            table_uid=table_uid, actor=actor, edit=True
+            table_uid=table_uid, actor=actor, action="tables.migrate"
         ) or not authorize_operation(actor, table):
             raise CatalogInvariantError("MetaTable create operation is not authorized")
         if (

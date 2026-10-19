@@ -111,7 +111,7 @@ def create_update_run(
     lock_catalog(session)
     update = session.get(UpdateNode, payload.time_index_table_update_uid)
     if (
-        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True)
+        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     try:
@@ -141,13 +141,13 @@ def start_execution(
     lock_catalog(session)
     update = session.get(UpdateNode, update_uid)
     if (
-        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True)
+        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     inputs = set(session.scalars(select(UpdateTableDependency.upstream_table_uid).where(UpdateTableDependency.update_uid == update_uid)))
     upstream = list(session.scalars(select(UpdateNode).join(UpdateDependency, UpdateDependency.upstream_update_uid == UpdateNode.uid).where(UpdateDependency.update_uid == update_uid)))
     inputs.update(node.output_table_uid for node in upstream)
-    if payload.root_run_uid is None and any(not GrantRepository(session).may_access_table(table_uid=uid, actor=actor) for uid in inputs):
+    if payload.root_run_uid is None and any(not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.get_data") for uid in inputs):
         raise HTTPException(404, "An update input is unavailable.")
     table = session.get(TimeIndexTable, update.output_table_uid)
     if table is None:
@@ -208,7 +208,7 @@ def finish_execution(
     lock_catalog(session)
     update = session.get(UpdateNode, update_uid)
     if (
-        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True)
+        update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
     try:
@@ -280,7 +280,7 @@ def report_node_progress(run_uid: UUID, payload: NodeProgressRequest,
     lock_catalog(session)
     run = session.get(UpdateRun, run_uid)
     update = session.get(UpdateNode, run.update_uid) if run else None
-    if update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, edit=True):
+    if update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters"):
         raise HTTPException(404, "Run not found.")
     try:
         run_graphs.node_progress(session, run, payload.state, payload.reason)

@@ -126,7 +126,7 @@ def fetch_postgresql_time_index_tail(
             from .table_cursor import read_cursor
             with read_cursor(connection, timeout=15000) as cursor:
                 cursor.execute(statement, (*parameters, limit + 1, offset))
-                fetched, has_more = collect_page(cursor.fetchone, limit)
+                fetched, has_more = collect_page(cursor.fetchmany, limit)
                 rows = tuple(fetched)
             connection.rollback()
         except DATABASE_ERRORS as exc:

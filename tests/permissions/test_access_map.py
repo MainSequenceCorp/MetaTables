@@ -42,8 +42,8 @@ def catalog(tmp_path, monkeypatch):
         ids.prices = prices.uid
         for team, namespace, edit in ((ids.prices_team, prices, True), (ids.trading_team, prices, False),
                                       (ids.hidden_team, prices, False), (ids.trading_team, trading, True)):
-            grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team, can_edit=edit)
-        grants.set_table_grant(table_uid=ids.daily, principal_kind="user", principal_uid=ids.retired, can_edit=True)
+            grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team, role=("editor" if edit else "data_viewer"))
+        grants.set_table_grant(table_uid=ids.daily, principal_kind="user", principal_uid=ids.retired, role="owner")
         session.add_all([
             MetaTableForeignKey(source_table_uid=ids.orders, target_table_uid=ids.daily, name="orders_close_fk"),
             MetaTableForeignKey(source_table_uid=ids.audit, target_table_uid=ids.intraday, name="audit_fk"),
@@ -84,13 +84,13 @@ def test_access_map_shows_grants_teams_and_members(catalog):
     body = catalog.http.get(f"/namespaces/{ids.prices}/access-map/").json()
     assert body["namespace"] == {"uid": str(ids.prices), "name": "prices"}
     assert body["viewer"] == {"user_uid": str(ids.trading_api), "team_uids": [str(ids.trading_team)]}
-    assert [(t["name"], t["viewer_access"], t["related"]) for t in body["tables"]] == [
-        ("prices.daily_close", "reader", False), ("prices.intraday", "reader", False)]
+    assert [(t["name"], t["viewer_role"], t["related"]) for t in body["tables"]] == [
+        ("prices.daily_close", "data_viewer", False), ("prices.intraday", "data_viewer", False)]
     assert body["table_count"] == 2 and body["tables_truncated"] is False
     assert body["relationships"] == []
-    assert sorted((g["target_kind"], g["principal_uid"], g["access_level"]) for g in body["grants"]) == sorted([
-        ("namespace", str(ids.prices_team), "writer"), ("namespace", str(ids.trading_team), "reader"),
-        ("namespace", str(ids.hidden_team), "reader"), ("table", str(ids.retired), "writer")])
+    assert sorted((g["target_kind"], g["principal_uid"], g["role"]) for g in body["grants"]) == sorted([
+        ("namespace", str(ids.prices_team), "editor"), ("namespace", str(ids.trading_team), "data_viewer"),
+        ("namespace", str(ids.hidden_team), "data_viewer"), ("table", str(ids.retired), "owner")])
     principals = {p["uid"]: p for p in body["principals"]}
     assert principals[str(ids.prices_job)]["name"] == "prices migrations (Job workload)"
     assert principals[str(ids.trading_team)]["name"] == "trading-development"
@@ -110,8 +110,8 @@ def test_access_map_relationships_keep_only_visible_ends(catalog):
     assert [(r["kind"], r["source_table_uid"], r["target_table_uid"]) for r in body["relationships"]] == [
         ("foreign_key", str(ids.orders), str(ids.daily)), ("update_input", str(ids.intraday), str(ids.orders))]
     related = [t for t in body["tables"] if t["related"]]
-    assert [(t["name"], t["namespace_name"], t["viewer_access"]) for t in related] == [
-        ("trading.orders", "trading", "writer")]
+    assert [(t["name"], t["namespace_name"], t["viewer_role"]) for t in related] == [
+        ("trading.orders", "trading", "editor")]
     # Related tables bring no grants of their own into the map.
     assert str(ids.orders) not in {g["target_uid"] for g in body["grants"]}
 
