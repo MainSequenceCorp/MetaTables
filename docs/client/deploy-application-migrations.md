@@ -15,9 +15,9 @@ before anything that uses the tables rolls out. See
    [Local storage](local-storage.md).
 2. **Commit the revision with the code that needs it.** Applied revisions are
    immutable; every later schema change is a new revision.
-3. **Give the Job access.** Before the first hosted migration in each Environment,
-   create the application's namespace and grant the Job `editor` on it
-   ([below](#give-the-job-access)). No Organization admin is needed.
+3. **Give the Job access.** Before the first push to each Environment, create the
+   application's namespace; once the workload Users exist, grant them their roles
+   ([below](#give-the-job-access)). Any person can; no Organization admin is needed.
 4. **Deploy.** The application's workflow runs its migration Job from the
    candidate image, then deploys the resources that read or write the tables.
 
@@ -111,34 +111,54 @@ against the branch's workflow template before committing it.
 
 ## Give the Job access
 
-The Job runs as its own workload User. Workload Users never create namespaces or own
-tables, so a person sets up the application's namespace once per Environment
-([ADR 0024](../adr/api/0024-namespace-and-table-access-roles.md)):
+The Job runs as its own workload User. Workloads never create namespaces, never grant
+roles, and create tables only inside a namespace where they hold `editor`
+([ADR 0024](../adr/api/0024-namespace-and-table-access-roles.md)). So a person sets up
+the application's access, once per Environment, and no Organization admin is needed.
+Do it in this order:
 
-1. **Create the namespace.** Any person can, in that Environment's MetaTables (the
-   Admin's namespace page, or `Namespace.create("ledger")` from Python). The creator
-   becomes its `owner`.
-2. **Grant the workloads their roles.** As owner, grant `editor` to the migration
-   Job's workload User and `data_writer` to resources that only read and write rows,
-   such as the FastAPI release. Each resource's `workload_user_uid` names it, and its
-   workload User exists as soon as the workflow file is applied.
-3. **Optionally use a Team.** Instead of the workload Users, grant the roles to a
-   Team you belong to and add the workload Users to it. A recreated Job then needs
-   only Team membership, not a new grant. Teams are Organization-wide and a workload
-   reaches only its own Environment's MetaTables, so one Team can hold the roles in
-   every Environment.
+1. **Before the first push, create the namespace.** Any person admitted to the
+   Environment can, in that Environment's MetaTables: with **Create namespace** on the
+   deployed Admin's Namespaces page, or with `Namespace.create("ledger")` from your own
+   session connected to that Environment
+   ([installation and connection](installation-and-connection.md)). You become its
+   `owner`. A name that is already taken is refused with its owners, when you can see
+   them; ask one of them for access instead.
+2. **Push the workflow file.** Applying it creates the Job, the FastAPI release and
+   their workload Users before any step runs. The first migration can run before
+   step 3 and stop with `namespace_access_required`; that is expected.
+3. **Grant the workloads their roles.** On the namespace's **Access** panel, find each
+   workload by its Job or release name and grant the migration Job `editor` and every
+   resource that only reads and writes rows, such as the FastAPI release, `data_writer`.
+   From Python, pass each resource's `workload_user_uid`, which the Main Sequence SDK
+   returns on the Job and the ResourceRelease.
+4. **Re-run the migration Job** if step 2's run was refused, or deploy again. It creates
+   the application's tables in the namespace; the tables need no grants of their own.
+
+Repeat steps 1, 3 and 4 in every Environment, each done by someone the platform admits
+to that Environment: each Environment has its own MetaTables and its own workload Users.
 
 ```python
 from metatables import Namespace
 
-ledger = Namespace.create("ledger")
-ledger.grant_role(migration_job_workload_user_uid, "editor")
+ledger = Namespace.create("ledger")                       # step 1: you become its owner
+ledger.grant_role(migration_job_workload_user_uid, "editor")   # step 3
 ledger.grant_role(api_workload_user_uid, "data_writer")
 ```
 
-Every table the Job creates in the namespace is covered by these roles and gets no
-binding of its own. One namespace per application is the recommended layout, not a
-rule; see
+**Optionally, a Team.** Grant the roles to a Team you belong to instead of to the
+workload Users, and add the workload Users to that Team: any person can create a Team
+and, as its owner, add workloads they can view. A recreated Job or release then needs
+only Team membership, not a new grant. One Team can hold the roles in every Environment:
+Teams are Organization-wide, and a workload reaches only its own Environment's
+MetaTables. People in the Team receive the same roles, so leave it once the workloads
+are in if you should not hold them yourself; you stay the namespace's owner.
+
+**Namespaces created before roles.** A namespace from before ADR 0024 has no owner: its
+former Writers hold `editor`. An Organization admin grants someone `owner` on it once;
+from then on that owner manages it.
+
+One namespace per application is the recommended layout, not a rule; see
 [Namespaces and applications](../security/ownership-and-sharing.md#namespaces-and-applications).
 
 The Job also needs platform `view` on the Environment's `metatables` release and
@@ -167,19 +187,19 @@ the database.
 
 ### When registration is refused
 
-- **`namespace_not_found`**: the namespace does not exist in this Environment.
-  Create it (step 1) and grant the role (step 2).
-- **`namespace_access_required`**: the namespace exists, but the `caller_user_uid`
-  the error names lacks `tables.create` on it. The error lists the namespace's owners
-  when the caller can see the namespace; one of them grants `editor` (step 2).
+- **`namespace_not_found`**: the namespace does not exist in this Environment. Create
+  it (step 1) and grant the roles (step 3).
+- **`namespace_access_required`**: the namespace exists, but the `caller_user_uid` the
+  error names lacks `tables.create` on it. The error lists the namespace's owners when
+  the caller can see the namespace; one of them grants it `editor` (step 3). Expected
+  on a new application's first run.
 - **`namespace_required`**: a workload tried to create a table outside any namespace.
   Set the table's namespace.
 - **`table_not_editable`**: the table already exists and the caller lacks
-  `tables.update` on it. Ask an owner of the table or its namespace to grant `editor`.
+  `tables.update` on it. An owner of the table or its namespace grants `editor`.
 
-The first deployment of a new application can run its migration before step 2: the
-workload Users exist only once the workflow file is applied. Re-run the Job after
-granting the role.
+After the grant, re-run the Job (step 4). Do not run the Job as an Organization admin
+or change physical names to get around a refusal.
 
 ## What the Job guarantees
 
