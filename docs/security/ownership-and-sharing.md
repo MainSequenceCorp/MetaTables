@@ -13,10 +13,16 @@ principals can be owners. `created_by_user_uid` records who created a table and
 grants nothing. Organization admins hold every action on every object, so a
 namespace or table never ends up without someone who can manage it.
 
-Workload Users never create namespaces, never create tables outside a namespace and
-are never granted `owner`. A deployed Job, release or Agent creates its tables in a
-namespace where it holds `editor`, usually through a Team. See
-[Namespaces and applications](#namespaces-and-applications).
+Registering a table into a namespace that does not exist creates it. A person who does
+so owns it. A workload User gets `editor` instead, and the namespace records it as its
+**creating workload**: the people who manage that Job, release or Agent in the platform
+manage the namespace's access. They can see the namespace and its bindings and grant
+or revoke any role on it, `owner` included, but get no access to its tables until they
+grant themselves a role.
+
+Workload Users never create tables outside a namespace, never grant roles and are never
+granted `owner`. An existing namespace needs `editor` from its owners, its creating
+workload's managers or a Team. See [Namespaces and applications](#namespaces-and-applications).
 
 ## Roles and bindings
 
@@ -154,9 +160,9 @@ see.
 What MetaTables enforces:
 
 - **Creating a table in a namespace** needs `tables.create` on it (`editor` or
-  `owner`). A missing namespace is refused with `namespace_not_found`; a namespace
-  without that action with `namespace_access_required`, naming the caller, the action
-  and, when visible, the namespace's owners.
+  `owner`). A missing namespace is created by the registration. An existing one
+  without that action is refused with `namespace_access_required`, naming the caller,
+  the action and, when visible, the namespace's owners.
 - **Reading or writing a table** needs `tables.get_data` or `tables.update_data`
   through a role on the table or its namespace. The API checks it, and the database
   enforces it through the caller's own role
@@ -169,16 +175,14 @@ tables without a namespace.
 
 ### Recommended: one namespace per application
 
-1. Before the first push, a person creates the application's namespace, for example
-   `crm`, and becomes its owner.
-2. Pushing the workflow file creates the workload Users. The owner grants `editor` to
-   the migration Job's workload User and `data_writer` to the workload Users that only
-   read and write rows, or grants these roles to a Team they belong to that contains
-   those workloads.
-3. The migration Job creates and migrates the application's tables in `crm`. If its
-   first run came before step 2, re-run it.
+1. Pushing the workflow file creates the workload Users.
+2. The first deployment's migration Job registers its tables in `crm`, which creates
+   the namespace and gives the Job `editor`.
+3. A person who manages the Job grants `data_writer` to the workload Users that only
+   read and write rows, and `owner` to themselves or to a Team they belong to. They can
+   instead grant these roles to a Team that contains the workloads.
 
-This needs no Organization admin. A Team is optional: it saves granting again when a
+This needs no Organization admin and no namespace created by hand. A Team is optional: it saves granting again when a
 workload User changes. Teams are Organization-wide and a workload reaches only its
 own Environment's MetaTables, so one Team can hold the application's roles in every
 Environment's catalog. Another application gets read access through one `data_viewer`
@@ -189,6 +193,8 @@ binding on the namespace; revoking it removes access to every table at once. See
 
 Every namespace and table has an **Access** panel. It lists each binding with its
 role, its texts, its source (direct, Team, namespace, admin), who granted it and when.
+A namespace's panel also names its creating workload; if you manage it, your access
+shows the source `manager`.
 Owners grant, change and revoke roles there; granting shows the role's texts before it
 is confirmed. **Explain** shows why a chosen User can or cannot do an action, and
 **access history** shows past changes. Buttons follow the caller's allowed actions
@@ -220,8 +226,8 @@ and review intervening changes.
 | --- | --- |
 | `GET /access/roles/` | Any caller |
 | `POST /namespaces/` | Any person (`namespaces.create`); never a workload |
-| `GET /meta-tables/{uid}/access/`, `GET /namespaces/{uid}/access/` | `get_access` on the object |
-| `POST /meta-tables/{uid}/access/changes/`, `POST /namespaces/{uid}/access/changes/` | `set_access`, or a workload's manager for that workload; never a workload |
+| `GET /meta-tables/{uid}/access/`, `GET /namespaces/{uid}/access/` | `get_access` on the object, or a manager of the namespace's creating workload |
+| `POST /meta-tables/{uid}/access/changes/`, `POST /namespaces/{uid}/access/changes/` | `set_access`, a manager of the namespace's creating workload, or a workload's manager for that workload; never a workload |
 | `GET .../access/me/` | Any caller who can see the object |
 | `GET .../access/explain/?action=...&user_uid=...` | Yourself: anyone who can see the object; another User: `get_access` |
 | `GET /meta-tables/{uid}/access-history/` | `tables.get_access` |

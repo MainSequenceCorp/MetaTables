@@ -34,6 +34,9 @@ NAMESPACE_ACTIONS = {
     "namespaces.get_access": "editor",
     "namespaces.set_access": "owner",
 }
+# The people who manage the workload that created a namespace hold these on it: they
+# manage its access, with no role and no access to its tables.
+CREATOR_MANAGER_ACTIONS = ("namespaces.get", "namespaces.get_access", "namespaces.set_access")
 # Held by every person (implicit member) or by admins, on this MetaTables instance.
 MEMBER_ACTIONS = ("namespaces.create", "tables.create")
 ADMIN_ACTIONS = ("metatables.administer",)
@@ -181,6 +184,11 @@ def catalog() -> dict:
                       for name, (holder, actions, text) in INSTANCE_ROLES.items()],
         },
         "namespaces": {"actions": action_rows(NAMESPACE_ACTIONS), "roles": object_roles("namespace", NAMESPACE_TEXTS),
-                       "inheritance": "A namespace role gives the table role of the same name on every table in it."},
+                       "inheritance": "A namespace role gives the table role of the same name on every table in it.",
+                       "creator_managers": {
+                           "holder": "The people who manage the workload whose registration created the namespace.",
+                           "actions": list(CREATOR_MANAGER_ACTIONS),
+                           "summary": "Decide who has access to the namespace, including granting owner to "
+                                      "people and Teams. No access to its tables."}},
         "tables": {"actions": action_rows(TABLE_ACTIONS), "roles": object_roles("table", TABLE_TEXTS)},
     }

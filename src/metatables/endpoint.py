@@ -123,7 +123,7 @@ def deployment_name() -> str:
     try:
         workflow = yaml.safe_load(_workflow_text())
         resources = workflow["resources"]
-        if workflow["api_version"] != "2.3.0" or not isinstance(resources, list):
+        if workflow["api_version"] != "3.0.0" or not isinstance(resources, list):
             raise ValueError
         targets = [row for row in resources if row.get("kind") == "fastapi"]
         if len(targets) != 1:

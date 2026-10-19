@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.routes.security import creator_managed, visible_namespaces_predicate
 from metatables.api.app.routes.table_response import project_table_response
 from metatables.api.app.routes.update_crud import page_records
 from metatables.api.backend.domain.catalog_rules import (
@@ -61,9 +62,12 @@ def namespace_payloads(session, actor, rows):
 
 
 def visible_namespace(session, actor, uid):
-    row = session.scalar(select(Namespace).where(
-        Namespace.uid == uid, GrantRepository.namespace_view_predicate(actor)))
-    if row is None:
+    """The namespace, when the caller may see it: through a role, as an admin, or as a
+    manager of the workload that created it (ADR 0024)."""
+    row = session.get(Namespace, uid)
+    if row is None or (session.scalar(select(Namespace.uid).where(
+            Namespace.uid == uid, GrantRepository.namespace_view_predicate(actor))) is None
+            and not creator_managed(session, actor, row)):
         raise HTTPException(404, "Namespace not found.")
     return row
 
@@ -74,7 +78,7 @@ def list_namespaces(request: Request, actor: TrustedActorFacts = Depends(trusted
                     session: Session = Depends(catalog_session),
                     limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
                     search: str = "", ordering: str = "name"):
-    statement = select(Namespace).where(GrantRepository.namespace_view_predicate(actor))
+    statement = select(Namespace).where(visible_namespaces_predicate(session, actor))
     term = search.strip()
     if term:
         condition = func.lower(Namespace.name).contains(term.lower(), autoescape=True)

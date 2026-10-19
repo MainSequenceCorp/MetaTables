@@ -14,8 +14,11 @@ every action, data included.
 ## Namespaces
 
 A catalog namespace groups tables for access. Any person can create a namespace whose
-name is free and becomes its owner. A namespace is visible to whoever holds a role on
-it or can see at least one of its tables; counts show visible tables only. A role on a
+name is free and becomes its owner. Registering a table into a missing namespace also
+creates it: a person owns it; a workload gets `editor`, and the people who manage that
+workload manage the namespace's access. A namespace is visible to whoever holds a role
+on it, can see at least one of its tables, or manages its creating workload; counts
+show visible tables only. A role on a
 namespace gives the table role of the same name on its current and future tables.
 Revoking it, or moving a table out, removes that contribution; independent direct or
 Team bindings remain. Moving a table needs `tables.update` on the table and

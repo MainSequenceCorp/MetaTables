@@ -13,7 +13,7 @@ from metatables import DataSource, MetaTable, TimeIndexMetaTable, endpoint
 
 
 def workflow(name):
-    return f'''api_version: "2.3.0"
+    return f'''api_version: "3.0.0"
 name: unrelated-workflow-title
 resources:
   - key: unrelated-resource-key

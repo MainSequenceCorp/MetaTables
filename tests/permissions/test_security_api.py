@@ -54,6 +54,7 @@ def security(tmp_path, monkeypatch, request):
     monkeypatch.setattr('metatables.api.app.routes.security.granted_workload_candidates', lambda uids: [])
     monkeypatch.setattr('metatables.api.app.routes.security.team_member_uids', lambda uids: ({}, []))
     monkeypatch.setattr('metatables.api.app.routes.security.validate_principal', lambda *args: None)
+    monkeypatch.setattr('metatables.api.app.routes.security.workloads_managed_by_caller', lambda uids: frozenset())
     # Teams a caller belongs to: in these tests, the Teams their admission carries.
     monkeypatch.setattr('metatables.api.app.routes.security.caller_team_memberships',
                         lambda uids, local: frozenset(UUID(str(uid)) for uid in uids if UUID(str(uid)) in local))
@@ -218,6 +219,64 @@ def test_any_person_creates_a_namespace_and_owns_it(security):
     assert taken.json()["detail"]["owners"] == [{"principal_kind": "user", "principal_uid": str(f.stranger)}]
     f.caller[0] = AdmittedCaller(f.reader)
     assert f.http.post("/namespaces/", json={"name": "crm"}).json()["detail"]["owners"] == []
+
+
+def test_managers_of_the_creating_workload_manage_the_namespaces_access(security, monkeypatch):
+    """They see the namespace and its bindings and grant any role, but read no table (ADR 0024)."""
+    f = security
+    job, other = uuid4(), uuid4()
+    with Session(f.engine) as session:
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger", created_by_workload_uid=job)
+        GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
+                                                     principal_uid=job, role="editor", granted_by_user_uid=job)
+        table = CatalogRepository(session).register_table(TableRegistration(
+            data_source_uid=uuid4(), physical_table_name="entries", management_mode="external_registered",
+            schema_management_mode="external_registered", provisioning_status="active", namespace_uid=namespace.uid))
+        ns, entries = namespace.uid, table.uid
+        session.commit()
+    asked = []
+    # The reader manages the Job; nobody else does.
+    monkeypatch.setattr("metatables.api.app.routes.security.workloads_managed_by_caller", lambda uids: asked.append(
+        set(uids)) or frozenset(uid for uid in uids if uid == job and f.caller[0].user_uid == f.reader))
+    workloads = {job, other}
+    monkeypatch.setattr("metatables.api.app.routes.security.validate_principal", lambda kind, uid: SimpleNamespace(
+        uid=str(uid), is_active=True, identity_type="workload" if uid in workloads else "person"))
+    path = f"/namespaces/{ns}"
+
+    f.caller[0] = AdmittedCaller(f.stranger)
+    assert f.http.get(f"{path}/").status_code == 404
+    assert f.http.get(f"{path}/access/").status_code == 404
+    assert "ledger" not in [n["name"] for n in f.http.get("/namespaces/").json()["results"]]
+
+    f.caller[0] = AdmittedCaller(f.reader)
+    asked.clear()
+    assert [n["name"] for n in f.http.get("/namespaces/").json()["results"]] == ["ledger"]
+    assert asked == [{job}]  # One platform read per request.
+    assert f.http.get(f"{path}/").json()["relational_table_count"] == 0
+    assert f.http.get(f"{path}/tables/").json()["count"] == 0  # No access to its tables.
+    assert f.http.get(f"/meta-tables/{entries}/access/").status_code == 404
+    assert f.http.patch(f"{path}/", json={"description": "x"}).status_code == 403
+    access = f.http.get(f"{path}/access/").json()
+    assert access["can_manage"] is True and access["created_by_workload_uid"] == str(job)
+    assert access["me"]["role"] is None
+    assert access["me"]["allowed_actions"] == ["namespaces.get", "namespaces.get_access", "namespaces.set_access"]
+    assert access["me"]["sources"] == [{"source": "manager", "role": None, "workload_user_uid": str(job),
+                                        "actions": access["me"]["allowed_actions"]}]
+    assert change(f, path, grant=[("user", other, "owner")]).status_code == 422  # Never owner to a workload.
+    assert change(f, path, grant=[("team", f.team, "editor")]).status_code == 403  # Not their Team.
+    assert change(f, path, grant=[("user", f.stranger, "owner"), ("user", other, "editor")]).status_code == 200
+    assert change(f, path, revoke=[("user", job)]).status_code == 200
+    explained = f.http.get(f"{path}/access/explain/", params={"action": "namespaces.set_access"}).json()
+    assert explained["allowed"] is True and explained["manager_status"] is True
+    other_user = f.http.get(f"{path}/access/explain/",
+                            params={"action": "namespaces.set_access", "user_uid": str(f.stranger)}).json()
+    assert other_user["allowed"] is True and other_user["manager_status"] == "not shown for other Users"
+
+    f.caller[0] = AdmittedCaller(f.stranger)  # Now its owner.
+    assert roles(f.http.get(f"{path}/access/").json()) == {
+        ("user", str(f.stranger)): "owner", ("user", str(other)): "editor"}
+    f.caller[0] = AdmittedCaller(f.reader, check_workload=lambda: True)  # A workload never manages access.
+    assert f.http.get(f"{path}/").status_code == 404
 
 
 def test_principal_search_reads_the_callers_directory(security, monkeypatch):

@@ -4,8 +4,10 @@ MetaTables separates **application administration** from **access to namespaces
 and tables**. Organization admins configure the application and hold every action.
 Everyone else gets access through **roles** granted on a namespace or a table:
 `metadata_viewer`, `data_viewer`, `data_writer`, `editor` and `owner`. Any person can
-create a namespace or a table and owns what they create. Nobody needs to become an
-Organization admin to deploy an application or maintain its tables.
+create a namespace or a table and owns what they create. A deployed migration Job
+creates its application's namespace on its first run, and the people who manage the
+Job manage that namespace's access. Nobody needs to become an Organization admin to
+deploy an application or maintain its tables.
 
 The API enforces this model in both local and hosted runtimes. The Admin UI and
 Python client use the same access endpoints. [ADR 0024](../adr/api/0024-namespace-and-table-access-roles.md)
@@ -92,7 +94,8 @@ These are browser routes. Resource API URLs remain unchanged and enforce their
 own permissions: DataSource mutations and validation, runtime configuration and
 selection, system migrations, local database destruction, external imports and
 global Security operations require admin admission. Granting roles on a namespace or
-table is available to its owners.
+table is available to its owners, and on a namespace also to the managers of the
+workload that created it.
 
 Every operation is enforced by the API, including requests from the Python client.
 The UI shows the API's effective permissions. Hidden buttons are a presentation

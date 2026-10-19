@@ -23,9 +23,10 @@ Organization admin status comes from the platform through the SDK.
 | Discover and import external tables and views | No | Yes |
 | Every action on every namespace and table, data included | No | Yes |
 
-Workload Users are not `member`s: they never create namespaces, never create tables
-outside a namespace, and never grant or revoke roles. They use the roles granted to
-them or to their Teams.
+Workload Users are not `member`s: they never create tables outside a namespace and
+never grant or revoke roles. A workload creates a namespace only by registering a table
+into a free name, and then holds `editor` on it. They use the roles granted to them or
+to their Teams.
 
 Initial runtime setup must check the platform admin fact before the application
 catalog exists. Configuring a pending database does not make the first caller an
@@ -43,6 +44,11 @@ admin.
 
 A namespace role also gives the table role of the same name on every table currently
 in the namespace, including tables created later.
+
+The people who manage a namespace's creating workload hold `namespaces.get`,
+`namespaces.get_access` and `namespaces.set_access` on it, with no role. They may grant
+any role there, `owner` included, but they get no table actions and change no
+table-level bindings.
 
 ## Table actions and roles
 

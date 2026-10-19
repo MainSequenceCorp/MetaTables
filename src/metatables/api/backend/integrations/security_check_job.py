@@ -1,7 +1,7 @@
 """Start the daily security check Job on demand, for the Admin (ADR 0023).
 
 The Job is the `check-security` resource of this branch's API workflow; the
-API's workload may run it (`level: edit`). One run at a time.
+API's workload may run it (`policy: editor`). One run at a time.
 """
 
 from datetime import UTC, datetime

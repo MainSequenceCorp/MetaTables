@@ -254,32 +254,28 @@ def register_catalog_entry(
     if isinstance(namespace_name, str) and namespace_name.strip():
         requested = namespace_name.strip().lower()
         namespace = session.scalar(select(Namespace).where(Namespace.name == requested))
-        if namespace is None and not actor.is_admin:
-            raise CatalogAccessError(
-                "namespace_not_found",
-                f"Namespace {requested!r} does not exist in this Environment. Any person can create it "
-                f"and becomes its owner; then grant {caller} editor on it, directly or through a Team.",
-                caller_user_uid=caller, namespace=requested,
-            )
         if namespace is not None and not GrantRepository(session).may_access_namespace(
                 namespace_uid=namespace.uid, actor=actor, action="tables.create"):
             raise CatalogAccessError(
                 "namespace_access_required",
                 f"Caller {caller} lacks tables.create on namespace {requested!r}. Ask an owner of the "
-                f"namespace to grant {caller} editor on it, directly or through a Team.",
+                f"namespace, or a manager of the workload that created it, to grant {caller} editor "
+                "on it, directly or through a Team.",
                 caller_user_uid=caller, namespace=requested, action="tables.create",
                 owners=namespace_owners(session, namespace, actor),
             )
+        # A missing namespace is created by whoever registers into it (ADR 0024). A person
+        # owns it; a workload gets editor, and the people who manage that workload manage
+        # the namespace's access.
+        workload = namespace is None and is_workload(actor)
         namespace, created = repository.get_or_create_namespace(
-            name=namespace_name,
+            name=namespace_name, created_by_workload_uid=actor.user_uid if workload else None,
         )
         namespace_uid = namespace.uid
         if created:
-            # Only an admin reaches here with a new name; like anyone who creates a
-            # namespace, they own it (ADR 0024).
             GrantRepository(session).set_namespace_grant(
                 namespace_uid=namespace.uid, principal_kind="user", principal_uid=actor.user_uid,
-                role="owner", granted_by_user_uid=actor.user_uid)
+                role="editor" if workload else "owner", granted_by_user_uid=actor.user_uid)
     elif is_workload(actor):
         raise CatalogAccessError(
             "namespace_required",

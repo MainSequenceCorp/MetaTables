@@ -173,10 +173,10 @@ def _workload(*teams, admin=False, workload=False):
                              check_workload=(lambda: workload))
 
 
-def _table_payload(source, namespace=None):
+def _table_payload(source, namespace=None, name="ledger__alembic_version"):
     payload = {
         "data_source_uid": str(source.uid), "management_mode": "platform_managed",
-        "physical_table_name": "ledger__alembic_version", "identifier": "ledger.alembic_version",
+        "physical_table_name": name, "identifier": name.replace("__", "."),
         "table_contract": {"physical": {}, "columns": [
             {"name": "version_num", "data_type": "string", "primary_key": True}]},
     }
@@ -253,6 +253,54 @@ def test_table_refusal_names_owners_only_to_callers_who_see_the_table(tmp_path):
     engine.dispose()
 
 
+def test_registration_creates_a_missing_namespace(tmp_path):
+    """A workload creates the namespace and gets editor; the people who manage it manage access. A person owns it."""
+    from metatables.api.backend.domain.catalog_rules import CatalogAccessError
+    from metatables.api.backend.persistence.models import Namespace, NamespaceGrant
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    job, second_job, person, admin = (_workload(workload=True), _workload(workload=True), _workload(),
+                                      _workload(admin=True))
+    source = _source(job)
+
+    def register(actor, namespace, name="ledger__alembic_version"):
+        return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
+                                      allow_new=True, payload=_table_payload(source, namespace, name))
+
+    def bindings(name):
+        namespace = session.scalar(select(Namespace).where(Namespace.name == name))
+        return namespace, {(g.principal_uid, g.access_level) for g in session.scalars(
+            select(NamespaceGrant).where(NamespaceGrant.namespace_uid == namespace.uid))}
+
+    with Session(engine) as session:
+        table = register(job, "Ledger").table
+        namespace, granted = bindings("ledger")
+        assert granted == {(job.user_uid, "editor")}  # Never owner.
+        assert namespace.created_by_workload_uid == job.user_uid
+        assert table.namespace_uid == namespace.uid
+        assert session.query(MetaTableGrant).count() == 0  # The namespace's roles cover its tables.
+        session.commit()
+        # The Job's next run, and its next table, need nothing more.
+        assert register(job, "ledger").created is False
+        assert register(job, "ledger", "ledger__entries").created is True
+        session.commit()
+        # Once the namespace exists, any other caller needs tables.create on it.
+        with pytest.raises(CatalogAccessError) as refused:
+            register(second_job, "ledger", "ledger__second")
+        detail = refused.value.detail
+        assert detail["code"] == "namespace_access_required" and detail["action"] == "tables.create"
+        assert detail["owners"] == []  # The second Job cannot see the namespace.
+        assert "a manager of the workload that created it" in detail["message"]
+        session.rollback()
+        for actor, name in ((person, "crm"), (admin, "fresh")):
+            table = register(actor, name, f"{name}__accounts").table
+            namespace, granted = bindings(name)
+            assert granted == {(actor.user_uid, "owner")} and namespace.created_by_workload_uid is None
+            assert table.created_by_user_uid == actor.user_uid
+    engine.dispose()
+
+
 def test_namespace_refusals_name_the_missing_step(tmp_path):
     from fastapi import HTTPException
 
@@ -271,14 +319,6 @@ def test_namespace_refusals_name_the_missing_step(tmp_path):
                                       allow_new=True, payload=_table_payload(source, namespace))
 
     with Session(engine) as session:
-        with pytest.raises(CatalogAccessError) as missing:
-            register(job, "Ledger")
-        detail = missing.value.detail
-        assert detail["code"] == "namespace_not_found" and detail["namespace"] == "ledger"
-        assert "Any person can create it" in detail["message"]
-        with pytest.raises(HTTPException) as response:
-            _failure(session, missing.value)
-        assert response.value.status_code == 403 and response.value.detail == detail
         namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger")
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
                                                      principal_uid=owner.user_uid, role="owner")
@@ -287,18 +327,16 @@ def test_namespace_refusals_name_the_missing_step(tmp_path):
         session.commit()
         with pytest.raises(CatalogAccessError) as no_create:
             register(job, "ledger")
-        assert no_create.value.detail["code"] == "namespace_access_required"
-        assert no_create.value.detail["action"] == "tables.create"
-        assert no_create.value.detail["owners"] == [{"principal_kind": "user", "principal_uid": str(owner.user_uid)}]
+        detail = no_create.value.detail
+        assert detail["code"] == "namespace_access_required" and detail["namespace"] == "ledger"
+        assert detail["action"] == "tables.create"
+        assert detail["owners"] == [{"principal_kind": "user", "principal_uid": str(owner.user_uid)}]
+        with pytest.raises(HTTPException) as response:
+            _failure(session, no_create.value)
+        assert response.value.status_code == 403 and response.value.detail == detail
         session.rollback()
         # A workload never creates tables outside a namespace; a person does and owns them.
         with pytest.raises(CatalogAccessError) as outside:
             register(job, None)
         assert outside.value.detail["code"] == "namespace_required"
-        session.rollback()
-        # An admin may create the namespace in passing; the namespace's roles cover the table.
-        admin = _workload(admin=True)
-        table = register(admin, "fresh").table
-        assert session.scalar(select(MetaTableGrant).where(MetaTableGrant.meta_table_uid == table.uid)) is None
-        assert table.created_by_user_uid == admin.user_uid
     engine.dispose()

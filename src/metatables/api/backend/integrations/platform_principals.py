@@ -50,6 +50,26 @@ def validate_principal(kind, uid):
         raise PrincipalUnavailable("Principal is unavailable in the platform directory.") from exc
 
 
+def workloads_managed_by_caller(uids):
+    """Which of workload Users ``uids`` the caller manages, active or not, in one read.
+
+    The platform answers ``managed_by_caller`` on workload rows read as the caller. A
+    workload the caller cannot see is not managed, and a failed read answers none: this
+    only ever adds access.
+    """
+    uids = sorted({str(uid) for uid in uids})
+    if not uids:
+        return frozenset()
+    try:
+        with caller_directory():
+            rows = list(User.iter_filter(uid__in=uids, identity_type="workload"))
+    except Exception:
+        logger.exception("Platform workload lookup failed")
+        return frozenset()
+    return frozenset(UUID(str(row.uid)) for row in rows
+                     if is_workload(row) and getattr(row, "managed_by_caller", None) is True)
+
+
 # A workload User is labelled by the workload it runs: its name when the caller can view
 # that workload, otherwise its kind and UID (ADR 0002).
 WORKLOAD_KINDS = (("agent_uid", "Agent"), ("resource_release_uid", "Release"), ("job_uid", "Job"))
