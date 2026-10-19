@@ -131,7 +131,9 @@ To find tables, use `MetaTable.search` as described in the
 sharing/label actions are not supported API workflows.
 Use `get_access`, `grant_role`, `revoke_role`, `allowed_actions` and `explain` on a
 table or `Namespace` for roles (`metadata_viewer`, `data_viewer`, `data_writer`,
-`editor`, `owner`); `Namespace.create(name)` makes the caller its owner. Labels can be
+`editor`, `owner`); `Namespace.create(name)` makes the caller its owner. Registering a
+table into a missing namespace also creates it: a person gets `owner`, a workload `editor`
+(see the [migrations skill](../metatables-migrations/SKILL.md)). Labels can be
 changed through the documented table PATCH path. Authorization is owned by the API
 catalog; see `docs/security/ownership-and-sharing.md`.
 
