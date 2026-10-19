@@ -46,19 +46,36 @@ migrations. Read `docs/client/deploy-application-migrations.md`.
 1. **Develop locally.** Author the revision and apply it to verified local SQLite
    with the [local development skill](../metatables-local-development/SKILL.md).
 2. **Commit the revision with the code that needs it.**
-3. **Give the Job access.** Before the first hosted migration in each
-   Environment, a person (no admin needed) creates each namespace the provider
-   creates tables in, with `Namespace.create(name)` or the Admin, and becomes its
-   `owner`. As owner they grant `editor` to the migration Job's workload User and
-   `data_writer` to resources that only read and write rows, directly or through a
-   Team they belong to that contains those workloads. Recommend one namespace per
+3. **Give the Job access.** Any person admitted to the Environment sets it up; no
+   Organization admin is needed. Follow "Give the Job access" in
+   `docs/client/deploy-application-migrations.md`, in this order, in each
+   Environment:
+   1. Before the first push, create each namespace the provider creates tables in:
+      **Create namespace** in that Environment's Admin, or `Namespace.create(name)`
+      from the person's own session connected to it. The creator becomes `owner`.
+   2. Push the workflow file. It creates the Job's and the other resources' workload
+      Users before any step runs, so the first migration may stop with
+      `namespace_access_required`.
+   3. As owner, grant the migration Job's workload User `editor`, and `data_writer` to
+      resources that only read and write rows, in the namespace's Access panel (find
+      a workload by its Job or release name) or with `grant_role` and its
+      `workload_user_uid`. A Team the owner belongs to, holding the roles with the
+      workloads as members, is optional; it saves granting again when a Job is
+      recreated.
+   4. Re-run the migration Job.
+
+   These are the person's actions, made in MetaTables, not in the repository. Tell
+   the user the steps; with their explicit go-ahead you may run `Namespace.create`
+   and `grant_role` from their session against the target Environment. Never put them
+   in the migration Job: workloads are refused. A namespace created before ADR 0024
+   has no owner until an Organization admin grants one. Recommend one namespace per
    application; it is not required (see "Namespaces and applications" in
-   `docs/security/ownership-and-sharing.md`). Tell the user these steps; they are
-   made in MetaTables (and, for a Team, the platform), not in the repository.
+   `docs/security/ownership-and-sharing.md`).
 4. **Deploy.** The application's `.mainsequence/workflows/` file declares a
    migration Job that calls `upgrade_application` for each provider, in
    dependency order, from the candidate image. The Job and every resource that
-   uses MetaTables declare `access.branches: [{repository: MetaTables, level: view}]`.
+   uses MetaTables declare `access.branches: [{repository: MetaTables, policy: reader}]`
+   (workflow API `3.0.0`; the platform refuses `2.3.0` files and `level:` entries).
    Every deployed resource that reads or writes the tables (FastAPI,
    `harness_agent` and others) has a deploy step with `needs: [migrate]`. A failed
    migration blocks the rollout.
@@ -252,11 +269,12 @@ Read `docs/operations/recovery-and-observability.md`.
   module (see [Provider placement](#provider-placement)), preserving its provider
   identity and applied revision history. Do not edit files in `site-packages`.
 - If reservation fails with `namespace_not_found` (403), create the namespace and
-  grant the Job `editor`, as in step 3. With `namespace_access_required`, an owner
-  the error lists grants the `caller_user_uid` `editor` on the namespace, or adds it
-  to a Team that holds it. With `namespace_required`, set the table's namespace.
-  With `table_not_editable`, an owner of the table or its namespace grants `editor`.
-  Do not change code or physical names to get around it.
+  grant the Job `editor`, as in step 3. `namespace_access_required` is expected on a
+  new application's first run: an owner the error lists grants the `caller_user_uid`
+  `editor` on the namespace, or adds it to a Team that holds it, then the Job is
+  re-run. With `namespace_required`, set the table's namespace. With
+  `table_not_editable`, an owner of the table or its namespace grants `editor`. Do
+  not change code or physical names to get around it.
 - If reservation fails otherwise, compare provider scope and physical identities
   before changing code. Do not create a second catalog row for the same table.
 - If Alembic succeeds but finalization fails, physical DDL may already be

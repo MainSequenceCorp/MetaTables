@@ -2,10 +2,12 @@
 
 Status: Accepted.
 
-Implementation status: implemented on development. Non-container tests pass; the
-container database suites and the MetaTables Admin's Access panels are pending. The
-user guides are [Ownership, roles, and inheritance](../../security/ownership-and-sharing.md)
-and the [actions and roles](../../security/permissions.md).
+Implementation status: implemented on development, in the API and in the MetaTables
+Admin's Access panels. Non-container tests pass. The container matrix passes on SQLite;
+on PostgreSQL, TimescaleDB, SQL Server and MySQL one runtime-bootstrap test fails, as it
+did before this change. Hosted deployment is pending. The user guides are
+[Ownership, roles, and inheritance](../../security/ownership-and-sharing.md) and the
+[actions and roles](../../security/permissions.md).
 
 Owner: MetaTables API, with client and Admin consumers.
 

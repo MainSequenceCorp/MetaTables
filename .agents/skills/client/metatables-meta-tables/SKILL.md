@@ -58,7 +58,7 @@ contract. Preserve the user's existing authorization and scope.
 
 A UID is catalog identity. An optional identifier is unique in the connected catalog.
 A physical binding is DataSource + schema + table name. A catalog
-namespace groups resources and grants; it is not a SQL schema. Contract hashes
+namespace groups tables for access: a role on it applies to every table in it. It is not a SQL schema. Contract hashes
 are fingerprints, not table identity. See `docs/concepts/identity-and-scope.md`.
 
 ## SQLAlchemy contract rules

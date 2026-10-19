@@ -169,12 +169,14 @@ tables without a namespace.
 
 ### Recommended: one namespace per application
 
-1. A person creates the application's namespace, for example `crm`, and becomes its
-   owner.
-2. They grant `editor` to the migration Job's workload User and `data_writer` to the
-   workload Users that only read and write rows, or grant these roles to Teams they
-   belong to that contain those workloads.
-3. The migration Job creates and migrates the application's tables in `crm`.
+1. Before the first push, a person creates the application's namespace, for example
+   `crm`, and becomes its owner.
+2. Pushing the workflow file creates the workload Users. The owner grants `editor` to
+   the migration Job's workload User and `data_writer` to the workload Users that only
+   read and write rows, or grants these roles to a Team they belong to that contains
+   those workloads.
+3. The migration Job creates and migrates the application's tables in `crm`. If its
+   first run came before step 2, re-run it.
 
 This needs no Organization admin. A Team is optional: it saves granting again when a
 workload User changes. Teams are Organization-wide and a workload reaches only its
