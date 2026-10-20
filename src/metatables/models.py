@@ -25,7 +25,6 @@ from mainsequence.client.base import (
     BaseObjectOrm,
     BasePydanticModel,
     LabelableObjectMixin,
-    ShareableObjectMixin,
 )
 from mainsequence.client.exceptions import raise_for_response
 from mainsequence.client.utils import (
@@ -1398,7 +1397,7 @@ class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
 
 
 class MetaTable(
-    _AccessRoles, BasePydanticModel, LabelableObjectMixin, ShareableObjectMixin, _MetaTablesBaseObjectOrm,
+    _AccessRoles, BasePydanticModel, LabelableObjectMixin, _MetaTablesBaseObjectOrm,
 ):
     _request_detail_action = pin_api_endpoint(LabelableObjectMixin._request_detail_action)
 

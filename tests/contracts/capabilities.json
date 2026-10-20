@@ -376,42 +376,6 @@
     },
     {
       "model": "MetaTable",
-      "method": "add_team_to_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "add_team_to_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "add_to_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "add_to_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
       "method": "allowed_actions",
       "defined_by": "_AccessRoles",
       "status": "tested",
@@ -450,24 +414,6 @@
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
       ]
-    },
-    {
-      "model": "MetaTable",
-      "method": "can_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "can_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
     },
     {
       "model": "MetaTable",
@@ -873,24 +819,6 @@
     },
     {
       "model": "MetaTable",
-      "method": "list_users_can_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "list_users_can_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
       "method": "patch",
       "defined_by": "MetaTable",
       "status": "tested",
@@ -952,44 +880,8 @@
     },
     {
       "model": "MetaTable",
-      "method": "remove_from_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "remove_from_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
       "method": "remove_label",
       "defined_by": "LabelableObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "remove_team_from_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "remove_team_from_view",
-      "defined_by": "PermissionManagedObjectMixin",
       "status": "unsupported",
       "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
       "routes": [],
@@ -1062,24 +954,6 @@
       "defined_by": "BaseObjectOrm",
       "status": "internal",
       "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "users_can_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "MetaTable",
-      "method": "users_can_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
       "routes": [],
       "tests": []
     },
@@ -1356,42 +1230,6 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "add_team_to_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "add_team_to_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "add_to_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "add_to_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "allowed_actions",
       "defined_by": "_AccessRoles",
       "status": "tested",
@@ -1430,24 +1268,6 @@
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
       ]
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "can_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "can_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
     },
     {
       "model": "TimeIndexMetaTable",
@@ -1987,24 +1807,6 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "list_users_can_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "list_users_can_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "map_columns_to_df",
       "defined_by": "TimeIndexMetaTable",
       "status": "implemented",
@@ -2084,44 +1886,8 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "remove_from_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "remove_from_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "remove_label",
       "defined_by": "LabelableObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "remove_team_from_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "remove_team_from_view",
-      "defined_by": "PermissionManagedObjectMixin",
       "status": "unsupported",
       "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
       "routes": [],
@@ -2212,24 +1978,6 @@
       "tests": [
         "tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled"
       ]
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "users_can_edit",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
-    },
-    {
-      "model": "TimeIndexMetaTable",
-      "method": "users_can_view",
-      "defined_by": "PermissionManagedObjectMixin",
-      "status": "unsupported",
-      "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
-      "routes": [],
-      "tests": []
     },
     {
       "model": "TimeIndexMetaTable",

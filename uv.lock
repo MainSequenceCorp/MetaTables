@@ -820,7 +820,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.29"
+version = "9.0.30"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -842,9 +842,9 @@ dependencies = [
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/81/63/c6c283e00c6271620cd08e609a77a16ec4fc1b4123531b3f49e4091ec1ec/mainsequence-9.0.29.tar.gz", hash = "sha256:6fbae318f137f09c0409d46c81ea52d13259db43b42970d34b79aecf03e6606c", size = 399022, upload-time = "2026-10-18T22:17:31.661Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/25/e63fa76b7cea1a9f10056e71f6aa0fdd294493dd673f8a5383b5a6faae8f/mainsequence-9.0.30.tar.gz", hash = "sha256:50e5dfacf33bcd0dfbfb44249498e4107dbf3591cb5a1337d547a79ad771a710", size = 397987, upload-time = "2026-10-19T06:41:03.299Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/84/c7/48cd8ac01dcdd715fae8c65099d7dfabbb450d4573faa1a6b81268e95955/mainsequence-9.0.29-py3-none-any.whl", hash = "sha256:085dd65c51b95c3634d49db8ae67dfbbb926905e2b7c57e0fd654ba64bb7dcc4", size = 317092, upload-time = "2026-10-18T22:17:29.733Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/43/142c4910c13370fb21d2c4417307f63c14574af0f2b0478ab24517b1e01e/mainsequence-9.0.30-py3-none-any.whl", hash = "sha256:32c94c68725fa1dccf5db713be71afe041478d0c799f4f8f67c7e93f172c302c", size = 316024, upload-time = "2026-10-19T06:41:01.519Z" },
 ]
 
 [package.optional-dependencies]
