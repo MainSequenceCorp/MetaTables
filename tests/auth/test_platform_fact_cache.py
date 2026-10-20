@@ -23,7 +23,11 @@ def hosted_request():
 
 @pytest.fixture
 def caller(monkeypatch):
-    """The developer's facts; hosted callers' facts arrive with each verified assertion."""
+    """The developer's facts; hosted callers' facts arrive with each verified assertion.
+
+    Developer-mode admission keeps the platform's admin flag; Local mode's operator is
+    always admin, so it cannot show the flag's expiry."""
+    from mainsequence import code_repository_context
     from mainsequence.client.models_user import User
 
     user, team = uuid4(), uuid4()
@@ -35,7 +39,9 @@ def caller(monkeypatch):
         return current
     monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(lookup))
     monkeypatch.setattr(User, "get_logged_user", classmethod(lambda cls: proofs.append(cls)))
-    state = RuntimeState(config=RuntimeConfig(local_mode=True), identity=LocalIdentity(user),
+    monkeypatch.setattr(code_repository_context, "get_code_repository_context",
+                        lambda: SimpleNamespace(organization_environment_uid=None))
+    state = RuntimeState(config=RuntimeConfig(local_mode=False, developer_mode=True), identity=LocalIdentity(user),
                          actor_facts_cache=PlatformCache(clock=lambda: now[0]))
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(runtime=state)),
                           state=SimpleNamespace())
@@ -58,7 +64,7 @@ def test_facts_last_one_hour_without_sliding_expiry(caller):
     fresh = boundary.admit_request(f.request)
     assert not fresh.is_admin and fresh.active_team_uids == frozenset()
     assert len(f.calls) == 2
-    assert f.proofs == []  # Local admission never consults request identity.
+    assert f.proofs == []  # SDK-session admission never consults request identity.
 
 
 @pytest.mark.parametrize("failure", ["inactive", "wrong_user", "missing_facts", "unavailable"])

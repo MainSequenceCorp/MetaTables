@@ -706,6 +706,18 @@ def trusted_platform_admin_for_runtime_lifecycle(monkeypatch):
     monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True))
 
 
+def test_local_operator_administers_the_runtime_without_platform_admin(bootstrap_client, monkeypatch):
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), False))
+    client, path, _ = bootstrap_client
+    bootstrap = client.get("/runtime-context/").json()["bootstrap"]
+    assert bootstrap["can_configure"] is True
+    assert bootstrap["candidate"]["configuration"]["path"] == str(path)
+    response = client.post("/runtime-bootstrap/migrate/")
+    assert response.status_code == 200, response.text
+    assert response.json()["active"] is True
+    assert client.get("/caller/").json()["is_admin"] is True
+
+
 def test_the_catalog_pool_holds_serving_concurrency_connections(bootstrap_client):
     client, _, _ = bootstrap_client
     assert client.post("/runtime-bootstrap/migrate/").status_code == 200

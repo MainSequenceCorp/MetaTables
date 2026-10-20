@@ -9,14 +9,16 @@ creates its application's namespace on its first run, and the people who manage 
 Job manage that namespace's access. Nobody needs to become an Organization admin to
 deploy an application or maintain its tables.
 
-The API enforces this model in both local and hosted runtimes. The Admin UI and
+The API enforces this model in both local and hosted runtimes. In Local mode the person
+running the API administers their own SQLite runtime and holds every action, whatever
+their platform admin flag. The Admin UI and
 Python client use the same access endpoints. [ADR 0024](../adr/api/0024-namespace-and-table-access-roles.md)
 records the role model; [ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md)
 records the separation from application administration.
 
 **Applications run Alembic through the client using their environment database login.**
 Direct database connections and general client-side Alembic execution remain blocked.
-Admins initialize and upgrade MetaTables system tables in Local Settings; a hosted
+The local operator initializes and upgrades MetaTables system tables in Local Settings; a hosted
 deployment's migration Job does so for its declared runtime database.
 
 ## Who owns each decision

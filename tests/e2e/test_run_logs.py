@@ -168,6 +168,7 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
         response = restarted.get(url, params={"event": "example.produced"})
         assert len(response.json()["rows"]) == 4
     # As an ordinary person: admins hold every action (ADR 0024).
+    monkeypatch.setattr("metatables.api.app.auth.boundary.local_operator_is_admin", lambda state: False)
     f.state.actor_facts_cache.seed(f.state.identity.user_uid, (frozenset(), False), expires_at=float("inf"))
     with f.state.bootstrap.factory() as session:
         GrantRepository(session).revoke_table_grant(
@@ -177,7 +178,7 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
     assert f.http.get(url, params={**query, "cursor": page["next_cursor"]}).status_code == 404
 
 
-def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app):
+def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app, monkeypatch):
     f = log_app
     standalone = start(f)
     emit(f, standalone, "standalone.produced")
@@ -229,6 +230,7 @@ def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app):
     assert rest.status_code == 200 and rest.json()["rows"][0]["run_uid"] == root.uid
     assert f.http.get(url, params={"run_uid": standalone.uid}).status_code == 422
     # As an ordinary person: admins hold every action (ADR 0024).
+    monkeypatch.setattr("metatables.api.app.auth.boundary.local_operator_is_admin", lambda state: False)
     f.state.actor_facts_cache.seed(f.state.identity.user_uid, (frozenset(), False), expires_at=float("inf"))
     with f.state.bootstrap.factory() as session:
         GrantRepository(session).revoke_table_grant(table_uid=upstream_table, principal_kind="user",

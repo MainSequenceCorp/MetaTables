@@ -27,9 +27,8 @@ from metatables.api.backend.persistence.models import DataSource
 def local_store(database: Path, configuration: Path):
     deployment = DeploymentConfiguration.load(configuration)
     deployment.require_development()
+    # The local catalog and its key directory belong to the operator; no platform admin flag.
     identity = resolve_sdk_user_identity()
-    if not identity.actor_facts or not identity.actor_facts[1]:
-        raise RuntimeError("Credential administration requires platform admin access.")
     if not database.is_absolute() or not database.is_file():
         raise RuntimeError("Choose the existing local catalog's absolute database path.")
     from metatables.api.backend.backends.registry import engine_descriptor

@@ -228,10 +228,13 @@ def test_failed_import_validation_rolls_back_new_credentials(vault, monkeypatch)
         assert session.scalar(select(DataSource)).configuration["password_secret_uid"] == str(uid)
 
 
-def test_credential_cli_requires_admin_before_accessing_store(vault, tmp_path, monkeypatch):
+def test_credential_cli_opens_the_local_store_without_platform_admin(vault, tmp_path, monkeypatch):
     from metatables.api.app.credential_admin import local_store
+    uid = save(vault)
     configuration = tmp_path / "configuration.yaml"
-    configuration.write_text("local_mode_available: true\n")
-    monkeypatch.setattr("metatables.api.app.credential_admin.resolve_sdk_user_identity", lambda: SimpleNamespace(actor_facts=(frozenset(), False)))
-    with pytest.raises(RuntimeError, match="admin access"), local_store(vault.database, configuration):
-        pytest.fail("Nonadmin opened the store")
+    configuration.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: keys\n")
+    monkeypatch.setattr("metatables.api.app.credential_admin.resolve_sdk_user_identity",
+                        lambda: SimpleNamespace(user_uid=vault.user, actor_facts=(frozenset(), False)))
+    with local_store(vault.database, configuration) as (store, factory, user):
+        assert user == vault.user
+        assert store.resolve(uid, "database_password") == "  private-password  "

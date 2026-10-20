@@ -464,6 +464,7 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
             grant.access_level = 'data_viewer'
         session.commit()
     # As an ordinary person: admins hold every action (ADR 0024).
+    monkeypatch.setattr('metatables.api.app.auth.boundary.local_operator_is_admin', lambda state: False)
     runtime.actor_facts_cache.seed(runtime.identity.user_uid, (frozenset(), False), expires_at=float('inf'))
     with pytest.raises(Exception):
         setup_metatables()
