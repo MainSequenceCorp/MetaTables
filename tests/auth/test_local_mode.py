@@ -167,7 +167,9 @@ def test_shared_api_accepts_clients_from_any_checkout_and_api_commits(monkeypatc
 
 
 def as_person(monkeypatch, client=None):
-    """Continue as an ordinary person: admins hold every action (ADR 0024)."""
+    """Continue as an ordinary person, as developer-mode admission would admit them:
+    admins hold every action (ADR 0024) and the local operator is always one."""
+    monkeypatch.setattr("metatables.api.app.auth.boundary.local_operator_is_admin", lambda state: False)
     monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), False))
     if client is not None:
         client.app.state.runtime.actor_facts_cache._values.clear()

@@ -441,7 +441,7 @@ def test_offline_and_explicit_url_authoring_do_not_require_api(providers, tmp_pa
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
-def test_connection_checks_provider_identity_and_all_catalog_writers(api_runtime, providers):
+def test_connection_checks_provider_identity_and_all_catalog_writers(api_runtime, providers, monkeypatch):
     import requests
 
     from metatables import MetaTable
@@ -469,6 +469,7 @@ def test_connection_checks_provider_identity_and_all_catalog_writers(api_runtime
                                                  principal_uid=runtime.identity.user_uid, role="editor")
         session.commit()
     # As an ordinary person: admins hold every action (ADR 0024).
+    monkeypatch.setattr("metatables.api.app.auth.boundary.local_operator_is_admin", lambda state: False)
     runtime.actor_facts_cache.seed(runtime.identity.user_uid, (frozenset(), False), expires_at=float("inf"))
     denied = requests.post(url, headers=headers, json={}, timeout=5)
     assert denied.status_code == 403 and "uri" not in denied.json()

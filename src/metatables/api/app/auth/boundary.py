@@ -49,6 +49,12 @@ def workload_checker(uid: str) -> Callable[[], bool]:
     return check
 
 
+def local_operator_is_admin(state: RuntimeState) -> bool:
+    """Local mode serves only its operator's own SQLite runtime, so they administer it
+    whatever their platform admin flag. Developer mode keeps the platform's flag."""
+    return state.config.local_mode
+
+
 def admit_request(request: Request) -> AdmittedCaller:
     # The first dependency of nearly every route: the request's first step on a route thread.
     thread_started()
@@ -65,7 +71,8 @@ def admit_request(request: Request) -> AdmittedCaller:
             state.identity.user_uid, lambda: sdk_actor_facts(state.identity.user_uid),
         )
         return AdmittedCaller(
-            user_uid=state.identity.user_uid, active_team_uids=teams, is_admin=admin,
+            user_uid=state.identity.user_uid, active_team_uids=teams,
+            is_admin=local_operator_is_admin(state) or admin,
             environment_uid=UUID(environment_uid) if environment_uid else None,
         )
     caller = logged_user()

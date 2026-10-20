@@ -28,9 +28,14 @@ never grant or revoke roles. A workload creates a namespace only by registering 
 into a free name, and then holds `editor` on it. They use the roles granted to them or
 to their Teams.
 
-Initial runtime setup must check the platform admin fact before the application
-catalog exists. Configuring a pending database does not make the first caller an
-admin.
+In Local mode the operator, the SDK identity running the local API, is the admin of
+that runtime for every row above, whatever their platform admin flag: the SQLite file,
+its catalog and its local credentials are theirs. This includes setting up the
+runtime and the `metatables credentials` commands.
+
+Hosted runtime setup belongs to the deployment's migration Job; Settings and the API
+check the platform admin fact. Configuring a pending database does not make the first
+caller an admin.
 
 ## Namespace actions and roles
 
