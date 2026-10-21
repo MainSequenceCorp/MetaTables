@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from collections.abc import Callable
+from contextlib import nullcontext
 from time import perf_counter
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -35,7 +37,10 @@ from metatables.api.backend.domain.label_rules import LabelInvariantError, norma
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.data_source_provider import DataSourceProvider
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
-from metatables.api.backend.operations.finalize_managed import contract_from_physical_snapshot
+from metatables.api.backend.operations.finalize_managed import (
+    contract_from_physical_snapshot,
+    foreign_key_target_names,
+)
 from metatables.api.backend.operations.register_catalog import time_index_spec_from_contract
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
@@ -178,15 +183,21 @@ def finalize_managed(
     rows = []
     eligible = []
     source_uid = None
+    # One query each for the whole batch, never one per table: an unchanged
+    # provider pays a round trip per statement (MetaTables #63).
+    tables = {table.uid: table for table in session.scalars(
+        select(MetaTable).where(MetaTable.uid.in_(requested)).order_by(MetaTable.uid).with_for_update())}
+    migratable = set(session.scalars(select(MetaTable.uid).where(
+        MetaTable.uid.in_(list(tables)), GrantRepository.table_access_predicate(actor, "tables.migrate"))))
+    specializations = {row.meta_table_uid: row for row in session.scalars(
+        select(TimeIndexTable).where(TimeIndexTable.meta_table_uid.in_(list(tables))))}
     for uid in requested:
-        table = session.get(MetaTable, uid, with_for_update=True)
-        if (
-            table is None or not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.migrate")
-        ):
+        table = tables.get(uid)
+        if table is None or uid not in migratable:
             rows.append(_row(None, uid, error={"code": "meta_table_not_found", "detail": "MetaTable was not found."}))
             continue
         previous = table.provisioning_status
-        specialization = session.get(TimeIndexTable, uid)
+        specialization = specializations.get(uid)
         if source_uid is None:
             source_uid = table.data_source_uid
         if source_uid != table.data_source_uid or (
@@ -226,6 +237,16 @@ def finalize_managed(
             logger.info("Managed finalization: physical inspection of %s tables took %.3fs",
                         len(eligible), perf_counter() - inspection_started)
     projections = load_contract_projections(session, [uid for uid, *_ in eligible])
+    # Foreign-key targets and their key columns are read once for the batch (#63).
+    registered = defaultdict(list)
+    names = set().union(*(foreign_key_target_names(snapshot) for snapshot in snapshots.values()
+                          if isinstance(snapshot, dict)))
+    if names:
+        for target in session.scalars(select(MetaTable).where(
+                MetaTable.data_source_uid == source_uid, MetaTable.physical_table_name.in_(names))):
+            registered[target.physical_table_name].append(target)
+    shapes = {}
+    reconcile_started, written = perf_counter(), 0
     for uid, table, previous, specialization in eligible:
         try:
             snapshot = snapshots[(table.physical_schema, table.physical_table_name)]
@@ -258,65 +279,72 @@ def finalize_managed(
                                     "detail": "The table's owner is a role the MetaTables login can't use."}))
             continue
         try:
-            with session.begin_nested():
-                authored = (payload.authored_metadata or {}).get(uid)
-                contract = contract_from_physical_snapshot(
-                    session=session, table=table, snapshot=snapshot,
-                    authored_metadata=authored.model_dump() if authored else None,
+            authored = (payload.authored_metadata or {}).get(uid)
+            contract = contract_from_physical_snapshot(
+                session=session, table=table, snapshot=snapshot,
+                authored_metadata=authored.model_dump() if authored else None, registered=registered,
+            )
+            targets = resolved_foreign_key_targets(
+                session, data_source_uid=table.data_source_uid, contract=contract,
+                source_table_uid=uid, shapes=shapes,
+            )
+            replace_projection = not contract_projection_matches(projections[uid], contract, targets)
+            updates = {
+                "contract_version": contract["version"],
+                "physical_schema": contract["physical"]["schema"] or table.physical_schema,
+                "provisioning_status": "active",
+                "protect_from_deletion": True,
+            }
+            if authored is not None and authored.description and authored.description.strip():
+                updates["description"] = authored.description
+            if not same_contract_state(table.table_contract, contract):
+                updates["table_contract"] = contract
+            if not same_contract_state(table.introspection_snapshot, snapshot):
+                updates["introspection_snapshot"] = snapshot
+            authoring = contract.get("authoring") or {}
+            has_time_profile = (
+                contract.get("table_kind") == "time_indexed"
+                or isinstance(authoring, dict) and isinstance(authoring.get("time_indexed"), dict)
+            )
+            new_specialization = None
+            if specialization is None and has_time_profile:
+                spec = time_index_spec_from_contract({}, contract)
+                new_specialization = TimeIndexTable(
+                    meta_table_uid=uid,
+                    time_index_name=spec.time_index_name,
+                    index_names=list(spec.index_names),
+                    storage_layout=spec.normalized_layout(),
+                    cadence=spec.cadence,
                 )
-                targets = resolved_foreign_key_targets(
-                    session, data_source_uid=table.data_source_uid, contract=contract,
-                    source_table_uid=uid,
-                )
-                replace_projection = not contract_projection_matches(projections[uid], contract, targets)
+                updates["kind"] = "time_index"
+            if "alembic_revision" in payload.model_fields_set:
+                updates["alembic_revision"] = payload.alembic_revision
+            if version_root is not None and uid != version_root:
+                updates["alembic_version_meta_table_uid"] = version_root
+            # Do not dirty equal-valued rows: pre-flush hooks see assignments
+            # before SQLAlchemy decides whether they need an UPDATE.
+            changes = {field: value for field, value in updates.items() if getattr(table, field) != value}
+            labels = authored.labels if authored is not None else None
+            # Only a table with catalog writes needs a savepoint (two round trips).
+            writes = bool(replace_projection or changes or labels or new_specialization is not None)
+            written += writes
+            with session.begin_nested() if writes else nullcontext():
                 if replace_projection:
+                    shapes.clear()
                     session.execute(delete(MetaTableForeignKey).where(MetaTableForeignKey.source_table_uid == uid))
                     session.execute(delete(MetaTableIndex).where(MetaTableIndex.meta_table_uid == uid))
                     session.execute(delete(MetaTableColumn).where(MetaTableColumn.meta_table_uid == uid))
                     session.flush()
-                updates = {
-                    "contract_version": contract["version"],
-                    "physical_schema": contract["physical"]["schema"] or table.physical_schema,
-                    "provisioning_status": "active",
-                    "protect_from_deletion": True,
-                }
-                if authored is not None:
-                    if authored.description and authored.description.strip():
-                        updates["description"] = authored.description
-                    if authored.labels:
-                        LabelRepository(session).mutate_target(
-                            kind="meta_table", target_uid=uid, mode="replace",
-                            names=authored.labels, created_by_user_uid=actor.user_uid,
-                        )
-                if not same_contract_state(table.table_contract, contract):
-                    updates["table_contract"] = contract
-                if not same_contract_state(table.introspection_snapshot, snapshot):
-                    updates["introspection_snapshot"] = snapshot
-                authoring = contract.get("authoring") or {}
-                has_time_profile = (
-                    contract.get("table_kind") == "time_indexed"
-                    or isinstance(authoring, dict) and isinstance(authoring.get("time_indexed"), dict)
-                )
-                if specialization is None and has_time_profile:
-                    spec = time_index_spec_from_contract({}, contract)
-                    specialization = TimeIndexTable(
-                        meta_table_uid=uid,
-                        time_index_name=spec.time_index_name,
-                        index_names=list(spec.index_names),
-                        storage_layout=spec.normalized_layout(),
-                        cadence=spec.cadence,
+                if labels:
+                    LabelRepository(session).mutate_target(
+                        kind="meta_table", target_uid=uid, mode="replace",
+                        names=labels, created_by_user_uid=actor.user_uid,
                     )
+                if new_specialization is not None:
+                    specialization = new_specialization
                     session.add(specialization)
-                    updates["kind"] = "time_index"
-                if "alembic_revision" in payload.model_fields_set:
-                    updates["alembic_revision"] = payload.alembic_revision
-                if version_root is not None and uid != version_root:
-                    updates["alembic_version_meta_table_uid"] = version_root
-                # Do not dirty equal-valued rows: pre-flush hooks see assignments
-                # before SQLAlchemy decides whether they need an UPDATE.
-                for field, value in updates.items():
-                    if getattr(table, field) != value:
-                        setattr(table, field, value)
+                for field, value in changes.items():
+                    setattr(table, field, value)
                 convert_time_index_table(source, table, specialization, convert=make_hypertable)
                 if replace_projection:
                     materialize_contract_projection(
@@ -345,11 +373,17 @@ def finalize_managed(
                 },
             ))
             continue
+    logger.info("Managed finalization: reconciling %s tables (%s with catalog writes) took %.3fs",
+                len(eligible), written, perf_counter() - reconcile_started)
+    commit_started = perf_counter()
     try:
         session.commit()
     except (IntegrityError, SQLAlchemyError) as exc:
         session.rollback()
         raise HTTPException(status_code=503, detail="MetaTables catalog is unavailable.") from exc
+    finally:
+        logger.info("Managed finalization: commit and security refresh took %.3fs",
+                    perf_counter() - commit_started)
     by_uid = {row["meta_table_uid"]: row for row in rows}
     rows = [by_uid[str(uid)] for uid in requested]
     finalized_count = sum(row["finalized"] for row in rows)

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import inspect, or_, select
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.contracts.table_contracts import normalize_table_contract
@@ -14,11 +14,25 @@ from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.persistence.models import MetaTable
 
 
+def foreign_key_target_names(snapshot: Mapping[str, Any]) -> set[str]:
+    """The physical table names a snapshot's foreign keys reference."""
+    return {
+        str(item.get("target_table_name") or "")
+        for item in snapshot.get("constraints") or ()
+        if isinstance(item, Mapping) and item.get("constraint_type") == "f"
+    }
+
+
 def contract_from_physical_snapshot(
     *, session: Session, table: MetaTable, snapshot: Mapping[str, Any],
     authored_metadata: Mapping[str, Any] | None = None,
+    registered: Mapping[str, list[MetaTable]] | None = None,
 ) -> dict[str, Any]:
-    """Use physical column, index, and FK facts; preserve declared semantic metadata."""
+    """Use physical column, index, and FK facts; preserve declared semantic metadata.
+
+    ``registered`` holds the DataSource's MetaTables by physical name, read once for
+    a batch; without it each foreign key's target is read here.
+    """
     schema = str(snapshot.get("schema_name") or table.physical_schema or "").strip()
     name = str(snapshot.get("table_name") or table.physical_table_name or "").strip()
     if name != table.physical_table_name or (table.physical_schema and schema != table.physical_schema):
@@ -83,14 +97,23 @@ def contract_from_physical_snapshot(
         target_name = str(item.get("target_table_name") or "")
         # A reserved row may store an empty schema while the DataSource's
         # default schema is only known after physical introspection.
-        schema_predicate = MetaTable.physical_schema == target_schema
-        if target_schema == schema:
-            schema_predicate = or_(schema_predicate, MetaTable.physical_schema == "")
-        targets = list(session.scalars(select(MetaTable).where(
-            MetaTable.data_source_uid == table.data_source_uid,
-            schema_predicate,
-            MetaTable.physical_table_name == target_name,
-        )))
+        if registered is None:
+            schema_predicate = MetaTable.physical_schema == target_schema
+            if target_schema == schema:
+                schema_predicate = or_(schema_predicate, MetaTable.physical_schema == "")
+            targets = list(session.scalars(select(MetaTable).where(
+                MetaTable.data_source_uid == table.data_source_uid,
+                schema_predicate,
+                MetaTable.physical_table_name == target_name,
+            )))
+        else:
+            targets = [
+                candidate for candidate in registered.get(target_name, ())
+                if candidate.data_source_uid == table.data_source_uid
+                and (candidate.physical_schema == target_schema
+                     or target_schema == schema and candidate.physical_schema == "")
+                and not inspect(candidate).was_deleted and candidate not in session.deleted
+            ]
         if len(targets) != 1:
             raise CatalogInvariantError("Physical foreign-key target is not uniquely registered")
         target = targets[0]
