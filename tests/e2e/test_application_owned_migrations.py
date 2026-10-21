@@ -193,16 +193,21 @@ def test_runtime_context_lookups_do_not_grow_with_unbound_models(
     api_runtime, tmp_path, monkeypatch
 ):
     # A migration Job imports unbound models; it asks the API for their DataSource
-    # once, however many models the provider has (MetaTables #63).
-    from mainsequence.client import utils
+    # once, however many models the provider has, and an already-current run makes
+    # the same requests for one model as for five (MetaTables #63).
+    import re
+    from collections import Counter
 
-    send, lookups = utils.make_request, []
+    import requests
 
-    def counted(*args, **kwargs):
-        lookups.append(str(kwargs.get("url", "")).rstrip("/").endswith("/runtime-context"))
-        return send(*args, **kwargs)
+    send, requested = requests.Session.request, []
 
-    monkeypatch.setattr(utils, "make_request", counted)
+    def counted(self, method, url, *args, **kwargs):
+        path = str(url).split("?")[0].rstrip("/")
+        requested.append(f"{method} {re.sub(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', '{uid}', path)}")
+        return send(self, method, url, *args, **kwargs)
+
+    monkeypatch.setattr(requests.Session, "request", counted)
     monkeypatch.syspath_prepend(str(tmp_path / "src"))
     names, counts = ("narrow_ledger", "wide_ledger"), {}
     try:
@@ -211,14 +216,16 @@ def test_runtime_context_lookups_do_not_grow_with_unbound_models(
             author(importlib.import_module(f"{name}.migrations").migration)
             for run in ("first", "repeat"):
                 forget([name])
-                lookups.clear()
+                requested.clear()
                 result = run_migration(f"{name}.migrations:migration")
                 assert result["ok"] and result["migrated"] is (run == "first")
                 assert len(result["meta_table_uids"]) == models
-                counts[name, run] = sum(lookups)
+                counts[name, run] = Counter(requested)
     finally:
         forget(names)
-    assert counts == {(name, run): 1 for name in names for run in ("first", "repeat")}
+    for key, made in counts.items():
+        assert sum(n for request, n in made.items() if request.endswith("/runtime-context")) == 1, key
+    assert counts["narrow_ledger", "repeat"] == counts["wide_ledger", "repeat"]
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)

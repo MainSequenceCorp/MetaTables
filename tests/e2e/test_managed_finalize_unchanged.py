@@ -318,3 +318,72 @@ def test_failed_authored_metadata_finalization_rolls_back_and_retries(finalized,
         assert session.get(MetaTable, uid).description == "Retry table description"
     assert finalized.finalize().status_code == 200
     assert finalized.statements == []
+
+
+def _unchanged_finalize_statements(tmp_path, count):
+    """Catalog statements of an unchanged finalization of ``count`` tables, each but the
+    first holding a foreign key to the first."""
+    from sqlalchemy import create_engine
+
+    engine = create_engine(f"sqlite:///{tmp_path / f'catalog-{count}.sqlite'}")
+    Base.metadata.create_all(engine)
+    user, source, uids, snapshots = uuid4(), uuid4(), [], {}
+    for position in range(count):
+        name = f"t{position}"
+        snapshots[name] = {
+            "schema_name": "public", "table_name": name, "owner_reachable": True,
+            "columns": [{"name": "id", "data_type": "integer", "backend_type": "integer",
+                         "nullable": False, "ordinal_position": 1},
+                        {"name": "parent", "data_type": "integer", "backend_type": "integer",
+                         "nullable": True, "ordinal_position": 2}],
+            "indexes": [], "constraints": [{"constraint_type": "p", "source_columns": ["id"]}],
+        }
+        if position:
+            snapshots[name]["constraints"].append({
+                "constraint_type": "f", "name": f"{name}_parent", "source_columns": ["parent"],
+                "target_schema_name": "public", "target_table_name": "t0", "target_columns": ["id"]})
+    with Session(engine) as session:
+        for name in snapshots:
+            table = CatalogRepository(session).register_table(TableRegistration(
+                data_source_uid=source, physical_table_name=name,
+                management_mode="platform_managed", schema_management_mode="alembic_managed",
+                provisioning_status="reserved", migration_provider_key="example:data",
+                migration_package="example", migration_namespace="data",
+                table_contract={"physical": {}, "columns": [{"name": "id", "data_type": "integer"}],
+                                "indexes": [], "foreign_keys": []},
+            ))
+            uids.append(str(table.uid))
+            GrantRepository(session).set_table_grant(table_uid=table.uid, principal_kind="user",
+                                                     principal_uid=user, role="owner")
+        session.commit()
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+
+    def session_override():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[catalog_session] = session_override
+    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user)
+    app.dependency_overrides[managed_finalize.data_source_provider] = lambda: SimpleNamespace(
+        get=lambda uid: SimpleNamespace(class_type="postgresql"))
+    app.dependency_overrides[managed_finalize.physical_finalization_introspector] = lambda: (
+        lambda *, source, physical_tables: {(schema, name): deepcopy(snapshots[name])
+                                            for schema, name in physical_tables})
+    try:
+        with TestClient(app) as client:
+            payload = {"meta_table_uids": uids, "migration_provider_key": "example:data"}
+            assert client.post("/meta-tables/finalize-managed/", json=payload).status_code == 200
+            statements.clear()
+            response = client.post("/meta-tables/finalize-managed/", json=payload)
+            assert response.status_code == 200, response.text
+            assert response.json()["finalized_count"] == 0
+            return len(statements)
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_unchanged_finalization_reads_the_catalog_per_batch_not_per_table(tmp_path):
+    """Each statement is a round trip to a remote catalog (MetaTables #63)."""
+    assert _unchanged_finalize_statements(tmp_path, 2) == _unchanged_finalize_statements(tmp_path, 12)

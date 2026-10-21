@@ -220,6 +220,55 @@ def test_team_owned_namespace_survives_workload_replacement(tmp_path):
     engine.dispose()
 
 
+def test_a_refusal_asks_for_current_team_membership_before_it_stands(tmp_path):
+    """A day-old "not a member" answer never refuses registration (#80)."""
+    from dataclasses import replace
+
+    from metatables.api.backend.domain.catalog_rules import CatalogAccessError
+    from metatables.api.backend.persistence.catalog import CatalogRepository
+    from metatables.api.backend.persistence.grants import GrantRepository
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    team = uuid4()
+    job = _workload(workload=True)
+    source = _source(job)
+    asked = []
+
+    def answering(cached, current):
+        """The job as admitted with ``cached`` teams; the platform now says ``current``."""
+        def check(max_age):
+            asked.append(max_age)
+            return frozenset(current)
+        return replace(job, active_team_uids=frozenset(cached), check_teams=check)
+
+    def register(actor, name="ledger__alembic_version"):
+        return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
+                                      allow_new=True, payload=_table_payload(source, "ledger", name))
+
+    with Session(engine) as session:
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger")
+        GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team",
+                                                     principal_uid=team, role="editor")
+        session.commit()
+        # Still not a member: refused after one fresh question.
+        with pytest.raises(CatalogAccessError) as refused:
+            register(answering((), ()))
+        assert refused.value.detail["code"] == "namespace_access_required" and asked == [0]
+        session.rollback()
+        # Added to the Team since the cached answer: accepted on the next run.
+        asked.clear()
+        assert register(answering((), (team,))).created is True and asked == [0]
+        session.commit()
+        # Re-registering the existing table rechecks tables.update the same way.
+        asked.clear()
+        assert register(answering((), (team,))).created is False and asked == [0]
+        # A request the cached answer accepts never asks again.
+        asked.clear()
+        assert register(answering((team,), ()), "ledger__entries").created is True and asked == []
+    engine.dispose()
+
+
 def test_table_refusal_names_owners_only_to_callers_who_see_the_table(tmp_path):
     from metatables.api.backend.domain.catalog_rules import CatalogAccessError
     from metatables.api.backend.persistence.grants import GrantRepository

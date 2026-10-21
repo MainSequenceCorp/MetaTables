@@ -114,7 +114,7 @@ def test_hosted_admin_comes_from_the_assertion_and_teams_from_membership_checks(
     monkeypatch.setattr(User, "get_authenticated_user_details", classmethod(lookup))
     workload, team, other = uuid4(), uuid4(), uuid4()
     granted = frozenset({str(team), str(other)})
-    monkeypatch.setattr(team_membership, "grant_teams", lambda request: granted)
+    monkeypatch.setattr(team_membership, "grant_teams", lambda request, fresh=False: granted)
     asked = []
 
     class Caller:

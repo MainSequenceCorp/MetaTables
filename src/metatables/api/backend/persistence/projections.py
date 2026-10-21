@@ -106,17 +106,25 @@ def _target_for_foreign_key(
 
 
 def _check_target_columns(
-    session: Session, *, foreign_key: dict, target: MetaTable, contract: dict | None = None
+    session: Session, *, foreign_key: dict, target: MetaTable, contract: dict | None = None,
+    shapes: dict | None = None,
 ) -> None:
     if contract is None:
-        columns = [{"name": row.name, "primary_key": row.primary_key, "unique": row.unique}
-                   for row in session.scalars(
-            select(MetaTableColumn)
-            .where(MetaTableColumn.meta_table_uid == target.uid)
-            .order_by(MetaTableColumn.ordinal_position)
-        )]
-        indexes = [index.columns for index in session.scalars(select(MetaTableIndex).where(
-            MetaTableIndex.meta_table_uid == target.uid, MetaTableIndex.unique.__eq__(True)))]
+        shape = shapes.get(target.uid) if shapes is not None else None
+        if shape is None:
+            shape = (
+                [{"name": row.name, "primary_key": row.primary_key, "unique": row.unique}
+                 for row in session.scalars(
+                    select(MetaTableColumn)
+                    .where(MetaTableColumn.meta_table_uid == target.uid)
+                    .order_by(MetaTableColumn.ordinal_position)
+                )],
+                [index.columns for index in session.scalars(select(MetaTableIndex).where(
+                    MetaTableIndex.meta_table_uid == target.uid, MetaTableIndex.unique.__eq__(True)))],
+            )
+            if shapes is not None:
+                shapes[target.uid] = shape
+        columns, indexes = shape
     else:
         # A self-reference must validate against its freshly observed contract,
         # not a damaged projection that this finalization is about to repair.
@@ -151,8 +159,13 @@ def resolved_foreign_key_targets(
     data_source_uid: UUID,
     contract: dict,
     source_table_uid: UUID | None = None,
+    shapes: dict | None = None,
 ) -> list[UUID]:
-    """Preflight all targets before registering the new source table."""
+    """Preflight all targets before registering the new source table.
+
+    ``shapes`` keeps each target's key columns across calls of one request; the
+    caller clears it when it replaces a projection.
+    """
     targets = []
     for foreign_key in contract["foreign_keys"]:
         target = _target_for_foreign_key(
@@ -161,7 +174,8 @@ def resolved_foreign_key_targets(
             foreign_key=foreign_key,
         )
         _check_target_columns(session, foreign_key=foreign_key, target=target,
-                              contract=contract if target.uid == source_table_uid else None)
+                              contract=contract if target.uid == source_table_uid else None,
+                              shapes=shapes)
         targets.append(target.uid)
     return targets
 

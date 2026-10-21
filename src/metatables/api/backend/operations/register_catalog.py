@@ -16,7 +16,7 @@ from metatables.api.backend.domain.catalog_rules import (
     TableRegistration,
     TimeIndexSpec,
 )
-from metatables.api.backend.domain.permission_rules import TrustedActorFacts, is_workload
+from metatables.api.backend.domain.permission_rules import TrustedActorFacts, allowing, is_workload
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -230,10 +230,13 @@ def register_catalog_entry(
         MetaTable.physical_table_name == name,
     ).with_for_update())
     if existing is not None:
-        if not GrantRepository(session).may_access_table(table_uid=existing.uid, actor=actor, action="tables.update"):
+        current = allowing(actor, lambda candidate: GrantRepository(session).may_access_table(
+            table_uid=existing.uid, actor=candidate, action="tables.update"))
+        if current is None:
             requested = payload.get("namespace")
             raise not_editable(session, existing, actor=actor, requested_namespace=(
                 requested.strip().lower() if isinstance(requested, str) else None))
+        actor = current
         if existing.management_mode != management_mode or (existing.kind == "time_index") != time_indexed:
             raise CatalogInvariantError("Existing MetaTable has incompatible kind or management mode")
         if time_index_spec is not None:
@@ -254,8 +257,10 @@ def register_catalog_entry(
     if isinstance(namespace_name, str) and namespace_name.strip():
         requested = namespace_name.strip().lower()
         namespace = session.scalar(select(Namespace).where(Namespace.name == requested))
-        if namespace is not None and not GrantRepository(session).may_access_namespace(
-                namespace_uid=namespace.uid, actor=actor, action="tables.create"):
+        current = actor if namespace is None else allowing(
+            actor, lambda candidate: GrantRepository(session).may_access_namespace(
+                namespace_uid=namespace.uid, actor=candidate, action="tables.create"))
+        if current is None:
             raise CatalogAccessError(
                 "namespace_access_required",
                 f"Caller {caller} lacks tables.create on namespace {requested!r}. Ask an owner of the "
@@ -264,6 +269,7 @@ def register_catalog_entry(
                 caller_user_uid=caller, namespace=requested, action="tables.create",
                 owners=namespace_owners(session, namespace, actor),
             )
+        actor = current
         # A missing namespace is created by whoever registers into it (ADR 0024). A person
         # owns it; a workload gets editor, and the people who manage that workload manage
         # the namespace's access.

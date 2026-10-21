@@ -117,7 +117,11 @@ to. Each pod reuses an answer for 24 hours, so a person removed from a Team can
 keep reading through that Team's grants for up to a day. Writes act on an answer
 at most a minute old. Migration credentials, table deletion, finalization and
 permission changes always ask the platform at once, and a login's database role
-memberships change only on such a fresh answer. A failed check fails the request;
+memberships change only on such a fresh answer. A table registration that would be
+refused asks the platform at once before it refuses, so a workload just added to a
+Team is accepted on its next run. A fresh answer also rereads which Teams the
+grants name, so a Team granted through another API pod counts at once; otherwise a
+pod learns of it within a minute. A failed check fails the request;
 it never counts as "not a member". Local admission resolves facts for the running SDK user,
 whose platform User response must supply `is_organization_admin` and
 `active_team_uids`.
