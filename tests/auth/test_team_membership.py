@@ -44,6 +44,48 @@ def test_grant_teams_are_read_once_and_again_after_a_local_grant_change(monkeypa
     assert len(reads) == 2
 
 
+def test_a_fresh_check_asks_about_teams_granted_on_another_pod(monkeypatch):
+    """A grant written by another pod never bumps this pod's generation (#81)."""
+    from sqlalchemy import insert
+
+    from metatables.api.app.auth import local_actor
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine)
+    monkeypatch.setattr(local_actor, "active_catalog_factory", lambda app: factory)
+    namespace, first, second = uuid4(), uuid4(), uuid4()
+    with factory() as session:
+        session.add(Namespace(uid=namespace, name="shared"))
+        session.flush()
+        session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="team", principal_uid=first,
+                                    access_level="editor"))
+        session.commit()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        runtime=RuntimeState(config=RuntimeConfig(local_mode=False)))))
+    asked = []
+
+    class Caller:
+        def in_teams(self, teams, *, max_age_seconds=None):
+            asked.append((frozenset(teams), max_age_seconds))
+            return set(teams)
+
+    check = team_membership.team_checker(request, Caller())
+    assert check(None) == {first}
+    # Another pod grants a team: plain SQL, so this process sees no ORM commit.
+    with engine.begin() as connection:
+        connection.execute(insert(NamespaceGrant).values(
+            uid=uuid4(), namespace_uid=namespace, principal_kind="team", principal_uid=second,
+            access_level="editor"))
+    assert check(None) == {first}  # Cached for up to GRANT_TEAMS_SECONDS.
+    assert check(0) == {first, second}
+    assert check(0) == {first, second}
+    assert [age for _, age in asked] == [None, None, 0]  # One fresh question per request.
+    assert asked[-1][0] == {str(first), str(second)}
+    # The fresh read refreshed this pod's copy for later requests too.
+    assert team_membership.team_checker(request, Caller())(None) == {first, second}
+
+
 def test_no_catalog_means_no_membership_question(monkeypatch):
     from metatables.api.app.auth import local_actor
 

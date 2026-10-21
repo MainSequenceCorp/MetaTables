@@ -32,6 +32,22 @@ def is_workload(actor: TrustedActorFacts) -> bool:
     return actor.check_workload is not None and actor.check_workload()
 
 
+def allowing(actor: TrustedActorFacts,
+             allowed: Callable[[TrustedActorFacts], bool]) -> TrustedActorFacts | None:
+    """The actor ``allowed`` accepts, or None. Before refusing, asks the platform for the
+    actor's current Team membership: an answer up to a day old must not keep refusing
+    someone just added to a Team (#80). Accepted requests keep the cached answer."""
+    if allowed(actor):
+        return actor
+    if actor.check_teams is None:
+        return None
+    teams = actor.check_teams(0)
+    if teams == actor.active_team_uids:
+        return None
+    current = replace(actor, active_team_uids=teams)
+    return current if allowed(current) else None
+
+
 def current_team_facts(actor: TrustedActorFacts, *, write: bool) -> TrustedActorFacts:
     """The actor for one SQL admission: a write's teams at most a minute old, and at
     most one fresh check however often the admission repeats."""

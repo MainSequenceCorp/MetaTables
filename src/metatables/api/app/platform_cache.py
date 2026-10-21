@@ -7,7 +7,8 @@ from threading import Lock
 from time import monotonic
 
 PLATFORM_FACTS_TTL_SECONDS = 60 * 60
-# Other pods see a new team grant within this time; the pod that wrote it at once.
+# Other pods see a new team grant within this time; the pod that wrote it, and any
+# pod checking membership fresh, at once.
 GRANT_TEAMS_SECONDS = 60
 
 
