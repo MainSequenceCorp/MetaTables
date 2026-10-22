@@ -24,7 +24,7 @@ from metatables.api.backend.persistence.updates import UpdateRepository
 def table_updates_app(tmp_path, stub_source_metadata):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
-    user, team, source = uuid4(), uuid4(), uuid4()
+    user, team, source, branch = uuid4(), uuid4(), uuid4(), uuid4()
     tables, updates = {}, {}
     with Session(engine) as session:
         for name in ('selected', 'other', 'empty', 'hidden', 'hidden_empty', 'relational'):
@@ -48,6 +48,7 @@ def table_updates_app(tmp_path, stub_source_metadata):
                     build_configuration={'configuration_schema_version': 2,
                         'table_updater_class_import_path': {'module': 'example', 'qualname': 'Producer'}},
                     source_code_git_hash='a' * 40,
+                    code_repository_branch_uid=branch if (name, index) == ('selected', 0) else None,
                 )
                 details = session.get(UpdateDetails, update.uid)
                 details.active_update_status = 'E'
@@ -68,7 +69,7 @@ def table_updates_app(tmp_path, stub_source_metadata):
     try:
         with TestClient(app) as http:
             yield SimpleNamespace(http=http, app=app, engine=engine, tables=tables,
-                                  updates=updates, user=user, team=team)
+                                  updates=updates, user=user, team=team, branch=branch)
     finally:
         engine.dispose()
 
@@ -92,6 +93,8 @@ def test_table_updates_returns_only_its_producers_and_native_view_fields(table_u
         assert row['update_details']['update_priority'] == 4
         assert row['build_configuration']['configuration_schema_version'] == 2
         assert row['table_updater_source_code_git_hash'] == 'a' * 40
+    # The declared branch, null when none was recorded (issue #89).
+    assert sorted(row['code_repository_branch_uid'] or '' for row in page['results']) == ['', str(f.branch)]
 
 
 def test_table_updates_pagination_preserves_table_scope(table_updates_app):
@@ -116,7 +119,12 @@ def test_admin_collection_filter_and_table_scoped_route_project_the_same_produce
         'output_table__uid': str(uid), 'limit': 25, 'offset': 0,
     })
     assert scoped.status_code == collection.status_code == 200
-    assert scoped.json() == collection.json()
+    # Only the scoped route adds the declared branch; released clients parse the
+    # collection with extra="forbid" (issue #89).
+    assert all('code_repository_branch_uid' not in row for row in collection.json()['results'])
+    branchless = [{k: v for k, v in row.items() if k != 'code_repository_branch_uid'}
+                  for row in scoped.json()['results']]
+    assert {**scoped.json(), 'results': branchless} == collection.json()
     assert {row['uid'] for row in collection.json()['results']} == f.updates['selected']
     hidden = f.http.get('/time-index-table-updates/', params={'output_table__uid': str(f.tables['hidden'])})
     assert hidden.status_code == 200 and hidden.json()['count'] == 0 and hidden.json()['results'] == []
