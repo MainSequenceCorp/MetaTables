@@ -16,6 +16,9 @@ they fit, and how they join.
    described, including `related` tables that supply join keys.
 3. To show what data exists, use `list_namespaces` for the data areas and their table
    counts, then `list_tables` for one namespace.
+4. To say what writes a time-index table, use `list_table_producers`. Report each
+   producer's `update_hash`, source code and `code_repository_branch_uid`, the branch it
+   declared when first registered, or that none was recorded.
 
 Answer with each table's identifier, namespace, uid and physical name, the columns that
 matter, and the join keys between them. When candidates compete, say which you would use

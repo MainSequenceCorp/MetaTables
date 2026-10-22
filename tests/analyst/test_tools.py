@@ -43,6 +43,16 @@ GRAPHS = {
                    "source_columns": ["isin", "time_index"], "target_columns": ["isin", "time_index"]}],
     },
 }
+PRODUCERS = {
+    "t-prices": [
+        {"uid": f"u-{n}", "update_hash": f"prices_{n}", "code_repository_branch_uid": branch,
+         "table_updater_source_code": "https://git.example.test/prices.py",
+         "table_updater_source_code_git_hash": "a" * 40, "labels": ["daily"],
+         "build_configuration": {"configuration_schema_version": 2},
+         "update_details": {"last_update": "2026-10-03T00:00:00"}, "output_table": TABLES["t-prices"]}
+        for n, branch in enumerate(["b-1", None, "b-1"])
+    ],
+}
 HITS = {
     "bond prices": [("t-prices", ["price"]), ("t-quotes", [])],
     "sovereign debt": [("t-bonds", []), ("t-prices", ["price"])],
@@ -75,6 +85,9 @@ def catalog():
             return {"rows": []}
         if parts[-1] == "schema-graph":
             return GRAPHS.get(parts[1], {"nodes": [], "edges": []})
+        if parts[-1] == "updates":
+            rows = PRODUCERS.get(parts[1], [])
+            return {"count": len(rows), "results": rows[:params["limit"]], "next": None, "previous": None}
         if parts[1] not in TABLES:
             raise RuntimeError("MetaTable not found.")
         return TABLES[parts[1]]
@@ -123,6 +136,29 @@ def test_describe_table_reports_engine_time_coverage_and_keys_both_ways(catalog)
                                         "table_uid": "t-trades", "table_columns": ["isin", "time_index"]}]
     assert ("GET", "/meta-tables/t-prices/schema-graph", {"depth": 1, "include_incoming": "true"}, None) in catalog.calls
     assert analysis.describe_table(catalog.api, "missing") == {"error": "MetaTable not found.", "table_uid": "missing"}
+
+
+def test_list_table_producers_returns_declared_branches_without_configuration(catalog):
+    result = analysis.list_table_producers(catalog.api, "t-prices", limit=2)
+
+    assert (result["table_uid"], result["identifier"], result["supported"]) == ("t-prices", "bond_prices", True)
+    assert result["count"] == 3 and result["truncated"] is True
+    assert [p["code_repository_branch_uid"] for p in result["producers"]] == ["b-1", None]
+    assert result["producers"][0] == {"uid": "u-0", "update_hash": "prices_0", "code_repository_branch_uid": "b-1",
+                                      "source_code": "https://git.example.test/prices.py",
+                                      "source_code_git_hash": "a" * 40, "labels": ["daily"]}
+    assert ("GET", "/meta-tables/t-prices/updates", {"limit": 2}, None) in catalog.calls
+
+    # Only time-index tables have producers; the tool says so instead of reading the route.
+    catalog.calls.clear()
+    assert analysis.list_table_producers(catalog.api, "t-bonds") == {
+        "table_uid": "t-bonds", "identifier": "bonds", "supported": False, "producers": [],
+        "reason": "Only time-index tables have registered producers."}
+    assert [path for _, path, _, _ in catalog.calls] == ["/meta-tables/t-bonds/"]
+    assert analysis.list_table_producers(catalog.api, "missing") == {"error": "MetaTable not found.",
+                                                                     "table_uid": "missing"}
+    with pytest.raises(ValueError):
+        analysis.list_table_producers(catalog.api, "t-prices", limit=101)
 
 
 def test_run_sql_passes_limits_and_points_other_sources_to_preview_rows(catalog):

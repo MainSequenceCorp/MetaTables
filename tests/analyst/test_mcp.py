@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 
 from metatables import analysis
+from metatables.api.backend.persistence.updates import UpdateRepository
 from tests.e2e.test_table_search_api import search_api  # noqa: F401  (fixture)
 
 ACCEPT = {"accept": "application/json, text/event-stream"}
@@ -42,6 +44,37 @@ def test_mcp_serves_the_read_tools_through_the_rest_routes(platform_caller_asser
     assert failed and hidden["error"].startswith("HTTP 404")
     invalid, failed = call(search_api.http, headers, "deep_search", {"phrases": [" "]})
     assert failed and "phrase" in invalid["error"]
+
+
+def test_mcp_lists_producers_with_declared_branches_of_visible_time_index_tables(
+        platform_caller_assertions, search_api):  # noqa: F811
+    branch = uuid4()
+    config = {"configuration_schema_version": 2,
+              "table_updater_class_import_path": {"module": "example", "qualname": "Producer"}}
+    with search_api.factory() as session:
+        for name, update_hash, declared in (("valmer_mx_sovereign_eod", "declared", branch),
+                                            ("valmer_mx_sovereign_eod", "undeclared", None),
+                                            ("secret_bond_prices", "hidden", branch)):
+            UpdateRepository(session).register_update(
+                output_table_uid=search_api.uids[name], update_hash=update_hash,
+                build_configuration=config, code_repository_branch_uid=declared)
+        session.commit()
+    headers = platform_caller_assertions.headers(search_api.user_uid)
+
+    def producers(name):
+        return call(search_api.http, headers, "list_table_producers", {"table_uid": str(search_api.uids[name])})
+
+    listed, failed = producers("valmer_mx_sovereign_eod")
+    assert not failed and listed["supported"] and (listed["count"], listed["truncated"]) == (2, False)
+    assert {p["update_hash"]: p["code_repository_branch_uid"] for p in listed["producers"]} == {
+        "declared": str(branch), "undeclared": None}
+    assert all("build_configuration" not in p and "update_details" not in p for p in listed["producers"])
+    empty, failed = producers("fx_spot")
+    assert not failed and empty["supported"] and (empty["count"], empty["producers"]) == (0, [])
+    relational, failed = producers("ledger_accounts")
+    assert not failed and relational["supported"] is False and relational["producers"] == []
+    hidden, failed = producers("secret_bond_prices")
+    assert failed and hidden["error"].startswith("HTTP 404")
 
 
 def test_mcp_requires_a_verified_caller(platform_caller_assertions, search_api):  # noqa: F811

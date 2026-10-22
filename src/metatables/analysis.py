@@ -20,6 +20,7 @@ MAX_LISTED_TABLES = 500
 MAX_NAMESPACES = 500
 MAX_SQL_ROWS = 1000
 MAX_PREVIEW_ROWS = 200
+MAX_PRODUCERS = 100
 NOT_SELECTED_RUNTIME = "data_source_not_selected_runtime"
 
 Api = Callable[..., Any]
@@ -170,6 +171,38 @@ def describe_table(api: Api, table_uid: str) -> dict[str, Any]:
     }
 
 
+def list_table_producers(api: Api, table_uid: str, *, limit: int = 50) -> dict[str, Any]:
+    """List the registered producers of a time-index table and the branch each declared.
+
+    ``code_repository_branch_uid`` is the branch the SDK reported when the producer was
+    first registered, or None. It is declared provenance: not proof that the producer
+    runs, nor that the branch's project owns the table.
+    """
+    limit = _bounded(limit, "limit", MAX_PRODUCERS)
+    try:
+        table = api("GET", f"/meta-tables/{table_uid}/")
+        identity = {"table_uid": str(table["uid"]), "identifier": table.get("identifier")}
+        if not table.get("time_indexed"):
+            return {**identity, "supported": False, "producers": [],
+                    "reason": "Only time-index tables have registered producers."}
+        page = api("GET", f"/meta-tables/{table_uid}/updates", params={"limit": limit})
+    except Exception as exc:
+        return _error(exc, table_uid=str(table_uid))
+    producers = [
+        {
+            "uid": row["uid"],
+            "update_hash": row["update_hash"],
+            "code_repository_branch_uid": row.get("code_repository_branch_uid"),
+            "source_code": row.get("table_updater_source_code"),
+            "source_code_git_hash": row.get("table_updater_source_code_git_hash"),
+            "labels": list(row.get("labels") or []),
+        }
+        for row in page["results"]
+    ]
+    return {**identity, "supported": True, "producers": producers,
+            "count": page["count"], "truncated": page["count"] > len(producers)}
+
+
 def run_sql(
     api: Api,
     table_uid: str,
@@ -271,6 +304,25 @@ TOOLS: tuple[Tool, ...] = (
             "additionalProperties": False,
         },
         describe_table,
+    ),
+    Tool(
+        "list_table_producers", "List table producers",
+        "List the registered producers (updaters) of one time-index table, with the code "
+        "repository branch each declared when it was first registered "
+        "(code_repository_branch_uid, null when none was recorded). The branch is declared, "
+        "not proof that a producer runs or that its project owns the table; resolve it to a "
+        "project only through platform reads you are allowed to make. Zero producers does "
+        "not mean nobody writes the table.",
+        {
+            "type": "object",
+            "properties": {
+                "table_uid": _TABLE_UID,
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            },
+            "required": ["table_uid"],
+            "additionalProperties": False,
+        },
+        list_table_producers,
     ),
     Tool(
         "list_namespaces", "List namespaces",

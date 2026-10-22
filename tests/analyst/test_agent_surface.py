@@ -19,7 +19,8 @@ from tau_coding.skills import load_skills_with_diagnostics  # noqa: E402
 from metatables import analysis, analyst  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOL_NAMES = ["list_namespaces", "list_tables", "deep_search", "describe_table", "run_sql", "preview_rows"]
+TOOL_NAMES = ["list_namespaces", "list_tables", "deep_search", "describe_table", "list_table_producers",
+              "run_sql", "preview_rows"]
 
 
 def load_extension(**overrides):

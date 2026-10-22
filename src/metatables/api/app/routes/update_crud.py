@@ -108,8 +108,15 @@ def list_table_updates(
         .where(UpdateNode.output_table_uid == table_uid, GrantRepository.table_access_predicate(actor))
         .order_by(UpdateNode.uid)
     )
-    return page_records(request, session, statement, lambda rows: update_payloads(request, session, actor, rows),
-                        limit=limit, offset=offset)
+
+    def serialize(rows):
+        # The branch declared at first registration, on this route only: released clients
+        # parse the shared projection with extra="forbid" (issue #89).
+        return [{**payload, 'code_repository_branch_uid':
+                 str(row.code_repository_branch_uid) if row.code_repository_branch_uid else None}
+                for row, payload in zip(rows, update_payloads(request, session, actor, rows), strict=True)]
+
+    return page_records(request, session, statement, serialize, limit=limit, offset=offset)
 
 
 @router.get('/time-index-table-updates/')
