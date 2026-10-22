@@ -18,6 +18,7 @@ classifiers = [
   "Operating System :: OS Independent",
 ]
 dependencies = [
+  "certifi>=2026.10.19",
   "mainsequence[mcp]>=9.0.29,<10",
   "alembic>=1.18,<2",
   "cachetools",
