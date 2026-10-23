@@ -41,15 +41,15 @@ resources:
     spec:
       source_path: api/tau/main.py
       command_center_icon:
-        path: assets/agents/grid/idle.png
+        path: assets/agents/sequence/assets/metatables/neutral/idle.png
         rendering: color
-        image_rendering: pixelated
+        image_rendering: auto
       command_center_animations:
         poses:
-          thinking: {path: assets/agents/grid/thinking.png}
-          working: {path: assets/agents/grid/working.png}
-          querying: {path: assets/agents/grid/querying.png}
-          error: {path: assets/agents/grid/error.png}
+          thinking: {path: assets/agents/sequence/assets/metatables/neutral/thinking.png}
+          working: {path: assets/agents/sequence/assets/metatables/neutral/working.png}
+          querying: {path: assets/agents/sequence/assets/metatables/neutral/working.png}
+          error: {path: assets/agents/sequence/assets/metatables/neutral/error.png}
         tools:
           - application: metatables
             pose: querying

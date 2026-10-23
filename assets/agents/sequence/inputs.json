@@ -1,0 +1,15 @@
+[
+  {
+    "key": "metatables",
+    "name": "MetaTables Analyst",
+    "action": "Rows scanning",
+    "detail": "Tables \u00b7 relationships \u00b7 queries",
+    "sha256": "ee63bc8bd1b663b08d3fa754e78b03db26347be99bc23b21fa4bf054f26a527e",
+    "short": "MetaTables",
+    "file": "source-assets/metatables.svg",
+    "source": {
+      "project": "MetaTables Analyst",
+      "path": "public/navigation-icon.svg"
+    }
+  }
+]
