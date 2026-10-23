@@ -157,6 +157,10 @@ def describe_table(api: Api, table_uid: str) -> dict[str, Any]:
                 "description": column.get("description"),
                 "nullable": column.get("nullable"),
                 "primary_key": column.get("primary_key"),
+                # Encrypted in the application process (ADR 0025): SQL sees envelopes only.
+                **({"encrypted": True, "encryption_secret": column["encryption"].get("secret"),
+                    "note": "Values are encrypted; SQL cannot read, filter or compare them."}
+                   if isinstance(column.get("encryption"), dict) and column["encryption"].get("secret") else {}),
             }
             for column in sorted(table.get("columns") or [], key=lambda c: c.get("ordinal_position") or 0)
         ],

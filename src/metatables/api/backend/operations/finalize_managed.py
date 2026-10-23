@@ -63,8 +63,12 @@ def contract_from_physical_snapshot(
         prior = prior_columns.get(column_name) or {}
         # Match registration semantics: absent/empty metadata preserves the
         # catalog's descriptions. Authored shape never overrides fresh DDL.
-        prior = {**prior, **{key: value for key, value in authored_columns.get(column_name, {}).items()
+        authored = authored_columns.get(column_name, {})
+        prior = {**prior, **{key: value for key, value in authored.items()
                             if key in {"description", "label", "logical_name"} and value}}
+        # The application's model decides whether a column is encrypted (ADR 0025); an
+        # authored entry without the key keeps the catalog's answer.
+        encryption = authored["encryption"] if "encryption" in authored else prior.get("encryption")
         columns.append({
             "name": column_name,
             "logical_name": prior.get("logical_name"),
@@ -76,6 +80,7 @@ def contract_from_physical_snapshot(
             "ordinal_position": int(item.get("ordinal_position") or index),
             "description": prior.get("description"),
             "label": prior.get("label"),
+            **({"encryption": encryption} if encryption else {}),
         })
     if not columns:
         raise CatalogInvariantError("Physical introspection returned no columns")

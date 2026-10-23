@@ -106,6 +106,22 @@ def _column_list(value: Any, *, field: str, external: bool = False) -> list[str]
     return [normalize(item, field=f"{field}[]") for item in value]
 
 
+def _normalize_encryption(value: Any, *, field: str) -> dict[str, str] | None:
+    """``{"secret": name}`` for an application-encrypted column (ADR 0025), else None."""
+    if value in (None, "", {}):
+        return None
+    if not isinstance(value, Mapping) or set(value) - {"secret"}:
+        raise ContractValidationError(
+            f"{field} must be an object with a 'secret' name.", code="invalid_encryption", field=field,
+        )
+    secret = _required_string(value.get("secret"), field=f"{field}.secret", max_length=255)
+    if "\x00" in secret or any(ch.isspace() for ch in secret):
+        raise ContractValidationError(
+            f"{field}.secret must be a Secret name.", code="invalid_encryption", field=f"{field}.secret",
+        )
+    return {"secret": secret}
+
+
 def _normalize_columns(columns: Any, *, management_mode: str | None) -> list[dict[str, Any]]:
     if not isinstance(columns, list) or not columns:
         raise ContractValidationError(
@@ -173,6 +189,29 @@ def _normalize_columns(columns: Any, *, management_mode: str | None) -> list[dic
             server_default = str(column.get("server_default") or "").strip()
             if server_default:
                 normalized["server_default"] = server_default
+        encryption = _normalize_encryption(column.get("encryption"), field=f"table_contract.columns[{position}].encryption")
+        if encryption is not None:
+            if management_mode == "external_registered":
+                raise ContractValidationError(
+                    "External tables cannot declare encrypted columns.",
+                    code="encrypted_column_external", field=f"table_contract.columns[{position}].encryption",
+                )
+            if data_type.strip().lower() not in {"string", "text"}:
+                raise ContractValidationError(
+                    f"Column {name!r} is encrypted and must be a string column, not {data_type!r}.",
+                    code="encrypted_column_type", field=f"table_contract.columns[{position}].data_type",
+                )
+            reasons = [label for flag, label in (
+                (normalized["primary_key"], "a primary key"), (normalized["unique"], "unique"),
+                (normalized.get("server_default"), "server-defaulted"),
+            ) if flag]
+            if reasons:
+                raise ContractValidationError(
+                    f"Column {name!r} is encrypted and cannot be {', '.join(reasons)}: an encrypted "
+                    "value is random on every write, so equality on it means nothing.",
+                    code="encrypted_column_key", field=f"table_contract.columns[{position}]",
+                )
+            normalized["encryption"] = encryption
         if (
             normalized["primary_key"]
             and normalized["data_type"].strip().lower() == "uuid"
@@ -346,6 +385,20 @@ def normalize_table_contract(
     foreign_keys = _normalize_foreign_keys(
         payload.get("foreign_keys", []), column_names=column_names, external=management_mode == "external_registered"
     )
+    encrypted = {column["name"] for column in columns if column.get("encryption")}
+    if encrypted:
+        for position, index in enumerate(indexes):
+            if encrypted & set(index.get("columns") or ()):
+                raise ContractValidationError(
+                    f"Index {index.get('name') or position} covers an encrypted column.",
+                    code="encrypted_column_indexed", field=f"table_contract.indexes[{position}]",
+                )
+        for position, foreign_key in enumerate(foreign_keys):
+            if encrypted & set(foreign_key.get("source_columns") or ()):
+                raise ContractValidationError(
+                    f"Foreign key {foreign_key.get('name') or position} uses an encrypted column.",
+                    code="encrypted_column_foreign_key", field=f"table_contract.foreign_keys[{position}]",
+                )
     return {
         **dict(payload),
         "version": version,

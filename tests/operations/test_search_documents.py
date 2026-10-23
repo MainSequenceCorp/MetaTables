@@ -17,9 +17,10 @@ from metatables.api.backend.search.ranking import (
 from metatables.api.backend.search.text import terms
 
 
-def column(name, data_type, label=None, description=None, logical_name=None):
+def column(name, data_type, label=None, description=None, logical_name=None, encryption=None):
     return SimpleNamespace(name=name, data_type=data_type, label=label, description=description,
-                           logical_name=logical_name)
+                           logical_name=logical_name,
+                           contract_fragment={"encryption": encryption} if encryption else {})
 
 
 VALMER = render_document(
@@ -65,6 +66,14 @@ def test_document_has_fixed_sections_and_leaves_empty_fields_out():
                                            description=" "))
     assert bare == "# Table\nPhysical table: t"
     assert "Unknown" not in VALMER and "Unknown" not in bare
+
+
+def test_encrypted_columns_say_so_in_the_document():
+    from metatables.api.backend.search.documents import column_line
+
+    line = column_line(column("api_key", "string", "API key", "Broker key.", encryption={"secret": "K"}))
+    assert line == "api_key (string, encrypted: values cannot be read or compared in SQL): API key. Broker key."
+    assert column_line(column("isin", "string")) == "isin (string)"
 
 
 def test_chunks_repeat_the_table_header_and_respect_the_budget():

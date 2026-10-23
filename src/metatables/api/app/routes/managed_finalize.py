@@ -72,6 +72,8 @@ class AuthoredColumnMetadata(BaseModel):
     description: str | None = None
     label: str | None = None
     logical_name: str | None = None
+    # Present (even as null) when the client's model says whether the column is encrypted.
+    encryption: dict[str, Any] | None = None
 
 
 class AuthoredTableMetadata(BaseModel):
@@ -282,7 +284,7 @@ def finalize_managed(
             authored = (payload.authored_metadata or {}).get(uid)
             contract = contract_from_physical_snapshot(
                 session=session, table=table, snapshot=snapshot,
-                authored_metadata=authored.model_dump() if authored else None, registered=registered,
+                authored_metadata=authored.model_dump(exclude_unset=True) if authored else None, registered=registered,
             )
             targets = resolved_foreign_key_targets(
                 session, data_source_uid=table.data_source_uid, contract=contract,

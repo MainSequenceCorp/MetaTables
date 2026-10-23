@@ -24,7 +24,7 @@ SDK_MODULES = frozenset({
 })
 SHARED_MODULES = frozenset({'metatables.local_connection', 'metatables.local_files', 'metatables.sdk_compat', 'metatables.update_configuration_contract',
                            'metatables.transfer_contract', 'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs',
-                           'metatables.storage_layout_contract', 'metatables.analysis'})
+                           'metatables.storage_layout_contract', 'metatables.analysis', 'metatables.envelope_contract'})
 # Read-only platform provenance for initialization and endpoint discovery. These exact
 # identifiers are allowed only at the SDK admission/display/discovery boundary; catalog
 # models, constraints and storage policy remain forbidden from owning them.

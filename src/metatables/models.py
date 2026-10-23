@@ -339,6 +339,15 @@ class MetaTablePhysicalContract(BasePydanticModel):
     model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
 
 
+class ColumnEncryption(BaseModel):
+    """The column is encrypted in the application process (ADR 0025)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    secret: str = Field(..., min_length=1, max_length=255,
+                        description="Name of the Environment Secret holding the application's keyring.")
+
+
 class MetaTableColumnContract(BasePydanticModel):
     name: str = Field(..., description="Physical column name in the MetaTable.")
     data_type: str = Field(..., description="Portable logical column type.")
@@ -380,6 +389,10 @@ class MetaTableColumnContract(BasePydanticModel):
     logical_name: str | None = Field(
         default=None,
         description="Optional logical or semantic column name.",
+    )
+    encryption: ColumnEncryption | None = Field(
+        default=None,
+        description="Set when values are encrypted in the application process (ADR 0025).",
     )
 
     @field_validator("data_type")
@@ -439,6 +452,10 @@ class MetaTableColumnPayload(BasePydanticModel):
     description: str | None = Field(
         default=None,
         description="Optional human-readable column description.",
+    )
+    encryption: ColumnEncryption | None = Field(
+        default=None,
+        description="Set when values are encrypted in the application process (ADR 0025).",
     )
     label: str | None = Field(
         default=None,
@@ -1941,8 +1958,12 @@ class MetaTable(
         statement_timeout_ms: int = 15000,
         timeout=None,
     ) -> dict[str, Any]:
-        """Read this granted table/view using structured inputs, including read-only sources."""
-        return MetaTable._post_action(
+        """Read this granted table/view using structured inputs, including read-only sources.
+
+        Columns encrypted in the application process (ADR 0025) are decrypted when
+        this process can read their Secret; ``undecrypted_columns`` names the rest.
+        """
+        page = MetaTable._post_action(
             f"{self._public_uid()}/read",
             dict(
                 columns=columns,
@@ -1954,6 +1975,12 @@ class MetaTable(
             ),
             timeout=timeout,
         )
+        if isinstance(page, dict) and isinstance(page.get("rows"), list) and self.columns:
+            from .encryption import decrypt_rows
+            undecrypted = decrypt_rows(page["rows"], table=self)
+            if undecrypted:
+                page["undecrypted_columns"] = undecrypted
+        return page
 
     @pin_api_endpoint
     def iter_rows(self, *, columns=None, filters=None, order_by=None, page_size=100,
@@ -2324,6 +2351,23 @@ class TimeIndexTableUpdateDoesNotExist(Exception):
     pass
 
 
+def _hydrated_output_table(table_update: Any) -> Any:
+    """The update's output table with its columns, read once when only its UID is known.
+
+    Encrypted columns (ADR 0025) are found in the catalog's column contracts, so a
+    write must know them before any row leaves the process.
+    """
+    output_table = getattr(table_update, "output_table", None)
+    if output_table is None or isinstance(output_table, str | UUID):
+        uid = output_table if output_table is not None else getattr(table_update, "output_table_uid", None)
+        if uid in (None, ""):
+            return None
+        output_table = TimeIndexMetaTable.get_by_uid(str(uid))
+        if hasattr(table_update, "output_table"):
+            table_update.output_table = output_table
+    return output_table
+
+
 class TimeIndexedProfileDoesNotExist(Exception):
     pass
 
@@ -2353,6 +2397,9 @@ class BaseColumnMetaData(BasePydanticModel):
     )
     label: str | None = Field(None, max_length=250, description="Human‐readable label")
     description: str | None = Field(None, description="Longer description of the column")
+    encryption: dict[str, Any] | None = Field(
+        None, description="Set when values are encrypted in the application process (ADR 0025)."
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -3013,7 +3060,10 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         Each chunk commits independently. Errors carry operation_id, chunk_key,
         and completed_chunks; inspect upload_receipt before replaying uncertainty.
         """
+        from .encryption import encrypt_frame
         from .upload import upload_frame
+        output_table = _hydrated_output_table(table_update)
+        serialized_data_frame = encrypt_frame(serialized_data_frame, table=output_table)
         prepare = None
         if column_dtypes_map is not None:
             prepare = lambda frame: prepare_dataframe_for_remote_write(
@@ -3844,7 +3894,8 @@ class TimeIndexMetaTable(MetaTable):
             index_names=index_names,
         )
 
-        return df
+        from .encryption import decrypt_frame
+        return decrypt_frame(df, table=self)
 
     @classmethod
     @pin_api_endpoint
@@ -3929,8 +3980,10 @@ class TimeIndexMetaTable(MetaTable):
             less_or_equal, columns=columns, page_size=page_size, max_rows=max_rows,
             max_bytes=max_bytes, deadline_seconds=deadline_seconds, **dimensions):
             if rows:
-                yield self.map_columns_to_df(df=pd.DataFrame(rows), column_dtypes_map=dtypes,
-                                            time_index_name=time_name, index_names=index_names)
+                from .encryption import decrypt_frame
+                yield decrypt_frame(self.map_columns_to_df(df=pd.DataFrame(rows), column_dtypes_map=dtypes,
+                                                           time_index_name=time_name, index_names=index_names),
+                                    table=self)
 
     def get_data_between_dates_from_api(
         self,
@@ -3945,7 +3998,12 @@ class TimeIndexMetaTable(MetaTable):
         *, page_size: int = 500, max_rows: int | None = None,
         max_bytes: int | None = None, deadline_seconds: float | None = None,
     ):
-        """Read remote rows through the canonical detail action."""
+        """Read remote rows through the canonical detail action.
+
+        Columns encrypted in the application process (ADR 0025) are decrypted when
+        this process can read their Secret; ``frame.attrs["undecrypted_columns"]``
+        names the rest.
+        """
         url = self.get_object_url() + f"/{self._public_uid()}/get-data-between-dates-from-remote/"
         dimension_payload = self._build_dimension_payload(
             dimension_filters=dimension_filters,
@@ -3953,7 +4011,7 @@ class TimeIndexMetaTable(MetaTable):
             dimension_range_map=dimension_range_map,
         )
 
-        return self._get_data_between_dates_common(
+        frame = self._get_data_between_dates_common(
             url=url,
             page_size=page_size, max_rows=max_rows, max_bytes=max_bytes, deadline_seconds=deadline_seconds,
             start_date=start_date,
@@ -3966,6 +4024,8 @@ class TimeIndexMetaTable(MetaTable):
             columns=columns,
             table_update_uid=None,
         )
+        from .encryption import decrypt_frame
+        return decrypt_frame(frame, table=self)
 
     @classmethod
     def get_data_between_dates_from_table_update(
@@ -3992,7 +4052,7 @@ class TimeIndexMetaTable(MetaTable):
         url = cls.get_object_url() + "/get-data-between-dates-from-table-update/"
         dimension_range_map = cls._normalize_dimension_range_map(dimension_range_map)
 
-        return cls._get_data_between_dates_common(
+        frame, table = cls._get_data_between_dates_common(
             url=url,
             page_size=page_size, max_rows=max_rows, max_bytes=max_bytes, deadline_seconds=deadline_seconds,
             start_date=start_date,
@@ -4005,6 +4065,10 @@ class TimeIndexMetaTable(MetaTable):
             columns=columns,
             table_update_uid=table_update_uid,
         )
+        if table is not None:
+            from .encryption import decrypt_frame
+            frame = decrypt_frame(frame, table=table)
+        return frame, table
 
 
 class BaseUpdateStatistics(BaseModel):

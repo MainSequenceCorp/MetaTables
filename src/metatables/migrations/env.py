@@ -68,10 +68,20 @@ def run_mainsequence_alembic_env(
             compare_to,
         )
 
+    def render_item(type_, obj, autogen_context):
+        # An encrypted column is plain text in the database (ADR 0025); the revision
+        # never needs the client's type or its Secret.
+        from metatables.encryption import EncryptedString
+
+        if type_ == "type" and isinstance(obj, EncryptedString):
+            return "sa.Text()"
+        return False
+
     def configure_kwargs(connection=None) -> dict[str, Any]:
         migration = migration_provider()
         return {
             "target_metadata": migration.target_metadata,
+            "render_item": render_item,
             "version_table": migration.version_table,
             "version_table_schema": context.config.attributes.get("metatables_version_table_schema", None if connection is not None and connection.dialect.name == "sqlite" else migration.version_table_schema),
             "include_schemas": uses_named_schemas(),

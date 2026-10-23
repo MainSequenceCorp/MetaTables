@@ -6,6 +6,9 @@ from importlib import import_module
 
 _LAZY_IMPORTS = {
     "DataSourceResolutionError": (".runtime_contract", "DataSourceResolutionError"),
+    "EncryptedString": (".encryption", "EncryptedString"),
+    "EncryptionError": (".encryption", "EncryptionError"),
+    "decrypt_values": (".encryption", "decrypt_values"),
     "configure_local_client": (".local_connection", "configure_local_client"),
     "get_runtime_status": (".runtime", "get_runtime_status"),
     "initialize_runtime": (".runtime", "initialize_runtime"),
@@ -146,6 +149,7 @@ _CLIENT_EXPORTS = (
     'MetaTableImpactNode',
     'MetaTableMigrationConnection',
     'MetaTableMigrationConnectionRequest',
+    'ColumnEncryption',
     'MetaTableColumnContract',
     'MetaTableColumnPayload',
     'Namespace',

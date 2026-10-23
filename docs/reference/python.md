@@ -13,6 +13,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `BaseConfiguration` | `metatables.updaters.configuration` | class |
 | `BaseUpdateStatistics` | `metatables.models` | class |
 | `COMPILED_SQL_V1` | `metatables` | constant |
+| `ColumnEncryption` | `metatables.models` | class |
 | `ColumnMetaData` | `metatables.models` | class |
 | `DEFAULT_ALEMBIC_PROVIDER_REFERENCE` | `metatables` | constant |
 | `DEFAULT_ALEMBIC_VERSION_COLUMN_NAME` | `metatables` | constant |
@@ -23,6 +24,8 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `DEFAULT_PLATFORM_MANAGED_PROVISIONING` | `metatables` | constant |
 | `DataSource` | `metatables.models` | class |
 | `DataSourceResolutionError` | `metatables.runtime_contract` | class |
+| `EncryptedString` | `metatables.encryption` | class |
+| `EncryptionError` | `metatables.encryption` | class |
 | `LastUpdateIndexTimePayload` | `metatables.models` | class |
 | `LastUpdateMultiIndexStatsPayload` | `metatables.models` | class |
 | `ManagedMetaTableCollectionCreateRow` | `metatables.models` | class |
@@ -96,6 +99,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `combine_index_min_max_stats` | `metatables.models` | function |
 | `compute_metatable_contract_hash` | `metatables.sqlalchemy_contracts` | function |
 | `configure_local_client` | `metatables.local_connection` | function |
+| `decrypt_values` | `metatables.encryption` | function |
 | `external_registered_registration_request_from_sqlalchemy_model` | `metatables.sqlalchemy_contracts` | function |
 | `get_index_progress_chunk_stats` | `metatables.models` | function |
 | `get_runtime_status` | `metatables.runtime` | function |

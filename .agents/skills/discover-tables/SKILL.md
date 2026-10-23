@@ -20,6 +20,10 @@ they fit, and how they join.
    producer's `update_hash`, source code and `code_repository_branch_uid`, the branch it
    declared when first registered, or that none was recorded.
 
+A column marked `encrypted` holds values encrypted by the application that owns the
+table; nobody reads them through MetaTables. Say so when it matters, and never suggest
+querying, filtering or comparing it.
+
 Answer with each table's identifier, namespace, uid and physical name, the columns that
 matter, and the join keys between them. When candidates compete, say which you would use
 and why. When nothing fits, say so.

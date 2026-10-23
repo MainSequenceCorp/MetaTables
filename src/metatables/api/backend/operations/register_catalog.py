@@ -60,6 +60,11 @@ def time_index_spec_from_contract(
     columns = {item["name"]: item for item in contract["columns"]}
     if not set(names) <= set(columns):
         raise CatalogInvariantError("Time-index columns must exist in table_contract")
+    encrypted = [name for name in names if columns[name].get("encryption")]
+    if encrypted:
+        raise CatalogInvariantError(
+            f"Time-index columns cannot be encrypted: {encrypted} (ADR 0025)"
+        )
     return TimeIndexSpec(
         time_index_name=time_name,
         index_names=tuple(names),
@@ -131,19 +136,25 @@ def update_descriptive_metadata(session: Session, table: MetaTable, *, payload: 
         )
     incoming = {column["name"]: column for column in contract.get("columns") or ()}
     current = table.table_contract or {}
+    # A registration that declares a column encrypted (ADR 0025) marks it; one that
+    # does not, such as an updater's dtype map, leaves the mark alone. Only the
+    # application's migration (finalization) clears it.
     columns = [
-        {**column, **{key: incoming[column.get("name")][key] for key in DESCRIPTIVE_COLUMN_FIELDS
+        {**column, **{key: incoming[column.get("name")][key] for key in (*DESCRIPTIVE_COLUMN_FIELDS, "encryption")
                       if incoming.get(column.get("name"), {}).get(key)}}
         for column in current.get("columns") or ()
     ]
     if columns == list(current.get("columns") or ()):
         return
     table.table_contract = {**current, "columns": columns}
+    fragments = {column["name"]: column for column in columns}
     for row in session.scalars(select(MetaTableColumn).where(MetaTableColumn.meta_table_uid == table.uid)):
         for key in DESCRIPTIVE_COLUMN_FIELDS:
             value = incoming.get(row.name, {}).get(key)
             if value:
                 setattr(row, key, value)
+        if incoming.get(row.name, {}).get("encryption") and fragments[row.name] != row.contract_fragment:
+            row.contract_fragment = fragments[row.name]
     session.flush()
 
 

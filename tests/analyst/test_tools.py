@@ -18,7 +18,9 @@ def table(uid, identifier, *, namespace="markets", time_indexed=False, schema="p
         "data_source": {"uid": "source-1", "class_type": "timescale"},
         "columns": [{"name": "price", "data_type": "float64", "ordinal_position": 2},
                     {"name": "time_index", "data_type": "datetime", "ordinal_position": 1,
-                     "description": "UTC close"}],
+                     "description": "UTC close"},
+                    *([{"name": "api_key", "data_type": "string", "ordinal_position": 3,
+                        "encryption": {"secret": "BONDS_KEY"}}] if identifier == "bonds" else [])],
         "time_indexed_profile": {
             "time_index_name": "time_index", "index_names": ["time_index", "isin"], "cadence": "1d",
             "earliest_index_value": "2024-01-02T00:00:00", "last_time_index_value": "2026-10-03T00:00:00",
@@ -136,6 +138,14 @@ def test_describe_table_reports_engine_time_coverage_and_keys_both_ways(catalog)
                                         "table_uid": "t-trades", "table_columns": ["isin", "time_index"]}]
     assert ("GET", "/meta-tables/t-prices/schema-graph", {"depth": 1, "include_incoming": "true"}, None) in catalog.calls
     assert analysis.describe_table(catalog.api, "missing") == {"error": "MetaTable not found.", "table_uid": "missing"}
+
+
+def test_describe_table_marks_columns_encrypted_in_the_application(catalog):
+    columns = {c["name"]: c for c in analysis.describe_table(catalog.api, "t-bonds")["columns"]}
+    assert columns["api_key"]["encrypted"] is True
+    assert columns["api_key"]["encryption_secret"] == "BONDS_KEY"
+    assert "cannot read, filter or compare" in columns["api_key"]["note"]
+    assert "encrypted" not in columns["price"]
 
 
 def test_list_table_producers_returns_declared_branches_without_configuration(catalog):

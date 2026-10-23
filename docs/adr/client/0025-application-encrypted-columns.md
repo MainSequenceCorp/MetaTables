@@ -1,9 +1,14 @@
 # ADR 0025: Application-encrypted columns
 
-Status: Proposed. This record is the analysis and the proposed design; nothing is
-implemented.
+Status: Accepted.
 
-Implementation status: not started.
+Implementation status: implemented on development. `metatables.EncryptedString`,
+contract extraction and the compiled-SQL, frame and row paths in the client; the
+catalog's column contract, finalization, the plaintext guard on uploads, table
+responses, search documents and `describe_table` in the API; the `metatables
+encryption` commands; the Analyst skills. Verified on the SQLite runtime
+(`tests/e2e/test_encrypted_columns.py`) and in unit tests; the container engine
+matrix, the Admin's lock mark and a hosted deployment are pending.
 
 Owner: MetaTables client, which encrypts and decrypts. The API records the column's
 protection in the catalog and never holds a key. The Analyst and the Admin show the
@@ -101,8 +106,9 @@ class Account(PlatformManagedMetaTable, Base):
         policy: value_reader
   ```
 
-- Alembic emits `TEXT` (`NVARCHAR(MAX)` on SQL Server). Autogeneration sees an ordinary
-  text column, so revisions stay reviewable.
+- The column is `TEXT` on every engine; the envelope is ASCII. Autogeneration renders
+  the column as `sa.Text()`, so revisions stay plain and reviewable and never import
+  the type.
 - Only text values are accepted. An application that protects structured data
   serializes it first. `None` stays `NULL`.
 - The column cannot be a primary key, a unique key, a foreign key, a time index, a
@@ -157,10 +163,10 @@ The Secret's value is a keyring, so rotation never needs a migration:
 
 | Path | Behavior |
 | --- | --- |
-| ORM and compiled SQL through the model's column | The type encrypts bound values and decrypts result columns of that type. The compiler applies the type's bind processing, so `where(accounts.c.api_key == x)` encrypts `x` (and matches nothing, by design). |
-| Frame writes (`insert_data_into_table`, upserts, updaters) | The client reads the table's column contracts it already fetches, encrypts the protected columns of the frame before upload and refuses a frame that carries a protected column it cannot encrypt. |
+| ORM and compiled SQL through the model's column | The type encrypts bound values and decrypts result columns of that type. The compiler applies the type's bind processing on every dialect, so `where(accounts.c.api_key == x)` encrypts `x` (and matches nothing, by design). |
+| Frame writes (`insert_data_into_table`, upserts, updaters) | The client reads the table's column contracts it already fetches, encrypts the protected columns of the frame before upload and refuses a frame that carries a protected column it cannot encrypt. The API's upload route refuses plaintext in an encrypted column, so an older client cannot write one in the clear. |
 | Frame and row reads (`read_rows`, `get_data_between_dates`, updater inputs) | Decrypts protected columns when the process can read the Secret; otherwise returns the envelope unchanged and marks the column as undecrypted in the result's metadata, so a reader without the Secret still gets the rest of the row. |
-| Raw SQL (`run_query`, `execute_operation` with hand-written SQL) | Returns envelopes. `metatables.decrypt_values(values, secret=...)` decrypts a column of a result by hand. |
+| Raw SQL (`run_query`, `execute_operation`) | Returns envelopes as the API sends them. `metatables.decrypt_values(values, secret=..., table=..., column=...)` decrypts a column of a result by hand. |
 | Local mode | The same: the client reads the Secret as the developer through the SDK. Tests inject a keyring without the platform. |
 
 ### What the API, the Admin and the Analyst do
@@ -226,7 +232,7 @@ decision, not part of this one.
 
 ## Verification
 
-When implemented, the proof is:
+The proof is:
 
 - the API, given a protected column, stores the contract and refuses the forbidden
   roles (key, index, grain, default), and no API route or log carries a key;
