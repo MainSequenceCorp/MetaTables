@@ -21,6 +21,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import Column as _Column
+from sqlalchemy import event as _event
 from sqlalchemy.types import Text, TypeDecorator
 
 from .envelope_contract import (
@@ -212,6 +214,19 @@ class EncryptedString(TypeDecorator):
 
     def __repr__(self) -> str:
         return f"EncryptedString(secret={self.secret!r})"
+
+
+def _bind_on_attach(column, table):
+    """Bind the type to its column whenever SQLAlchemy attaches the column to a table.
+
+    This does not depend on the platform mixins' table hook, so models built by
+    other mixins (ms-markets) or plain ``Table`` objects are bound too.
+    """
+    if isinstance(getattr(column, "type", None), EncryptedString) and getattr(table, "name", None):
+        column.type.bind_to(str(table.name), str(column.name))
+
+
+_event.listen(_Column, "after_parent_attach", _bind_on_attach)
 
 
 # --- Keyring resolution -------------------------------------------------------------

@@ -147,6 +147,15 @@ def test_model_contract_records_encryption_and_binds_the_type_to_its_column():
     assert payload["encryption"] == {"secret": SECRET}
 
 
+def test_type_binds_to_its_column_without_the_platform_mixins():
+    from sqlalchemy import Column, Table
+
+    table = Table("plain_table", MetaData(), Column("id", Integer, primary_key=True),
+                  Column("token", EncryptedString(secret=SECRET)))
+    assert table.c.token.type.context == "plain_table.token"
+    assert EncryptedString(secret=SECRET).context is None
+
+
 def test_type_encrypts_on_bind_and_decrypts_on_result_for_every_dialect(keyrings):
     column_type = Account.__table__.c.api_key.type
     for dialect in (postgresql.dialect(), sqlite.dialect()):
