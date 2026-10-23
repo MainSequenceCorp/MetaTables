@@ -65,6 +65,22 @@ def physical_chunk_writer() -> Callable[..., TimeIndexWriteSnapshot]:
     return write_time_index_chunk
 
 
+def _refuse_plaintext(session, *, table_uid, records) -> None:
+    """An encrypted column (ADR 0025) accepts envelopes only; the API never sees a key."""
+    from metatables.envelope_contract import is_envelope
+    encrypted = [name for name, fragment in session.execute(
+        select(MetaTableColumn.name, MetaTableColumn.contract_fragment)
+        .where(MetaTableColumn.meta_table_uid == table_uid)
+    ) if (fragment or {}).get("encryption")]
+    for name in encrypted:
+        if any(row.get(name) is not None and not is_envelope(row.get(name)) for row in records):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "plaintext_in_encrypted_column", "column": name,
+                        "message": f"Column {name!r} is encrypted; the client must encrypt it before upload."},
+            )
+
+
 def _decode_chunk(encoded: str) -> list[dict]:
     from metatables.transfer_contract import DEFAULT_LIMITS, remaining_seconds
     remaining_seconds()
@@ -149,6 +165,7 @@ def insert_data_into_table(
         column_types = dict(session.execute(select(MetaTableColumn.name, MetaTableColumn.data_type).where(MetaTableColumn.meta_table_uid == table.uid)).all())
         allowed_columns = tuple(column_types)
         records = [coerce_record(row, column_types) for row in records]
+        _refuse_plaintext(session, table_uid=table.uid, records=records)
         snapshot = physical_write(
             source=source,
             physical_schema=table.physical_schema,

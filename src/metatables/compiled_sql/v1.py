@@ -121,6 +121,11 @@ def compile_sqlalchemy_statement(
     )
     parameter_types = _compiled_sqlalchemy_parameter_types(compiled)
     parameters = dict(compiled.params)
+    # Values bound to an EncryptedString leave the process encrypted on every dialect (ADR 0025).
+    from metatables.encryption import EncryptedString
+    for name, bind in getattr(compiled, "binds", {}).items():
+        if isinstance(bind.type, EncryptedString) and name in parameters:
+            parameters[name] = bind.type.process_bind_param(parameters[name], compiled.dialect)
     if dialect in {"sqlite", "mysql", "mssql"}:
         from datetime import datetime, timezone
         for name, processor in compiled._bind_processors.items():

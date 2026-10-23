@@ -389,3 +389,45 @@ def test_namespace_refusals_name_the_missing_step(tmp_path):
             register(job, None)
         assert outside.value.detail["code"] == "namespace_required"
     engine.dispose()
+
+
+def test_reregistration_sets_the_encryption_mark_and_never_clears_it(tmp_path):
+    """An application's model marks a column encrypted (ADR 0025); an updater's dtype
+    map re-registers without the key and must not strip it. Only finalization clears."""
+    from metatables.api.backend.persistence.models import MetaTableColumn
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    actor = TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset())
+    source = _source(actor)
+
+    def payload(api_key_column):
+        return {
+            "data_source_uid": str(source.uid), "management_mode": "platform_managed",
+            "physical_table_name": "vault__credential", "identifier": "vault.credential",
+            "table_contract": {"physical": {}, "columns": [
+                {"name": "id", "data_type": "int64", "primary_key": True}, api_key_column,
+            ]},
+        }
+
+    def register(body):
+        return register_catalog_entry(session=session, actor=actor, source=source, payload=body,
+                                      time_indexed=False, allow_new=True)
+
+    def mark():
+        row = session.scalar(select(MetaTableColumn).where(MetaTableColumn.meta_table_uid == table.uid,
+                                                           MetaTableColumn.name == "api_key"))
+        contract = next(c for c in table.table_contract["columns"] if c["name"] == "api_key")
+        return contract.get("encryption"), row.contract_fragment.get("encryption")
+
+    with Session(engine) as session:
+        table = register(payload({"name": "api_key", "data_type": "string"})).table
+        session.commit()
+        assert mark() == (None, None)
+        register(payload({"name": "api_key", "data_type": "string", "encryption": {"secret": "VAULT_KEY"}}))
+        session.commit()
+        assert mark() == ({"secret": "VAULT_KEY"}, {"secret": "VAULT_KEY"})
+        register(payload({"name": "api_key", "data_type": "string"}))
+        session.commit()
+        assert mark() == ({"secret": "VAULT_KEY"}, {"secret": "VAULT_KEY"})
+    engine.dispose()

@@ -155,3 +155,51 @@ def test_sqlalchemy_comment_and_doc_fill_only_missing_descriptions() -> None:
     assert platform_managed_registration_request_from_sqlalchemy_model(
         Quote, data_source_uid="00000000-0000-0000-0000-000000000001"
     ).description == "Top-of-book quotes."
+
+
+def _encrypted(**extra) -> dict:
+    return {"name": "api_key", "data_type": "string", "encryption": {"secret": "LEDGER_DATA_KEY"}, **extra}
+
+
+def test_encrypted_columns_are_kept_and_refused_where_equality_matters() -> None:
+    contract = _contract()
+    contract["columns"].append(_encrypted())
+    normalized = normalize_table_contract(contract, management_mode="alembic_managed")
+    assert normalized["columns"][-1]["encryption"] == {"secret": "LEDGER_DATA_KEY"}
+    assert "encryption" not in normalized["columns"][0]
+
+    for column, code in (
+        (_encrypted(primary_key=True), "encrypted_column_key"),
+        (_encrypted(unique=True), "encrypted_column_key"),
+        (_encrypted(server_default="'x'"), "encrypted_column_key"),
+        (_encrypted(data_type="float64"), "encrypted_column_type"),
+        ({"name": "api_key", "data_type": "string", "encryption": {"secret": " "}}, "required"),
+        ({"name": "api_key", "data_type": "string", "encryption": {"key": "x"}}, "invalid_encryption"),
+        ({"name": "api_key", "data_type": "string", "encryption": "LEDGER"}, "invalid_encryption"),
+    ):
+        contract = _contract()
+        contract["columns"].append(column)
+        with pytest.raises(ContractValidationError) as captured:
+            normalize_table_contract(contract, management_mode="alembic_managed")
+        assert captured.value.code == code, column
+
+    contract = _contract()
+    contract["columns"].append(_encrypted())
+    contract["indexes"].append({"name": "by_key", "columns": ["api_key"]})
+    with pytest.raises(ContractValidationError) as indexed:
+        normalize_table_contract(contract, management_mode="alembic_managed")
+    assert indexed.value.code == "encrypted_column_indexed"
+
+    contract = _contract()
+    contract["columns"].append(_encrypted())
+    contract["foreign_keys"] = [{"source_columns": ["api_key"], "target_meta_table_uid": str(uuid4()),
+                                 "target_columns": ["uid"]}]
+    with pytest.raises(ContractValidationError) as referencing:
+        normalize_table_contract(contract, management_mode="alembic_managed")
+    assert referencing.value.code == "encrypted_column_foreign_key"
+
+    contract = _contract()
+    contract["columns"].append(_encrypted())
+    with pytest.raises(ContractValidationError) as external:
+        normalize_table_contract(contract, management_mode="external_registered")
+    assert external.value.code == "encrypted_column_external"

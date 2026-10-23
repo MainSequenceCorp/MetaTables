@@ -173,6 +173,13 @@ The Admin Security page reads `GET /security/database-permissions/` to show call
 SQL admission, pending synchronization, policy coverage for active tables, and the
 last security check.
 This admin-only read does not repair permissions or resolve credential Secrets.
+
+Grants decide who reads a row, never who reads a password inside it. A column an
+application declares as `EncryptedString` is encrypted in the application process
+with a key that is one Environment Secret per application; the API, the Admin, the
+Analyst, SQL and the database see envelopes only, and admins are no exception. See
+[protect a column](../client/define-and-migrate-tables.md#protect-a-column-with-application-encryption)
+and [ADR 0025](../adr/client/0025-application-encrypted-columns.md).
 It reports durable catalog state; it does not audit native grants changed outside
 MetaTables. SQLite uses a connection authorizer rather than database roles.
 

@@ -196,7 +196,9 @@ class PlatformManagedMetaTable:
 
         from sqlalchemy import Table
 
-        return Table(str(name), metadata, *table_items, **kwargs)
+        table = Table(str(name), metadata, *table_items, **kwargs)
+        _bind_encrypted_columns(table)
+        return table
 
     @classmethod
     def build_registration_request(
@@ -368,6 +370,7 @@ class PlatformTimeIndexMetaTable(PlatformManagedMetaTable):
 
         table = Table(str(name), metadata, *table_items, **kwargs)
         _ensure_time_index_unique_grain_index(table=table, index_names=index_names)
+        _bind_encrypted_columns(table, index_names=index_names)
         return table
 
     @classmethod
@@ -1152,6 +1155,43 @@ def _iter_columns(table: Any) -> list[Any]:
     return list(columns)
 
 
+def _bind_encrypted_columns(table: Any, *, index_names: Sequence[str] = ()) -> None:
+    """Bind each EncryptedString to its column and refuse it where equality matters (ADR 0025)."""
+    from metatables.encryption import EncryptedString
+
+    for column in _iter_columns(table):
+        if not isinstance(column.type, EncryptedString):
+            continue
+        if str(column.name) in {str(name) for name in index_names}:
+            raise ValueError(
+                f"Column {column.name!r} is encrypted and cannot be the time index or a grain column."
+            )
+        column.type.bind_to(str(table.name), str(column.name))
+
+
+def _column_encryption(column: Any) -> dict[str, str] | None:
+    from metatables.encryption import EncryptedString
+
+    column_type = getattr(column, "type", None)
+    if not isinstance(column_type, EncryptedString):
+        return None
+    reasons = []
+    if getattr(column, "primary_key", False):
+        reasons.append("a primary key")
+    if getattr(column, "unique", False):
+        reasons.append("unique")
+    if getattr(column, "foreign_keys", None):
+        reasons.append("a foreign key")
+    if getattr(column, "server_default", None) is not None:
+        reasons.append("server-defaulted")
+    if reasons:
+        raise ValueError(
+            f"Column {column.name!r} is encrypted and cannot be {', '.join(reasons)}: "
+            "an encrypted value is random on every write, so equality on it means nothing."
+        )
+    return {"secret": column_type.secret}
+
+
 def _column_contract(column: Any, *, ordinal_position: int) -> MetaTableColumnContract:
     type_contract = _column_type_contract(column)
     info = getattr(column, "info", None)
@@ -1176,13 +1216,18 @@ def _column_contract(column: Any, *, ordinal_position: int) -> MetaTableColumnCo
         description=info.get("description") or getattr(column, "comment", None) or getattr(column, "doc", None),
         label=info.get("label"),
         logical_name=info.get("logical_name"),
+        encryption=_column_encryption(column),
     )
 
 
 def _column_type_contract(column: Any) -> dict[str, str]:
+    from metatables.encryption import EncryptedString
+
     column_type = getattr(column, "type", None)
     if column_type is None:
         raise ValueError(f"Column {column.name!r} does not expose a SQLAlchemy type.")
+    if isinstance(column_type, EncryptedString):
+        return {"data_type": "string", "backend_type": "TEXT"}
 
     data_type = sqlalchemy_type_to_token(column_type, remote=True)
     backend_type = sqlalchemy_backend_type(column_type, data_type)

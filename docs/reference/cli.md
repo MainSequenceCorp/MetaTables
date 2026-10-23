@@ -15,6 +15,9 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables credentials initialize` | --database, --configuration | Initialize the local key after explicit catalog migrations. |
 | `metatables credentials remove-unused` | uid, --database, --configuration | Delete one unreferenced local credential; never deletes an SDK Secret. |
 | `metatables credentials rotate-key` | key_id, --database, --configuration, --batch-size | Resume local key rotation; keep old keys for retained backups. |
+| `metatables encryption new-keyring` | --key-id | Print a fresh keyring to store as the application's key Secret. |
+| `metatables encryption re-encrypt` | --table, --batch-size, --dry-run | Rewrite every value under the active key; resumable, rewrites only rows under old keys. |
+| `metatables encryption rotate` | secret, --from-file, --key-id | Print the keyring with a new active key added; old keys stay for reads until re-encryption. |
 | `metatables init` | --local, --configuration | Enable local development in this application's Git checkout. |
 | `metatables meta-table delete` | uid, --timeout |  |
 | `metatables meta-table detail` | uid, --timeout |  |

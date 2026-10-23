@@ -31,6 +31,7 @@ MetaTable = _ModelProxy("MetaTable")
 TimeIndexMetaTable = _ModelProxy("TimeIndexMetaTable")
 TimeIndexTableUpdate = _ModelProxy("TimeIndexTableUpdate")
 
+from .encryption import encryption
 from .filters import build_cli_model_filter_rows, parse_cli_model_filters
 from .migrations import migrations
 
@@ -45,6 +46,7 @@ app.add_typer(time_index_table, name="time-index-table")
 app.add_typer(code_repository, name="code-repository")
 code_repository.add_typer(updates, name="time-index-table-updates")
 app.add_typer(migrations, name="migrations")
+app.add_typer(encryption, name="encryption")
 credentials = typer.Typer(help="Admin-only local credential initialization, import and key rotation")
 app.add_typer(credentials, name="credentials")
 runtime = typer.Typer(help="Inspect and explicitly initialize the API runtime")

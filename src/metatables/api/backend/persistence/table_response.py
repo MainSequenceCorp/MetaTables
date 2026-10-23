@@ -62,6 +62,7 @@ def project_meta_tables(
                 "ordinal_position": column.ordinal_position,
                 "description": column.description,
                 "label": column.label,
+                "encryption": (column.contract_fragment or {}).get("encryption"),
                 "contract_fragment": column.contract_fragment,
             }
         )

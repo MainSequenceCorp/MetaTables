@@ -637,7 +637,7 @@ class AlembicMetaTableMigration:
                 "description": request.description,
                 "labels": list(request.labels or []),
                 "columns": [
-                    {key: column.get(key) for key in ("name", "description", "label", "logical_name")}
+                    {key: column.get(key) for key in ("name", "description", "label", "logical_name", "encryption")}
                     for column in contract.get("columns") or []
                 ],
             }
@@ -1107,8 +1107,10 @@ def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]
     current = {column["name"]: column for column in table.table_contract.get("columns") or []}
     columns = []
     for column in metadata.get("columns") or []:
+        # Encryption is sent even when cleared, so the catalog can drop it (ADR 0025).
         fields = {key: value for key, value in column.items()
-                  if key != "name" and value and current.get(column["name"], {}).get(key) != value}
+                  if key != "name" and (value or key == "encryption")
+                  and (current.get(column["name"], {}).get(key) or None) != (value or None)}
         if fields:
             columns.append({"name": column["name"], **fields})
     if columns:

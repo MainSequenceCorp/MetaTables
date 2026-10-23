@@ -8,6 +8,7 @@
     "BaseConfiguration",
     "BaseUpdateStatistics",
     "COMPILED_SQL_V1",
+    "ColumnEncryption",
     "ColumnMetaData",
     "DEFAULT_ALEMBIC_PROVIDER_REFERENCE",
     "DEFAULT_ALEMBIC_VERSION_COLUMN_NAME",
@@ -18,6 +19,8 @@
     "DEFAULT_PLATFORM_MANAGED_PROVISIONING",
     "DataSource",
     "DataSourceResolutionError",
+    "EncryptedString",
+    "EncryptionError",
     "LastUpdateIndexTimePayload",
     "LastUpdateMultiIndexStatsPayload",
     "ManagedMetaTableCollectionCreateRow",
@@ -91,6 +94,7 @@
     "combine_index_min_max_stats",
     "compute_metatable_contract_hash",
     "configure_local_client",
+    "decrypt_values",
     "external_registered_registration_request_from_sqlalchemy_model",
     "get_index_progress_chunk_stats",
     "get_runtime_status",
@@ -3233,6 +3237,33 @@
       "note": "Explicitly stage pinned source/dependencies; refuse replacement while in use.",
       "tests": [
         "tests/e2e/test_admin_installation.py::test_corrupt_source_requires_explicit_repair"
+      ]
+    },
+    {
+      "command": "encryption new-keyring",
+      "status": "tested",
+      "hidden": false,
+      "note": "Prints a fresh keyring to store as the application's key Secret (ADR 0025); never creates the Secret.",
+      "tests": [
+        "tests/contracts/test_encryption.py::test_cli_prints_keyrings_and_rotates_them"
+      ]
+    },
+    {
+      "command": "encryption rotate",
+      "status": "tested",
+      "hidden": false,
+      "note": "Prints the keyring with a new active key; old keys stay until re-encryption (ADR 0025).",
+      "tests": [
+        "tests/contracts/test_encryption.py::test_cli_prints_keyrings_and_rotates_them"
+      ]
+    },
+    {
+      "command": "encryption re-encrypt",
+      "status": "tested",
+      "hidden": false,
+      "note": "Rewrites rows under old keys with compiled UPDATEs through the API; resumable (ADR 0025).",
+      "tests": [
+        "tests/e2e/test_encrypted_columns.py::test_encrypted_columns_round_trip_through_client_and_stay_opaque_elsewhere"
       ]
     }
   ]

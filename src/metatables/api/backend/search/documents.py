@@ -45,6 +45,8 @@ def column_line(column) -> str:
     logical = _clean(column.logical_name)
     if logical and logical != column.name:
         meta += f", logical name {logical}"
+    if (getattr(column, "contract_fragment", None) or {}).get("encryption"):
+        meta += ", encrypted: values cannot be read or compared in SQL"
     text = _sentences(column.label, column.description)
     return f"{column.name} ({meta})" + (f": {text}" if text else "")
 
@@ -111,6 +113,7 @@ def build_documents(session: Session, table_uids: Iterable[UUID]) -> dict[UUID, 
         for row in session.execute(select(
             MetaTableColumn.meta_table_uid, MetaTableColumn.name, MetaTableColumn.data_type,
             MetaTableColumn.logical_name, MetaTableColumn.label, MetaTableColumn.description,
+            MetaTableColumn.contract_fragment,
         ).where(MetaTableColumn.meta_table_uid.in_(keys)).order_by(
             MetaTableColumn.ordinal_position, MetaTableColumn.name,
         )):

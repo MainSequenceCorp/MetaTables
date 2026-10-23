@@ -15,6 +15,9 @@ Input: a data question. Output: the answer, the SQL that ran and the tables it r
    must share that table's DataSource. If the DataSource does not accept SQL, use
    `preview_rows`.
 4. Fix failing SQL from the error message; never invent numbers.
+5. Leave columns `describe_table` marks `encrypted` out of every query: their values
+   are opaque envelopes that cannot be read, filtered or compared. Tell the person the
+   application that owns the table holds the key.
 
 Report what the data shows, what you infer and what remains unresolved, and say when
 results were truncated. End with the SQL and the tables it read.
