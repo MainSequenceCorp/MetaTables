@@ -145,6 +145,18 @@ def _(value: datetime.datetime) -> str:
     return value.isoformat()
 
 
+# Dates and times hash as ISO text (#94). `datetime.datetime` subclasses `date` and
+# keeps its own registration above, so existing hashes do not change.
+@serialize_argument.register(datetime.date)
+def _(value: datetime.date) -> str:
+    return value.isoformat()
+
+
+@serialize_argument.register(datetime.time)
+def _(value: datetime.time) -> str:
+    return value.isoformat()
+
+
 @serialize_argument.register(datetime.timedelta)
 def _(value: datetime.timedelta) -> str:
     return _TIMEDELTA_TYPE_ADAPTER.dump_python(value, mode="json")
