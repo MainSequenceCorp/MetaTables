@@ -12,8 +12,10 @@ import yaml
 
 pytest.importorskip("ms_tau_sdk", reason="install the agent extra")
 
+from ms_tau_sdk.resources.loader import tau_resource_paths  # noqa: E402
 from ms_tau_sdk.tools.skill_read import create_skill_read_tool  # noqa: E402
-from tau_coding.resources import TauResourcePaths  # noqa: E402
+from tau_ai.fake import FakeProvider  # noqa: E402
+from tau_coding import CodingSession, CodingSessionConfig  # noqa: E402
 from tau_coding.skills import load_skills_with_diagnostics  # noqa: E402
 
 from metatables import analysis, analyst  # noqa: E402
@@ -21,6 +23,17 @@ from metatables import analysis, analyst  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 TOOL_NAMES = ["list_namespaces", "list_tables", "deep_search", "describe_table", "list_table_producers",
               "run_sql", "preview_rows"]
+# The deployed Analyst reads only `.tau` (ms-tau-sdk ADR 0025): its two skills and the ten
+# vendored pg-aiguide skills. `.agents/skills` holds the client bundle and synced SDK skills.
+EXPECTED_SKILLS = {
+    "discover-tables", "analyze-with-sql",
+    "design-postgis-tables", "design-postgres-tables", "find-hypertable-candidates",
+    "migrate-postgres-tables-to-hypertables", "pgvector-semantic-search", "postgres",
+    "postgres-database-migration", "postgres-hybrid-text-search", "schema-exploration",
+    "setup-timescaledb-hypertables",
+}
+DEVELOPMENT_FILES = [".agents/skills/client/metatables-table-discovery/SKILL.md",
+                     ".agents/skills/ms_tau_sdk/tau_project_customization/SKILL.md", "AGENTS.md"]
 
 
 def load_extension(**overrides):
@@ -44,7 +57,7 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     card = json.loads((ROOT / ".agents/agent_card.json").read_text())
     assert card["name"] == "MetaTables Analyst" and card["description"]
     assert [s["id"] for s in card["skills"]] == ["discover-tables", "analyze-with-sql"]
-    assert all((ROOT / s["path"]).is_file() for s in card["skills"])
+    assert all(s["path"].startswith(".tau/skills/") and (ROOT / s["path"]).is_file() for s in card["skills"])
     assert card["capabilities"]["extensions"][0]["params"]["supportedResponseKinds"] == ["message"]
 
     # One workflow deploys the API and the agent; the agent follows the API (ADR 0019).
@@ -103,15 +116,61 @@ def test_hosted_extension_registers_nothing_because_tools_come_from_the_api_mcp(
 
 
 def test_vendored_skills_load_and_the_skill_scoped_read_follows_their_references(tmp_path):
-    paths = TauResourcePaths(root=tmp_path / "home", cwd=ROOT, agents_root=tmp_path / "agents")
-    skills, diagnostics = load_skills_with_diagnostics(paths)
-    names = {skill.name for skill in skills}
-    assert {"postgres", "schema-exploration", "discover-tables", "analyze-with-sql"} <= names
+    skills, diagnostics = load_skills_with_diagnostics(tau_resource_paths(ROOT, state_home=tmp_path))
+    assert {skill.name for skill in skills} == EXPECTED_SKILLS
+    assert all(skill.path.is_relative_to(ROOT / ".tau/skills") for skill in skills)
     assert not [d for d in diagnostics if d.severity != "info"]
 
     read = create_skill_read_tool(cwd=ROOT, skills=lambda: skills)
     guide = ROOT / ".tau/skills/postgres/references/schema-exploration/guide.md"
     result = asyncio.run(read.execute_fn("call-1", {"path": str(guide)}, None, None))
     assert "Explore a PostgreSQL database" in result.content[0].text
-    with pytest.raises(Exception, match="outside the available skills"):
-        asyncio.run(read.execute_fn("call-2", {"path": str(ROOT / "AGENTS.md")}, None, None))
+    for number, path in enumerate(DEVELOPMENT_FILES, 2):
+        assert (ROOT / path).is_file()
+        with pytest.raises(Exception, match="outside the available skills"):
+            asyncio.run(read.execute_fn(f"call-{number}", {"path": str(ROOT / path)}, None, None))
+
+
+class _MemoryStorage:
+    def __init__(self):
+        self.entries = []
+
+    async def read_all(self):
+        return list(self.entries)
+
+    async def append(self, entry):
+        self.entries.append(entry)
+
+
+def test_the_deployed_analyst_reads_only_tau(tmp_path):
+    """The session the SDK builds gets `.tau` alone: no `AGENTS.md`, no `.agents/skills`."""
+    developer_text = "Container database tests are strictly on demand."
+    assert developer_text in (ROOT / "AGENTS.md").read_text()
+
+    async def run():
+        session = await CodingSession.load(CodingSessionConfig(
+            provider=FakeProvider([]), provider_name="fake", model="fake-model",
+            storage=_MemoryStorage(), cwd=ROOT,
+            tools=[create_skill_read_tool(cwd=ROOT, skills=lambda: session.skills)],
+            resource_paths=tau_resource_paths(ROOT, state_home=tmp_path),
+            project_extensions_enabled=False, trust_override="approve"))
+        try:
+            assert {skill.name for skill in session.skills} == EXPECTED_SKILLS
+            assert not session.context_files
+            assert [Path(path) for path in session.system_prompt_files] == [ROOT / ".tau/SYSTEM.md"]
+            prompt = session.system_prompt
+            assert prompt.startswith("# MetaTables Analyst")
+            assert "## CodeRepository-Specific Instructions" not in prompt
+            assert developer_text not in prompt
+            excluded = {Path(d.path) for d in session.resource_diagnostics if d.kind == "context"}
+            assert (ROOT / "AGENTS.md").resolve() in excluded
+            read = next(tool for tool in session.tools if tool.name == "read")
+            skill = await read.execute("call-1", {"path": ".tau/skills/discover-tables/SKILL.md"})
+            assert "deep_search" in skill.content[0].text
+            for number, path in enumerate(DEVELOPMENT_FILES, 2):
+                with pytest.raises(Exception, match="outside the available skills"):
+                    await read.execute(f"call-{number}", {"path": path})
+        finally:
+            await session.aclose()
+
+    asyncio.run(run())

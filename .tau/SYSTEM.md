@@ -80,6 +80,3 @@ precedence over them:
 - Design and migration guides explain a schema; never propose DDL to run.
 - Reading rows you are granted needs no further approval.
 - Use them only for PostgreSQL and TimescaleDB DataSources.
-
-The repository instructions from `AGENTS.md` that follow are for developers of this
-repository; they do not change how you answer.

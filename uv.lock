@@ -920,7 +920,7 @@ requires-dist = [
     { name = "keyring", specifier = ">=25,<26" },
     { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.31,<10" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
-    { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==2.0.18" },
+    { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==2.0.26" },
     { name = "numpy" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp" },
@@ -1269,10 +1269,11 @@ wheels = [
 
 [[package]]
 name = "ms-tau-sdk"
-version = "2.0.18"
+version = "2.0.26"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
+    { name = "certifi" },
     { name = "concurrent-log-handler" },
     { name = "cryptography" },
     { name = "fastapi" },
@@ -1287,9 +1288,9 @@ dependencies = [
     { name = "tau-ai" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fd/01/f78d5435c6d5d259651ee9a5a7ae8f4ec6554464279dcb5d0cbf9ecf2dd6/ms_tau_sdk-2.0.18.tar.gz", hash = "sha256:64f60b6cd70cf1472f8195434c883575733b8a22361412e037628df3b30a7622", size = 326405, upload-time = "2026-10-18T22:17:46.787Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a2/16/8bcc757ddeb45977ea4498d279b43869075173943686612243914a18f2e1/ms_tau_sdk-2.0.26.tar.gz", hash = "sha256:537039b2c41568753904ab6113c11ed58894ca9bc434fa3c7f96cd6fb072ae4c", size = 342731, upload-time = "2026-10-24T22:18:46.013Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/d1/f4dafecbe0d88afe65f98f6b113eb55e436891228b1c560ee5f09c869692/ms_tau_sdk-2.0.18-py3-none-any.whl", hash = "sha256:a016d404964171dece4e073ed7d247d6f717b33146b8d157a1b0ca1e1ef9dcc7", size = 349285, upload-time = "2026-10-18T22:17:45.112Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/a2/cbf9adb2dcfa8f203a9abcfbc5d8d95bab64882582d96722fea50531e199/ms_tau_sdk-2.0.26-py3-none-any.whl", hash = "sha256:b59edc040d7a456357e1fbc94037aac6d7035ed768603b89670392a24e7476e3", size = 364769, upload-time = "2026-10-24T22:18:44.27Z" },
 ]
 
 [[package]]
