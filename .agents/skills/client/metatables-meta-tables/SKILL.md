@@ -108,8 +108,8 @@ revisions; do not recompute identity from columns or rewrite applied history.
 
 A password, API key, token or similar value that an application stores in a table
 is declared with `EncryptedString`, never with `String`
-([ADR 0025](../../../../docs/adr/client/0025-application-encrypted-columns.md),
-[guide](../../../../docs/client/define-and-migrate-tables.md#protect-a-column-with-application-encryption)).
+(ADR 0025, `docs/adr/client/0025-application-encrypted-columns.md`; guide section
+"Protect a column with application encryption" in `docs/client/define-and-migrate-tables.md`).
 Table grants decide who reads the row; the Secret decides who reads the value.
 
 ```python
