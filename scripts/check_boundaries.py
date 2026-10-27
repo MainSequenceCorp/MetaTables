@@ -44,7 +44,8 @@ PLATFORM_PATH = re.compile(r'/(?:orm/api|auth/jwt-token|api/v1/data[-_]sources)(
 
 def check(project: Path = PROJECT) -> list[str]:
     errors = []
-    roots = [project / root for root in ('api', 'src/metatables', 'docs', 'tests', '.agents/skills')]
+    roots = [project / root for root in ('api', 'src/metatables', 'docs', 'tests', '.agents/skills',
+                                         '.tau/skills/discover-tables', '.tau/skills/analyze-with-sql')]
     files = [project / 'README.md', project / 'pyproject.toml']
     files += [p for root in roots for p in root.rglob('*') if p.suffix in {'.py', '.md', '.json', '.toml'}]
     managed = project / '.agents/skills/ms_tau_sdk'  # Written by `ms-tau skills sync`, not by this repository.

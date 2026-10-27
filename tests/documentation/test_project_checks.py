@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 
 from scripts.build_reference import check as check_reference
+from scripts.check_boundaries import RETIRED_TERMS
 from scripts.check_boundaries import check as check_boundaries
 from scripts.check_client_api_coverage import check as check_capabilities
 from scripts.check_docs import check as check_docs
@@ -69,6 +70,18 @@ def test_documentation_guard_rejects_broken_links_and_invalid_examples(tmp_path)
     errors = check_docs(tmp_path)
     assert any('missing link' in error for error in errors)
     assert any('Python block' in error for error in errors)
+
+
+def test_documentation_and_boundary_guards_cover_the_analyst_skills_in_tau(tmp_path):
+    names = [f'.tau/skills/{skill}/SKILL.md' for skill in ('discover-tables', 'analyze-with-sql')]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True)
+        (tmp_path / name).write_text(f'[Missing](missing.md) and `docs/missing.md`, {RETIRED_TERMS[1]}.\n')
+    errors = check_docs(tmp_path)
+    for name in names:
+        assert f'{name}: missing link missing.md' in errors
+        assert f'{name}: missing skill reference docs/missing.md' in errors
+    assert sorted(check_boundaries(tmp_path)) == sorted(f'{name}: retired project reference' for name in names)
 
 
 def test_boundary_guard_rejects_client_database_and_registered_branch_dependency(tmp_path):

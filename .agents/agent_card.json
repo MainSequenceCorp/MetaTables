@@ -22,7 +22,7 @@
       "description": "Find and explain the tables that hold some data, with their columns, time coverage and join keys.",
       "tags": ["metatables", "data-discovery", "catalog"],
       "examples": ["Which tables have daily prices for Mexican government bonds?"],
-      "path": ".agents/skills/discover-tables/SKILL.md"
+      "path": ".tau/skills/discover-tables/SKILL.md"
     },
     {
       "id": "analyze-with-sql",
@@ -30,7 +30,7 @@
       "description": "Answer a data question with read-only SQL and report the result with the query that produced it.",
       "tags": ["metatables", "sql", "analysis"],
       "examples": ["What was the average clean price per instrument type last month?"],
-      "path": ".agents/skills/analyze-with-sql/SKILL.md"
+      "path": ".tau/skills/analyze-with-sql/SKILL.md"
     }
   ]
 }

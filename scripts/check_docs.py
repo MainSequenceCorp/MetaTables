@@ -16,6 +16,8 @@ def check(project: Path = PROJECT) -> list[str]:
     files += list((project / 'src/metatables/examples').rglob('*.md'))
     files += list((project / 'docs').rglob('*.md'))
     files += list((project / '.agents/skills').rglob('SKILL.md'))
+    # The Analyst's own skills; the vendored pg-aiguide skills beside them are upstream text.
+    files += [project / '.tau/skills' / name / 'SKILL.md' for name in ('discover-tables', 'analyze-with-sql')]
     errors = []
     for path in files:
         if not path.is_file(): continue
