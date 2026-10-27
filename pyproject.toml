@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mainsequence-metatable"
-version = "0.1.57"
+version = "0.1.58"
 description = "Main Sequence MetaTables Python client and standalone API"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
   "certifi>=2026.10.19",
-  "mainsequence[mcp]>=9.0.29,<10",
+  "mainsequence[mcp]>=9.0.31,<10",
   "alembic>=1.18,<2",
   "cachetools",
   "cryptography>=46,<51",
