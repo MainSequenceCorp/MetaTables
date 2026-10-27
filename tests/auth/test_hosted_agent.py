@@ -36,6 +36,27 @@ def test_the_agent_of_the_api_branch_is_named_and_others_are_ignored(platform):
     assert route.branch_agent() == HostedAgent(uid=own.uid, name=own.name, status="verified")
 
 
+def test_platform_agent_reads_without_the_retired_runtime_update_are_named(monkeypatch):
+    # The platform no longer returns runtime_update; SDK 9.0.30 and earlier required it.
+    import json
+    from pathlib import Path
+
+    from mainsequence import code_repository_context
+    from mainsequence.client import agent_runtime_models
+
+    card = json.loads((Path(__file__).resolve().parents[2] / ".agents/agent_card.json").read_text())
+    read = {"uid": str(uuid4()), "name": card["name"], "description": card["description"],
+            "agent_card": card, "llm_thinking": "low", "repository_branch": "development",
+            "organization_environment_uid": None, "organization_environment_name": None,
+            "code_repository_branch_uid": BRANCH, "orm_class": "Agent"}
+    monkeypatch.setattr(code_repository_context, "get_code_repository_context",
+                        lambda: SimpleNamespace(code_repository_branch_uid=BRANCH))
+    monkeypatch.setattr(agent_runtime_models.Agent, "filter", classmethod(
+        lambda cls, timeout=None, **kwargs: [cls.model_validate(read)]))
+
+    assert route.branch_agent() == HostedAgent(uid=read["uid"], name=card["name"], status="verified")
+
+
 def test_no_agent_on_the_api_branch_is_not_found(platform):
     platform.append(agent("other-branch"))
 

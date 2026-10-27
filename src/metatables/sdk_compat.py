@@ -43,6 +43,9 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
                 raise ImportError("SDK request identity does not check Team membership on demand")
             if not callable(getattr(User, "get_requester", None)):
                 raise ImportError("SDK request identity does not name the requester of a delegated call")
+            from mainsequence.client.agent_runtime_models import Agent
+            if "runtime_update" in Agent.model_fields and Agent.model_fields["runtime_update"].is_required():
+                raise ImportError("SDK Agent requires runtime_update, which platform Agent reads no longer return")
     except ImportError as exc:
         raise ImportError(
             "MetaTables requires a compatible mainsequence SDK with platform Secrets "
