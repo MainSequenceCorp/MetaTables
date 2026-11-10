@@ -269,6 +269,8 @@ class SQLExecutionError(ValueError):
     def __init__(self, detail="", *, code="invalid_sql", field=None, extra=None, **kwargs):
         self.code = code
         self.detail = detail or code
+        # Secret-safe fields the route adds to the error body, such as a statement index.
+        self.extra = dict(extra or {})
         super().__init__(self.detail)
 
 

@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from typing import Any, ClassVar, Literal, TypedDict
+from typing import Annotated, Any, ClassVar, Literal, TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -26,7 +26,7 @@ from mainsequence.client.base import (
     BasePydanticModel,
     LabelableObjectMixin,
 )
-from mainsequence.client.exceptions import raise_for_response
+from mainsequence.client.exceptions import ConflictError, raise_for_response
 from mainsequence.client.utils import (
     DateInfo,
     make_request,
@@ -182,6 +182,7 @@ MetaTableSchemaManagementMode = Literal[
     "external_registered",
 ]
 MetaTableOperation = Literal["select", "insert", "update", "delete", "upsert"]
+MetaTableWriteOperation = Literal["insert", "update", "delete", "upsert"]
 StorageAccessMode = Literal["read_write", "read_only", "disabled"]
 COMPILED_SQL_V1 = "compiled-sql.v1"
 MetaTableCompiledSQLVersion = Literal["compiled-sql.v1"]
@@ -589,6 +590,72 @@ class MetaTableCompiledSQLOperation(BasePydanticModel):
     @classmethod
     def default_limits(cls, value):
         return {} if value is None else value
+
+
+# The API refuses longer lists (ADR 0026).
+MAX_META_TABLE_TRANSACTION_STATEMENTS = 32
+
+
+class MetaTableTransactionStatement(MetaTableStatementPayload):
+    """One statement of a compiled transaction, with an optional row expectation.
+
+    ``expect_rows`` is an exact count or ``"at_least_one"``. The count is the
+    statement's result rows, or the rows it changed when it returns none. A miss
+    rolls back the whole transaction. ``label`` names the statement in errors.
+    """
+
+    expect_rows: Annotated[int, Field(strict=True, ge=0)] | Literal["at_least_one"] | None = None
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class MetaTableCompiledSQLTransaction(BasePydanticModel):
+    """Statements the API runs in order in one transaction it owns (ADR 0026).
+
+    Build it with ``compile_sqlalchemy_statements`` and run it with
+    ``MetaTable.execute_transaction``. Write operations only; PostgreSQL and SQLite.
+    """
+
+    operation: MetaTableWriteOperation
+    version: MetaTableCompiledSQLVersion = COMPILED_SQL_V1
+    dialect: MetaTableCompiledSQLDialect = "postgresql"
+    statements: list[MetaTableTransactionStatement] = Field(
+        min_length=1, max_length=MAX_META_TABLE_TRANSACTION_STATEMENTS
+    )
+    data_source_uid: str = Field(min_length=1)
+    limits: MetaTableOperationLimits = Field(default_factory=MetaTableOperationLimits)
+
+    @field_validator("limits", mode="before")
+    @classmethod
+    def default_limits(cls, value):
+        return {} if value is None else value
+
+
+class MetaTableTransactionGuardError(ConflictError):
+    """A statement of ``MetaTable.execute_transaction`` missed its ``expect_rows``.
+
+    The API rolled back every statement of the transaction. It answers HTTP 409
+    with code ``compiled_sql_guard_failed``; database errors are HTTP 400
+    ``BadRequestError`` instead. ``statement_index`` counts from 0.
+    """
+
+    code = "compiled_sql_guard_failed"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        statement_index: int | None,
+        label: str | None = None,
+        expect_rows: int | str | None = None,
+        row_count: int | None = None,
+        response: Any = None,
+        payload: Any = None,
+    ):
+        super().__init__(message, response=response, payload=payload)
+        self.statement_index = statement_index
+        self.label = label
+        self.expect_rows = expect_rows
+        self.row_count = row_count
 
 
 class MetaTableRequestFields(BasePydanticModel):
@@ -1592,7 +1659,7 @@ class MetaTable(
         session = cls.build_session()
         if on_status is not None:
             on_status(f"Sending HTTP POST {url}...")
-        request = data_request if action_name.strip("/").split("/")[-1] in {"read", "run-query", "execute-operation"} else make_request
+        request = data_request if action_name.strip("/").split("/")[-1] in {"read", "run-query", "execute-operation", "execute-transaction"} else make_request
         response = request(
             s=session,
             loaders=cls.LOADERS,
@@ -2256,6 +2323,49 @@ class MetaTable(
                 for item in data["results"]
             ],
         )
+
+    @classmethod
+    def execute_transaction(
+        cls,
+        transaction: MetaTableCompiledSQLTransaction | Mapping[str, Any],
+        *,
+        timeout: int | float | tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Run compiled write statements in order in one database transaction.
+
+        The API commits after the last statement and rolls back every statement on
+        any error. It returns the last statement's rows in the ``execute_operation``
+        response shape. A statement that misses its ``expect_rows`` raises
+        ``MetaTableTransactionGuardError`` (HTTP 409); database errors raise
+        ``BadRequestError`` (HTTP 400) with ``statement_index`` in their payload.
+        PostgreSQL and SQLite DataSources only (ADR 0026).
+        """
+        payload = (
+            transaction
+            if isinstance(transaction, MetaTableCompiledSQLTransaction)
+            else MetaTableCompiledSQLTransaction(**transaction)
+        )
+        try:
+            return cls._post_action(
+                "execute-transaction",
+                payload,
+                timeout=timeout,
+                expected_statuses=(200,),
+            )
+        except ConflictError as exc:
+            body = exc.payload if isinstance(exc.payload, Mapping) else {}
+            detail = body.get("detail")
+            if not isinstance(detail, Mapping) or detail.get("code") != MetaTableTransactionGuardError.code:
+                raise
+            raise MetaTableTransactionGuardError(
+                str(detail.get("detail") or MetaTableTransactionGuardError.code),
+                statement_index=detail.get("statement_index"),
+                label=detail.get("label"),
+                expect_rows=detail.get("expect_rows"),
+                row_count=detail.get("row_count"),
+                response=exc.response,
+                payload=exc.payload,
+            ) from exc
 
     @classmethod
     def execute_operation(
@@ -5060,6 +5170,7 @@ __all__ = [
     "MetaTableCompiledSQLOperation",
     "MetaTableCompiledSQLDialect",
     "MetaTableCompiledSQLParamstyle",
+    "MetaTableCompiledSQLTransaction",
     "MetaTableCompiledSQLVersion",
     "MetaTableContract",
     "MetaTableForeignKeyPayload",
@@ -5073,7 +5184,10 @@ __all__ = [
     "MetaTableRegistrationRequest",
     "SchemaManagementRequest",
     "MetaTableStatementPayload",
+    "MetaTableTransactionGuardError",
+    "MetaTableTransactionStatement",
     "MetaTableValidateContractRequest",
+    "MetaTableWriteOperation",
     "PodDataSource",
     "SessionDataSource",
     "COMPILED_SQL_V1",

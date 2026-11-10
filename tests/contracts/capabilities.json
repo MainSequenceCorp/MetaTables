@@ -38,6 +38,7 @@
     "MetaTableCompiledSQLDialect",
     "MetaTableCompiledSQLOperation",
     "MetaTableCompiledSQLParamstyle",
+    "MetaTableCompiledSQLTransaction",
     "MetaTableCompiledSQLVersion",
     "MetaTableContract",
     "MetaTableForeignKeyPayload",
@@ -56,7 +57,10 @@
     "MetaTableRequestFields",
     "MetaTableSchemaManagementMode",
     "MetaTableStatementPayload",
+    "MetaTableTransactionGuardError",
+    "MetaTableTransactionStatement",
     "MetaTableValidateContractRequest",
+    "MetaTableWriteOperation",
     "Namespace",
     "POSTGRES_IDENTIFIER_MAX_LENGTH",
     "PlatformManagedMetaTable",
@@ -536,6 +540,23 @@
       ],
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "MetaTable",
+      "method": "execute_transaction",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Writes several compiled statements in one API-owned transaction with optional row expectations (ADR 0026). SQLite tested through the local API and on its own connection; PostgreSQL not yet run; MySQL and SQL Server refuse.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/execute-transaction/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_statement_lists.py::test_snapshot_writes_commit_together_or_not_at_all",
+        "tests/integrations/test_sqlite_statement_lists.py::test_a_failing_later_statement_rolls_back_every_earlier_write"
       ]
     },
     {
@@ -1415,6 +1436,23 @@
       ],
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "execute_transaction",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "Writes several compiled statements in one API-owned transaction with optional row expectations (ADR 0026). SQLite tested through the local API and on its own connection; PostgreSQL not yet run; MySQL and SQL Server refuse.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/time-index-meta-tables/execute-transaction/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_statement_lists.py::test_snapshot_writes_commit_together_or_not_at_all",
+        "tests/integrations/test_sqlite_statement_lists.py::test_a_failing_later_statement_rolls_back_every_earlier_write"
       ]
     },
     {

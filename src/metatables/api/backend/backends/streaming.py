@@ -53,6 +53,11 @@ class StreamingCursor:
     def rowcount(self):
         return self.cursor.rowcount
 
+    @property
+    def statusmessage(self):
+        """The server's command tag for the last finished statement, such as ``INSERT 0 3``."""
+        return self.cursor.statusmessage
+
     def fetchone(self):
         if self.first is not None:
             row, self.first = self.first, None

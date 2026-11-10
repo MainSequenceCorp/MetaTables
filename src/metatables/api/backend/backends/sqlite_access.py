@@ -11,9 +11,15 @@ from metatables.api.backend.persistence.models import Base, SQLSecurityState
 
 class SQLiteAccess(DatabaseAccess):
     incremental = True
+    statement_lists = True
 
     def submit(self, cursor, statement, parameters):
         cursor.execute(statement, parameters)
+
+    def transaction_intact(self, connection, cursor):
+        # The authorizer already denies BEGIN, COMMIT, ROLLBACK and savepoints; an
+        # error that makes SQLite roll back the whole transaction also shows here.
+        return connection.in_transaction
 
     def cancel(self, connection, cursor):
         connection.interrupt()

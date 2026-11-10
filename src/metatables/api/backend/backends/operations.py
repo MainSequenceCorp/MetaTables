@@ -178,6 +178,26 @@ def execute_sql(
     )
 
 
+def execute_sql_transaction(
+    *,
+    source,
+    identity,
+    statements,
+    operation,
+    max_rows=1000,
+    offset=0,
+    statement_timeout_ms=15000,
+):
+    return backend_for(source).sql.execute_transaction(
+        identity=identity,
+        statements=statements,
+        operation=operation,
+        max_rows=max_rows,
+        offset=offset,
+        statement_timeout_ms=statement_timeout_ms,
+    )
+
+
 def fetch_time_index_query(
     *,
     source: RuntimeDataSource,

@@ -168,6 +168,14 @@ access; row/time limits and transaction handling remain in the API. Refer to the
 query guide for engine-specific statement/batch behavior. Application DDL belongs
 to the separate migration-provider workflow.
 
+A write that must change several tables together on SQLite, where `WITH` holds only
+`SELECT`, is a statement list: `compile_sqlalchemy_statements([...],
+operation=...)` and `MetaTable.execute_transaction(...)`, one API-owned transaction.
+Wrap a check in `GuardedStatement(statement, expect_rows=n or "at_least_one",
+label=...)`; a miss rolls back and raises `MetaTableTransactionGuardError`. Never
+put `COMMIT` or savepoints in a list. PostgreSQL and SQLite only; see the query
+guide's "Several statements in one transaction".
+
 To find tables, use `MetaTable.search` as described in the
 [table discovery skill](../metatables-table-discovery/SKILL.md). Legacy convenience
 sharing/label actions are not supported API workflows.

@@ -148,6 +148,17 @@ class DatabaseAccess:
     def complete(self, cursor):
         pass
 
+    # Statement lists run several caller statements in one API transaction (ADR 0026).
+    # An engine opts in only when its driver reports whether that transaction survived.
+    statement_lists = False
+
+    def transaction_intact(self, connection, cursor):
+        """Whether the API's transaction is still the open one after a caller statement.
+
+        Read from the driver after the statement finished; never from the SQL text.
+        """
+        raise SQLExecutionError(code="compiled_sql_statement_list_unsupported")
+
     def result_cursor(self, connection):
         return connection.cursor()
 

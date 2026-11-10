@@ -82,8 +82,17 @@ def _counted(connection, count):
     return count
 
 
+# Command tags of transaction control. COMMIT AND CHAIN and ROLLBACK AND CHAIN leave a
+# new transaction open without the API's settings, so the status alone cannot see them.
+TRANSACTION_CONTROL_TAGS = frozenset({
+    "BEGIN", "START TRANSACTION", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE",
+    "PREPARE TRANSACTION", "COMMIT PREPARED", "ROLLBACK PREPARED",
+})
+
+
 class PostgreSQLAccess(DatabaseAccess):
     incremental = True
+    statement_lists = True
 
     def prerequisite_problems(self, connection):
         schema = getattr(self.source.connection, "default_schema", None) or "public"
@@ -646,6 +655,15 @@ class PostgreSQLAccess(DatabaseAccess):
                 raise SQLExecutionError(
                     code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"
                 ) from exc
+
+    def transaction_intact(self, connection, cursor):
+        # The server reports both: the transaction status after the statement and the
+        # command tag of what it ran. Neither depends on reading the SQL text.
+        from psycopg.pq import TransactionStatus
+
+        if connection.closed or connection.info.transaction_status != TransactionStatus.INTRANS:
+            return False
+        return (cursor.statusmessage or "").upper() not in TRANSACTION_CONTROL_TAGS
 
     def submit(self, cursor, statement, parameters):
         # prepare=True forces extended protocol even when there are no parameters.
