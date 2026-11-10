@@ -16,7 +16,7 @@ from metatables.transfer_contract import (
 )
 
 DATA_ACTIONS = frozenset({
-    "run-query", "execute-operation", "read", "get-data-between-dates-from-remote",
+    "run-query", "execute-operation", "execute-transaction", "read", "get-data-between-dates-from-remote",
     "get-data-between-dates-from-table-update", "get-last-observation",
     "insert-data-into-table", "delete-after-date", "set-last-update-index-time", "reconcile",
 })

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -17,8 +17,10 @@ from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
     SQLExecutionError,
     execute_sql,
+    execute_sql_transaction,
 )
 from metatables.api.backend.backends.registry import backend_for
+from metatables.api.backend.backends.restricted_sql import MAX_TRANSACTION_STATEMENTS
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.runtime_binding import RuntimeBindingError
@@ -31,6 +33,18 @@ router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
 def sql_executor() -> Callable:
     return execute_sql
+
+
+def sql_transaction_executor() -> Callable:
+    return execute_sql_transaction
+
+
+# Request errors in a statement list that the caller must fix before resending (ADR 0026).
+STATEMENT_LIST_REFUSALS = {
+    "compiled_sql_statement_list_unsupported",
+    "compiled_sql_statement_list_requires_write",
+    "compiled_sql_statement_list_size",
+}
 
 
 def authorized_table(session, actor, uid, *, action="tables.get", reserved_policy="reject"):
@@ -109,8 +123,13 @@ def _execute(executor, backend, session, actor, **kwargs):
                 CONNECTIONS_BUSY,
             }
             or exc.code.endswith("outcome_unknown")
+            # A statement missed its row expectation; nothing was written (ADR 0026).
+            else 409
+            if exc.code == "compiled_sql_guard_failed"
+            else 422
+            if exc.code in STATEMENT_LIST_REFUSALS
             else 400,
-            {"code": exc.code, "detail": exc.detail},
+            {"code": exc.code, "detail": exc.detail, **exc.extra},
             # Every connection stayed busy and no statement ran (ADR 0022).
             headers={"Retry-After": "1"} if exc.code == CONNECTIONS_BUSY else None,
         ) from exc
@@ -138,6 +157,70 @@ def execute_operation(
         sql_text=payload.statement.sql,
         parameters=payload.statement.parameters,
         parameter_types=payload.statement.parameter_types,
+        **payload.limits.model_dump(),
+    )
+    result["data_source_uid"] = str(payload.data_source_uid)
+    return result
+
+
+class TransactionStatement(Statement):
+    # Exactly n rows, or at least one. Rows are the statement's result rows, or the
+    # rows it changed when it returns none.
+    expect_rows: Annotated[int, Field(strict=True, ge=0)] | Literal["at_least_one"] | None = None
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class CompiledTransaction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal["compiled-sql.v1"] = "compiled-sql.v1"
+    dialect: Literal["postgresql", "sqlite", "mysql", "mssql"] = "postgresql"
+    # Statement lists are writes only: a read gains nothing from one transaction (ADR 0026).
+    operation: Literal["insert", "update", "delete", "upsert"]
+    statements: list[TransactionStatement] = Field(
+        min_length=1, max_length=MAX_TRANSACTION_STATEMENTS
+    )
+    data_source_uid: UUID
+    limits: Limits = Field(default_factory=Limits)
+
+
+@router.post("/execute-transaction/")
+def execute_transaction(
+    payload: CompiledTransaction,
+    actor: TrustedActorFacts = Depends(trusted_actor_facts),
+    session: Session = Depends(catalog_session),
+    sources=Depends(data_source_provider),
+    executor=Depends(sql_transaction_executor),
+):
+    """Run compiled statements in order in one API-owned transaction (ADR 0026).
+
+    The API commits after the last statement and rolls back on any error, on a
+    statement that misses its ``expect_rows`` (409 ``compiled_sql_guard_failed``) and
+    on caller SQL that ends or controls the transaction. The last statement's rows
+    return in the ``execute-operation`` response shape.
+    """
+    backend = _resolve_backend(sources, payload.data_source_uid)
+    if not getattr(backend.access, "statement_lists", False):
+        raise HTTPException(422, {
+            "code": "compiled_sql_statement_list_unsupported",
+            "detail": "Statement lists run on PostgreSQL and SQLite DataSources only.",
+        })
+    try:
+        for statement in payload.statements:
+            backend.sql.check_wire_contract(payload.dialect, statement.paramstyle)
+    except SQLExecutionError as exc:
+        raise HTTPException(422, exc.code) from exc
+    result = _execute(
+        executor,
+        backend,
+        session,
+        actor,
+        operation=payload.operation,
+        statements=[
+            statement.model_dump(
+                include={"sql", "parameters", "parameter_types", "expect_rows", "label"}
+            )
+            for statement in payload.statements
+        ],
         **payload.limits.model_dump(),
     )
     result["data_source_uid"] = str(payload.data_source_uid)

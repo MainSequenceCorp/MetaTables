@@ -82,6 +82,34 @@ def parameters_for(values, types, dialect):
     return values
 
 
+# One statement list is one bounded request; ms-markets' largest write needs five.
+MAX_TRANSACTION_STATEMENTS = 32
+
+
+def _statement_reference(index, statement):
+    label = statement.get("label")
+    return f"Statement {index}" + (f" ({label})" if label else "")
+
+
+def _guard(index, statement, count):
+    """Fail the whole transaction when a statement misses its row expectation."""
+    expected = statement.get("expect_rows")
+    if expected is None:
+        return
+    if expected == "at_least_one":
+        met, wanted = count >= 1, "at least one row"
+    else:
+        met, wanted = count == expected, f"exactly {expected} row{'' if expected == 1 else 's'}"
+    if not met:
+        raise SQLExecutionError(
+            f"{_statement_reference(index, statement)} matched {count} row{'' if count == 1 else 's'}; "
+            f"it expects {wanted}. The transaction was rolled back.",
+            code="compiled_sql_guard_failed",
+            extra=dict(statement_index=index, label=statement.get("label"),
+                       expect_rows=expected, row_count=count),
+        )
+
+
 class RestrictedSQL:
     def __init__(self, backend):
         self.backend, self.source, self.descriptor = backend, backend.source, backend.descriptor
@@ -103,6 +131,37 @@ class RestrictedSQL:
         statement_timeout_ms=15000,
         raw_query=False,
     ):
+        statement = dict(sql=sql_text, parameters=parameters, parameter_types=parameter_types)
+        return self._run(identity, [statement], operation=operation, max_rows=max_rows,
+                         offset=offset, statement_timeout_ms=statement_timeout_ms, transaction=False)
+
+    def execute_transaction(
+        self,
+        *,
+        identity,
+        statements,
+        operation,
+        max_rows=1000,
+        offset=0,
+        statement_timeout_ms=15000,
+    ):
+        """Run caller statements in order in one API-owned write transaction (ADR 0026).
+
+        Each statement goes to the driver on its own, as in ``execute``. After each one
+        the driver must report the API's transaction still open; a row expectation that
+        a statement misses fails the operation. Any failure rolls back every statement.
+        The deadline and row limits cover the whole list; the last statement's rows return.
+        """
+        if operation == "select":
+            raise SQLExecutionError(code="compiled_sql_statement_list_requires_write")
+        if not self.backend.access.statement_lists:
+            raise SQLExecutionError(code="compiled_sql_statement_list_unsupported")
+        if not 1 <= len(statements) <= MAX_TRANSACTION_STATEMENTS:
+            raise SQLExecutionError(code="compiled_sql_statement_list_size")
+        return self._run(identity, list(statements), operation=operation, max_rows=max_rows,
+                         offset=offset, statement_timeout_ms=statement_timeout_ms, transaction=True)
+
+    def _run(self, identity, statements, *, operation, max_rows, offset, statement_timeout_ms, transaction):
         from metatables.transfer_contract import PageBudget, TransferError, remaining_seconds
         statement_timeout_ms = min(statement_timeout_ms, max(1, int(remaining_seconds() * 1000)))
         if (
@@ -111,18 +170,33 @@ class RestrictedSQL:
             or not 1 <= statement_timeout_ms <= 60000
         ):
             raise SQLExecutionError(code="invalid_query_limits")
-        if not sql_text.strip():
-            raise SQLExecutionError(code="empty_sql")
+
+        def where(index):
+            # Only statement lists name the failing statement; single requests keep their body.
+            if not transaction or index is None:
+                return None
+            return dict(statement_index=index, label=statements[index].get("label"))
+
+        for index, statement in enumerate(statements):
+            if not statement["sql"].strip():
+                raise SQLExecutionError(code="empty_sql", extra=where(index))
         write = operation != "select"
         require_data_source_access(self.source, access='write' if write else 'read')
         if self.source.status != "AVAILABLE":
             raise PhysicalConnectionUnavailable()
-        try:
-            values = parameters_for(parameters, parameter_types, self.descriptor.dialect)
-        except (ValueError, TypeError, KeyError, IndexError) as error:
-            raise SQLExecutionError(code="invalid_sql_parameters") from error
+        bound = []
+        for index, statement in enumerate(statements):
+            try:
+                bound.append(parameters_for(
+                    statement.get("parameters"), statement.get("parameter_types"), self.descriptor.dialect
+                ))
+            except (ValueError, TypeError, KeyError, IndexError) as error:
+                raise SQLExecutionError(code="invalid_sql_parameters", extra=where(index)) from error
         timed_out = False
+        current = None
+        last = len(statements) - 1
         try:
+            # One connection, one transaction and one deadline for every statement.
             with self.backend.access.connection(
                 identity, write=write, timeout=statement_timeout_ms
             ) as connection:
@@ -147,48 +221,76 @@ class RestrictedSQL:
                 # Running the statement and fetching its rows count as database time.
                 fetchone = database_time(cursor.fetchone)
                 complete = database_time(self.backend.access.complete)
+                submit = database_time(self.backend.access.submit)
                 try:
-                    database_time(self.backend.access.submit)(cursor, sql_text, values)
-                    rows, full, budget = [], False, PageBudget()
-                    if cursor.description:
-                        names = [column[0] for column in cursor.description]
-                        remaining = offset
-                        while remaining:
-                            if fetchone() is None:
-                                break
-                            remaining -= 1
-                        while len(rows) < max_rows:
-                            row = fetchone()
-                            if row is None:
+                    for current, (statement, values) in enumerate(zip(statements, bound)):
+                        submit(cursor, statement["sql"], values)
+                        seen = 0
+                        if current < last:
+                            # Earlier statements' rows are counted for guards, never returned.
+                            if cursor.description:
+                                while fetchone() is not None:
+                                    seen += 1
+                                    remaining_seconds()
+                            complete(cursor)
+                        else:
+                            rows, full, budget = [], False, PageBudget()
+                            if cursor.description:
+                                names = [column[0] for column in cursor.description]
+                                remaining = offset
+                                while remaining:
+                                    if fetchone() is None:
+                                        break
+                                    seen += 1
+                                    remaining -= 1
+                                while len(rows) < max_rows:
+                                    row = fetchone()
+                                    if row is None:
+                                        incomplete = False
+                                        break
+                                    seen += 1
+                                    row = json_value(dict(zip(names, row)))
+                                    try:
+                                        fits = budget.add(row)
+                                    except TransferError:
+                                        if not write:
+                                            raise
+                                        fits = False
+                                    if not fits:
+                                        full = True
+                                        break
+                                    rows.append(row)
+                                full = full or len(rows) == max_rows
+                            else:
                                 incomplete = False
-                                break
-                            row = json_value(dict(zip(names, row)))
-                            try:
-                                fits = budget.add(row)
-                            except TransferError:
-                                if not write:
-                                    raise
-                                fits = False
-                            if not fits:
-                                full = True
-                                break
-                            rows.append(row)
-                        full = full or len(rows) == max_rows
-                    else:
-                        incomplete = False
-                    if write:
-                        # Finish effects even when their returned rows are truncated.
-                        # Never cancel a successful mutation merely to shorten its response.
-                        if cursor.description:
-                            while fetchone() is not None:
-                                remaining_seconds()
-                        complete(cursor)
-                        incomplete = False
-                    elif not incomplete:
-                        complete(cursor)
-                    count = cursor.rowcount
-                    if timed_out:
-                        raise SQLExecutionError(code="sql_deadline_exceeded")
+                            if write:
+                                # Finish effects even when their returned rows are truncated.
+                                # Never cancel a successful mutation merely to shorten its response.
+                                if cursor.description:
+                                    while fetchone() is not None:
+                                        seen += 1
+                                        remaining_seconds()
+                                complete(cursor)
+                                incomplete = False
+                            elif not incomplete:
+                                complete(cursor)
+                            count = cursor.rowcount
+                        if timed_out:
+                            raise SQLExecutionError(code="sql_deadline_exceeded", extra=where(current))
+                        if transaction:
+                            if not self.backend.access.transaction_intact(connection, cursor):
+                                raise SQLExecutionError(
+                                    f"{_statement_reference(current, statement)} ended or controlled "
+                                    "the operation's transaction, which the API owns. The operation "
+                                    "stopped and rolled back what was still open; that statement may "
+                                    "already have committed the statements before it.",
+                                    code="compiled_sql_transaction_ended",
+                                    extra=where(current),
+                                )
+                            _guard(current, statement,
+                                   seen if cursor.description else max(cursor.rowcount, 0))
+                    # A failure from here on, such as the commit, belongs to no one statement.
+                    current = None
                 finally:
                     try:
                         self.backend.access.close_result(connection, cursor, incomplete=incomplete)
@@ -201,7 +303,8 @@ class RestrictedSQL:
         except Exception as exc:
             raise SQLExecutionError(
                 "" if timed_out else str(getattr(exc, "orig", exc)),
-                code="sql_deadline_exceeded" if timed_out else "compiled_sql_database_error"
+                code="sql_deadline_exceeded" if timed_out else "compiled_sql_database_error",
+                extra=where(current),
             ) from exc
         return dict(
             ok=True,

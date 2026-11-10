@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
 
@@ -12,12 +13,16 @@ from metatables.dtype_codec import DATE, TIMESTAMP_TZ, sqlalchemy_type_to_token
 from metatables.endpoint import pin_api_endpoint
 from metatables.models import (
     COMPILED_SQL_V1,
+    MAX_META_TABLE_TRANSACTION_STATEMENTS,
     MetaTableCompiledSQLDialect,
     MetaTableCompiledSQLOperation,
     MetaTableCompiledSQLParamstyle,
+    MetaTableCompiledSQLTransaction,
     MetaTableOperation,
     MetaTableOperationLimits,
     MetaTableStatementPayload,
+    MetaTableTransactionStatement,
+    MetaTableWriteOperation,
 )
 from metatables.runtime_contract import DataSourceResolutionError
 
@@ -61,19 +66,28 @@ def build_operation(
     )
 
 
-@pin_api_endpoint
-def compile_sqlalchemy_statement(
-    statement: Any,
-    *,
-    operation: MetaTableOperation,
-    data_source_uid: str | None = None,
-    limits: MetaTableOperationLimits | Mapping[str, Any] | None = None,
-    dialect: MetaTableCompiledSQLDialect | None = None,
-    paramstyle: MetaTableCompiledSQLParamstyle | None = None,
-    compile_kwargs: Mapping[str, Any] | None = None,
-) -> MetaTableCompiledSQLOperation:
-    """Compile SQLAlchemy SQL for the selected runtime DataSource."""
-    runtime = None
+# Engines whose drivers report the API's transaction after each statement (ADR 0026).
+_STATEMENT_LIST_DIALECTS = {"postgresql", "sqlite"}
+_DIALECT_NAMES = {"sqlite": "SQLite", "mysql": "MySQL", "mssql": "SQL Server"}
+
+
+@dataclass(frozen=True)
+class GuardedStatement:
+    """A statement of ``compile_sqlalchemy_statements`` with a row expectation or a label.
+
+    ``expect_rows`` is an exact count (an ``int``) or ``"at_least_one"``. The count is
+    the statement's result rows, or the rows it changed when it returns none. When a
+    statement misses it, the API rolls back the whole transaction and the client raises
+    ``MetaTableTransactionGuardError`` naming the statement's index and ``label``.
+    """
+
+    statement: Any
+    expect_rows: int | Literal["at_least_one"] | None = None
+    label: str | None = None
+
+
+def _resolve_target(data_source_uid, dialect, paramstyle):
+    """The DataSource, dialect and paramstyle: from the runtime, or offline when both given."""
     if data_source_uid is None or dialect is None:
         from metatables.runtime_context import get_runtime_context
         runtime = get_runtime_context()
@@ -92,11 +106,49 @@ def compile_sqlalchemy_statement(
         paramstyle = paramstyle or runtime_paramstyle
     if dialect not in _DIALECTS:
         raise ValueError("Unsupported SQL dialect")
-    module, expected_paramstyle = _DIALECTS[dialect]
+    expected_paramstyle = _DIALECTS[dialect][1]
     paramstyle = paramstyle or expected_paramstyle
     if paramstyle != expected_paramstyle:
         raise ValueError("Compiled SQL dialect and paramstyle do not match.")
+    return data_source_uid, dialect, paramstyle
 
+
+def _refuse_data_modifying_ctes(statement: Any, dialect: str) -> None:
+    """Only PostgreSQL runs INSERT, UPDATE or DELETE inside WITH; fail before sending it.
+
+    Reads the SQLAlchemy object, every CTE it contains at any depth; never the SQL text.
+    """
+    if dialect == "postgresql":
+        return
+    from sqlalchemy.sql import visitors
+    from sqlalchemy.sql.dml import UpdateBase
+    from sqlalchemy.sql.selectable import CTE
+
+    for element in visitors.iterate(statement):
+        if isinstance(element, CTE) and isinstance(element.element, UpdateBase):
+            kind = type(element.element).__name__.upper()
+            name = element.name if isinstance(element.name, str) else "anonymous"
+            advice = (
+                " Compile the steps as separate statements with compile_sqlalchemy_statements"
+                "([...]) and run them in one transaction with MetaTable.execute_transaction(...)."
+                if dialect in _STATEMENT_LIST_DIALECTS
+                else ""
+            )
+            raise ValueError(
+                f"{_DIALECT_NAMES[dialect]} runs only SELECT inside WITH, but the CTE "
+                f"{name!r} wraps {'an' if kind[0] in 'AEIOU' else 'a'} {kind}.{advice}"
+            )
+
+
+def _compile(
+    statement: Any,
+    *,
+    dialect: str,
+    paramstyle: str,
+    compile_kwargs: Mapping[str, Any] | None,
+) -> tuple[str, dict[str, Any] | list[Any], dict[str, str]]:
+    _refuse_data_modifying_ctes(statement, dialect)
+    module = _DIALECTS[dialect][0]
     resolved_compile_kwargs = {"render_postcompile": True}
     if compile_kwargs:
         resolved_compile_kwargs.update(dict(compile_kwargs))
@@ -141,16 +193,96 @@ def compile_sqlalchemy_statement(
         order = compiled.positiontup or []
         parameters = [parameters[name] for name in order]
         parameter_types = {str(i): parameter_types[name] for i, name in enumerate(order) if name in parameter_types}
+    return str(compiled), parameters, parameter_types
 
+
+@pin_api_endpoint
+def compile_sqlalchemy_statement(
+    statement: Any,
+    *,
+    operation: MetaTableOperation,
+    data_source_uid: str | None = None,
+    limits: MetaTableOperationLimits | Mapping[str, Any] | None = None,
+    dialect: MetaTableCompiledSQLDialect | None = None,
+    paramstyle: MetaTableCompiledSQLParamstyle | None = None,
+    compile_kwargs: Mapping[str, Any] | None = None,
+) -> MetaTableCompiledSQLOperation:
+    """Compile SQLAlchemy SQL for the selected runtime DataSource."""
+    data_source_uid, dialect, paramstyle = _resolve_target(data_source_uid, dialect, paramstyle)
+    sql, parameters, parameter_types = _compile(
+        statement, dialect=dialect, paramstyle=paramstyle, compile_kwargs=compile_kwargs
+    )
     return build_operation(
         operation=operation,
-        sql=str(compiled),
+        sql=sql,
         parameters=parameters,
         parameter_types=parameter_types,
         data_source_uid=data_source_uid,
         dialect=dialect,
         paramstyle=paramstyle,
         limits=limits,
+    )
+
+
+@pin_api_endpoint
+def compile_sqlalchemy_statements(
+    statements: Iterable[Any],
+    *,
+    operation: MetaTableWriteOperation,
+    data_source_uid: str | None = None,
+    limits: MetaTableOperationLimits | Mapping[str, Any] | None = None,
+    dialect: MetaTableCompiledSQLDialect | None = None,
+    paramstyle: MetaTableCompiledSQLParamstyle | None = None,
+    compile_kwargs: Mapping[str, Any] | None = None,
+) -> MetaTableCompiledSQLTransaction:
+    """Compile SQLAlchemy statements that run in order in one transaction.
+
+    Each item is a SQLAlchemy statement or a ``GuardedStatement`` that adds a row
+    expectation and a label. The DataSource, dialect and paramstyle resolve as in
+    ``compile_sqlalchemy_statement``. Run the result with
+    ``MetaTable.execute_transaction``: the API commits after the last statement and
+    rolls back all of them on any error or missed expectation. Write operations only,
+    at most 32 statements, PostgreSQL and SQLite only (ADR 0026).
+    """
+    if operation not in {"insert", "update", "delete", "upsert"}:
+        raise ValueError("A statement list is a write; run reads with compile_sqlalchemy_statement.")
+    steps = [
+        item if isinstance(item, GuardedStatement) else GuardedStatement(item) for item in statements
+    ]
+    if not 1 <= len(steps) <= MAX_META_TABLE_TRANSACTION_STATEMENTS:
+        raise ValueError(
+            f"A statement list has 1 to {MAX_META_TABLE_TRANSACTION_STATEMENTS} statements; "
+            f"got {len(steps)}."
+        )
+    data_source_uid, dialect, paramstyle = _resolve_target(data_source_uid, dialect, paramstyle)
+    if dialect not in _STATEMENT_LIST_DIALECTS:
+        raise ValueError(
+            f"Statement lists run on PostgreSQL and SQLite DataSources only, not {_DIALECT_NAMES[dialect]}."
+        )
+    compiled = []
+    for step in steps:
+        sql, parameters, parameter_types = _compile(
+            step.statement, dialect=dialect, paramstyle=paramstyle, compile_kwargs=compile_kwargs
+        )
+        compiled.append(MetaTableTransactionStatement(
+            sql=sql,
+            parameters=parameters,
+            parameter_types=parameter_types or None,
+            paramstyle=paramstyle,
+            expect_rows=step.expect_rows,
+            label=step.label,
+        ))
+    return MetaTableCompiledSQLTransaction(
+        operation=operation,
+        version=COMPILED_SQL_V1,
+        dialect=dialect,
+        statements=compiled,
+        data_source_uid=data_source_uid,
+        limits=(
+            limits
+            if limits is None or isinstance(limits, MetaTableOperationLimits)
+            else MetaTableOperationLimits(**limits)
+        ),
     )
 
 
@@ -189,8 +321,10 @@ def _rendered_sqlalchemy_parameter_names(
 
 
 __all__ = [
+    "GuardedStatement",
     "build_operation",
     "compile_sqlalchemy_statement",
+    "compile_sqlalchemy_statements",
 ]
 
 

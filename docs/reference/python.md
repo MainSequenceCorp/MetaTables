@@ -43,6 +43,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `MetaTableCompiledSQLDialect` | `typing` | constant |
 | `MetaTableCompiledSQLOperation` | `metatables.models` | class |
 | `MetaTableCompiledSQLParamstyle` | `typing` | constant |
+| `MetaTableCompiledSQLTransaction` | `metatables.models` | class |
 | `MetaTableCompiledSQLVersion` | `typing` | constant |
 | `MetaTableContract` | `metatables.models` | class |
 | `MetaTableForeignKeyPayload` | `metatables.models` | class |
@@ -61,7 +62,10 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `MetaTableRequestFields` | `metatables.models` | class |
 | `MetaTableSchemaManagementMode` | `typing` | constant |
 | `MetaTableStatementPayload` | `metatables.models` | class |
+| `MetaTableTransactionGuardError` | `metatables.models` | class |
+| `MetaTableTransactionStatement` | `metatables.models` | class |
 | `MetaTableValidateContractRequest` | `metatables.models` | class |
+| `MetaTableWriteOperation` | `typing` | constant |
 | `Namespace` | `metatables.models` | class |
 | `POSTGRES_IDENTIFIER_MAX_LENGTH` | `metatables` | constant |
 | `PlatformManagedMetaTable` | `metatables.sqlalchemy_contracts` | class |

@@ -52,6 +52,10 @@
       "parameters": "cls, operation: MetaTableCompiledSQLOperation | Mapping[str, Any], *, timeout: int | float | tuple[float, float] | None=None",
       "returns": "dict[str, Any]"
     },
+    "MetaTable.execute_transaction": {
+      "parameters": "cls, transaction: MetaTableCompiledSQLTransaction | Mapping[str, Any], *, timeout: int | float | tuple[float, float] | None=None",
+      "returns": "dict[str, Any]"
+    },
     "MetaTable.filter_by_body": {
       "parameters": "cls, *, timeout: int | float | tuple[float, float] | None=None, **filters: Any",
       "returns": "list[MetaTable]"
