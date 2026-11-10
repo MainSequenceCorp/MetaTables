@@ -188,6 +188,25 @@ def test_compiled_statements_carry_envelopes_on_every_dialect(keyrings):
         assert any(is_envelope(value) for value in values)
 
 
+def test_values_of_an_in_list_leave_encrypted_on_every_dialect(keyrings):
+    """IN values render as api_key_1_1, api_key_1_2, ...; each is sealed (MetaTables #100)."""
+    from sqlalchemy import select
+
+    from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
+
+    physical = Account.__table__
+    statement = select(physical.c.uid).where(physical.c.api_key.in_(["hunter2", "swordfish"]))
+    for dialect in ("postgresql", "sqlite", "mysql", "mssql"):
+        operation = compile_sqlalchemy_statement(
+            statement, operation="select", data_source_uid="00000000-0000-0000-0000-000000000001",
+            dialect=dialect,
+        )
+        parameters = operation.statement.parameters
+        values = parameters if isinstance(parameters, list) else list(parameters.values())
+        assert len(values) == 2 and all(is_envelope(value) for value in values), (dialect, values)
+        assert "hunter2" not in json.dumps(values) and "swordfish" not in json.dumps(values)
+
+
 @pytest.mark.parametrize("definition, message", [
     ("Column(Integer, primary_key=True)", "primary key"),
     ("Column(unique=True)", "unique"),
