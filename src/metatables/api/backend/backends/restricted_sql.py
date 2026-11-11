@@ -38,6 +38,22 @@ def json_value(value):
     return value
 
 
+def typed_row(row, result_types):
+    """Render the result columns the compiler typed, whatever the engine returns (ADR 0027).
+
+    SQLite and MySQL return a ``Uuid`` as the 32 hex characters they store; a "uuid"
+    column returns dashed, as PostgreSQL's does. Text that is not a UUID returns unchanged.
+    """
+    for name, token in result_types.items():
+        value = row.get(name)
+        if token == "uuid" and isinstance(value, str):
+            try:
+                row[name] = str(UUID(value))
+            except ValueError:
+                pass
+    return row
+
+
 def parameters_for(values, types, dialect):
     values = dict(values or {}) if isinstance(values, dict) or values is None else list(values)
     for key, token in (types or {}).items():
@@ -126,12 +142,14 @@ class RestrictedSQL:
         operation="select",
         parameters=None,
         parameter_types=None,
+        result_types=None,
         max_rows=1000,
         offset=0,
         statement_timeout_ms=15000,
         raw_query=False,
     ):
-        statement = dict(sql=sql_text, parameters=parameters, parameter_types=parameter_types)
+        statement = dict(sql=sql_text, parameters=parameters, parameter_types=parameter_types,
+                         result_types=result_types)
         return self._run(identity, [statement], operation=operation, max_rows=max_rows,
                          offset=offset, statement_timeout_ms=statement_timeout_ms, transaction=False)
 
@@ -237,6 +255,7 @@ class RestrictedSQL:
                             rows, full, budget = [], False, PageBudget()
                             if cursor.description:
                                 names = [column[0] for column in cursor.description]
+                                result_types = statement.get("result_types") or {}
                                 remaining = offset
                                 while remaining:
                                     if fetchone() is None:
@@ -249,7 +268,7 @@ class RestrictedSQL:
                                         incomplete = False
                                         break
                                     seen += 1
-                                    row = json_value(dict(zip(names, row)))
+                                    row = json_value(typed_row(dict(zip(names, row)), result_types))
                                     try:
                                         fits = budget.add(row)
                                     except TransferError:

@@ -90,6 +90,7 @@ nav:
           - "0023: Daily security check": adr/api/0023-daily-security-check.md
           - "0024: Namespace and table access roles": adr/api/0024-namespace-and-table-access-roles.md
           - "0026: Atomic statement lists": adr/api/0026-atomic-statement-lists.md
+          - "0027: Compiled SQL result types": adr/api/0027-compiled-sql-result-types.md
       - Agents:
           - "0019: MetaTables Analyst agent": adr/agent/0019-metatables-analyst-agent.md
           - "0020: The Analyst reads as its requester": adr/agent/0020-analyst-reads-as-its-requester.md

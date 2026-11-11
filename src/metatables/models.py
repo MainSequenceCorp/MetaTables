@@ -538,6 +538,9 @@ class MetaTableStatementPayload(BasePydanticModel):
     sql: str = Field(..., min_length=1)
     parameters: dict[str, Any] | list[Any] = Field(default_factory=dict)
     parameter_types: dict[str, str] | None = None
+    # Result columns, by the name the database returns them under, that the API renders
+    # by type: "uuid" returns dashed text on every engine, as PostgreSQL does (ADR 0027).
+    result_types: dict[str, Literal["uuid"]] | None = None
     paramstyle: MetaTableCompiledSQLParamstyle = "pyformat"
 
     @model_validator(mode="after")
