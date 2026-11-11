@@ -63,6 +63,8 @@ class Statement(BaseModel):
     sql: str = Field(min_length=1, max_length=1000000)
     parameters: dict[str, Any] | list[Any] = Field(default_factory=dict)
     parameter_types: dict[str, str] | None = None
+    # Result columns the API renders by type; "uuid" is dashed text on every engine (ADR 0027).
+    result_types: dict[str, Literal["uuid"]] | None = None
     paramstyle: Literal["pyformat", "named", "qmark"] = "pyformat"
 
 
@@ -157,6 +159,7 @@ def execute_operation(
         sql_text=payload.statement.sql,
         parameters=payload.statement.parameters,
         parameter_types=payload.statement.parameter_types,
+        result_types=payload.statement.result_types,
         **payload.limits.model_dump(),
     )
     result["data_source_uid"] = str(payload.data_source_uid)
@@ -217,7 +220,7 @@ def execute_transaction(
         operation=payload.operation,
         statements=[
             statement.model_dump(
-                include={"sql", "parameters", "parameter_types", "expect_rows", "label"}
+                include={"sql", "parameters", "parameter_types", "result_types", "expect_rows", "label"}
             )
             for statement in payload.statements
         ],

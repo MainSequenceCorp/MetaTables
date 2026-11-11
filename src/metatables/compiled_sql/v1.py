@@ -33,6 +33,7 @@ def build_operation(
     sql: str,
     parameters: Mapping[str, Any] | Sequence[Any] | None = None,
     parameter_types: Mapping[str, str] | None = None,
+    result_types: Mapping[str, str] | None = None,
     data_source_uid: str,
     dialect: MetaTableCompiledSQLDialect = "postgresql",
     paramstyle: MetaTableCompiledSQLParamstyle = "pyformat",
@@ -55,6 +56,7 @@ def build_operation(
             sql=sql,
             parameters=statement_parameters,
             parameter_types=dict(parameter_types) if parameter_types is not None else None,
+            result_types=dict(result_types) if result_types else None,
             paramstyle=paramstyle,
         ),
         data_source_uid=data_source_uid,
@@ -146,7 +148,7 @@ def _compile(
     dialect: str,
     paramstyle: str,
     compile_kwargs: Mapping[str, Any] | None,
-) -> tuple[str, dict[str, Any] | list[Any], dict[str, str]]:
+) -> tuple[str, dict[str, Any] | list[Any], dict[str, str], dict[str, str]]:
     _refuse_data_modifying_ctes(statement, dialect)
     module = _DIALECTS[dialect][0]
     resolved_compile_kwargs = {"render_postcompile": True}
@@ -200,7 +202,7 @@ def _compile(
         order = compiled.positiontup or []
         parameters = [parameters[name] for name in order]
         parameter_types = {str(i): parameter_types[name] for i, name in enumerate(order) if name in parameter_types}
-    return str(compiled), parameters, parameter_types
+    return str(compiled), parameters, parameter_types, _compiled_result_types(compiled)
 
 
 @pin_api_endpoint
@@ -216,7 +218,7 @@ def compile_sqlalchemy_statement(
 ) -> MetaTableCompiledSQLOperation:
     """Compile SQLAlchemy SQL for the selected runtime DataSource."""
     data_source_uid, dialect, paramstyle = _resolve_target(data_source_uid, dialect, paramstyle)
-    sql, parameters, parameter_types = _compile(
+    sql, parameters, parameter_types, result_types = _compile(
         statement, dialect=dialect, paramstyle=paramstyle, compile_kwargs=compile_kwargs
     )
     return build_operation(
@@ -224,6 +226,7 @@ def compile_sqlalchemy_statement(
         sql=sql,
         parameters=parameters,
         parameter_types=parameter_types,
+        result_types=result_types,
         data_source_uid=data_source_uid,
         dialect=dialect,
         paramstyle=paramstyle,
@@ -268,13 +271,14 @@ def compile_sqlalchemy_statements(
         )
     compiled = []
     for step in steps:
-        sql, parameters, parameter_types = _compile(
+        sql, parameters, parameter_types, result_types = _compile(
             step.statement, dialect=dialect, paramstyle=paramstyle, compile_kwargs=compile_kwargs
         )
         compiled.append(MetaTableTransactionStatement(
             sql=sql,
             parameters=parameters,
             parameter_types=parameter_types or None,
+            result_types=result_types or None,
             paramstyle=paramstyle,
             expect_rows=step.expect_rows,
             label=step.label,
@@ -310,6 +314,24 @@ def _uuid_from_text(name: str, value: str):
         raise ValueError(
             f"Parameter {name!r} binds a Uuid column, but {value!r} is not a UUID."
         ) from None
+
+
+def _compiled_result_types(compiled: Any) -> dict[str, str]:
+    """The statement's ``Uuid`` result columns, by the name the database returns (ADR 0027).
+
+    SQLite and MySQL store a ``Uuid`` as 32 hex characters and return that text, while
+    PostgreSQL returns a uuid that the API renders dashed. The API renders the columns
+    named here dashed on every engine. Only declared types decide; the text never does.
+    """
+    from sqlalchemy import Uuid
+
+    # The rendered result names (uid_1 for a second uid, max_1 for an unlabeled max()),
+    # in the order the database returns them. SQLAlchemy offers no public accessor.
+    return {
+        entry.keyname: "uuid"
+        for entry in compiled._result_columns or ()
+        if isinstance(entry.type, Uuid)
+    }
 
 
 def _rendered_bind_types(compiled: Any, expansion: Mapping[str, Sequence[str]]):

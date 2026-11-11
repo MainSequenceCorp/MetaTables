@@ -3892,6 +3892,21 @@
             "title": "Paramstyle",
             "type": "string"
           },
+          "result_types": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "const": "uuid",
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Types"
+          },
           "sql": {
             "maxLength": 1000000,
             "minLength": 1,
@@ -4704,6 +4719,21 @@
             ],
             "title": "Paramstyle",
             "type": "string"
+          },
+          "result_types": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "const": "uuid",
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Types"
           },
           "sql": {
             "maxLength": 1000000,
