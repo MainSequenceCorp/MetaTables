@@ -173,20 +173,27 @@ def _compile(
     )
     parameter_types = _compiled_sqlalchemy_parameter_types(compiled)
     parameters = dict(compiled.params)
+    # render_postcompile renames each IN value: uid_1 becomes uid_1_1, uid_1_2, ...
+    # SQLAlchemy's expanded state names them and their processors (MetaTables #100).
+    expanded = compiled.construct_expanded_state()
+    bind_types = dict(_rendered_bind_types(compiled, expanded.parameter_expansion))
     # Values bound to an EncryptedString leave the process encrypted on every dialect (ADR 0025).
     from metatables.encryption import EncryptedString
-    for name, bind in getattr(compiled, "binds", {}).items():
-        if isinstance(bind.type, EncryptedString) and name in parameters:
-            parameters[name] = bind.type.process_bind_param(parameters[name], compiled.dialect)
+    for name, bind_type in bind_types.items():
+        if isinstance(bind_type, EncryptedString) and name in parameters:
+            parameters[name] = bind_type.process_bind_param(parameters[name], compiled.dialect)
     if dialect in {"sqlite", "mysql", "mssql"}:
         from datetime import datetime, timezone
-        for name, processor in compiled._bind_processors.items():
+        processors = {**compiled._bind_processors, **expanded.processors}
+        for name, processor in processors.items():
             if name in parameters:
                 value = parameters[name]
                 if isinstance(value, datetime):
                     if value.tzinfo is None:
                         raise ValueError("Timestamps require a UTC offset.")
                     value = value.astimezone(timezone.utc)
+                elif isinstance(value, str) and _binds_uuid_objects(bind_types.get(name)):
+                    value = _uuid_from_text(name, value)
                 parameters[name] = value if isinstance(value, datetime) else processor(value)
 
     if paramstyle == "qmark":
@@ -284,6 +291,41 @@ def compile_sqlalchemy_statements(
             else MetaTableOperationLimits(**limits)
         ),
     )
+
+
+def _binds_uuid_objects(bind_type: Any) -> bool:
+    """A plain ``Uuid(as_uuid=True)``, whose SQLite and MySQL processor needs ``uuid.UUID``."""
+    from sqlalchemy import Uuid
+
+    return isinstance(bind_type, Uuid) and bool(bind_type.as_uuid)
+
+
+def _uuid_from_text(name: str, value: str):
+    """Accept a UUID written as text, as PostgreSQL does (MetaTables #101)."""
+    from uuid import UUID
+
+    try:
+        return UUID(value)
+    except ValueError:
+        raise ValueError(
+            f"Parameter {name!r} binds a Uuid column, but {value!r} is not a UUID."
+        ) from None
+
+
+def _rendered_bind_types(compiled: Any, expansion: Mapping[str, Sequence[str]]):
+    """Each rendered parameter's name with its bind's type, expanded IN values included.
+
+    A tuple IN expands row by row, one parameter per element, each with its element's type.
+    """
+    from sqlalchemy.sql.sqltypes import TupleType
+
+    for bind, name in compiled.bind_names.items():
+        if name not in expansion:
+            yield name, bind.type
+            continue
+        types = bind.type.types if isinstance(bind.type, TupleType) else (bind.type,)
+        for index, rendered in enumerate(expansion[name]):
+            yield rendered, types[index % len(types)]
 
 
 def _compiled_sqlalchemy_parameter_types(compiled: Any) -> dict[str, str]:
