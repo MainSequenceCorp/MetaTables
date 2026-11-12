@@ -51,6 +51,32 @@ from metatables.runtime_contract import RuntimeBootstrapDescriptor
 
 VERSION_TABLE = "metatables_catalog_version"
 logger = logging.getLogger("metatables.bootstrap")
+_scripts: dict[str, tuple[tuple, ScriptDirectory]] = {}
+
+
+def catalog_scripts() -> ScriptDirectory:
+    """The API's current migration files, loaded again only when they change.
+
+    Alembic executes every revision module to answer even ``get_heads()``, which
+    each runtime-context request used to pay for (MetaTables #106). Listing the
+    files' names, sizes and times still shows a file added while the API runs. A
+    failed load is not kept.
+    """
+    config = migration_config()
+    location = config.get_main_option("script_location")
+    try:
+        files = tuple(sorted((entry.name, entry.stat().st_size, entry.stat().st_mtime_ns)
+                             for entry in os.scandir(Path(location) / "versions") if entry.name.endswith(".py")))
+    except OSError:
+        files = None
+    kept = _scripts.get(location)
+    if files is not None and kept is not None and kept[0] == files:
+        return kept[1]
+    scripts = ScriptDirectory.from_config(config)
+    scripts.get_heads()
+    if files is not None:
+        _scripts[location] = (files, scripts)
+    return scripts
 
 
 class RuntimeSourceInput(BaseModel):
@@ -121,7 +147,7 @@ class RuntimeBootstrap:
         self.status = "unconfigured"
         self.error = None
         self.current = []
-        self.expected = list(ScriptDirectory.from_config(migration_config()).get_heads())
+        self.expected = list(catalog_scripts().get_heads())
         self.workspace = identity.workspace if identity else None
         self.active = False
         self.uid = None
@@ -144,7 +170,7 @@ class RuntimeBootstrap:
         result = dict(current_revisions=[], required_revisions=[], pending_revisions=[],
                       migration_status="unavailable", migration_error=None)
         try:
-            script = ScriptDirectory.from_config(migration_config())
+            script = catalog_scripts()
             result["required_revisions"] = sorted(script.get_heads())
             if not result["required_revisions"]:
                 raise ValueError("Migration files have no head revision")
@@ -299,7 +325,7 @@ class RuntimeBootstrap:
         self.error = None
         started = perf_counter()
         try:
-            script = ScriptDirectory.from_config(migration_config())
+            script = catalog_scripts()
             self.expected = list(script.get_heads())
             self.current = []
             engine = self.open_engine()
@@ -552,8 +578,12 @@ class RuntimeBootstrap:
             self.inspect()
         if self.status != "ready":
             raise BootstrapError(self.error or "Run MetaTables migrations before selecting this DataSource.")
+        from metatables.api.backend.integrations.catalog_data_sources import RuntimeSourceRow
         with self.factory() as session:
-            self.owner = session.get(DataSource, self.uid).created_by_user_uid
+            row = session.get(DataSource, self.uid)
+            self.owner = row.created_by_user_uid
+            # inspect() just verified this row against the candidate (MetaTables #106).
+            runtime_row = RuntimeSourceRow.of(row)
         if self.workspace:
             _bind_file(Path(self.candidate["configuration"]["path"]),
                        workspace_uid=self.workspace.uid, purpose="runtime")
@@ -578,7 +608,8 @@ class RuntimeBootstrap:
         state = request.app.state.runtime
         identity = replace(state.identity, workspace=self.workspace) if self.workspace else state.identity
         request.app.state.runtime = replace(state, identity=identity, binding=binding,
-            data_sources=CatalogDataSourceProvider(sessionmaker(self.reader, expire_on_commit=False), self.credential_store, binding=binding),
+            data_sources=CatalogDataSourceProvider(sessionmaker(self.reader, expire_on_commit=False), self.credential_store,
+                                                   binding=binding, runtime_row=runtime_row),
             credential_store=self.credential_store)
         self.active = True
 

@@ -37,6 +37,16 @@ def reused_connections_stay_in_their_test():
         pool.configure(pool.DEFAULT_CONCURRENCY)
 
 
+@pytest.fixture(autouse=True)
+def kept_runtime_descriptors_stay_in_their_test():
+    """A hosted API's runtime descriptor never reaches the next test (MetaTables #106)."""
+    yield
+    module = sys.modules.get("metatables.runtime_context")
+    forget = getattr(module, "forget_runtime_context", None)
+    if forget is not None:
+        forget()
+
+
 @pytest.fixture
 def platform_caller_assertions(monkeypatch):
     """Simulate a hosted deployment's caller trust and sign real caller assertions.

@@ -8,13 +8,126 @@ from metatables.api.backend.backends.access import DatabaseAccess, referential_a
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
 
+# Referential actions that change the referencing rows.
+ACTIONS = {"CASCADE", "SET NULL", "SET DEFAULT"}
+# Each open restricted connection's grants.
+GRANTS = {}
+
+
+def foreign_keys(connection):
+    """Every foreign key in main as (referencing table, referenced table, on_update, on_delete)."""
+    rows = connection.execute(
+        'SELECT t.name, k."table", k.on_update, k.on_delete FROM sqlite_master AS t '
+        "LEFT JOIN pragma_foreign_key_list(t.name, 'main') AS k WHERE t.type = 'table'"
+    ).fetchall()
+    # SQLite finds a key's referenced table by name, case-insensitively in ASCII only.
+    tables = {name.encode().lower(): name for name, *_ in rows}
+    return [
+        (child, tables[parent.encode().lower()], on_update, on_delete)
+        for child, parent, on_update, on_delete in rows
+        if parent is not None and parent.encode().lower() in tables
+    ]
+
+
+class TableGrants:
+    """A caller's table grants as SQLite's authorizer callback (ADR 0007).
+
+    SQLite asks about the reads and writes it makes to enforce foreign keys exactly as
+    it asks about the statement's own. A write depends only on the written table's
+    grants: what a foreign key does belongs to the referencing table. So when the
+    grants deny a write statement, ``allow_foreign_keys`` compiles it again with
+    foreign keys off. If that passes, everything the statement names, directly or
+    through a view or trigger, is granted, and the rest was enforcement; the grants
+    then also allow, for that statement only, the tables its foreign keys reach.
+    """
+
+    def __init__(self, readable, writable):
+        self.readable, self.writable = readable, writable
+        self.keys = None  # foreign_keys(), read the first time they are needed.
+        self.written = None  # The tables a statement writes, while it is being checked.
+        self.reads = self.writes = frozenset()  # What its foreign keys reach.
+
+    def __call__(self, action, table, column, database, origin):
+        if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE, sqlite3.SQLITE_FUNCTION):
+            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_READ and database is None and column == "":
+            database = "main"
+        if database != "main":
+            return sqlite3.SQLITE_DENY
+        # `origin` names the trigger, view or CTE an access comes from; enforcement has none.
+        if action == sqlite3.SQLITE_READ and (
+            table in self.readable or origin is None and table in self.reads
+        ):
+            return sqlite3.SQLITE_OK
+        if (
+            action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
+            and origin is None
+        ):
+            if table in self.writable:
+                if self.written is not None:
+                    self.written.add(table)
+                return sqlite3.SQLITE_OK
+            if action != sqlite3.SQLITE_INSERT and table in self.writes:
+                return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
+
+    def allow_foreign_keys(self, connection, statement, parameters):
+        """Allow the tables only ``statement``'s foreign keys reach, if it names no others."""
+        enforced = connection.getconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY)
+        self.written = set()
+        connection.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY, False)
+        try:
+            # Compiled for the authorizer only: EXPLAIN never runs the statement.
+            connection.execute("EXPLAIN " + statement, parameters).close()
+        except sqlite3.Error:
+            return False
+        finally:
+            connection.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY, enforced)
+            written, self.written = self.written, None
+        if not written:
+            return False
+        if self.keys is None:
+            connection.set_authorizer(None)
+            try:
+                self.keys = foreign_keys(connection)
+            except sqlite3.Error:
+                return False
+            finally:
+                connection.set_authorizer(self)
+        reads, writes, pending = set(), set(), list(written)
+        while pending:
+            table = pending.pop()
+            for child, parent, on_update, on_delete in self.keys:
+                if child == table:
+                    reads.add(parent)  # Its keys look up the rows they reference.
+                if parent == table:
+                    reads.add(child)  # Keys into it look for rows that reference it,
+                    if {on_update, on_delete} & ACTIONS and child not in writes:
+                        writes.add(child)  # and their actions change those rows.
+                        pending.append(child)
+        self.reads, self.writes = reads, writes
+        return True
+
 
 class SQLiteAccess(DatabaseAccess):
     incremental = True
     statement_lists = True
 
     def submit(self, cursor, statement, parameters):
-        cursor.execute(statement, parameters)
+        try:
+            cursor.execute(statement, parameters)
+        except sqlite3.DatabaseError as denied:
+            grants = GRANTS.get(cursor.connection)
+            if (
+                getattr(denied, "sqlite_errorcode", None) != sqlite3.SQLITE_AUTH
+                or grants is None
+                or not grants.allow_foreign_keys(cursor.connection, statement, parameters)
+            ):
+                raise
+            try:
+                cursor.execute(statement, parameters)
+            finally:
+                grants.reads = grants.writes = frozenset()
 
     def transaction_intact(self, connection, cursor):
         # The authorizer already denies BEGIN, COMMIT, ROLLBACK and savepoints; an
@@ -106,27 +219,11 @@ class SQLiteAccess(DatabaseAccess):
                 cached_statements=0,
             )
         )
-        readable = {name for _, name in identity.readable}
-        writable = {name for _, name in identity.writable} if write else set()
+        grants = TableGrants(
+            {name for _, name in identity.readable},
+            {name for _, name in identity.writable} if write else set(),
+        )
         deadline = monotonic() + timeout / 1000
-
-        def authorize(action, first, second, database, origin):
-            if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE, sqlite3.SQLITE_FUNCTION):
-                return sqlite3.SQLITE_OK
-            if action == sqlite3.SQLITE_READ and database is None and second == "":
-                database = "main"
-            if database != "main":
-                return sqlite3.SQLITE_DENY
-            if action == sqlite3.SQLITE_READ and first in readable:
-                return sqlite3.SQLITE_OK
-            if (
-                action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
-                and first in writable
-                and origin is None
-            ):
-                return sqlite3.SQLITE_OK
-            return sqlite3.SQLITE_DENY
-
         try:
             if not borrowed:
                 raw.execute("PRAGMA foreign_keys=ON")
@@ -134,7 +231,8 @@ class SQLiteAccess(DatabaseAccess):
                 raw.execute("PRAGMA query_only=" + ("OFF" if write else "ON"))
                 raw.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             raw.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
-            raw.set_authorizer(authorize)
+            raw.set_authorizer(grants)
+            GRANTS[raw] = grants
             yield raw
             raw.set_authorizer(None)
             if not borrowed:
@@ -145,6 +243,7 @@ class SQLiteAccess(DatabaseAccess):
                 raw.rollback()
             raise
         finally:
+            GRANTS.pop(raw, None)
             raw.set_progress_handler(None, 0)
             if not borrowed:
                 raw.close()

@@ -371,11 +371,6 @@ def test_tables_referencing_a_table_never_change_who_may_write_it(engine, backen
     # Neither caller can access the unregistered referencing tables.
     assert writable(secured.writer) == {"allowed"}
     assert writable(secured.outsider, {secured.team}) == {"allowed"}
-    if source.class_type == "sqlite":
-        # The local authorizer also checks the reads and writes of foreign-key actions.
-        with pytest.raises(SQLExecutionError):
-            secured.execute("DELETE FROM allowed WHERE id=1", user=secured.writer, write=True)
-        return
     secured.execute("DELETE FROM allowed WHERE id=1", user=secured.writer, write=True)
     with engine.connect() as connection:
         for table in (child, grandchild):

@@ -322,15 +322,18 @@ def _compiled_result_types(compiled: Any) -> dict[str, str]:
     SQLite and MySQL store a ``Uuid`` as 32 hex characters and return that text, while
     PostgreSQL returns a uuid that the API renders dashed. The API renders the columns
     named here dashed on every engine. Only declared types decide; the text never does.
+    The type is the one the dialect runs: a TypeDecorator over ``Uuid`` counts, and a
+    ``with_variant`` counts on the dialects where its variant is a ``Uuid``.
     """
     from sqlalchemy import Uuid
 
     # The rendered result names (uid_1 for a second uid, max_1 for an unlabeled max()),
-    # in the order the database returns them. SQLAlchemy offers no public accessor.
+    # in the order the database returns them. SQLAlchemy offers no public accessor for
+    # either the names or a type's dialect implementation.
     return {
         entry.keyname: "uuid"
         for entry in compiled._result_columns or ()
-        if isinstance(entry.type, Uuid)
+        if isinstance(entry.type._unwrapped_dialect_impl(compiled.dialect), Uuid)
     }
 
 

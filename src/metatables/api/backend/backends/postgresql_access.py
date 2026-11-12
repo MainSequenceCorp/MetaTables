@@ -630,9 +630,9 @@ class PostgreSQLAccess(DatabaseAccess):
         import psycopg
 
         from metatables.api.backend.backends.adapters.postgresql_connection import login_session
-        from metatables.api.request_timing import database_time
+        from metatables.api.request_timing import database_statement
 
-        @database_time
+        @database_statement
         def begin(connection):
             # A reused connection keeps nothing: every use sets its own (ADR 0022).
             connection.read_only = not write

@@ -1,7 +1,8 @@
 """Resolve registered sources through the runtime's injected CredentialStore."""
 
 from contextlib import nullcontext
-from dataclasses import replace
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -120,12 +121,61 @@ def resolve_source(row, credentials=None, *, binding=None):
     )
 
 
+@dataclass(frozen=True)
+class RuntimeSourceRow:
+    """The runtime DataSource's catalog row, read once when its runtime activates.
+
+    The API never changes this row: Settings (Local) or the deployment (Hosted)
+    re-register it, which activates a new runtime. Every request also requires it to
+    match the binding exactly (``validate_source``), so reading it again per request
+    adds a catalog round trip and no check (MetaTables #106).
+    """
+
+    uid: UUID
+    class_type: str
+    display_name: str
+    configuration: dict
+    status: str
+    storage_access_mode: str
+    is_default: bool
+    is_runtime: bool
+
+    @classmethod
+    def of(cls, row):
+        return cls(uid=row.uid, class_type=row.class_type, display_name=row.display_name,
+                   configuration=deepcopy(row.configuration), status=row.status,
+                   storage_access_mode=row.storage_access_mode, is_default=row.is_default,
+                   is_runtime=row.is_runtime)
+
+
 class CatalogDataSourceProvider:
-    def __init__(self, session_factory, credentials=None, *, binding=None, session=None):
+    def __init__(self, session_factory, credentials=None, *, binding=None, session=None, runtime_row=None):
         self.session_factory = (lambda: nullcontext(session)) if session is not None else session_factory
         self.session = session
         self.credentials = credentials or UnavailableCredentialStore()
         self.binding = binding or RuntimeStorageBinding()
+        self.runtime_row = runtime_row
+
+    def bound(self, session):
+        """This provider inside one request's catalog session."""
+        return CatalogDataSourceProvider(self.session_factory, self.credentials, binding=self.binding,
+                                         session=session, runtime_row=self.runtime_row)
+
+    def _runtime(self, uid):
+        row = self.runtime_row
+        return row if row is not None and uid == row.uid == self.binding.source_uid else None
+
+    def runtime_metadata(self):
+        """The runtime DataSource's metadata from memory; None before activation."""
+        row = self._runtime(self.binding.source_uid)
+        return None if row is None else self._metadata(row)
+
+    @staticmethod
+    def _metadata(row):
+        return DataSourceMetadata(uid=row.uid, class_type=row.class_type,
+            display_name=row.display_name, status=row.status, storage_access_mode=row.storage_access_mode,
+            default_schema=row.configuration.get("default_schema", "public"),
+            )
 
     def default_uid(self):
         with self.session_factory() as session:
@@ -141,10 +191,7 @@ class CatalogDataSourceProvider:
             if row is None:
                 return None
             self.binding.validate_source(row)
-            return DataSourceMetadata(uid=row.uid, class_type=row.class_type,
-                display_name=row.display_name, status=row.status, storage_access_mode=row.storage_access_mode,
-                default_schema=row.configuration.get("default_schema", "public"),
-                )
+            return self._metadata(row)
 
     def get(self, uid, *, purpose="runtime"):
         if purpose not in {"runtime", "relation_read", "relation_inspection"}:
@@ -152,7 +199,7 @@ class CatalogDataSourceProvider:
         if purpose == "runtime":
             self.binding.require_execution_source(uid)
         with self.session_factory() as session:
-            row = session.get(DataSource, uid)
+            row = self._runtime(uid) or session.get(DataSource, uid)
             if row is None:
                 raise DataSourceIntegrationError("data_source_not_available")
             source = resolve_source(row, bind_store(self.credentials, session), binding=self.binding)

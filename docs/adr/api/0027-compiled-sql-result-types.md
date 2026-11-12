@@ -33,7 +33,8 @@ The compiled statement names its `Uuid` result columns, and the API renders them
   result column whose SQLAlchemy type is `Uuid` in the statement's `result_types`,
   under the name the database returns it as: `{"uid": "uuid"}`. That covers
   `SELECT`, `RETURNING` and `text(...).columns(...)`, and names such as `uid_1` for a
-  second `uid`.
+  second `uid`. The type is the one the dialect runs: a `TypeDecorator` over `Uuid` is
+  a `Uuid`, and a `with_variant` type counts on the dialects where its variant is one.
 - The API returns each `"uuid"` column as lowercase dashed text, `str(uuid.UUID(value))`,
   on every engine. Text that is not a UUID and `NULL` return unchanged. In a statement
   list, the last statement's `result_types` apply to the rows returned.

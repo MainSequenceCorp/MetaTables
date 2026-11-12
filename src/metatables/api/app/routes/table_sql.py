@@ -6,6 +6,8 @@ from typing import Annotated, Any, Callable, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -27,6 +29,7 @@ from metatables.api.backend.integrations.runtime_binding import RuntimeBindingEr
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import MetaTable
+from metatables.api.request_timing import phase
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
@@ -86,7 +89,8 @@ class CompiledOperation(BaseModel):
 
 def _resolve_backend(sources, uid):
     try:
-        return backend_for(sources.get(uid))
+        with phase("resolution"):
+            return backend_for(sources.get(uid))
     except DataSourceAdmissionError as exc:
         raise HTTPException(exc.status_code, exc.code) from exc
     except RuntimeBindingError as exc:
@@ -103,11 +107,13 @@ def _resolve_backend(sources, uid):
 
 def _execute(executor, backend, session, actor, **kwargs):
     try:
-        identity = backend.access.admit_committed(
-            session, actor, write=kwargs.get("operation", "select") != "select"
-        )
-        result = executor(source=backend.source, identity=identity, **kwargs)
-        session.commit()
+        with phase("resolution"):
+            identity = backend.access.admit_committed(
+                session, actor, write=kwargs.get("operation", "select") != "select"
+            )
+        with phase("execution"):
+            result = executor(source=backend.source, identity=identity, **kwargs)
+            session.commit()
         return result
     except DataSourceAdmissionError as exc:
         raise HTTPException(exc.status_code, exc.code) from exc
@@ -137,6 +143,12 @@ def _execute(executor, backend, session, actor, **kwargs):
         ) from exc
 
 
+def _respond(result):
+    """The JSON response FastAPI would build, timed as the request's serialization."""
+    with phase("serialization"):
+        return JSONResponse(jsonable_encoder(result))
+
+
 @router.post("/execute-operation/")
 def execute_operation(
     payload: CompiledOperation,
@@ -163,7 +175,7 @@ def execute_operation(
         **payload.limits.model_dump(),
     )
     result["data_source_uid"] = str(payload.data_source_uid)
-    return result
+    return _respond(result)
 
 
 class TransactionStatement(Statement):
@@ -227,7 +239,7 @@ def execute_transaction(
         **payload.limits.model_dump(),
     )
     result["data_source_uid"] = str(payload.data_source_uid)
-    return result
+    return _respond(result)
 
 
 class Query(BaseModel):
@@ -256,11 +268,11 @@ def run_query(
         raw_query=True,
         **payload.limits.model_dump(),
     )
-    return {
+    return _respond({
         "ok": True,
         "results": result["rows"],
         "truncated": result["truncated"],
         "max_rows": payload.limits.max_rows,
         "row_count": len(result["rows"]),
         "error": None,
-    }
+    })

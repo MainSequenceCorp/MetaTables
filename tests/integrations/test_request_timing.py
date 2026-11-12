@@ -17,8 +17,11 @@ from metatables.api import request_timing
 from metatables.api.backend.backends import connection_pool
 from metatables.api.backend.backends.connection_pool import ServerPool
 from metatables.transfer_contract import operation_deadline
+from tests.auth.test_runtime_bootstrap import bootstrap_client as bootstrap_client
 
-FIELDS = {"thread_wait_ms", "connection_wait_ms", "db_ms"}
+FIELDS = {"thread_wait_ms", "connection_wait_ms", "db_ms", "db_statements"}
+# What a row operation's completion log adds (MetaTables #106).
+PHASES = {"admission_ms", "resolution_ms", "execution_ms", "serialization_ms"}
 
 
 class Launcher:
@@ -49,7 +52,49 @@ def test_each_request_logs_its_timings_through_the_app(platform_caller_assertion
     assert FIELDS <= fields.keys()
     # Admission is the route's first step on a route thread.
     assert fields["thread_wait_ms"] > 0
-    assert fields["connection_wait_ms"] == fields["db_ms"] == 0
+    assert fields["connection_wait_ms"] == fields["db_ms"] == fields["db_statements"] == 0
+    assert fields["admission_ms"] > 0
+
+
+def test_a_row_operation_logs_where_its_time_went(bootstrap_client, monkeypatch):
+    monkeypatch.setattr("metatables.api.app.auth.boundary.sdk_actor_facts", lambda user_uid: (frozenset(), True))
+    client, _, _ = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    source = client.get("/runtime-context/", params={"transfer_contract": 1}).json()["data_source"]["uid"]
+    logged, write = {}, request_timing.log_fields
+
+    def log_fields(scope):
+        logged[scope["path"]] = fields = write(scope)
+        return fields
+
+    monkeypatch.setattr(request_timing, "log_fields", log_fields)
+    response = client.post("/meta-tables/execute-operation/", json={
+        "dialect": "sqlite", "operation": "select", "data_source_uid": source,
+        "statement": {"sql": "SELECT 1 AS one", "paramstyle": "named"}})
+    assert response.status_code == 200, response.text
+    assert response.json()["rows"] == [{"one": 1}]
+    fields = logged["/meta-tables/execute-operation/"]
+    assert FIELDS | PHASES <= fields.keys()
+    assert all(fields[name] > 0 for name in PHASES)
+    # The caller's database identity is read from the catalog on every request.
+    assert fields["db_statements"] >= 2 and fields["db_ms"] > 0
+
+
+def test_phases_partition_the_time_they_cover():
+    with request_timing.recording() as timings:
+        with request_timing.phase("outer"):
+            time.sleep(0.02)
+            with request_timing.phase("inner"):
+                time.sleep(0.05)
+            time.sleep(0.02)
+        with request_timing.phase("inner"):
+            time.sleep(0.01)
+    assert 0.035 <= timings.phases["outer"] < 0.055
+    assert 0.06 <= timings.phases["inner"] < 0.09
+    assert timings.open_phases == []
+    with request_timing.phase("outside"):  # no request: nothing to count
+        pass
+    assert {"outer_ms", "inner_ms"} <= timings.log_fields().keys()
 
 
 def test_thread_wait_grows_while_every_route_thread_is_busy(tmp_path):
