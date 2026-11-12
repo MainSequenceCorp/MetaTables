@@ -448,13 +448,13 @@ def test_credential_refresh_keeps_the_short_budget_during_a_migration(platform, 
     assert now[0] < 60
 
 
-def test_runtime_descriptor_remains_fresh_at_cached_endpoint(platform, monkeypatch):
+def test_hosted_runtime_descriptor_is_kept_per_endpoint_until_refreshed(platform, monkeypatch):
     from mainsequence.client import utils
     from requests import Response
 
     from metatables.runtime_context import get_runtime_context
 
-    sources = iter(['first-source', 'second-source'])
+    sources = iter(['first-source', 'second-source', 'third-source'])
     urls = []
     def request(**kwargs):
         urls.append(kwargs['url'])
@@ -467,9 +467,103 @@ def test_runtime_descriptor_remains_fresh_at_cached_endpoint(platform, monkeypat
         return result
     monkeypatch.setattr(utils, 'make_request', request)
     assert get_runtime_context().data_source['uid'] == 'first-source'
+    assert get_runtime_context().data_source['uid'] == 'first-source'
+    assert get_runtime_context(refresh=True).data_source['uid'] == 'second-source'
     assert get_runtime_context().data_source['uid'] == 'second-source'
-    assert urls == ['https://release.test/api/runtime-context/'] * 2
-    assert [name for name, _ in platform.calls] == ['lookup', 'access']
+    # A reset endpoint is a new endpoint: its descriptor is asked for again.
+    endpoint.reset_api_endpoint()
+    assert get_runtime_context().data_source['uid'] == 'third-source'
+    assert urls == ['https://release.test/api/runtime-context/'] * 3
+    assert [name for name, _ in platform.calls] == ['lookup', 'access'] * 2
+
+
+def _api_answers(monkeypatch, answer):
+    """Answer every request of the MetaTables client at the transport adapter.
+
+    Session hooks still run, as they do for real responses. ``answer(method, path)``
+    returns (status, body).
+    """
+    from urllib.parse import urlsplit
+
+    from requests import Response
+    from requests.adapters import HTTPAdapter
+
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        path = urlsplit(request.url).path
+        sent.append(f"{request.method} {path}")
+        status, body = answer(request.method, path)
+        response = Response()
+        response.status_code, response.url, response.request = status, request.url, request
+        response.headers["Content-Type"] = "application/json"
+        response._content, response._content_consumed = json.dumps(body).encode(), True
+        return response
+
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    return sent
+
+
+DESCRIPTOR = {
+    'git_source': None, 'dialect': 'postgresql', 'paramstyle': 'pyformat', 'default_schema': 'public',
+    'data_source': {'uid': '00000000-0000-0000-0000-000000000009'},
+    'transfer_limits': {'version': 1, 'max_chunk_rows': 250},
+}
+ROWS = {"ok": True, "operation": "select", "rows": [], "row_count": 0,
+        "pagination": {"has_more": False, "next_offset": None}}
+
+
+def test_a_hosted_row_operation_is_one_request_after_the_first(platform, monkeypatch):
+    # The descriptor is kept per endpoint; an answer that can mean the runtime
+    # changed drops it, and the next operation asks again (MetaTables #106).
+    from mainsequence.client.exceptions import ConflictError
+    from sqlalchemy import Integer, column, select, table
+
+    from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
+    from metatables.transport import effective_transfer_limits
+
+    statuses = [200, 200, 409, 200]
+    sent = _api_answers(monkeypatch, lambda method, path: (
+        (200, DESCRIPTOR) if path.endswith('/runtime-context/') else (statuses.pop(0), ROWS)))
+    relation = table('demo', column('uid', Integer))
+
+    def row_operation():
+        return MetaTable.execute_operation(compile_sqlalchemy_statement(
+            select(relation).where(relation.c.uid == 7), operation='select'))
+
+    context, operation = 'GET /api/runtime-context/', 'POST /api/meta-tables/execute-operation/'
+    row_operation()
+    row_operation()
+    assert effective_transfer_limits().max_chunk_rows == 250
+    assert sent == [context, operation, operation]
+    with pytest.raises(ConflictError):
+        row_operation()
+    row_operation()
+    assert sent == [context, operation, operation, operation, context, operation]
+
+
+@pytest.mark.parametrize("status", [409, 413, 422, 503])
+def test_any_answer_that_can_mean_a_runtime_change_drops_the_descriptor(platform, monkeypatch, status):
+    from metatables.runtime_context import get_runtime_context
+
+    answers = {'/api/meta-tables/': status}
+    sent = _api_answers(monkeypatch, lambda method, path: (
+        (200, DESCRIPTOR) if path.endswith('/runtime-context/') else (answers[path], {"detail": "changed"})))
+    get_runtime_context()
+    MetaTable.build_session().get(MetaTable.get_object_url() + '/')  # a catalog call sees it too
+    get_runtime_context()
+    assert sent.count('GET /api/runtime-context/') == 2
+
+
+def test_a_loopback_development_api_is_asked_every_time(monkeypatch):
+    from metatables.runtime_context import get_runtime_context
+
+    monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18473')
+    monkeypatch.setenv('METATABLES_LOCAL_TOKEN', 't' * 48)
+    sent = _api_answers(monkeypatch, lambda method, path: (200, DESCRIPTOR))
+    get_runtime_context()
+    get_runtime_context()
+    assert sent == ['GET /runtime-context/'] * 2
 
 
 def test_compiler_discovers_the_environment_api_and_its_source_without_configuration(platform, monkeypatch):

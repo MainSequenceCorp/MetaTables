@@ -12,6 +12,7 @@ from metatables.api.app.runtime import data_source_provider
 from metatables.api.app.runtime_control import runtime_instance_id
 from metatables.api.backend.integrations.local_workspace import source_descriptor
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from metatables.api.request_timing import phase
 from metatables.runtime_contract import HostedAgent, HostedEnvironment, RuntimeContext
 
 logger = logging.getLogger(__name__)
@@ -83,45 +84,65 @@ def runtime_context(
     caller: AdmittedCaller = Depends(admit_request),
     transfer_contract: int | None = None,
 ):
-    state = request.app.state.runtime
-    from metatables.api.app.configuration import DeploymentConfiguration
-    control = getattr(request.app.state, "runtime_control", None)
-    deployment = DeploymentConfiguration.load(state.config.configuration_path)
-    workspace = state.workspace
-    selection = "runtime_binding"
-    environment = None if state.config.local_mode else cached_environment(state.environment_cache, caller.environment_uid)
-    from metatables.transfer_contract import DEFAULT_LIMITS
+    """The runtime descriptor; with ``transfer_contract=1``, the data path's descriptor.
 
+    Clients ask for the data path's descriptor before compiling and transferring
+    rows, so it answers from memory: the runtime DataSource as its runtime
+    activated, its SQL dialect and the transfer limits. It reads no file, database
+    or platform service, and leaves out the bootstrap, credential-store and hosted
+    Environment and Agent details that only the full descriptor reports
+    (MetaTables #106).
+    """
+    state = request.app.state.runtime
+    response.headers["Cache-Control"] = "no-store"
+    control = getattr(request.app.state, "runtime_control", None)
+    workspace = state.workspace
     result = {
-        "credential_store": state.credential_store.descriptor(),
         "is_admin": caller.is_admin,
         "user_uid": str(caller.user_uid),
         "local_mode": state.config.local_mode,
-        "local_mode_available": deployment.local_mode_available,
         "runtime_instance_id": runtime_instance_id(state) if control else None,
         "api_endpoint": f"http://{state.config.expected_host}" if state.config.local_mode else str(request.base_url).rstrip("/"),
-        "hosted_environment": environment,
-        # The Analyst an application's assistant talks to, in the same Environment (ADR 0019).
-        "hosted_agent": None if state.config.local_mode else cached_agent(state.agent_cache, caller.environment_uid),
         "git_source": source_descriptor(workspace.source) if workspace else None,
-        "data_source_selection": selection,
-        "bootstrap": state.bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin) if state.bootstrap else None,
+        "data_source_selection": "runtime_binding",
         "data_source_error": None,
         "data_source": None, "dialect": None, "paramstyle": None,
         "default_schema": None,
     }
-    if transfer_contract == 1:
-        from metatables.api.backend.backends.connection_pool import concurrency
-        result["transfer_limits"] = DEFAULT_LIMITS.model_copy(
-            update={"concurrent_requests": concurrency()}).model_dump()
-    response.headers["Cache-Control"] = "no-store"
+    with phase("resolution"):
+        if transfer_contract == 1:
+            from metatables.api.backend.backends.connection_pool import concurrency
+            from metatables.transfer_contract import DEFAULT_LIMITS
+            result["transfer_limits"] = DEFAULT_LIMITS.model_copy(
+                update={"concurrent_requests": concurrency()}).model_dump()
+        else:
+            from metatables.api.app.configuration import DeploymentConfiguration
+            deployment = DeploymentConfiguration.load(state.config.configuration_path)
+            result.update(
+                credential_store=state.credential_store.descriptor(),
+                local_mode_available=deployment.local_mode_available,
+                hosted_environment=None if state.config.local_mode
+                else cached_environment(state.environment_cache, caller.environment_uid),
+                # The Analyst an application's assistant talks to, in the same Environment (ADR 0019).
+                hosted_agent=None if state.config.local_mode
+                else cached_agent(state.agent_cache, caller.environment_uid),
+                bootstrap=state.bootstrap.descriptor(caller.user_uid, is_admin=caller.is_admin)
+                if state.bootstrap else None,
+            )
+        return describe_data_source(state, result, live=transfer_contract != 1)
+
+
+def describe_data_source(state, result, *, live):
+    """Add the runtime DataSource, from memory unless ``live`` asks the catalog."""
     if state.bootstrap is not None and not state.bootstrap.active:
         result["data_source_error"] = "runtime_not_initialized"
         return result
     try:
         provider = data_source_provider(state)
-        uid = state.binding.source_uid or provider.default_uid()
-        metadata = provider.metadata(uid)
+        metadata = None if live else getattr(provider, "runtime_metadata", lambda: None)()
+        if metadata is None:
+            uid = state.binding.source_uid or provider.default_uid()
+            metadata = provider.metadata(uid)
     except DataSourceIntegrationError as exc:
         if exc.code != "default_data_source_not_configured":
             logger.warning("Runtime DataSource metadata is unavailable", exc_info=True)

@@ -213,6 +213,17 @@ local storage, selecting another DataSource or restarting the API can change
 runtime state without changing its address. The endpoint cache must not hide
 those changes or introduce client database access.
 
+Amended 2026-11-12 ([MetaTables #106](https://github.com/mainsequence-projects/MetaTables/issues/106)):
+asking before every operation doubled the cost of each row operation against a
+hosted API. The client keeps a hosted endpoint's descriptor (DataSource, dialect,
+transfer limits) for the process, keyed by that endpoint, so a new endpoint, an
+endpoint reset and a fork start empty. A hosted runtime changes only when the API
+is redeployed, and the API checks every operation's DataSource and dialect, so a
+kept descriptor that went stale is refused, never used. Any 409, 413, 422 or 503
+answer drops it, and the next operation asks again; application migrations always
+ask. A loopback development API is still asked every time, because Settings, branch
+switches and local resets change its runtime at the same address.
+
 ## Ownership and consequences
 
 | Owner | Responsibility |

@@ -306,6 +306,47 @@ def test_migration_comparison_reads_database_changes_after_activation(bootstrap_
     assert descriptor["active"] is True
 
 
+def test_the_data_path_descriptor_answers_from_memory(bootstrap_client, monkeypatch):
+    # Clients ask for it before every transfer: it reads no file, migration history,
+    # catalog row or platform service (MetaTables #106).
+    import sqlalchemy as sa
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    import metatables.api.app.routes.runtime_context as route
+    from metatables.api.app.configuration import DeploymentConfiguration
+    client, _, _ = bootstrap_client
+    assert client.post("/runtime-bootstrap/migrate/").status_code == 200
+    full = client.get("/runtime-context/").json()
+    statements = []
+
+    def statement(*args):
+        statements.append(args[2])
+
+    for owner, name in ((DeploymentConfiguration, "load"), (MigrationContext, "configure"),
+                        (ScriptDirectory, "from_config"), (route, "cached_environment"),
+                        (route, "cached_agent")):
+        monkeypatch.setattr(owner, name, lambda *a, _name=name, **k: pytest.fail(f"{_name} on the data path"))
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", statement)
+    try:
+        response = client.get("/runtime-context/", params={"transfer_contract": 1})
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", statement)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    context = response.json()
+    assert statements == []
+    assert context["data_source"] == full["data_source"]
+    assert (context["dialect"], context["paramstyle"]) == ("sqlite", "named")
+    assert context["default_schema"] == full["default_schema"]
+    assert context["transfer_limits"]["version"] == 1
+    assert context["runtime_instance_id"] == full["runtime_instance_id"]
+    assert not {"bootstrap", "credential_store", "hosted_environment", "hosted_agent"} & context.keys()
+    # Clients since 0.1.62 parse it with this same model.
+    from metatables.runtime_contract import RuntimeContext
+    assert RuntimeContext.model_validate(context).require_sql_dialect() == ("sqlite", "named")
+
+
 def test_migration_comparison_reads_new_files_without_restarting(bootstrap_client, monkeypatch, tmp_path):
     import shutil
     from pathlib import Path
@@ -333,6 +374,12 @@ def test_migration_comparison_reads_new_files_without_restarting(bootstrap_clien
     client.app.state.runtime.bootstrap.inspect()
     assert client.app.state.runtime.bootstrap.expected == ["0007_pending"]
     assert client.app.state.runtime.bootstrap.status == "migration_required"
+    # The files are loaded once, yet a file added in the same place still shows (#106).
+    (root / "versions/0008_later.py").write_text(
+        "revision = '0008_later'\ndown_revision = '0007_pending'\n"
+        "branch_labels = None\ndepends_on = None\n")
+    descriptor = client.get("/runtime-context/").json()["bootstrap"]
+    assert descriptor["pending_revisions"] == ["0007_pending", "0008_later"]
 
 
 def test_migration_comparison_reports_unknown_revision_and_read_failures(bootstrap_client, monkeypatch):

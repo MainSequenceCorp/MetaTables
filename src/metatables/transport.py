@@ -79,8 +79,22 @@ def release_session():
     # Keep release Bearer headers out of the SDK's shared platform session and
     # keep concurrently executing client requests from changing each other's headers.
     if not hasattr(_sessions, "session"):
-        _sessions.session = requests.Session()
+        session = requests.Session()
+        session.hooks["response"].append(lambda response, *args, **kwargs: note_runtime_signal(response))
+        _sessions.session = session
     return _sessions.session
+
+
+# Answers that can mean the API's runtime changed under a kept descriptor: a refused
+# DataSource or runtime (409), dialect (422) or size (413), or an API that is
+# unavailable or reconfiguring (503). Any of them drops it (MetaTables #106).
+RUNTIME_SIGNALS = frozenset({409, 413, 422, 503})
+
+
+def note_runtime_signal(response):
+    if response.status_code in RUNTIME_SIGNALS:
+        from .runtime_context import forget_runtime_context
+        forget_runtime_context()
 
 
 def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
@@ -148,6 +162,7 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
                     raise TransferRetryExhausted("Read retry attempts exhausted.") from exc
                 response = None
             if response is not None:
+                note_runtime_signal(response)
                 if response.status_code == 401 and not refreshed and loaders is not None:
                     session.headers.update(loaders.refresh_headers(force=True, session=session))
                     refreshed = True
@@ -179,22 +194,18 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
             time.sleep(delay)
 
 
-def effective_transfer_limits(resource):
-    """Refresh capabilities once per logical transfer; old APIs use safe defaults."""
-    from .transfer import DEFAULT_LIMITS, TransferLimits
+def effective_transfer_limits(resource=None):
+    """The API's transfer limits from its runtime descriptor; old APIs use safe defaults.
 
-    response = data_request(s=resource.build_session(), loaders=resource.LOADERS,
-                            r_type="GET", url=resolve_api_endpoint().url.rstrip("/") + "/runtime-context/",
-                            retry_safe=True, payload={"params": {"transfer_contract": 1}})
-    if response.status_code in (404, 405):
+    A hosted API's descriptor is kept per endpoint, so a transfer sends no request
+    of its own; a 413 drops it and the next transfer asks again (MetaTables #106).
+    """
+    from .runtime_context import get_runtime_context
+    from .transfer import DEFAULT_LIMITS
+
+    advertised = get_runtime_context().transfer_limits
+    if advertised is None:
         return DEFAULT_LIMITS.model_copy(update={"chunk_receipts": False})
-    from mainsequence.client.exceptions import raise_for_response
-    if response.status_code != 200:
-        raise_for_response(response)
-    advertised = response.json().get("transfer_limits")
-    if not advertised:
-        return DEFAULT_LIMITS.model_copy(update={"chunk_receipts": False})
-    result = TransferLimits.model_validate(advertised)
-    if result.version != 1:
-        raise ValueError(f"Unsupported transfer contract version: {result.version}")
-    return result
+    if advertised.version != 1:
+        raise ValueError(f"Unsupported transfer contract version: {advertised.version}")
+    return advertised

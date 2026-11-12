@@ -42,7 +42,8 @@ def prepared_migration(
 
     with api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
         started = perf_counter()
-        runtime = get_runtime_context()
+        # A migration checks the API's current runtime, never a kept descriptor (#106).
+        runtime = get_runtime_context(refresh=True)
         if runtime.dialect not in migration.supported_dialects:
             raise ValueError(f"The application provider does not support {runtime.dialect}.")
         # Models without their own binding reuse this answer instead of asking

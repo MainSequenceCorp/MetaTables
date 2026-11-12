@@ -14,7 +14,7 @@ import psycopg2
 
 from metatables.api.backend.backends.contracts import PhysicalConnectionUnavailable
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
-from metatables.api.request_timing import database_time
+from metatables.api.request_timing import database_statement, database_time
 
 DATABASE_ERRORS = (psycopg2.Error, sqlite3.Error)
 
@@ -47,15 +47,15 @@ def _tls_material(settings) -> tuple[tuple[str, str | None], ...]:
 class _TimedCursor:
     """Counts each call into the database toward the request's database time (issue 47)."""
 
-    @database_time
+    @database_statement
     def execute(self, *args, **kwargs):
         return super().execute(*args, **kwargs)
 
-    @database_time
+    @database_statement
     def executemany(self, *args, **kwargs):
         return super().executemany(*args, **kwargs)
 
-    @database_time
+    @database_statement
     def copy_expert(self, *args, **kwargs):
         return super().copy_expert(*args, **kwargs)
 
@@ -153,7 +153,7 @@ def login_session(settings, user, password, *, prepare):
         yield connection
 
 
-@database_time
+@database_statement
 def _reset_session(connection):
     """DISCARD ALL drops what a use left in the session: settings, role, temporary
     tables, prepared statements, cursors, listeners and advisory locks."""

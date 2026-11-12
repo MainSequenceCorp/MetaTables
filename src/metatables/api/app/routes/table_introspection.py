@@ -40,8 +40,7 @@ def data_source_provider(request: Request, session: Session = Depends(catalog_se
             CatalogDataSourceProvider,
         )
         if request.app.state.runtime.bootstrap is not None and isinstance(provider, CatalogDataSourceProvider):
-            return CatalogDataSourceProvider(provider.session_factory, provider.credentials,
-                                             binding=provider.binding, session=session)
+            return provider.bound(session)
         return provider
     except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
         raise HTTPException(status_code=503, detail='DataSource service is unavailable.') from exc

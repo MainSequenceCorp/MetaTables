@@ -17,7 +17,7 @@ from metatables.api.backend.backends.contracts import (
 )
 from metatables.api.backend.contracts.values import utc_timestamp
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
-from metatables.api.request_timing import database_time
+from metatables.api.request_timing import database_statement, database_time
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +239,7 @@ class RestrictedSQL:
                 # Running the statement and fetching its rows count as database time.
                 fetchone = database_time(cursor.fetchone)
                 complete = database_time(self.backend.access.complete)
-                submit = database_time(self.backend.access.submit)
+                submit = database_statement(self.backend.access.submit)
                 try:
                     for current, (statement, values) in enumerate(zip(statements, bound)):
                         submit(cursor, statement["sql"], values)

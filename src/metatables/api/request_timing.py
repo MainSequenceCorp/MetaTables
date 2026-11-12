@@ -12,6 +12,13 @@ its "HTTP request completed" line. Without the launcher nobody reads them.
 - ``connection_wait_ms``: getting database connections: waiting for one under the
   cap, or opening one when none can be reused.
 - ``db_ms``: running statements and fetching their rows.
+- ``db_statements``: the statements sent, each at least one round trip, so a high
+  ``db_ms`` with many statements points at latency to the database (issue 106).
+- ``<phase>_ms``: the steps a route names with ``phase()`` (issue 106): caller
+  ``admission``, ``resolution`` of the DataSource and the caller's database
+  identity, ``execution`` of the caller's SQL and ``serialization`` of the
+  response. Phases do not overlap: a nested phase pauses the enclosing one. Each
+  phase includes its own database time, which ``db_ms`` also counts.
 """
 
 from __future__ import annotations
@@ -25,9 +32,10 @@ _clock = time.perf_counter
 
 
 class RequestTimings:
-    """Seconds one request spent waiting and in the database."""
+    """Seconds one request spent waiting, in the database and in each named phase."""
 
-    __slots__ = ("arrived", "thread_wait", "connection_wait", "database", "statement_started")
+    __slots__ = ("arrived", "thread_wait", "connection_wait", "database", "statement_started",
+                 "statements", "phases", "open_phases")
 
     def __init__(self):
         self.arrived = _clock()
@@ -35,18 +43,26 @@ class RequestTimings:
         self.connection_wait = 0.0
         self.database = 0.0
         self.statement_started = None
+        self.statements = 0
+        self.phases = {}
+        self.open_phases = []  # [name, running since] of each phase entered, innermost last
 
     def absorb(self, other):
         """Add a route call made inside this request, such as an MCP tool's."""
         self.thread_wait = (self.thread_wait or 0.0) + (other.thread_wait or 0.0)
         self.connection_wait += other.connection_wait
         self.database += other.database
+        self.statements += other.statements
+        for name, seconds in other.phases.items():
+            self.phases[name] = self.phases.get(name, 0.0) + seconds
 
     def log_fields(self):
         return {
             "thread_wait_ms": milliseconds(self.thread_wait or 0.0),
             "connection_wait_ms": milliseconds(self.connection_wait),
             "db_ms": milliseconds(self.database),
+            "db_statements": self.statements,
+            **{f"{name}_ms": milliseconds(seconds) for name, seconds in self.phases.items()},
         }
 
 
@@ -77,13 +93,46 @@ def thread_started():
         timings.thread_wait = _clock() - timings.arrived
 
 
-def _measured(field):
+@contextmanager
+def phase(name):
+    """Count the code inside toward the request's ``<name>_ms``.
+
+    An enclosing phase pauses until this one ends, so phases add up to no more
+    than the request's duration. Outside a request this does nothing.
+    """
+    timings = _current.get()
+    if timings is None:
+        yield
+        return
+    started = _clock()
+    if timings.open_phases:
+        _add_phase(timings, timings.open_phases[-1], started)
+    entry = [name, started]
+    timings.open_phases.append(entry)
+    try:
+        yield
+    finally:
+        ended = _clock()
+        timings.open_phases.remove(entry)
+        _add_phase(timings, entry, ended)
+        if timings.open_phases:
+            timings.open_phases[-1][1] = ended
+
+
+def _add_phase(timings, entry, now):
+    name, since = entry
+    timings.phases[name] = timings.phases.get(name, 0.0) + now - since
+
+
+def _measured(field, *, counted=False):
     def decorate(function):
         @functools.wraps(function)
         def measured(*args, **kwargs):
             timings = _current.get()
             if timings is None:
                 return function(*args, **kwargs)
+            if counted:
+                timings.statements += 1
             started = _clock()
             try:
                 return function(*args, **kwargs)
@@ -93,9 +142,12 @@ def _measured(field):
     return decorate
 
 
-# Each call of a decorated function counts toward the current request.
+# Each call of a decorated function counts toward the current request:
+# ``database_statement`` for a driver call that sends a statement, ``database_time``
+# for one that only waits on the database, such as fetching rows.
 connection_wait = _measured("connection_wait")
 database_time = _measured("database")
+database_statement = _measured("database", counted=True)
 
 
 def log_fields(scope):
@@ -148,6 +200,7 @@ def time_statements():
 def _statement_started(conn, cursor, statement, parameters, context, executemany):
     timings = _current.get()
     if timings is not None:
+        timings.statements += 1
         timings.statement_started = _clock()
 
 

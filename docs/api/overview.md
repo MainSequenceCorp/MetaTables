@@ -44,6 +44,11 @@ initializes the declared runtime database and Settings is read-only
 and `/activate/` to inspect, explicitly initialize, or select the SQLite file; Hosted
 answers 409 to those three. Startup never runs Alembic. See
 [runtime bootstrap](../operations/catalog-migrations.md).
+`GET /runtime-context/?transfer_contract=1` is the data path's descriptor, which
+clients read before compiling and transferring rows: the runtime DataSource, its SQL
+dialect and the [transfer limits](../client/bounded-transfers.md#discover-limits),
+answered from memory, without the bootstrap, credential-store or hosted Environment
+and Agent details.
 Local mode also exposes `POST /runtime-bootstrap/destroy-local/` for an explicit,
 confirmed workspace reset. It removes the selected local database and returns to
 initialization without running migrations. Hosted runtimes reject this endpoint.

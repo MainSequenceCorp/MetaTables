@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Request
 from metatables.api.app.auth.team_membership import request_max_age, team_checker
 from metatables.api.app.runtime import RuntimeState
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
-from metatables.api.request_timing import thread_started
+from metatables.api.request_timing import phase, thread_started
 
 # A call an application makes for a person may read only: safe methods, and these
 # POST routes, whose SQL and row reads run in read-only transactions (ADR 0020).
@@ -58,6 +58,11 @@ def local_operator_is_admin(state: RuntimeState) -> bool:
 def admit_request(request: Request) -> AdmittedCaller:
     # The first dependency of nearly every route: the request's first step on a route thread.
     thread_started()
+    with phase("admission"):
+        return _admitted_caller(request)
+
+
+def _admitted_caller(request: Request) -> AdmittedCaller:
     state: RuntimeState = request.app.state.runtime
     if state.config.local_mode or state.config.developer_mode:
         if state.identity is None:
