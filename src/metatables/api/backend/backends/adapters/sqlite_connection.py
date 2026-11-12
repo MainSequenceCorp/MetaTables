@@ -117,7 +117,7 @@ class SQLiteCursor:
             if isinstance(values, dict)
             else tuple(bind_value(v) for v in values)
         )
-        self.raw.execute(compiled, values)
+        self.connection.submit(self.raw, compiled, values)
         return self
 
     def _row(self, row):
@@ -141,6 +141,9 @@ class SQLiteConnection:
 
     def cursor(self, *, cursor_factory=None):
         return SQLiteCursor(self, dictionaries=cursor_factory is not None)
+
+    def submit(self, cursor, statement, parameters):
+        cursor.execute(statement, parameters)
 
     def commit(self):
         self.raw.commit()
@@ -196,15 +199,18 @@ def open_sqlite_connection(source, *, access, operation):
     require_data_source_access(source, access=access)
     if source.execution_identity is not None:
         from metatables.api.backend.backends.registry import backend_for
+        facet = backend_for(source).access
         class RestrictedConnection(SQLiteConnection):
             _mt_restricted = True
+            def submit(self, cursor, statement, parameters):
+                facet.submit(cursor, statement, parameters)  # Grants, as for caller SQL.
             def commit(self):
                 pass  # The access facet owns the transaction boundary.
             def rollback(self):
                 pass
             def set_session(self, **kwargs):
                 pass
-        with backend_for(source).access.connection(source.execution_identity,
+        with facet.connection(source.execution_identity,
                 write=access != "read", timeout=15000) as raw:
             yield RestrictedConnection(raw)
         return
