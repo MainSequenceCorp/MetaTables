@@ -24,6 +24,7 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.types import TypeDecorator
 
 from metatables import MetaTableCompiledSQLOperation, MetaTableCompiledSQLTransaction
 from metatables.api.backend.backends.access import ExecutionIdentity
@@ -103,6 +104,21 @@ def test_select_gives_dashed_uuids_under_their_result_names(stored):
     assert stored(joined) == [{"uid": str(KEY), "uid_1": str(CHILD)}]
     assert stored(select(func.max(child.c.item_uid))) == [{"max_1": str(KEY)}]
     assert stored(text("SELECT uid FROM item").columns(uid=Uuid())) == [{"uid": str(KEY)}]
+
+
+class GUID(TypeDecorator):
+    impl = Uuid
+    cache_ok = True
+
+
+def test_a_decorated_or_sqlite_variant_uuid_returns_dashed(stored):
+    # The same stored columns, declared through a TypeDecorator and a SQLite-only variant.
+    wrapped = Table(
+        "item", MetaData(),
+        Column("uid", GUID, primary_key=True),
+        Column("parent_uid", String().with_variant(Uuid(), "sqlite")),
+    )
+    assert stored(select(wrapped)) == [{"uid": str(KEY), "parent_uid": str(PARENT)}]
 
 
 def test_only_declared_types_decide(stored):

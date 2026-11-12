@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import Column, MetaData, String, Table, Uuid, cast, insert, select, update
+from sqlalchemy.types import TypeDecorator
 
 from metatables import MetaTableCompiledSQLOperation
 from metatables.api.app.routes.table_sql import CompiledOperation, CompiledTransaction
@@ -28,6 +29,31 @@ def test_uuid_result_columns_are_named_on_every_dialect(dialect):
     assert statement.result_types == {"uid": "uuid", "parent_uid": "uuid"}
     returning = insert(item).values(uid=None, name="x").returning(item.c.uid.label("key"))
     assert compile(returning, dialect, "insert").statement.result_types == {"key": "uuid"}
+
+
+class GUID(TypeDecorator):
+    impl = Uuid
+    cache_ok = True
+
+
+wrapped = Table(
+    "wrapped", MetaData(),
+    Column("decorated", GUID),
+    Column("uuid_on_sqlite", String().with_variant(Uuid(), "sqlite")),
+    Column("text_on_postgresql", Uuid().with_variant(String(), "postgresql")),
+)
+
+
+@pytest.mark.parametrize(("dialect", "expected"), [
+    ("sqlite", {"decorated", "uuid_on_sqlite", "text_on_postgresql"}),
+    ("postgresql", {"decorated"}),
+    ("mysql", {"decorated", "text_on_postgresql"}),
+    ("mssql", {"decorated", "text_on_postgresql"}),
+])
+def test_the_type_the_dialect_runs_decides(dialect, expected):
+    """A TypeDecorator over Uuid is a Uuid; a variant counts where it is one."""
+    result_types = compile(select(wrapped), dialect).statement.result_types
+    assert result_types == dict.fromkeys(expected, "uuid")
 
 
 def test_only_uuid_typed_results_are_named():
