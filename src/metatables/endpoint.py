@@ -35,8 +35,8 @@ class ApiEndpoint:
     generation: int = 0
 
 
-# How long discovery waits for a waking deployment, unless an operation such as
-# a migration allows longer (MetaTables #55).
+# How long discovery waits for a waking or redeploying deployment, unless an
+# operation such as a migration allows longer (MetaTables #55, #108).
 DISCOVERY_TIMEOUT = 30.0
 
 
@@ -147,6 +147,10 @@ def deployment_name() -> str:
 # decides whether another request is sent, never how long one may take.
 _RUNTIME_ACCESS_REQUEST_TIMEOUT = 20.0
 _FAILED_ATTEMPT_DELAY = 1.0
+# While a new revision rolls out, the platform can answer unavailable although
+# the active revision keeps serving (MetaTables #108). That answer carries no
+# retry hint; ask again after the 2 s the platform gives a waking runtime.
+_REDEPLOYING_RETRY_DELAY = 2.0
 
 
 def _release_access(release, *, timeout: float = DISCOVERY_TIMEOUT):
@@ -170,23 +174,31 @@ def _release_access(release, *, timeout: float = DISCOVERY_TIMEOUT):
             continue
         if str(result.resource_release_uid) != str(release.uid) or result.release_kind != "fastapi":
             raise ApiResolutionError("SDK runtime access returned a different deployment target.")
-        admission = result.runtime_access
+        admission, presence = result.runtime_access, result.runtime_presence
         if admission.state == "ready" and admission.can_request and result.routing.state == "routable":
             access = result.access
             if not isinstance(access, dict) or not isinstance(access.get("rpc_url"), str):
                 raise ApiResolutionError("MetaTables deployment returned no usable API endpoint.")
             _validate_url(access["rpc_url"])
             return access
-        if admission.state != "waking":
-            if result.routing.active_revision_uid is None:
-                # The deployment workflow creates the release before its first
-                # rollout; a release that never served has no API to call yet.
-                raise ApiNotDeployedError(
-                    "The MetaTables API has not been deployed in this Environment yet.")
-            raise ApiResolutionError("MetaTables deployment is unavailable; check its deployment status.")
-        last_state = admission.state
-        delay = max(0.05, (admission.retry_after_ms or 250) / 1000)
-        time.sleep(min(delay, max(0, deadline - time.monotonic())))
+        if admission.state == "waking":
+            delay = (admission.retry_after_ms or 250) / 1000
+        elif result.routing.active_revision_uid is None:
+            # The deployment workflow creates the release before its first
+            # rollout; a release that never served has no API to call yet.
+            raise ApiNotDeployedError(
+                "The MetaTables API has not been deployed in this Environment yet.")
+        elif admission.state == "unavailable" and presence.phase == "redeploying":
+            # A rollout is temporary: wait for it within the same budget (#108).
+            # A target revision that failed reads "failed" and fails at once.
+            delay = (admission.retry_after_ms or 0) / 1000 or _REDEPLOYING_RETRY_DELAY
+        else:
+            reason = admission.notice.message if admission.notice is not None else presence.detail
+            raise ApiResolutionError(
+                f"MetaTables deployment is unavailable ({presence.phase}): {reason.strip()} "
+                "Check its deployment status.")
+        last_state = f"{admission.state} ({presence.phase})"
+        time.sleep(min(max(0.05, delay), max(0, deadline - time.monotonic())))
 
 
 def _discover(generation: int, environment_uid: str, discovery_timeout: float) -> ApiEndpoint:

@@ -46,7 +46,8 @@ def platform(monkeypatch):
     access = SimpleNamespace(
         resource_release_uid=release.uid, release_kind="fastapi",
         routing=SimpleNamespace(state="routable", active_revision_uid="revision-uid"),
-        runtime_access=SimpleNamespace(state="ready", can_request=True, retry_after_ms=None),
+        runtime_access=SimpleNamespace(state="ready", can_request=True, retry_after_ms=None, notice=None),
+        runtime_presence=SimpleNamespace(phase="serving", detail="The deployed runtime is ready."),
         access={"rpc_url": "https://release.test/api/", "mode": "token", "token": "release-credential"},
     )
     def lookup(**kwargs):
@@ -311,6 +312,60 @@ def test_release_that_never_served_is_not_deployed(platform):
         endpoint.get_api_url()
 
 
+def _rolling_out(platform, monkeypatch, *, until, waking_until=0):
+    # Each answer takes 1.2 s, as on the migration Job of MetaTables #108.
+    now, delays = [0.0], []
+    def resolve(self, **kwargs):
+        platform.calls.append(('access', kwargs))
+        now[0] += 1.2
+        admission, presence = platform.access.runtime_access, platform.access.runtime_presence
+        if now[0] >= until:
+            admission.state, admission.retry_after_ms, presence.phase = 'ready', None, 'serving'
+        elif now[0] < waking_until:
+            admission.state, admission.retry_after_ms, presence.phase = 'waking', 2000, 'redeploying'
+        else:
+            # The platform's rollout answer carries no retry hint.
+            admission.state, admission.retry_after_ms, presence.phase = 'unavailable', None, 'redeploying'
+        return platform.access
+    def sleep(delay):
+        delays.append(delay)
+        now[0] += delay
+    monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
+    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
+    return now, delays
+
+
+def test_a_rollout_inside_the_budget_is_waited_for(platform, monkeypatch):
+    from metatables.migrations.runner import MIGRATION_DISCOVERY_TIMEOUT
+
+    # Observed: waking for 63 s, then unavailable until the new revision served at 78 s.
+    now, delays = _rolling_out(platform, monkeypatch, waking_until=63, until=78)
+    with endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
+        assert endpoint.get_api_url() == 'https://release.test/api'
+    assert 78 <= now[0] < 82
+    assert set(delays) == {endpoint._REDEPLOYING_RETRY_DELAY}
+
+
+def test_a_rollout_longer_than_the_budget_fails_naming_it(platform, monkeypatch):
+    now, _ = _rolling_out(platform, monkeypatch, until=1000)
+    with pytest.raises(endpoint.ApiResolutionError,
+                       match=r'timeout \(30 s; last state: unavailable \(redeploying\)\)'):
+        endpoint.get_api_url()
+    assert now[0] < 40
+
+
+@pytest.mark.parametrize('phase', ['failed', 'not_deployed'])
+def test_unavailable_outside_a_rollout_fails_at_once(platform, phase):
+    platform.access.runtime_access.state = 'unavailable'
+    platform.access.runtime_access.notice = SimpleNamespace(message='The deployed runtime could not start.')
+    platform.access.runtime_presence.phase = phase
+    with pytest.raises(endpoint.ApiResolutionError,
+                       match=rf'unavailable \({phase}\): The deployed runtime could not start\. Check'):
+        endpoint.get_api_url()
+    assert [name for name, _ in platform.calls] == ['lookup', 'access']
+
+
 def test_waking_respects_retry_hint_and_does_not_repeat_name_lookup(platform, monkeypatch):
     platform.access.runtime_access.state = 'waking'
     platform.access.runtime_access.retry_after_ms = 500
@@ -408,6 +463,7 @@ def _waking_until(platform, monkeypatch, ready_at):
     def sleep(delay):
         now[0] += delay
     platform.access.runtime_access.retry_after_ms = 2000
+    platform.access.runtime_presence.phase = 'starting'
     monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
     monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
     monkeypatch.setattr(endpoint.time, 'sleep', sleep)
@@ -429,7 +485,7 @@ def test_migration_waits_for_a_slow_wake_inside_an_enclosing_scope(platform, mon
 
 def test_other_operations_keep_the_short_discovery_budget(platform, monkeypatch):
     now = _waking_until(platform, monkeypatch, ready_at=107)
-    with pytest.raises(endpoint.ApiResolutionError, match=r'timeout \(30 s; last state: waking\)'):
+    with pytest.raises(endpoint.ApiResolutionError, match=r'timeout \(30 s; last state: waking \(starting\)\)'):
         endpoint.get_api_url()
     assert now[0] < 60
 

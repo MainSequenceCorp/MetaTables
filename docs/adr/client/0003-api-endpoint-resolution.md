@@ -145,6 +145,15 @@ SDK's existing retry contract within a bounded timeout and report failure when
 the target cannot be resolved. This decision introduces no new authentication
 mechanism, credential type, account-binding policy or Organization policy.
 
+While a new revision rolls out, the platform can answer `unavailable` although
+the active revision keeps serving
+([MetaTables#108](https://github.com/mainsequence-projects/MetaTables/issues/108)).
+Discovery therefore waits on an `unavailable` answer whose runtime presence is
+`redeploying` as it waits on `waking`, within the same budget.
+Any other `unavailable` answer, including presence `failed`, fails at once; a
+release with no active revision is not deployed. The budget is 30 s, or 300 s
+for application migrations, so a rollout that outlasts it still fails the call.
+
 ### 3. Cache the endpoint once per process
 
 Resolve lazily on the first operation that needs an API address. Cache a
