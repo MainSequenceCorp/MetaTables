@@ -8,7 +8,11 @@ from hashlib import sha256
 
 from sqlalchemy import text
 
-from metatables.api.backend.backends.access import DatabaseAccess, manifest_changes
+from metatables.api.backend.backends.access import (
+    DatabaseAccess,
+    manifest_changes,
+    ordinary_table_required,
+)
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.operations.bootstrap_timing import bootstrap_phase
 from metatables.api.backend.persistence.models import SQLSecurityState
@@ -380,7 +384,7 @@ class PostgreSQLAccess(DatabaseAccess):
                 statements.append(f"GRANT EXECUTE ON ROUTINE {target} TO {quote(invoker)}")
         self._send(connection, statements)
 
-    def inspect_tables(self, connection, tables):
+    def inspect_tables(self, connection, tables, *, optional=()):
         """Inspect every table's policy in one query; write only owner or PUBLIC repairs."""
         if not tables:
             return {}
@@ -427,7 +431,9 @@ class PostgreSQLAccess(DatabaseAccess):
                 writable = False
             else:
                 if row is None or row.relkind not in {"r", "p"}:
-                    raise SQLExecutionError(code="ordinary_table_required")
+                    if table.uid in optional:
+                        continue
+                    raise ordinary_table_required(table)
                 if row.owned and row.public_grants:
                     statements.append(f"REVOKE ALL ON TABLE {relation} FROM PUBLIC")
                 if table.management_mode == "platform_managed":
@@ -496,7 +502,9 @@ class PostgreSQLAccess(DatabaseAccess):
             with bootstrap_phase("security_policy_validation"):
                 self.refresh_policies(session)
         elif tables:
-            self.refresh_policies(session, tables=self.policy_scope(session, tables))
+            self.refresh_policies(
+                session, tables=self.policy_scope(session, tables), required=tables
+            )
         desired = self.plan(session)
         with bootstrap_phase("security_roles_and_grants"):
             sent = self.apply(session, desired, manifest, full=full, passwords=passwords)

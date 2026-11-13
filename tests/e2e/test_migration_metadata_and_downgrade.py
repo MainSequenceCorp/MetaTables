@@ -135,8 +135,10 @@ def test_sqlite_downgrade_removes_later_batch_tables_and_recovers_at_head(
     result = run_migration(migration, operation="downgrade", revision="0001")
     assert result["ok"] and result["revision"] == "0001" and result["deleted_count"] == 2
     assert len(batches) == 2 and len(batches[0].meta_table_uids) == 10
-    assert not batches[0].removed_meta_table_uids
-    assert set(batches[1].removed_meta_table_uids) == removed_uids
+    # Dropped tables go right after the root, before the ones that remain (MetaTables #109).
+    assert set(batches[0].meta_table_uids[1:3]) == removed_uids
+    assert set(batches[0].removed_meta_table_uids) == removed_uids
+    assert not batches[1].removed_meta_table_uids
     assert scopes and all(scope is not None for scope in scopes)
     engine = api_runtime.app.state.runtime.bootstrap.engine
     for model in dropped:

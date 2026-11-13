@@ -620,10 +620,14 @@ class AlembicMetaTableMigration:
                 "Cannot finalize an Alembic MetaTable provider without its managed "
                 "Alembic registry root. Reserve the registry before finalization."
             )
-        finalize_meta_table_uids = list(
-            dict.fromkeys([str(registry_uid), *prepared.meta_table_uids])
-        )
         removed = set(prepared.removed_meta_table_uids)
+        # Removed tables go right after the root: until its row is gone, a dropped
+        # table is still active in the catalog for every other batch (MetaTables #109).
+        finalize_meta_table_uids = list(dict.fromkeys([
+            str(registry_uid),
+            *(uid for uid in prepared.meta_table_uids if uid in removed),
+            *prepared.meta_table_uids,
+        ]))
         # Existing bindings bypass reservation. Carry their current descriptive
         # metadata to finalization without trusting models for physical shape.
         authored_metadata = {}
