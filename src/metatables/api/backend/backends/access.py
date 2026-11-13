@@ -6,6 +6,7 @@ runtime DataSource's resolved platform Secret, never persisted in the catalog.
 
 import hmac
 import json
+import logging
 from dataclasses import dataclass, field
 from hashlib import sha256
 
@@ -26,6 +27,9 @@ from metatables.api.backend.persistence.models import (
 
 # The one admin group role: Organization admins' login roles are its members (ADR 0024).
 ADMINS = "admins"
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -176,15 +180,33 @@ class DatabaseAccess:
         deleted or their keys updated, as (schema, table, on_delete, on_update)."""
         raise NotImplementedError
 
-    def inspect_tables(self, connection, tables):
-        """Each table's (writable, cascade targets), keyed by UID; may repair owners or PUBLIC grants."""
-        return {
-            table.uid: (self.validate_table(connection, table), self.cascade_targets(connection, table))
-            for table in tables
-        }
+    def inspect_tables(self, connection, tables, *, optional=()):
+        """Each table's (writable, cascade targets), keyed by UID; may repair owners or PUBLIC grants.
 
-    def refresh_policies(self, session, tables=None):
-        """Inspect every table's policy, or only those of the table UIDs in ``tables``."""
+        A table whose UID is in ``optional`` is left out of the result, not refused,
+        when its relation is not an ordinary table.
+        """
+        results = {}
+        for table in tables:
+            try:
+                writable = self.validate_table(connection, table)
+            except SQLExecutionError as exc:
+                if exc.code != "ordinary_table_required":
+                    raise
+                if table.uid in optional:
+                    continue
+                raise ordinary_table_required(table) from None
+            results[table.uid] = (writable, self.cascade_targets(connection, table))
+        return results
+
+    def refresh_policies(self, session, tables=None, *, required=None):
+        """Inspect every table's policy, or only those of the table UIDs in ``tables``.
+
+        ``required`` names the tables the change is about. Any other table is in
+        scope only because a recorded cascade names a required one: when its
+        relation is gone its policy stays as recorded, so a catalog row that
+        outlived its table cannot block the tables around it (MetaTables #109).
+        """
         query = (
             select(MetaTable)
             .where(MetaTable.data_source_uid == self.source.uid)
@@ -203,13 +225,16 @@ class DatabaseAccess:
             if uid not in current:
                 session.delete(old)
         inspected = self.inspect_tables(
-            session.connection(), [t for t in tables if t.provisioning_status == "active"]
+            session.connection(), [t for t in tables if t.provisioning_status == "active"],
+            optional=frozenset() if required is None else current - set(required),
         )
         for table in tables:
             if table.provisioning_status != "active":
                 old = existing.get(table.uid)
                 if old:
                     session.delete(old)
+                continue
+            if table.uid not in inspected:
                 continue
             writable, targets = inspected[table.uid]
             # The provider root is its Alembic version table.
@@ -377,7 +402,9 @@ class DatabaseAccess:
         if inspect_objects:
             self.refresh_policies(session)
         elif tables:
-            self.refresh_policies(session, tables=self.policy_scope(session, tables))
+            self.refresh_policies(
+                session, tables=self.policy_scope(session, tables), required=tables
+            )
         desired = self.plan(session)
         full = inspect_objects if full is None else full
         self.apply(session, desired, state.manifest, full=full)
@@ -508,6 +535,14 @@ def referential_action(value):
 def install_session_security(session, resolver):
     """Attach the runtime resolver to a catalog unit of work, not to global auth."""
     session.info["sql_security_resolver"] = resolver
+
+
+def ordinary_table_required(table):
+    """The refusal of a relation that is missing or not a table, naming the MetaTable."""
+    relation = ".".join(filter(None, (table.physical_schema, table.physical_table_name)))
+    detail = f"MetaTable {table.uid} ({relation}) is missing or is not an ordinary table."
+    logger.warning(detail)
+    return SQLExecutionError(detail, code="ordinary_table_required")
 
 
 def check_table_security_on_commit(session, table):

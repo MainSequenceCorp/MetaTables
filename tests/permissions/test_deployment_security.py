@@ -387,7 +387,7 @@ def test_policy_refresh_queries_do_not_grow_with_tables(count):
         session.commit()
 
     class Access(DatabaseAccess):
-        def inspect_tables(self, connection, tables):
+        def inspect_tables(self, connection, tables, *, optional=()):
             return {table.uid: (False, set()) for table in tables}
 
     statements = []
@@ -399,4 +399,67 @@ def test_policy_refresh_queries_do_not_grow_with_tables(count):
         access.refresh_policies(session)
     # One read of the tables and one of their policies; unchanged policies write nothing.
     assert len(statements) == 2
+    engine.dispose()
+
+
+def _missing_relation(table):
+    connection = RecordingConnection()
+    connection.execute = lambda statement, parameters=None: Result(rows=[SimpleNamespace(
+        schema_name="public", table_name=table.physical_table_name, login="api", relkind=None,
+        owner=None, owned=None, public_grants=False, definer_trigger=False, cascades=None)])
+    return connection
+
+
+def test_a_missing_relation_is_refused_by_name_unless_it_is_only_in_scope():
+    """MetaTables #109: the refusal names its table; a table merely in scope is skipped."""
+    table = SimpleNamespace(uid=uuid4(), physical_schema="public", physical_table_name="gone",
+                            management_mode="platform_managed", table_contract={})
+    with pytest.raises(SQLExecutionError) as refused:
+        access().inspect_tables(_missing_relation(table), [table])
+    assert refused.value.code == "ordinary_table_required"
+    assert str(table.uid) in refused.value.detail and "public.gone" in refused.value.detail
+    connection = _missing_relation(table)
+    assert access().inspect_tables(connection, [table], optional={table.uid}) == {}
+    assert connection.changes() == []
+
+
+def test_policy_refresh_keeps_the_policy_of_a_scope_only_table_whose_relation_is_gone():
+    from metatables.api.backend.backends.access import DatabaseAccess
+    from metatables.api.backend.persistence.models import Base, MetaTable, SQLTablePolicy
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    source = SimpleNamespace(uid=uuid4(), connection=SimpleNamespace(default_schema="public"))
+    uids = {}
+    with Session(engine) as session:
+        for name in ("child", "dropped_parent"):
+            table = MetaTable(uid=uuid4(), data_source_uid=source.uid, kind="relational",
+                              management_mode="platform_managed", schema_management_mode="alembic_managed",
+                              protect_from_deletion=True, provisioning_status="active",
+                              physical_schema="public", physical_table_name=name, identifier=name)
+            session.add(table)
+            session.flush()
+            uids[name] = table.uid
+            session.add(SQLTablePolicy(table_uid=table.uid, schema_name="public", table_name=name,
+                                       writable=True, cascade_targets=[]))
+        session.commit()
+
+    class Access(DatabaseAccess):
+        def validate_table(self, connection, table):
+            if table.physical_table_name == "dropped_parent":
+                raise SQLExecutionError(code="ordinary_table_required")
+            return False
+
+        def cascade_targets(self, connection, table):
+            return set()
+
+    access = Access(SimpleNamespace(source=source, catalog=SimpleNamespace(
+        registration_schema=lambda source, name: name or "public")))
+    with Session(engine) as session:
+        access.refresh_policies(session, tables=set(uids.values()), required={uids["child"]})
+        assert session.get(SQLTablePolicy, uids["child"]).writable is False
+        assert session.get(SQLTablePolicy, uids["dropped_parent"]).writable is True
+        with pytest.raises(SQLExecutionError) as refused:
+            access.refresh_policies(session, tables=set(uids.values()), required=set(uids.values()))
+        assert str(uids["dropped_parent"]) in refused.value.detail
     engine.dispose()
