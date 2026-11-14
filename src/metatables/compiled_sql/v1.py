@@ -9,7 +9,7 @@ from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
 _DIALECTS = {"postgresql": (postgresql, "pyformat"), "sqlite": (sqlite, "named"),
              "mysql": (mysql, "pyformat"), "mssql": (mssql, "qmark")}
 
-from metatables.dtype_codec import DATE, TIMESTAMP_TZ, sqlalchemy_type_to_token
+from metatables.dtype_codec import DATE, JSON, TIMESTAMP_TZ, sqlalchemy_type_to_token
 from metatables.endpoint import pin_api_endpoint
 from metatables.models import (
     COMPILED_SQL_V1,
@@ -354,6 +354,13 @@ def _rendered_bind_types(compiled: Any, expansion: Mapping[str, Sequence[str]]):
 
 
 def _compiled_sqlalchemy_parameter_types(compiled: Any) -> dict[str, str]:
+    """Types the API needs to bind a parameter: dates, timestamps and JSON.
+
+    A JSON parameter is typed so the API binds a list as JSON, not as a PostgreSQL
+    array (MetaTables #111). The type is the one the dialect runs, as for result types.
+    """
+    from sqlalchemy.types import JSON as SQLAlchemyJSON
+
     parameter_types: dict[str, str] = {}
     bind_names = getattr(compiled, "bind_names", {}) or {}
     parameters = getattr(compiled, "params", {}) or {}
@@ -361,13 +368,17 @@ def _compiled_sqlalchemy_parameter_types(compiled: Any) -> dict[str, str]:
         column_type = getattr(bind_parameter, "type", None)
         if column_type is None:
             continue
-        token = sqlalchemy_type_to_token(column_type, remote=True)
-        if token in {DATE, TIMESTAMP_TZ}:
-            for parameter_name in _rendered_sqlalchemy_parameter_names(
-                rendered_name,
-                parameters,
-            ):
-                parameter_types[parameter_name] = token
+        if isinstance(column_type._unwrapped_dialect_impl(compiled.dialect), SQLAlchemyJSON):
+            token = JSON
+        else:
+            token = sqlalchemy_type_to_token(column_type, remote=True)
+            if token not in {DATE, TIMESTAMP_TZ}:
+                continue
+        for parameter_name in _rendered_sqlalchemy_parameter_names(
+            rendered_name,
+            parameters,
+        ):
+            parameter_types[parameter_name] = token
     return parameter_types
 
 

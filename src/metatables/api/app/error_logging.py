@@ -30,12 +30,32 @@ def translated_cause(error: BaseException) -> BaseException | None:
     return None if error.__suppress_context__ else error.__context__
 
 
+MAX_LOGGED_DETAIL = 1000
+
+
+def response_summary(error: BaseException) -> str:
+    """The code and detail the client received, so the log line alone names the cause.
+
+    A refused compiled SQL statement otherwise logs only ``400 HTTPException`` where
+    the traceback is not shown (MetaTables #111).
+    """
+    code, detail = getattr(error, "code", None), getattr(error, "detail", None)
+    if isinstance(detail, dict):
+        code, detail = detail.get("code", code), detail.get("detail")
+    parts = [str(code)] if code else []
+    if detail is not None and detail != "" and detail != code:
+        parts.append(str(detail))
+    return redact_text(": ".join(parts))[:MAX_LOGGED_DETAIL]
+
+
 def log_translated(request, error: BaseException, status_code: int) -> None:
     """Log server failures and any exception translated into a client response."""
     if status_code < 500 and translated_cause(error) is None:
         return
+    summary = response_summary(error)
     logger.log(
         logging.ERROR if status_code >= 500 else logging.WARNING,
-        "%s %s -> %s %s", request.method, request.url.path, status_code, type(error).__name__,
+        "%s %s -> %s %s%s", request.method, request.url.path, status_code, type(error).__name__,
+        f" {summary}" if summary else "",
         exc_info=error,
     )
