@@ -58,7 +58,7 @@ def description_api(request, tmp_path):
         for name in ("prices", "hidden", "relational"):
             table = catalog.register_table(TableRegistration(
                 data_source_uid=source_uid, physical_table_name=name,
-                identifier=f"market.{name}", namespace_uid=namespace.uid,
+                identifier=f"market.{name}", namespace_uids=(namespace.uid,),
                 description="Daily recorded closing prices",
                 management_mode="external_registered",
                 schema_management_mode="external_registered", provisioning_status="active",

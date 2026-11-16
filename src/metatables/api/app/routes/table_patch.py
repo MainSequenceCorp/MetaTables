@@ -17,19 +17,22 @@ from metatables.api.backend.contracts.table_contracts import (
     ContractValidationError,
     normalize_table_contract,
 )
-from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
+from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
 from metatables.api.backend.domain.label_rules import LabelInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
-from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.operations.table_namespaces import (
+    LastNamespaceError,
+    change_table_namespaces,
+)
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
+from metatables.api.backend.persistence.memberships import namespaces_by_table
 from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableColumn,
     MetaTableForeignKey,
     MetaTableIndex,
-    Namespace,
     TimeIndexTable,
 )
 from metatables.api.backend.persistence.projections import (
@@ -44,7 +47,6 @@ class MetaTableMetadataPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     identifier: str | None = Field(default=None, max_length=255)
-    namespace: str | None = Field(default=None, max_length=255)
     description: str | None = None
     labels: list[str] | None = None
     protect_from_deletion: bool | None = None
@@ -71,22 +73,6 @@ def patch_meta_table(
             table.identifier = (payload.identifier or "").strip() or None
         if "description" in fields:
             table.description = payload.description
-        if "namespace" in fields:
-            namespace_name = (payload.namespace or "").strip()
-            if namespace_name:
-                namespace = session.scalar(select(Namespace).where(Namespace.name == namespace_name.lower()))
-                if not actor.is_admin and (namespace is None or not GrantRepository(session).may_access_namespace(
-                        namespace_uid=namespace.uid, actor=actor, action="tables.create")):
-                    raise HTTPException(403, "tables.create on the destination namespace is required.")
-                namespace, _created = CatalogRepository(session).get_or_create_namespace(
-                    name=namespace_name,
-                )
-                namespace_uid = namespace.uid
-            else:
-                namespace_uid = None
-            CatalogRepository(session).assign_namespace(
-                table_uid=table_uid, namespace_uid=namespace_uid
-            )
         if "labels" in fields:
             LabelRepository(session).mutate_target(
                 kind="meta_table",
@@ -157,3 +143,45 @@ def patch_meta_table(
         session.rollback()
         raise HTTPException(status_code=409, detail="MetaTable metadata conflicts with an existing record.") from exc
     return result
+
+
+class NamespaceChanges(BaseModel):
+    """Namespaces to add the table to and to remove it from, applied together (ADR 0028)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    add: list[str] = Field(default_factory=list, max_length=50)
+    remove: list[str] = Field(default_factory=list, max_length=50)
+
+
+@router.post("/{table_uid}/namespaces/changes/")
+def change_meta_table_namespaces(
+    table_uid: UUID,
+    payload: NamespaceChanges,
+    actor: TrustedActorFacts = Depends(trusted_actor_facts),
+    session: Session = Depends(catalog_session),
+) -> dict:
+    """Add the table to existing namespaces and remove it from others; returns its namespaces.
+
+    Adding needs ``tables.update`` on the table and ``tables.create`` on the namespace;
+    removing needs ``tables.create`` on the namespace. Memberships added here are
+    ``manual``: no registration removes them.
+    """
+    lock_catalog(session)
+    table = session.get(MetaTable, table_uid, with_for_update=True)
+    if table is None or not GrantRepository(session).may_access_table(table_uid=table_uid, actor=actor):
+        raise HTTPException(status_code=404, detail="MetaTable not found.")
+    try:
+        changed = change_table_namespaces(session, actor, table, add=payload.add, remove=payload.remove)
+        namespaces = namespaces_by_table(session, [table_uid])[table_uid]
+        session.commit()
+    except CatalogAccessError as exc:
+        session.rollback()
+        raise HTTPException(status_code=403, detail=exc.detail) from exc
+    except LastNamespaceError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+    except CatalogInvariantError as exc:
+        session.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"uid": str(table_uid), "namespaces": namespaces, "namespace_changes": changed}

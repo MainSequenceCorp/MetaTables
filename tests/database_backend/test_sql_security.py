@@ -12,7 +12,7 @@ from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.database import upgrade_catalog
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.models import MetaTable, Namespace
+from metatables.api.backend.persistence.models import MetaTable, MetaTableNamespace, Namespace
 
 
 @pytest.fixture
@@ -48,7 +48,6 @@ def secured(engine, source, backend):
             MetaTable(
                 uid=table_uid,
                 data_source_uid=source.uid,
-                namespace_uid=namespace,
                 physical_schema=schema or "public",
                 physical_table_name="allowed",
                 kind="relational",
@@ -58,6 +57,8 @@ def secured(engine, source, backend):
                 table_contract={},
             )
         )
+        session.flush()
+        session.add(MetaTableNamespace(meta_table_uid=table_uid, namespace_uid=namespace))
         session.flush()
         grants = GrantRepository(session)
         grants.set_table_grant(table_uid=table_uid, principal_kind="user", principal_uid=reader, role="data_viewer")
@@ -613,7 +614,8 @@ def test_namespace_deletion_revokes_inherited_database_access(engine, backend, s
     secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[secured.team])
     with Session(engine) as session:
         install_session_security(session, lambda: backend)
-        namespace_uid = session.get(MetaTable, secured.table_uid).namespace_uid
+        namespace_uid = session.scalar(sa.select(MetaTableNamespace.namespace_uid).where(
+            MetaTableNamespace.meta_table_uid == secured.table_uid))
         CatalogRepository(session).delete_namespace(namespace_uid=namespace_uid)
         session.commit()
         from metatables.api.backend.persistence.models import SQLSecurityState
@@ -626,3 +628,37 @@ def test_namespace_deletion_revokes_inherited_database_access(engine, backend, s
         secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[secured.team])
     # Direct sharing survives removal of the namespace.
     assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+
+
+def test_database_access_follows_namespace_membership(engine, backend, secured):
+    """Joining a second namespace grants the table to its roles; leaving it revokes that (ADR 0028)."""
+    from metatables.api.backend.persistence.memberships import add_membership, remove_membership
+
+    subset, subset_team = uuid4(), uuid4()
+
+    def read(team):
+        return secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[team])
+
+    def change(action):
+        with Session(engine) as session:
+            install_session_security(session, lambda: backend)
+            action(session)
+            session.commit()
+
+    def create_subset(session):
+        session.add(Namespace(uid=subset, name="subset"))
+        session.flush()
+        GrantRepository(session).set_namespace_grant(
+            namespace_uid=subset, principal_kind="team", principal_uid=subset_team, role="data_viewer")
+
+    change(create_subset)
+    with pytest.raises(SQLExecutionError):
+        read(subset_team)
+    change(lambda session: add_membership(
+        session, table_uid=secured.table_uid, namespace_uid=subset, source="manual"))
+    read(subset_team)
+    read(secured.team)  # Its first namespace still applies.
+    change(lambda session: remove_membership(session, table_uid=secured.table_uid, namespace_uid=subset))
+    with pytest.raises(SQLExecutionError):
+        read(subset_team)
+    read(secured.team)

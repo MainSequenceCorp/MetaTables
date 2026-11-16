@@ -387,3 +387,79 @@ def _unchanged_finalize_statements(tmp_path, count):
 def test_unchanged_finalization_reads_the_catalog_per_batch_not_per_table(tmp_path):
     """Each statement is a round trip to a remote catalog (MetaTables #63)."""
     assert _unchanged_finalize_statements(tmp_path, 2) == _unchanged_finalize_statements(tmp_path, 12)
+
+
+def test_finalization_applies_the_namespaces_the_code_declares(finalized):
+    """The table's provider adds and removes declared namespaces; nothing else does (ADR 0028)."""
+    from metatables.api.backend.persistence.memberships import namespaces_by_table
+    from metatables.api.backend.persistence.models import Namespace
+
+    parents, children = finalized.uids
+
+    def memberships(uid):
+        with Session(finalized.engine) as session:
+            return [(item["name"], item["source"]) for item in namespaces_by_table(session, [uid])[uid]]
+
+    def finalize(namespaces, **changes):
+        payload = {**finalized.payload, "authored_metadata": {str(parents): {"namespaces": namespaces}}, **changes}
+        with TestClient(app) as client:
+            return client.post("/meta-tables/finalize-managed/", json=payload)
+
+    assert finalize(["Ledger", "ledger-shared"]).status_code == 200
+    assert memberships(parents) == [("ledger", "declared"), ("ledger-shared", "declared")]
+    assert memberships(children) == []  # Only the table the request names.
+    with Session(finalized.engine) as session:
+        assert sorted(session.scalars(select(Namespace.name))) == ["ledger", "ledger-shared"]
+
+    # The code drops a namespace: the next finalization removes the membership.
+    assert finalize(["ledger"]).status_code == 200
+    assert memberships(parents) == [("ledger", "declared")]
+
+    # A finalization that names no provider changes no namespace.
+    unnamed = finalize(["ledger", "elsewhere"], migration_provider_key=None)
+    assert unnamed.status_code == 409
+    row = next(row for row in unnamed.json()["tables"] if row["meta_table_uid"] == str(parents))
+    assert row["error"]["code"] == "provider_required"
+    assert memberships(parents) == [("ledger", "declared")]
+
+    # A namespace the caller may not create tables in is refused, naming it; nothing changes.
+    with Session(finalized.engine) as session:
+        CatalogRepository(session).get_or_create_namespace(name="taken")
+        session.commit()
+    refused = finalize(["ledger", "taken"])
+    assert refused.status_code == 409
+    row = next(row for row in refused.json()["tables"] if row["meta_table_uid"] == str(parents))
+    assert row["error"]["code"] == "namespace_access_required" and row["error"]["namespace"] == "taken"
+    assert memberships(parents) == [("ledger", "declared")]
+
+
+def test_people_add_and_remove_a_table_from_namespaces(finalized):
+    from metatables.api.backend.persistence.models import GrantAudit
+
+    parents = finalized.uids[0]
+    with Session(finalized.engine) as session:
+        for name in ("shared", "closed"):
+            namespace, _ = CatalogRepository(session).get_or_create_namespace(name=name)
+            if name == "shared":
+                GrantRepository(session).set_namespace_grant(
+                    namespace_uid=namespace.uid, principal_kind="user", principal_uid=finalized.user, role="editor")
+        session.commit()
+    with TestClient(app) as client:
+        url = f"/meta-tables/{parents}/namespaces/changes/"
+        added = client.post(url, json={"add": ["Shared"]})
+        assert added.status_code == 200, added.text
+        assert added.json()["namespace_changes"] == {"added": ["shared"], "removed": []}
+        assert [(n["name"], n["source"]) for n in added.json()["namespaces"]] == [("shared", "manual")]
+
+        refused = client.post(url, json={"add": ["closed"]})
+        assert refused.status_code == 403 and refused.json()["detail"]["namespace"] == "closed"
+        assert client.post(url, json={"add": ["nowhere"]}).status_code == 422
+        assert client.patch(f"/meta-tables/{parents}/", json={"namespace": "shared"}).status_code == 422
+
+        removed = client.post(url, json={"remove": ["shared"]})
+        assert removed.status_code == 200 and removed.json()["namespaces"] == []
+        history = client.get(f"/meta-tables/{parents}/access-history/").json()
+        assert [(row["reason"], row["principal_kind"]) for row in history if row["principal_kind"] == "ns"] == [
+            ("namespace_removed", "ns"), ("namespace_added", "ns")]
+    with Session(finalized.engine) as session:
+        assert session.query(GrantAudit).filter(GrantAudit.principal_kind == "ns").count() == 2

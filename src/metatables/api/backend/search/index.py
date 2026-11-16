@@ -22,6 +22,7 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableColumn,
     MetaTableLabel,
+    MetaTableNamespace,
     MetaTableSearchDocument,
     MetaTableSearchVector,
     Namespace,
@@ -73,7 +74,7 @@ def _collect(session: Session, _context) -> None:
     for item in chain(session.new, session.dirty, session.deleted):
         if isinstance(item, MetaTable):
             tables.add(item.uid)
-        elif isinstance(item, (MetaTableColumn, MetaTableLabel, TimeIndexTable)):
+        elif isinstance(item, (MetaTableColumn, MetaTableLabel, MetaTableNamespace, TimeIndexTable)):
             tables.add(item.meta_table_uid)
         elif isinstance(item, Namespace):
             session.info.setdefault(_NAMESPACES, set()).add(item.uid)
@@ -101,7 +102,8 @@ def _refresh_before_commit(session: Session) -> None:
     if not (tables or namespaces or labels) or not _search_tables_exist(session):
         return
     if namespaces:
-        tables.update(session.scalars(select(MetaTable.uid).where(MetaTable.namespace_uid.in_(namespaces))))
+        tables.update(session.scalars(select(MetaTableNamespace.meta_table_uid).where(
+            MetaTableNamespace.namespace_uid.in_(namespaces))))
     if labels:
         tables.update(session.scalars(
             select(MetaTableLabel.meta_table_uid).where(MetaTableLabel.label_uid.in_(labels))))

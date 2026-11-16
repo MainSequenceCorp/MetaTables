@@ -236,7 +236,7 @@ def import_relations(session, sources, actor, command):
                 management_mode="external_registered",
                 physical_schema=schema,
                 physical_table_name=name,
-                namespace=result["namespace"],
+                namespaces=[result["namespace"]],
                 table_contract=contract(snapshot),
             ),
             time_indexed=False,
@@ -256,6 +256,9 @@ def import_relations(session, sources, actor, command):
         else:
             outcome["status"] = "unchanged"
         outcome["meta_table_uid"] = str(row.uid)
+        if registration.namespaces_not_applied:
+            # Importing a table again never changes its namespaces (ADR 0028).
+            outcome["namespaces_not_applied"] = list(registration.namespaces_not_applied)
     for name, row in changed.items():
         value = deepcopy(row.table_contract)
         for fk in snapshots[name]["foreign_keys"]:

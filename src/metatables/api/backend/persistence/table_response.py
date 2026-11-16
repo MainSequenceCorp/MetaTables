@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.access_roles import role_actions
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import namespaces_by_table
 from metatables.api.backend.persistence.models import (
     Label,
     MetaTable,
@@ -30,12 +31,7 @@ def project_meta_tables(
     if not rows:
         return []
     uids = [table.uid for table in rows]
-    namespaces = {
-        item.uid: item.name
-        for item in session.scalars(
-            select(Namespace).where(Namespace.uid.in_([row.namespace_uid for row in rows if row.namespace_uid]))
-        )
-    }
+    namespaces = namespaces_by_table(session, uids)
     labels: dict[UUID, list[str]] = defaultdict(list)
     for table_uid, name in session.execute(
         select(MetaTableLabel.meta_table_uid, Label.name)
@@ -155,8 +151,8 @@ def project_meta_tables(
             },
             "data_source_uid": str(table.data_source_uid),
             "identifier": table.identifier,
-            "namespace": namespaces.get(table.namespace_uid),
-            "namespace_uid": str(table.namespace_uid) if table.namespace_uid else None,
+            # Every namespace the table is in, each with who put it there (ADR 0028).
+            "namespaces": namespaces[table.uid],
             "description": table.description,
             "labels": labels[table.uid],
             "management_mode": table.management_mode,

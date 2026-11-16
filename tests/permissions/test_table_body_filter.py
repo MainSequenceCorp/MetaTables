@@ -13,6 +13,7 @@ from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
+from metatables.api.backend.persistence.memberships import add_membership
 from metatables.api.backend.persistence.models import Base
 from metatables.api.backend.persistence.table_body_filter import filter_visible_tables
 
@@ -51,7 +52,7 @@ def test_body_filter_scopes_before_count_and_pagination(catalog):
     visible = _table(catalog, data_source_uid=source_uid, name="alpha_orders", identifier="alpha")
     hidden = _table(catalog, data_source_uid=source_uid, name="alpha_private", identifier="private")
     other_environment = _table(catalog, data_source_uid=source_uid, name="alpha_elsewhere", identifier="elsewhere")
-    CatalogRepository(catalog).assign_namespace(table_uid=visible.uid, namespace_uid=namespace.uid)
+    add_membership(catalog, table_uid=visible.uid, namespace_uid=namespace.uid, source="manual")
     for table in (visible,):
         GrantRepository(catalog).set_table_grant(
             table_uid=table.uid,

@@ -71,7 +71,7 @@ def seed(session, user_uid):
         first = spec["columns"][0][0]
         table = catalog.register_table(TableRegistration(
             data_source_uid=source_uid, physical_table_name=name, identifier=name,
-            namespace_uid=namespace.uid, description=spec["description"],
+            namespace_uids=(namespace.uid,), description=spec["description"],
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
             table_contract={"physical": {"table_name": name}, "columns": [

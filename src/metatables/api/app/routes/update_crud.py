@@ -19,9 +19,9 @@ from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence import run_graphs
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
+from metatables.api.backend.persistence.memberships import in_any_namespace, in_namespace_where
 from metatables.api.backend.persistence.models import (
     MetaTable,
-    Namespace,
     UpdateDetails,
     UpdateNode,
     UpdateRun,
@@ -150,13 +150,15 @@ def list_updates(request: Request, actor: TrustedActorFacts = Depends(trusted_ac
                 raise HTTPException(422, 'Invalid UID filter.') from exc
             statement = statement.where(column.in_(values) if key.endswith('__in') else column == values[0])
         elif key.startswith('output_table__namespace'):
-            statement = statement.outerjoin(Namespace, Namespace.uid == MetaTable.namespace_uid)
+            # The output table matches when it is in such a namespace; it can be in several.
             if key.endswith('__isnull'):
-                statement = statement.where(MetaTable.namespace_uid.is_(None) if value.lower()=='true' else MetaTable.namespace_uid.is_not(None))
+                statement = statement.where(~in_any_namespace() if value.lower()=='true' else in_any_namespace())
             elif key.endswith('__contains'):
-                statement = statement.where(Namespace.name.contains(value, autoescape=True))
+                statement = statement.where(in_namespace_where(
+                    lambda namespace: namespace.name.contains(value, autoescape=True)))
             elif key.endswith('__in'):
-                statement = statement.where(Namespace.name.in_(value.split(',')))
+                statement = statement.where(in_namespace_where(
+                    lambda namespace: namespace.name.in_(value.split(','))))
             else:
                 raise HTTPException(422, 'Unsupported namespace filter.')
         else:

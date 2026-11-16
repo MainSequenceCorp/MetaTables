@@ -82,16 +82,25 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
             with Session(engine) as session:
                 namespace, _ = CatalogRepository(session).get_or_create_namespace(name="Research")
                 GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user", principal_uid=user_uid, role="editor")
+                namespace_uid = namespace.uid
                 session.commit()
             changed = public.patch(
                 identifier="observations_v2",
-                namespace="Research",
                 description="Fresh catalog description",
                 labels=["reviewed"],
                 protect_from_deletion=True,
             )
             assert changed.identifier == "observations_v2"
-            assert changed.namespace == "research"
+            # A table joins a namespace through its own request, never through PATCH (ADR 0028).
+            assert changed.namespace_names == []
+            added = changed.add_to_namespace("Research")
+            assert added["namespace_changes"] == {"added": ["research"], "removed": []}
+            assert changed.namespace_names == ["research"]
+            assert [n["source"] for n in added["namespaces"]] == ["manual"]
+            # The table has a direct owner, so it may leave its last namespace.
+            assert changed.remove_from_namespace("research")["namespace_changes"]["removed"] == ["research"]
+            assert changed.namespace_names == []
+            changed.add_to_namespace("research")
             assert changed.labels == ["reviewed"]
             assert changed.protect_from_deletion is True
             assert changed.physical_table_name == "observations"
@@ -117,7 +126,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                     principal_kind="user",
                     principal_uid=user_uid,
                 )
-                GrantRepository(session).revoke_namespace_grant(namespace_uid=stored.namespace_uid, principal_kind="user", principal_uid=user_uid)
+                GrantRepository(session).revoke_namespace_grant(namespace_uid=namespace_uid, principal_kind="user", principal_uid=user_uid)
                 session.commit()
             denied = client.patch(
                 f"/meta-tables/{table_uid}/", json={"description": "must not change"}

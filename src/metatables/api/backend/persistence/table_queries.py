@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import in_namespace
 from metatables.api.backend.persistence.models import MetaTable
 
 
@@ -65,7 +66,7 @@ class TableQueryRepository:
         if kind is not None:
             criteria.append(MetaTable.kind == kind)
         if namespace_uid is not None:
-            criteria.append(MetaTable.namespace_uid == namespace_uid)
+            criteria.append(in_namespace(namespace_uid))
         if search:
             term = search.strip()
             if term:

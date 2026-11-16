@@ -27,7 +27,7 @@ VALMER = render_document(
     SimpleNamespace(identifier="valmer_mx_sovereign_eod", physical_schema="public",
                     physical_table_name="valmer_mx_sovereign_eod",
                     description="Daily end-of-day valuations of Mexican government debt\n(M Bonos, Udibonos and CETES)."),
-    namespace=SimpleNamespace(name="valmer", description="Data delivered by Valmer."),
+    namespaces=[SimpleNamespace(name="valmer", description="Data delivered by Valmer.")],
     labels=["end-of-day", "fixed-income"],
     time_index=SimpleNamespace(time_index_name="valuation_date", cadence="1d"),
     columns=[

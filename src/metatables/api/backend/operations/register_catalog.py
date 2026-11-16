@@ -15,6 +15,7 @@ from metatables.api.backend.domain.catalog_rules import (
     CatalogInvariantError,
     TableRegistration,
     TimeIndexSpec,
+    normalize_namespace_name,
 )
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts, allowing, is_workload
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
@@ -22,6 +23,7 @@ from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
+from metatables.api.backend.persistence.memberships import namespace_names
 from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableColumn,
@@ -36,6 +38,9 @@ class CatalogRegistrationResult:
     table: MetaTable
     created: bool
     matched_by: str | None
+    # Declared namespaces an existing table is not in. Registering a table again never
+    # changes its namespaces (ADR 0028); the answer says which ones it left out.
+    namespaces_not_applied: tuple[str, ...] = ()
 
 
 def time_index_spec_from_contract(
@@ -77,21 +82,31 @@ def time_index_spec_from_contract(
 DESCRIPTIVE_COLUMN_FIELDS = ("label", "description", "logical_name")
 
 
+def declared_namespaces(value: Any) -> list[str]:
+    """The normalized, distinct namespace names a request declares, in its order."""
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)) or not all(isinstance(name, str) for name in value):
+        raise CatalogInvariantError("namespaces must be a list of names")
+    return list(dict.fromkeys(normalize_namespace_name(name) for name in value if name.strip()))
+
+
 def not_editable(session: Session, table: MetaTable, *, actor: TrustedActorFacts,
-                 requested_namespace: str | None) -> CatalogAccessError:
+                 requested_namespaces: list[str]) -> CatalogAccessError:
     """Refuse re-registration with a recovery path, revealing only what the caller may read.
 
-    The table's namespace is named when the caller asked for it or can see the
-    table; its owners only when the caller can see the table (ADR 0024).
+    A namespace of the table is named when the caller asked for it or can see the
+    table; the owners only when the caller can see the table (ADR 0024).
     """
     grants = GrantRepository(session)
     caller = str(actor.user_uid)
     visible = grants.may_access_table(table_uid=table.uid, actor=actor)
-    namespace = session.get(Namespace, table.namespace_uid) if table.namespace_uid else None
+    names = [name for name in namespace_names(session, table.uid) if visible or name in requested_namespaces]
     context = {"caller_user_uid": caller, "action": "tables.update"}
-    if namespace is not None and (visible or namespace.name == requested_namespace):
-        context["namespace"] = namespace.name
-        recovery = (f"Ask an owner of namespace {namespace.name!r} to grant {caller} editor on it, "
+    if names:
+        context["namespaces"] = names
+        listed = " or ".join(repr(name) for name in names)
+        recovery = (f"Ask an owner of namespace {listed} to grant {caller} editor on it, "
                     "directly or through a Team")
     else:
         recovery = f"Ask an owner of the table to grant {caller} editor, directly or through a Team"
@@ -116,6 +131,50 @@ def namespace_owners(session: Session, namespace: Namespace, actor: TrustedActor
     return [{"principal_kind": grant.principal_kind, "principal_uid": str(grant.principal_uid)}
             for grant in session.scalars(select(NamespaceGrant).where(
                 NamespaceGrant.namespace_uid == namespace.uid, NamespaceGrant.access_level == "owner"))]
+
+
+def admit_namespaces(session: Session, actor: TrustedActorFacts, names: list[str], *,
+                     create_missing: bool = True) -> tuple[TrustedActorFacts, list[Namespace]]:
+    """The namespaces ``names``, once the caller holds ``tables.create`` on each (ADR 0028).
+
+    Every existing namespace is checked before any missing one is created, so a refusal
+    writes nothing. A missing namespace is created by whoever puts a table into it
+    (ADR 0024): a person owns it; a workload gets editor, and the people who manage that
+    workload manage the namespace's access.
+    """
+    caller = str(actor.user_uid)
+    grants = GrantRepository(session)
+    found = {row.name: row for row in session.scalars(select(Namespace).where(Namespace.name.in_(names)))}
+    for name in names:
+        namespace = found.get(name)
+        if namespace is None:
+            if not create_missing:
+                raise CatalogInvariantError(f"Namespace {name!r} does not exist")
+            continue
+        current = allowing(actor, lambda candidate, uid=namespace.uid: grants.may_access_namespace(
+            namespace_uid=uid, actor=candidate, action="tables.create"))
+        if current is None:
+            raise CatalogAccessError(
+                "namespace_access_required",
+                f"Caller {caller} lacks tables.create on namespace {name!r}. Ask an owner of the "
+                f"namespace, or a manager of the workload that created it, to grant {caller} editor "
+                "on it, directly or through a Team.",
+                caller_user_uid=caller, namespace=name, action="tables.create",
+                owners=namespace_owners(session, namespace, actor),
+            )
+        actor = current
+    missing = [name for name in names if name not in found]
+    workload = bool(missing) and is_workload(actor)
+    repository = CatalogRepository(session)
+    for name in missing:
+        namespace, created = repository.get_or_create_namespace(
+            name=name, created_by_workload_uid=actor.user_uid if workload else None)
+        found[name] = namespace
+        if created:
+            grants.set_namespace_grant(
+                namespace_uid=namespace.uid, principal_kind="user", principal_uid=actor.user_uid,
+                role="editor" if workload else "owner", granted_by_user_uid=actor.user_uid)
+    return actor, [found[name] for name in names]
 
 
 def update_descriptive_metadata(session: Session, table: MetaTable, *, payload: Mapping[str, Any],
@@ -244,9 +303,8 @@ def register_catalog_entry(
         current = allowing(actor, lambda candidate: GrantRepository(session).may_access_table(
             table_uid=existing.uid, actor=candidate, action="tables.update"))
         if current is None:
-            requested = payload.get("namespace")
-            raise not_editable(session, existing, actor=actor, requested_namespace=(
-                requested.strip().lower() if isinstance(requested, str) else None))
+            raise not_editable(session, existing, actor=actor,
+                               requested_namespaces=declared_namespaces(payload.get("namespaces")))
         actor = current
         if existing.management_mode != management_mode or (existing.kind == "time_index") != time_indexed:
             raise CatalogInvariantError("Existing MetaTable has incompatible kind or management mode")
@@ -258,41 +316,21 @@ def register_catalog_entry(
                 raise CatalogInvariantError('Existing time-indexed profile conflicts with requested contract')
         if update_metadata:
             update_descriptive_metadata(session, existing, payload=payload, contract=contract, actor=actor)
-        return CatalogRegistrationResult(table=existing, created=False, matched_by='physical_table_name')
+        # Registering a table again never changes its namespaces: an application's
+        # migration applies its declaration at finalization, and a table with no
+        # migration changes only through an explicit request (ADR 0028).
+        current_names = set(namespace_names(session, existing.uid))
+        return CatalogRegistrationResult(
+            table=existing, created=False, matched_by='physical_table_name',
+            namespaces_not_applied=tuple(name for name in declared_namespaces(payload.get("namespaces"))
+                                         if name not in current_names))
     if not allow_new:
         raise CatalogInvariantError("New MetaTable registration is not authorized")
-    namespace_uid: UUID | None = None
-    namespace_name = payload.get("namespace")
     repository = CatalogRepository(session)
     caller = str(actor.user_uid)
-    if isinstance(namespace_name, str) and namespace_name.strip():
-        requested = namespace_name.strip().lower()
-        namespace = session.scalar(select(Namespace).where(Namespace.name == requested))
-        current = actor if namespace is None else allowing(
-            actor, lambda candidate: GrantRepository(session).may_access_namespace(
-                namespace_uid=namespace.uid, actor=candidate, action="tables.create"))
-        if current is None:
-            raise CatalogAccessError(
-                "namespace_access_required",
-                f"Caller {caller} lacks tables.create on namespace {requested!r}. Ask an owner of the "
-                f"namespace, or a manager of the workload that created it, to grant {caller} editor "
-                "on it, directly or through a Team.",
-                caller_user_uid=caller, namespace=requested, action="tables.create",
-                owners=namespace_owners(session, namespace, actor),
-            )
-        actor = current
-        # A missing namespace is created by whoever registers into it (ADR 0024). A person
-        # owns it; a workload gets editor, and the people who manage that workload manage
-        # the namespace's access.
-        workload = namespace is None and is_workload(actor)
-        namespace, created = repository.get_or_create_namespace(
-            name=namespace_name, created_by_workload_uid=actor.user_uid if workload else None,
-        )
-        namespace_uid = namespace.uid
-        if created:
-            GrantRepository(session).set_namespace_grant(
-                namespace_uid=namespace.uid, principal_kind="user", principal_uid=actor.user_uid,
-                role="editor" if workload else "owner", granted_by_user_uid=actor.user_uid)
+    names = declared_namespaces(payload.get("namespaces"))
+    if names:
+        actor, namespaces = admit_namespaces(session, actor, names)
     elif is_workload(actor):
         raise CatalogAccessError(
             "namespace_required",
@@ -300,6 +338,8 @@ def register_catalog_entry(
             "Set the table's namespace.",
             caller_user_uid=caller,
         )
+    else:
+        namespaces = []
     alembic = schema_management.get("alembic") or {}
     if not isinstance(alembic, Mapping):
         raise CatalogInvariantError("schema_management.alembic must be an object")
@@ -312,7 +352,7 @@ def register_catalog_entry(
         provisioning_status="active" if management_mode == "external_registered" else "reserved",
         table_contract=contract,
         identifier=payload.get("identifier"),
-        namespace_uid=namespace_uid,
+        namespace_uids=tuple(namespace.uid for namespace in namespaces),
         description=payload.get("description"),
         migration_package=alembic.get("package"),
         migration_namespace=alembic.get("migration_namespace"),
@@ -325,7 +365,7 @@ def register_catalog_entry(
         table.protect_from_deletion
         or bool(payload.get("protect_from_deletion", False))
     )
-    if namespace_uid is None:
+    if not namespaces:
         # A table in a namespace is covered by the namespace's roles and gets no binding;
         # a person who creates one outside any namespace owns it (ADR 0024).
         GrantRepository(session).set_table_grant(

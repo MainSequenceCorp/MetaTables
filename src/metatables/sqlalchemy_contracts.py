@@ -118,7 +118,9 @@ def compute_metatable_contract_hash(
 
     table = _resolve_table(model_or_table)
     resolved_schema = _resolve_schema(table, schema=schema)
-    resolved_namespace = _resolve_namespace(model_or_table, namespace=namespace)
+    # A table in several namespaces (ADR 0028) hashes their sorted names; with one
+    # namespace the fingerprint is the one it always had.
+    resolved_namespace = ",".join(sorted(_resolve_namespaces(model_or_table, namespace=namespace)))
     resolved_hash_namespace = _resolve_hash_namespace(
         hash_namespace=hash_namespace,
     )
@@ -508,7 +510,7 @@ def time_indexed_registration_request_from_sqlalchemy_model(
     table = _resolve_table(model_or_table)
     resolved_schema = _resolve_schema(table, schema=schema)
     resolved_identifier = resolve_metatable_identifier(model_or_table, identifier=identifier)
-    resolved_namespace = _resolve_namespace(model_or_table, namespace=namespace)
+    resolved_namespaces = _resolve_namespaces(model_or_table, namespace=namespace)
     resolved_description = _resolve_description(model_or_table, description=description)
     resolved_time_index_name = _resolve_time_index_name(
         model_or_table,
@@ -557,7 +559,7 @@ def time_indexed_registration_request_from_sqlalchemy_model(
         ),
         physical_schema=resolved_schema,
         identifier=resolved_identifier,
-        namespace=resolved_namespace,
+        namespaces=resolved_namespaces,
         description=resolved_description,
         protect_from_deletion=_resolve_bool_metadata(
             model_or_table,
@@ -618,7 +620,7 @@ def platform_managed_registration_request_from_sqlalchemy_model(
     table = _resolve_table(model_or_table)
     resolved_schema = _resolve_schema(table, schema=schema)
     resolved_identifier = resolve_metatable_identifier(model_or_table, identifier=identifier)
-    resolved_namespace = _resolve_namespace(model_or_table, namespace=namespace)
+    resolved_namespaces = _resolve_namespaces(model_or_table, namespace=namespace)
     resolved_description = _resolve_description(model_or_table, description=description)
     table_contract = table_contract_from_sqlalchemy_model(
         model_or_table,
@@ -634,7 +636,7 @@ def platform_managed_registration_request_from_sqlalchemy_model(
         physical_schema=resolved_schema,
         management_mode="platform_managed",
         identifier=resolved_identifier,
-        namespace=resolved_namespace,
+        namespaces=resolved_namespaces,
         description=resolved_description,
         protect_from_deletion=_resolve_bool_metadata(
             model_or_table,
@@ -672,14 +674,14 @@ def external_registered_registration_request_from_sqlalchemy_model(
     table = _resolve_table(model_or_table)
     resolved_schema = _resolve_schema(table, schema=schema)
     resolved_identifier = resolve_metatable_identifier(model_or_table, identifier=identifier)
-    resolved_namespace = _resolve_namespace(model_or_table, namespace=namespace)
+    resolved_namespaces = _resolve_namespaces(model_or_table, namespace=namespace)
     resolved_description = _resolve_description(model_or_table, description=description)
     return MetaTableRegistrationRequest(
         data_source_uid=str(data_source_uid),
         physical_schema=resolved_schema,
         management_mode="external_registered",
         identifier=resolved_identifier,
-        namespace=resolved_namespace,
+        namespaces=resolved_namespaces,
         description=resolved_description,
         protect_from_deletion=protect_from_deletion,
         labels=list(labels or []),
@@ -1019,6 +1021,28 @@ def resolve_metatable_identifier(
     if resolved_identifier in (None, ""):
         return None
     return str(resolved_identifier)
+
+
+def _resolve_namespaces(model_or_table: Any, *, namespace: str | None) -> list[str]:
+    """Every namespace the table declares (ADR 0028), in a stable order.
+
+    ``__metatable_namespace__`` comes first: one name, which a subclass replaces. Then
+    every name that the class or any of its base classes lists in
+    ``__metatable_namespaces__``, which only adds: a table joins a subset of its
+    application's tables by having the base that declares it. A SQLAlchemy Core table
+    uses ``info["namespace"]`` and ``info["namespaces"]`` the same way.
+    """
+    names: list[Any] = [_resolve_namespace(model_or_table, namespace=namespace)]
+    for klass in getattr(model_or_table, "__mro__", ()):
+        names.extend(_as_names(vars(klass).get("__metatable_namespaces__")))
+    names.extend(_as_names(_table_info_value(model_or_table, "namespaces")))
+    return list(dict.fromkeys(str(name).strip() for name in names if str(name or "").strip()))
+
+
+def _as_names(value: Any) -> tuple[Any, ...]:
+    if value is None:
+        return ()
+    return (value,) if isinstance(value, str) else tuple(value)
 
 
 def _resolve_namespace(model_or_table: Any, *, namespace: str | None) -> str:

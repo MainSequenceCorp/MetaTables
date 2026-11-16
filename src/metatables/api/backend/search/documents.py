@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import hashlib
 import re
+import weakref
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import column as sa_column
+from sqlalchemy import inspect, select
+from sqlalchemy import table as sa_table
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.persistence.models import (
@@ -21,6 +24,7 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableColumn,
     MetaTableLabel,
+    MetaTableNamespace,
     Namespace,
     TimeIndexTable,
 )
@@ -51,9 +55,13 @@ def column_line(column) -> str:
     return f"{column.name} ({meta})" + (f": {text}" if text else "")
 
 
-def render_document(table, *, namespace=None, labels: Sequence[str] = (),
+def render_document(table, *, namespaces: Sequence = (), labels: Sequence[str] = (),
                     time_index=None, columns: Sequence = ()) -> str:
-    """Render the fixed ``# Table``/``# Namespace``/``# Columns`` layout; empty fields are left out."""
+    """Render the fixed ``# Table``/``# Namespace``/``# Columns`` layout; empty fields are left out.
+
+    A table in several namespaces (ADR 0028) lists each one's name and description in
+    the one ``# Namespace`` section, ordered by name.
+    """
     physical = (f"{table.physical_schema}.{table.physical_table_name}"
                 if table.physical_schema else table.physical_table_name)
     lines = ["# Table"]
@@ -64,10 +72,12 @@ def render_document(table, *, namespace=None, labels: Sequence[str] = (),
     if time_index is not None:
         cadence = f", cadence {_clean(time_index.cadence)}" if _clean(time_index.cadence) else ""
         lines.append(f"Time index: {time_index.time_index_name}{cadence}")
-    if namespace is not None:
-        lines += ["", "# Namespace", f"Name: {namespace.name}"]
-        if _clean(namespace.description):
-            lines.append(f"Description: {_clean(namespace.description)}")
+    if namespaces:
+        lines += ["", "# Namespace"]
+        for namespace in namespaces:
+            lines.append(f"Name: {namespace.name}")
+            if _clean(namespace.description):
+                lines.append(f"Description: {_clean(namespace.description)}")
     if columns:
         lines += ["", "# Columns", *(column_line(column) for column in columns)]
     return "\n".join(lines)
@@ -82,6 +92,47 @@ def _batches(values: Sequence) -> Iterable[list]:
         yield list(values[start:start + _BATCH])
 
 
+_membership_engines: "weakref.WeakSet" = weakref.WeakSet()
+# The single column that held a table's namespace before the membership table.
+_LEGACY_TABLE = sa_table("meta_table", sa_column("uid"), sa_column("namespace_uid"))
+
+
+def _namespaces_of(session, keys) -> dict:
+    """Each table's namespaces, ordered by name.
+
+    The search migration builds documents on a catalog that predates the membership
+    table (ADR 0028), where a table has one ``namespace_uid`` column instead.
+    """
+    connection = session.connection() if isinstance(session, Session) else session
+    engine = connection.engine
+    found = defaultdict(list)
+    if engine not in _membership_engines:
+        if inspect(connection).has_table(MetaTableNamespace.__tablename__):
+            _membership_engines.add(engine)
+        else:
+            for uid, name, description in session.execute(
+                select(_LEGACY_TABLE.c.uid, Namespace.name, Namespace.description)
+                .join(Namespace, Namespace.uid == _LEGACY_TABLE.c.namespace_uid)
+                .where(_LEGACY_TABLE.c.uid.in_(keys))
+            ):
+                found[uid].append(_NamespaceText(name, description))
+            return found
+    for uid, name, description in session.execute(
+        select(MetaTableNamespace.meta_table_uid, Namespace.name, Namespace.description)
+        .join(Namespace, Namespace.uid == MetaTableNamespace.namespace_uid)
+        .where(MetaTableNamespace.meta_table_uid.in_(keys))
+        .order_by(Namespace.name, Namespace.uid)
+    ):
+        found[uid].append(_NamespaceText(name, description))
+    return found
+
+
+@dataclass(frozen=True)
+class _NamespaceText:
+    name: str
+    description: str | None
+
+
 def build_documents(session: Session, table_uids: Iterable[UUID]) -> dict[UUID, str]:
     """Build documents for existing tables; selects named columns so migrations can reuse it."""
     uids = list(dict.fromkeys(table_uids))
@@ -89,15 +140,12 @@ def build_documents(session: Session, table_uids: Iterable[UUID]) -> dict[UUID, 
     for batch in _batches(uids):
         tables = {row.uid: row for row in session.execute(select(
             MetaTable.uid, MetaTable.identifier, MetaTable.physical_schema,
-            MetaTable.physical_table_name, MetaTable.description, MetaTable.namespace_uid,
+            MetaTable.physical_table_name, MetaTable.description,
         ).where(MetaTable.uid.in_(batch)))}
         if not tables:
             continue
         keys = list(tables)
-        namespace_uids = {row.namespace_uid for row in tables.values() if row.namespace_uid}
-        namespaces = {row.uid: row for row in session.execute(select(
-            Namespace.uid, Namespace.name, Namespace.description,
-        ).where(Namespace.uid.in_(namespace_uids)))} if namespace_uids else {}
+        namespaces = _namespaces_of(session, keys)
         labels = defaultdict(list)
         for uid, name in session.execute(
             select(MetaTableLabel.meta_table_uid, Label.name)
@@ -120,7 +168,7 @@ def build_documents(session: Session, table_uids: Iterable[UUID]) -> dict[UUID, 
             columns[row.meta_table_uid].append(row)
         for uid, table in tables.items():
             result[uid] = render_document(
-                table, namespace=namespaces.get(table.namespace_uid), labels=labels[uid],
+                table, namespaces=namespaces[uid], labels=labels[uid],
                 time_index=time_indexes.get(uid), columns=columns[uid],
             )
     return result

@@ -642,7 +642,12 @@ def scaffold(
     namespace: str = typer.Option(
         ...,
         "--namespace",
-        help="Migration namespace for this provider.",
+        help=(
+            "Name of this provider: its migration namespace, its revisions folder under "
+            "versions/, and the catalog namespace of its Alembic version table. Tables "
+            "declare their own namespaces on the models; a further namespace needs no new "
+            "provider, folder or revision."
+        ),
     ),
     metadata: str = typer.Option(
         ...,

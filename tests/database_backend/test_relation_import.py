@@ -30,6 +30,7 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableForeignKey,
     MetaTableGrant,
+    MetaTableNamespace,
     NamespaceGrant,
     SQLSecurityState,
 )
@@ -361,7 +362,8 @@ def test_strict_failure_and_revocation(external_api, source):
         == 422
     )
     with external_api.factory() as session:
-        namespace_uid = session.get(MetaTable, UUID(uid)).namespace_uid
+        namespace_uid = session.scalar(sa.select(MetaTableNamespace.namespace_uid).where(
+            MetaTableNamespace.meta_table_uid == UUID(uid)))
         session.execute(sa.delete(MetaTableGrant).where(MetaTableGrant.meta_table_uid == UUID(uid)))
         session.execute(sa.delete(NamespaceGrant).where(NamespaceGrant.namespace_uid == namespace_uid))
         session.commit()
