@@ -61,7 +61,7 @@ def add_table(f, *, namespace="Alpha", name="prices", visible=True):
     with Session(f.engine) as session:
         table = CatalogRepository(session).register_table(TableRegistration(
              data_source_uid=uuid4(),
-            physical_table_name=name, namespace_uid=f.rows[namespace],
+            physical_table_name=name, namespace_uids=(f.rows[namespace],),
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))

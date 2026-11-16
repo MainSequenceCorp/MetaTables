@@ -54,7 +54,9 @@ class TableRegistration:
     table_contract: dict = field(default_factory=dict)
     physical_schema: str | None = None
     identifier: str | None = None
-    namespace_uid: UUID | None = None
+    # The namespaces the table is created in (ADR 0028), all with ``namespace_source``.
+    namespace_uids: tuple[UUID, ...] = ()
+    namespace_source: Literal["declared", "manual"] = "declared"
     description: str | None = None
     migration_package: str | None = None
     migration_namespace: str | None = None

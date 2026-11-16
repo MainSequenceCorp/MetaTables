@@ -384,6 +384,22 @@
     },
     {
       "model": "MetaTable",
+      "method": "add_to_namespace",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "A table can be in several namespaces (ADR 0028). Adding needs tables.update on the table and tables.create on the namespace; removing needs tables.create on the namespace. Memberships added here are manual: no registration removes them.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/namespaces/changes/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_patch_client_api.py::test_public_patch_updates_metadata_and_honors_grant_revocation"
+      ]
+    },
+    {
+      "model": "MetaTable",
       "method": "allowed_actions",
       "defined_by": "_AccessRoles",
       "status": "tested",
@@ -905,6 +921,22 @@
     },
     {
       "model": "MetaTable",
+      "method": "remove_from_namespace",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "A table can be in several namespaces (ADR 0028). Adding needs tables.update on the table and tables.create on the namespace; removing needs tables.create on the namespace. Memberships added here are manual: no registration removes them.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/namespaces/changes/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_patch_client_api.py::test_public_patch_updates_metadata_and_honors_grant_revocation"
+      ]
+    },
+    {
+      "model": "MetaTable",
       "method": "remove_label",
       "defined_by": "LabelableObjectMixin",
       "status": "unsupported",
@@ -1252,6 +1284,22 @@
       "note": "No public action route. Catalog grants are managed through server repositories; labels can be replaced with table PATCH.",
       "routes": [],
       "tests": []
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "add_to_namespace",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "A table can be in several namespaces (ADR 0028). Adding needs tables.update on the table and tables.create on the namespace; removing needs tables.create on the namespace. Memberships added here are manual: no registration removes them.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/namespaces/changes/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_patch_client_api.py::test_public_patch_updates_metadata_and_honors_grant_revocation"
+      ]
     },
     {
       "model": "TimeIndexMetaTable",
@@ -1924,6 +1972,22 @@
       ],
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_registration_bulk_and_time_index_get_or_create"
+      ]
+    },
+    {
+      "model": "TimeIndexMetaTable",
+      "method": "remove_from_namespace",
+      "defined_by": "MetaTable",
+      "status": "tested",
+      "note": "A table can be in several namespaces (ADR 0028). Adding needs tables.update on the table and tables.create on the namespace; removing needs tables.create on the namespace. Memberships added here are manual: no registration removes them.",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/meta-tables/{table_uid}/namespaces/changes/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_table_patch_client_api.py::test_public_patch_updates_metadata_and_honors_grant_revocation"
       ]
     },
     {

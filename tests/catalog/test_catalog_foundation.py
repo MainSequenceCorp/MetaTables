@@ -13,6 +13,7 @@ from metatables.api.backend.domain.catalog_rules import (
     TimeIndexSpec,
 )
 from metatables.api.backend.persistence.catalog import CatalogRepository
+from metatables.api.backend.persistence.memberships import add_membership, namespace_uids
 from metatables.api.backend.persistence.models import (
     Base,
     MetaTable,
@@ -70,12 +71,13 @@ def test_namespace_identity_and_assignment_are_catalog_wide(session):
     table = repo.register_table(
         registration(
             data_source_uid=source_uid,
-            namespace_uid=namespace.uid,
+            namespace_uids=(namespace.uid,),
         )
     )
     assert other_namespace.uid == namespace.uid
-    repo.assign_namespace(table_uid=table.uid, namespace_uid=other_namespace.uid)
-    assert table.namespace_uid == namespace.uid
+    # Adding the namespace it is already in changes nothing.
+    assert not add_membership(session, table_uid=table.uid, namespace_uid=other_namespace.uid, source="declared")
+    assert namespace_uids(session, table.uid) == [namespace.uid]
 
 
 def test_physical_identity_is_unique_even_when_schema_is_default(session):
@@ -397,7 +399,7 @@ def test_namespace_rename_and_deletion_preserve_assigned_table(session):
     table = repo.register_table(
         registration(
             data_source_uid=source_uid,
-            namespace_uid=namespace.uid,
+            namespace_uids=(namespace.uid,),
         )
     )
     renamed = repo.rename_namespace(
@@ -413,6 +415,6 @@ def test_namespace_rename_and_deletion_preserve_assigned_table(session):
         )
         == 1
     )
-    session.refresh(table)
-    assert table.namespace_uid is None
+    session.expire_all()
+    assert namespace_uids(session, table.uid) == []
     assert session.get(MetaTable, table.uid) is not None

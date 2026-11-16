@@ -26,6 +26,7 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableColumn,
     MetaTableLabel,
+    MetaTableNamespace,
     utc_now,
 )
 from metatables.api.backend.search.index import refresh_search_documents
@@ -82,12 +83,15 @@ def build_catalog(path, count):
         for table in tables:
             table["uid"] = uuid4()
         session.execute(insert(MetaTable), [dict(
-            uid=table["uid"], data_source_uid=source_uid, namespace_uid=namespace.uid,
+            uid=table["uid"], data_source_uid=source_uid,
             identifier=table["identifier"], description=table["description"], kind="relational",
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active", physical_schema="", physical_table_name=table["identifier"],
             table_contract={}, contract_version="relational-table.v1", introspection_snapshot={},
             protect_from_deletion=False, created_at=now, updated_at=now,
+        ) for table in tables])
+        session.execute(insert(MetaTableNamespace), [dict(
+            meta_table_uid=table["uid"], namespace_uid=namespace.uid, source="declared", created_at=now,
         ) for table in tables])
         labels = {name: uuid4() for table in tables for name in table["labels"]}
         session.execute(insert(Label), [dict(uid=uid, name=name, slug=name, description="", color="",

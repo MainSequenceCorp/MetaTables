@@ -239,7 +239,7 @@ class AlembicVersionMetaTable:
             physical_schema=resolved_schema,
             management_mode="platform_managed",
             identifier=resolved_identifier,
-            namespace=resolved_namespace,
+            namespaces=[resolved_namespace],
             description=resolved_description,
             protect_from_deletion=protect_from_deletion,
             labels=list(labels or []),
@@ -640,6 +640,8 @@ class AlembicMetaTableMigration:
             metadata = {
                 "description": request.description,
                 "labels": list(request.labels or []),
+                # The model's declared namespaces; sent only when they differ (ADR 0028).
+                "namespaces": list(request.namespaces or []),
                 "columns": [
                     {key: column.get(key) for key in ("name", "description", "label", "logical_name", "encryption")}
                     for column in contract.get("columns") or []
@@ -1093,6 +1095,11 @@ def resolve_alembic_revision_metadata(
     return str(resolved.revision), _normalize_down_revision(resolved.down_revision)
 
 
+def _namespace_key(name: str) -> str:
+    """A namespace name as the catalog stores it."""
+    return str(name).strip().casefold()
+
+
 def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]) -> dict[str, Any]:
     """Compare with the fresh reservation lookup, never a cached prior deployment.
 
@@ -1102,6 +1109,12 @@ def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]
     if table is None:
         return metadata
     changes = {}
+    # Only the declared memberships follow the code; ones a person added are not its to change.
+    declared = {_namespace_key(namespace.name) for namespace in getattr(table, "namespaces", None) or ()
+                if namespace.source == "declared"}
+    namespaces = metadata.get("namespaces") or []
+    if namespaces and {_namespace_key(name) for name in namespaces} != declared:
+        changes["namespaces"] = namespaces
     description = metadata.get("description")
     if description and description.strip() and description != table.description:
         changes["description"] = description
@@ -1147,7 +1160,7 @@ def _collection_create_row_from_registration_request(
     row: dict[str, Any] = {
         "data_source_uid": str(data_source_uid),
         "identifier": getattr(request, "identifier", None),
-        "namespace": getattr(request, "namespace", None),
+        "namespaces": list(getattr(request, "namespaces", None) or []),
         "description": getattr(request, "description", None),
         "labels": list(getattr(request, "labels", None) or []),
         "management_mode": "platform_managed",
@@ -1599,9 +1612,14 @@ def _validate_alembic_registry_catalog_state(
     expected_physical_schema, expected_physical_table_name = (
         _request_contract_physical_identity(request)
     )
+    # The version table must be in the namespace its application gives it. It may be in
+    # others too: someone can add it to a further namespace (ADR 0028).
+    current_namespaces = {_namespace_key(namespace.name) for namespace in meta_table.namespaces}
+    missing_namespaces = [name for name in request.namespaces if _namespace_key(name) not in current_namespaces]
+    if missing_namespaces:
+        errors.append(f"namespaces={sorted(current_namespaces)!r}, expected to include {missing_namespaces!r}")
     expected_identity_fields = {
         "identifier": request.identifier,
-        "namespace": request.namespace,
         "physical_schema": expected_physical_schema,
         "physical_table_name": expected_physical_table_name,
     }

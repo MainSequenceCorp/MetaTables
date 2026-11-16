@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import namespace_names
 from metatables.api.backend.persistence.models import (
     DataSource,
     MetaTable,
@@ -211,13 +212,12 @@ class _Graph:
         return node_id
 
     def _table_node(self, table: MetaTable) -> dict:
-        namespace = self.session.get(Namespace, table.namespace_uid) if table.namespace_uid else None
         return {
             "id": str(table.uid),
             "type": "meta_table",
             "uid": str(table.uid),
             "identifier": table.identifier,
-            "namespace": namespace.name if namespace else None,
+            "namespaces": namespace_names(self.session, table.uid),
             "table_kind": "time_indexed" if table.kind == "time_index" else "relational",
             "physical_schema": table.physical_schema,
             "physical_table_name": table.physical_table_name,

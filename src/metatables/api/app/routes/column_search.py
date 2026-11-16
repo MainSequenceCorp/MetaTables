@@ -23,7 +23,8 @@ def _query_filters(request: Request) -> dict[str, Any]:
         if name in {"q", "code_repository_branch_uid", "current_code_repository_branch_uid", "list_tables"}:
             continue
         values = request.query_params.getlist(name)
-        if name in LIST_FIELDS or name in {"labels__in", "namespaces", "namespace__in", "ordering"}:
+        if name in LIST_FIELDS or name in {"labels__in", "namespaces", "namespace__in", "namespace_uids",
+                                          "namespace_uid__in", "ordering"}:
             result[name] = [part for value in values for part in value.split(",") if part]
         elif name in {"limit", "offset"}:
             try:

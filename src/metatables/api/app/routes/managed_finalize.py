@@ -31,7 +31,7 @@ from metatables.api.backend.backends.timescale import (
     ensure_hypertable,
 )
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
-from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
+from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.label_rules import LabelInvariantError, normalize_label_name
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
@@ -42,6 +42,10 @@ from metatables.api.backend.operations.finalize_managed import (
     foreign_key_target_names,
 )
 from metatables.api.backend.operations.register_catalog import time_index_spec_from_contract
+from metatables.api.backend.operations.table_namespaces import (
+    LastNamespaceError,
+    reconcile_declared_namespaces,
+)
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
@@ -82,6 +86,9 @@ class AuthoredTableMetadata(BaseModel):
     description: str | None = None
     labels: list[str] = Field(default_factory=list)
     columns: list[AuthoredColumnMetadata] = Field(default_factory=list)
+    # The namespaces the application's code declares for the table (ADR 0028). Present
+    # only when they differ from the table's declared ones; absent changes nothing.
+    namespaces: list[str] | None = Field(default=None, max_length=50)
 
     @field_validator("labels")
     @classmethod
@@ -284,7 +291,8 @@ def finalize_managed(
             authored = (payload.authored_metadata or {}).get(uid)
             contract = contract_from_physical_snapshot(
                 session=session, table=table, snapshot=snapshot,
-                authored_metadata=authored.model_dump(exclude_unset=True) if authored else None, registered=registered,
+                authored_metadata=authored.model_dump(exclude_unset=True, exclude={"namespaces"}) if authored else None,
+                registered=registered,
             )
             targets = resolved_foreign_key_targets(
                 session, data_source_uid=table.data_source_uid, contract=contract,
@@ -327,8 +335,16 @@ def finalize_managed(
             # before SQLAlchemy decides whether they need an UPDATE.
             changes = {field: value for field, value in updates.items() if getattr(table, field) != value}
             labels = authored.labels if authored is not None else None
+            namespaces = authored.namespaces if authored is not None else None
+            if namespaces is not None and guards["migration_provider_key"] is None:
+                # Only the table's own provider decides its namespaces (ADR 0028).
+                raise CatalogAccessError(
+                    "provider_required",
+                    "Declared namespaces are applied only by a finalization that names the table's "
+                    "migration provider.")
             # Only a table with catalog writes needs a savepoint (two round trips).
-            writes = bool(replace_projection or changes or labels or new_specialization is not None)
+            writes = bool(replace_projection or changes or labels or new_specialization is not None
+                          or namespaces is not None)
             written += writes
             with session.begin_nested() if writes else nullcontext():
                 if replace_projection:
@@ -342,6 +358,8 @@ def finalize_managed(
                         kind="meta_table", target_uid=uid, mode="replace",
                         names=labels, created_by_user_uid=actor.user_uid,
                     )
+                if namespaces is not None:
+                    reconcile_declared_namespaces(session, actor, table, namespaces)
                 if new_specialization is not None:
                     specialization = new_specialization
                     session.add(specialization)
@@ -355,6 +373,15 @@ def finalize_managed(
             check_table_security_on_commit(session, table)
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              exists=True, finalized=previous != "active"))
+        except CatalogAccessError as exc:
+            # A refused namespace says who to ask; the table keeps its namespaces.
+            rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
+                             error=exc.detail))
+            continue
+        except LastNamespaceError as exc:
+            rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
+                             error={"code": exc.code, "detail": str(exc)}))
+            continue
         except (CatalogInvariantError, ContractValidationError, LabelInvariantError, IntegrityError) as exc:
             logger.warning("Physical table contract could not be reconciled", exc_info=True)
             rows.append(_row(

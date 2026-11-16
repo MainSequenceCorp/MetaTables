@@ -682,7 +682,10 @@ class MetaTableRequestFields(BasePydanticModel):
             "unique per catalog. Provider reconciliation uses physical identity."
         ),
     )
-    namespace: str | None = None
+    namespaces: list[str] = Field(
+        default_factory=list,
+        description="Every namespace the table is created in (ADR 0028).",
+    )
     description: str | None = None
     protect_from_deletion: bool = False
     labels: list[str] = Field(default_factory=list)
@@ -908,7 +911,7 @@ class ManagedMetaTableCollectionCreateRow(BasePydanticModel):
 
     data_source_uid: str = Field(..., min_length=1)
     identifier: str | None = None
-    namespace: str | None = None
+    namespaces: list[str] = Field(default_factory=list)
     description: str | None = None
     labels: list[str] = Field(default_factory=list)
     management_mode: Literal["platform_managed"] = "platform_managed"
@@ -1198,7 +1201,7 @@ class MetaTableCascadeDeletedTimeIndexMetaTable(BasePydanticModel):
     time_indexed: Literal[True]
     uid: str
     identifier: str | None = None
-    namespace: str | None = None
+    namespaces: list[str] = Field(default_factory=list)
     physical_schema: str | None = None
     physical_table_name: str | None = None
 
@@ -1224,7 +1227,7 @@ class MetaTableImpactNode(BasePydanticModel):
     type: OpenValueSet[Literal["meta_table", "relation", "update", "hidden"]]
     uid: str | None = None
     identifier: str | None = None
-    namespace: str | None = None
+    namespaces: list[str] = Field(default_factory=list)
     table_kind: str | None = None
     physical_schema: str | None = None
     physical_table_name: str | None = None
@@ -1403,6 +1406,18 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
 Role = Literal["metadata_viewer", "data_viewer", "data_writer", "editor", "owner"]
 
 
+class MetaTableNamespaceRef(BasePydanticModel):
+    """One namespace a table is in (ADR 0028).
+
+    ``source`` is ``declared`` when the application's code put the table there, and its
+    migration keeps it so, or ``manual`` when a person added it.
+    """
+
+    uid: str
+    name: str
+    source: OpenValueSet[Literal["declared", "manual"]] = "declared"
+
+
 class _AccessRoles:
     """Roles on a namespace or table (ADR 0024): read, grant, revoke and explain."""
 
@@ -1551,7 +1566,10 @@ class MetaTable(
             "unique per catalog. Provider reconciliation uses physical identity."
         ),
     )
-    namespace: str | None = None
+    namespaces: list[MetaTableNamespaceRef] = Field(
+        default_factory=list,
+        description="Every namespace the table is in, each with who put it there (ADR 0028).",
+    )
     description: str | None = None
     labels: list[str] = Field(default_factory=list)
     management_mode: OpenValueSet[MetaTableManagementMode]
@@ -1753,6 +1771,37 @@ class MetaTable(
         if response.status_code != 200:
             raise_for_response(response, payload=payload)
         return type(self)(**response.json())
+
+    @property
+    def namespace_names(self) -> list[str]:
+        """The names of every namespace this table is in (ADR 0028)."""
+        return [namespace.name for namespace in self.namespaces]
+
+    @pin_api_endpoint
+    def add_to_namespace(self, *names: str, timeout=None) -> dict[str, Any]:
+        """Add this table to existing namespaces; it stays in the ones it is already in.
+
+        Needs ``tables.update`` on the table and ``tables.create`` on each namespace
+        (``editor`` or ``owner``). Every role on those namespaces then applies to this
+        table. A table an application declares gets its namespaces from the code instead:
+        list them in ``__metatable_namespaces__`` and run the migration.
+        """
+        return self._change_namespaces(add=names, timeout=timeout)
+
+    @pin_api_endpoint
+    def remove_from_namespace(self, *names: str, timeout=None) -> dict[str, Any]:
+        """Remove this table from namespaces; their roles stop applying to it.
+
+        Needs ``tables.create`` on each namespace. The last namespace can be removed only
+        when the table has a direct ``owner``.
+        """
+        return self._change_namespaces(remove=names, timeout=timeout)
+
+    def _change_namespaces(self, *, add=(), remove=(), timeout=None) -> dict[str, Any]:
+        document = self._access_request(
+            "POST", "namespaces/changes/", body={"add": list(add), "remove": list(remove)}, timeout=timeout)
+        self.namespaces = [MetaTableNamespaceRef(**item) for item in document.get("namespaces") or []]
+        return document
 
     @classmethod
     @pin_api_endpoint
@@ -2560,7 +2609,9 @@ class TimeIndexMetaTableRegistrationRequest(BasePydanticModel):
             "unique per catalog."
         ),
     )
-    namespace: str | None = Field(None, description="Optional published storage namespace")
+    namespaces: list[str] = Field(
+        default_factory=list, description="Every namespace the table is created in (ADR 0028)."
+    )
     description: str | None = Field(None, description="Optional storage description")
     labels: list[str] = Field(default_factory=list)
     protect_from_deletion: bool = False

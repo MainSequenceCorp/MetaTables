@@ -14,6 +14,7 @@ from metatables.api.app.main import create_app
 from metatables.api.backend.domain.catalog_rules import TableRegistration
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import add_membership
 from metatables.api.backend.persistence.models import Base, GrantAudit, MetaTableGrant
 
 
@@ -231,7 +232,7 @@ def test_managers_of_the_creating_workload_manage_the_namespaces_access(security
                                                      principal_uid=job, role="editor", granted_by_user_uid=job)
         table = CatalogRepository(session).register_table(TableRegistration(
             data_source_uid=uuid4(), physical_table_name="entries", management_mode="external_registered",
-            schema_management_mode="external_registered", provisioning_status="active", namespace_uid=namespace.uid))
+            schema_management_mode="external_registered", provisioning_status="active", namespace_uids=(namespace.uid,)))
         ns, entries = namespace.uid, table.uid
         session.commit()
     asked = []
@@ -331,7 +332,7 @@ def test_live_team_and_namespace_contributions(security):
     with Session(f.engine) as session:
         repo = CatalogRepository(session)
         namespace, _ = repo.get_or_create_namespace(name='research')
-        repo.assign_namespace(table_uid=f.uid, namespace_uid=namespace.uid)
+        add_membership(session, table_uid=f.uid, namespace_uid=namespace.uid, source="manual")
         grants = GrantRepository(session)
         grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind='team', principal_uid=f.team, role="editor")
         session.commit()

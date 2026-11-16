@@ -20,11 +20,11 @@ from metatables.api.backend.integrations.platform_principals import (
     readable_teams,
 )
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import in_namespace, namespaces_by_table
 from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableForeignKey,
     MetaTableGrant,
-    Namespace,
     NamespaceGrant,
     UpdateDependency,
     UpdateNode,
@@ -38,9 +38,8 @@ TABLE_LIMIT = 100
 
 def _table(row, namespaces, roles, *, related):
     return {"uid": str(row.uid), "name": row.identifier or row.physical_table_name, "kind": row.kind,
-            "namespace_uid": str(row.namespace_uid) if row.namespace_uid else None,
-            "namespace_name": namespaces.get(row.namespace_uid), "related": related,
-            "viewer_role": roles.get(row.uid)}
+            "namespaces": [{"uid": item["uid"], "name": item["name"]} for item in namespaces[row.uid]],
+            "related": related, "viewer_role": roles.get(row.uid)}
 
 
 def _relationships(session, actor, focus):
@@ -72,18 +71,17 @@ def namespace_access_map(namespace_uid: UUID, relationships: bool = False,
                          session: Session = Depends(catalog_session)):
     """Principals, Teams, grants and tables of one namespace, as the caller may see them."""
     namespace = visible_namespace(session, actor, namespace_uid)
-    in_namespace = select(MetaTable).where(MetaTable.namespace_uid == namespace.uid,
-                                           GrantRepository.table_access_predicate(actor))
-    table_count = session.scalar(select(func.count()).select_from(in_namespace.subquery()))
-    tables = list(session.scalars(in_namespace.order_by(
+    members = select(MetaTable).where(in_namespace(namespace.uid),
+                                      GrantRepository.table_access_predicate(actor))
+    table_count = session.scalar(select(func.count()).select_from(members.subquery()))
+    tables = list(session.scalars(members.order_by(
         func.coalesce(MetaTable.identifier, MetaTable.physical_table_name), MetaTable.uid).limit(TABLE_LIMIT)))
     focus = [table.uid for table in tables]
     pairs, related_uids = _relationships(session, actor, focus) if relationships and focus else ([], set())
     related = list(session.scalars(select(MetaTable).where(MetaTable.uid.in_(related_uids)))) if related_uids else []
     shown = focus + [table.uid for table in related]
     roles = GrantRepository(session).table_roles(table_uids=shown, actor=actor)
-    namespaces = dict(session.execute(select(Namespace.uid, Namespace.name).where(
-        Namespace.uid.in_({table.namespace_uid for table in tables + related} | {namespace.uid}))).all())
+    namespaces = namespaces_by_table(session, shown)
 
     grants = [("namespace", g) for g in session.scalars(
         select(NamespaceGrant).where(NamespaceGrant.namespace_uid == namespace.uid))]
@@ -110,7 +108,8 @@ def namespace_access_map(namespace_uid: UUID, relationships: bool = False,
         "tables_truncated": table_count > len(tables),
         "tables": [_table(table, namespaces, roles, related=False) for table in tables]
         + [_table(table, namespaces, roles, related=True)
-           for table in sorted(related, key=lambda row: (namespaces.get(row.namespace_uid) or "", str(row.uid)))],
+           for table in sorted(related, key=lambda row: (
+               namespaces[row.uid][0]["name"] if namespaces[row.uid] else "", str(row.uid)))],
         "principals": principals,
         "grants": [{"uid": str(g.uid), "target_kind": kind,
                     "target_uid": str(g.namespace_uid if kind == "namespace" else g.meta_table_uid),

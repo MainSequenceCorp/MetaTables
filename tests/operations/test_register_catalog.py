@@ -15,6 +15,7 @@ from metatables.api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
 )
 from metatables.api.backend.operations.register_catalog import register_catalog_entry
+from metatables.api.backend.persistence.memberships import namespace_uids
 from metatables.api.backend.persistence.models import (
     Base,
     MetaTable,
@@ -180,7 +181,7 @@ def _table_payload(source, namespace=None, name="ledger__alembic_version"):
         "table_contract": {"physical": {}, "columns": [
             {"name": "version_num", "data_type": "string", "primary_key": True}]},
     }
-    return payload if namespace is None else {**payload, "namespace": namespace}
+    return payload if namespace is None else {**payload, "namespaces": [namespace]}
 
 
 def test_team_owned_namespace_survives_workload_replacement(tmp_path):
@@ -214,7 +215,7 @@ def test_team_owned_namespace_survives_workload_replacement(tmp_path):
         detail = refused.value.detail
         assert detail["code"] == "table_not_editable" and detail["action"] == "tables.update"
         assert detail["caller_user_uid"] == str(outsider.user_uid)
-        assert detail["namespace"] == "ledger"
+        assert detail["namespaces"] == ["ledger"]
         assert "owners" not in detail
         assert f"Ask an owner of namespace 'ledger' to grant {outsider.user_uid} editor" in detail["message"]
     engine.dispose()
@@ -327,7 +328,7 @@ def test_registration_creates_a_missing_namespace(tmp_path):
         namespace, granted = bindings("ledger")
         assert granted == {(job.user_uid, "editor")}  # Never owner.
         assert namespace.created_by_workload_uid == job.user_uid
-        assert table.namespace_uid == namespace.uid
+        assert namespace_uids(session, table.uid) == [namespace.uid]
         assert session.query(MetaTableGrant).count() == 0  # The namespace's roles cover its tables.
         session.commit()
         # The Job's next run, and its next table, need nothing more.

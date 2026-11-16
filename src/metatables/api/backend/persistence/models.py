@@ -197,7 +197,6 @@ class MetaTable(Base):
             name="ck_metatable_external_active",
         ),
         CheckConstraint("length(physical_table_name) > 0", name="ck_metatable_name_nonempty"),
-        Index("ix_metatable_namespace", "namespace_uid"),
         Index("ix_metatable_data_source", "data_source_uid"),
         Index(
             "uq_metatable_identifier",
@@ -210,9 +209,6 @@ class MetaTable(Base):
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    namespace_uid: Mapped[UUID | None] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("namespace.uid", ondelete="SET NULL")
-    )
     identifier: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text())
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -241,6 +237,32 @@ class MetaTable(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+
+class MetaTableNamespace(Base):
+    """A table's membership in a namespace; a table can be in several (ADR 0028).
+
+    ``declared`` memberships follow the application's code and are changed by its
+    migration; ``manual`` ones were added by a person and no registration touches them.
+    """
+
+    __tablename__ = "meta_table_namespace"
+    __table_args__ = (
+        CheckConstraint("source IN ('declared', 'manual')", name="ck_meta_table_namespace_source"),
+        Index("ix_meta_table_namespace_namespace", "namespace_uid", "meta_table_uid"),
+    )
+
+    meta_table_uid: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("meta_table.uid", ondelete="CASCADE"), primary_key=True
+    )
+    namespace_uid: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("namespace.uid", ondelete="CASCADE"), primary_key=True
+    )
+    source: Mapped[str] = mapped_column(String(8), nullable=False, default="declared")
+    added_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
     )
 
 

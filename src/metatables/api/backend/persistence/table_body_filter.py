@@ -16,12 +16,16 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import (
+    in_any_namespace,
+    in_namespace,
+    in_namespace_where,
+)
 from metatables.api.backend.persistence.models import (
     Label,
     MetaTable,
     MetaTableColumn,
     MetaTableLabel,
-    Namespace,
 )
 from metatables.api.backend.persistence.table_queries import TablePage
 
@@ -38,8 +42,6 @@ LIST_FIELDS = {
     "data_source__uid__in": MetaTable.data_source_uid,
     "data_source_uid__in": MetaTable.data_source_uid,
 
-    "namespace_uids": MetaTable.namespace_uid,
-    "namespace_uid__in": MetaTable.namespace_uid,
     "management_modes": MetaTable.management_mode,
     "management_mode__in": MetaTable.management_mode,
     "provisioning_statuses": MetaTable.provisioning_status,
@@ -57,7 +59,6 @@ EXACT_FIELDS = {
     "data_source__uid": MetaTable.data_source_uid,
     "data_source_uid": MetaTable.data_source_uid,
 
-    "namespace_uid": MetaTable.namespace_uid,
     "management_mode": MetaTable.management_mode,
     "provisioning_status": MetaTable.provisioning_status,
     "schema_management_mode": MetaTable.schema_management_mode,
@@ -69,6 +70,10 @@ CONTAINS_FIELDS = {
     "physical_table_name__contains": MetaTable.physical_table_name,
     "migration_provider_key__contains": MetaTable.migration_provider_key,
 }
+# A table matches a namespace filter when it is in that namespace; it can be in several
+# (ADR 0028).
+NAMESPACE_UID_LIST_FIELDS = {"namespace_uids", "namespace_uid__in"}
+NAMESPACE_UID_EXACT_FIELDS = {"namespace_uid"}
 NAMESPACE_LIST_FIELDS = {"namespaces", "namespace__in"}
 NAMESPACE_EXACT_FIELDS = {"namespace"}
 NAMESPACE_CONTAINS_FIELDS = {"namespace__contains"}
@@ -85,6 +90,8 @@ FILTER_FIELDS = (
     set(LIST_FIELDS)
     | set(EXACT_FIELDS)
     | set(CONTAINS_FIELDS)
+    | NAMESPACE_UID_LIST_FIELDS
+    | NAMESPACE_UID_EXACT_FIELDS
     | NAMESPACE_LIST_FIELDS
     | NAMESPACE_EXACT_FIELDS
     | NAMESPACE_CONTAINS_FIELDS
@@ -144,15 +151,6 @@ def _label_match(*conditions):
     )
 
 
-def _namespace_match(actor: TrustedActorFacts, *conditions):
-    return exists(
-        select(Namespace.uid).where(
-            Namespace.uid == MetaTable.namespace_uid,
-            *conditions,
-        )
-    )
-
-
 def _visible_criteria(
     actor: TrustedActorFacts,
     filters: Mapping[str, Any],
@@ -194,25 +192,27 @@ def _visible_criteria(
         if name in filters:
             criteria.append(column.contains(_text(filters[name], name), autoescape=True))
 
+    for name in NAMESPACE_UID_LIST_FIELDS:
+        if name in filters:
+            selected = [_uuid(value) for value in _nonempty_list(filters[name], name)]
+            criteria.append(in_namespace_where(lambda namespace: namespace.uid.in_(selected)))
+    for name in NAMESPACE_UID_EXACT_FIELDS:
+        if name in filters:
+            criteria.append(in_namespace(_uuid(filters[name])))
     for name in NAMESPACE_LIST_FIELDS:
         if name in filters:
             values = _nonempty_list(filters[name], name)
-            criteria.append(_namespace_match(actor, Namespace.name.in_(values)))
+            criteria.append(in_namespace_where(lambda namespace: namespace.name.in_(values)))
     if "namespace" in filters:
         name = _text(filters["namespace"], "namespace")
-        criteria.append(_namespace_match(actor, Namespace.name == name))
+        criteria.append(in_namespace_where(lambda namespace: namespace.name == name))
     if "namespace__contains" in filters:
         name = _text(filters["namespace__contains"], "namespace__contains")
-        criteria.append(_namespace_match(actor, Namespace.name.contains(name, autoescape=True)))
+        criteria.append(in_namespace_where(lambda namespace: namespace.name.contains(name, autoescape=True)))
     for name in ("namespace__isnull", "namespace__empty"):
         if name in filters:
             is_empty = _bool(filters[name], name)
-            criterion = (
-                MetaTable.namespace_uid.is_(None)
-                if is_empty
-                else MetaTable.namespace_uid.is_not(None)
-            )
-            criteria.append(criterion)
+            criteria.append(~in_any_namespace() if is_empty else in_any_namespace())
 
     if "time_indexed" in filters:
         indexed = _bool(filters["time_indexed"], "time_indexed")

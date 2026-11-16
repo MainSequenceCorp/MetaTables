@@ -17,7 +17,7 @@ def test_explicit_bootstrap_creates_complete_catalog(engine):
     with engine.connect() as connection:
         assert (
             connection.scalar(sa.text("SELECT version_num FROM metatables_catalog_version"))
-            == "0015_namespace_creator"
+            == "0016_table_namespaces"
         )
 
 
@@ -32,6 +32,7 @@ def test_runtime_uniqueness_null_identifiers_and_catalog_cascade(engine):
         DataSource,
         MetaTable,
         MetaTableGrant,
+        MetaTableNamespace,
         Namespace,
     )
 
@@ -86,7 +87,6 @@ def test_runtime_uniqueness_null_identifiers_and_catalog_cascade(engine):
                 data_source_uid=source_uid,
                 physical_schema="public",
                 physical_table_name=f"t_{i}",
-                namespace_uid=namespace.uid,
                 management_mode="external_registered",
                 schema_management_mode="external_registered",
                 provisioning_status="active",
@@ -94,6 +94,8 @@ def test_runtime_uniqueness_null_identifiers_and_catalog_cascade(engine):
             for i in range(2)
         ]
         session.add_all(rows)
+        session.flush()
+        session.add_all(MetaTableNamespace(meta_table_uid=row.uid, namespace_uid=namespace.uid) for row in rows)
         session.flush()
         session.add(
             MetaTableGrant(
@@ -106,7 +108,8 @@ def test_runtime_uniqueness_null_identifiers_and_catalog_cascade(engine):
         session.commit()
         session.delete(namespace)
         session.commit()
-        assert session.get(MetaTable, rows[0].uid).namespace_uid is None
+        assert session.get(MetaTable, rows[0].uid) is not None
+        assert session.query(MetaTableNamespace).count() == 0
         uid = rows[0].uid
         session.delete(rows[0])
         session.commit()

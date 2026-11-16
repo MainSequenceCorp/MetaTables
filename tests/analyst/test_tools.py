@@ -12,7 +12,9 @@ from metatables import analysis
 
 def table(uid, identifier, *, namespace="markets", time_indexed=False, schema="public"):
     return {
-        "uid": uid, "identifier": identifier, "namespace": namespace, "description": f"{identifier} rows",
+        "uid": uid, "identifier": identifier, "description": f"{identifier} rows",
+        "namespaces": [{"uid": f"ns-{name}", "name": name, "source": "declared"}
+                       for name in ([namespace] if isinstance(namespace, str) else namespace)],
         "physical_schema": schema, "physical_table_name": identifier, "time_indexed": time_indexed,
         "labels": ["fixed-income"], "data_source_uid": "source-1",
         "data_source": {"uid": "source-1", "class_type": "timescale"},

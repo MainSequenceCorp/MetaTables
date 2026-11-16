@@ -22,7 +22,7 @@ from metatables.api.backend.operations.register_catalog import namespace_owners
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.locking import lock_catalog
-from metatables.api.backend.persistence.models import MetaTable, Namespace
+from metatables.api.backend.persistence.models import MetaTable, MetaTableNamespace, Namespace
 from metatables.api.backend.persistence.table_body_filter import filter_visible_tables
 
 router = APIRouter(prefix="/namespaces", tags=["Namespaces"])
@@ -47,10 +47,12 @@ class NamespacePage(BaseModel):
 def namespace_payloads(session, actor, rows):
     counts = {
         (uid, kind): count for uid, kind, count in session.execute(
-            select(MetaTable.namespace_uid, MetaTable.kind, func.count())
-            .where(MetaTable.namespace_uid.in_([row.uid for row in rows]),
+            # A table in several namespaces counts in each (ADR 0028).
+            select(MetaTableNamespace.namespace_uid, MetaTable.kind, func.count())
+            .join(MetaTable, MetaTable.uid == MetaTableNamespace.meta_table_uid)
+            .where(MetaTableNamespace.namespace_uid.in_([row.uid for row in rows]),
                    GrantRepository.table_access_predicate(actor))
-            .group_by(MetaTable.namespace_uid, MetaTable.kind)
+            .group_by(MetaTableNamespace.namespace_uid, MetaTable.kind)
         )
     } if rows else {}
     return [{

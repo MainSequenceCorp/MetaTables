@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import names_by_table
 from metatables.api.backend.persistence.models import MetaTable, MetaTableForeignKey, Namespace
 from metatables.api.backend.persistence.table_queries import TableQueryRepository
 
@@ -93,15 +94,7 @@ class SchemaGraphRepository:
                 raise CatalogInvariantError("Schema graph exceeds the edge limit")
             frontier = set(authorized)
 
-        namespace_uids = {
-            table.namespace_uid for table in visible.values() if table.namespace_uid is not None
-        }
-        namespace_names = {
-            namespace.uid: namespace.name
-            for namespace in self.session.scalars(
-                select(Namespace).where(Namespace.uid.in_(namespace_uids))
-            )
-        }
+        namespaces = names_by_table(self.session, visible)
         nodes = [
             {
                 "type": "meta_table",
@@ -109,7 +102,7 @@ class SchemaGraphRepository:
                 "time_indexed": table.kind == "time_index",
                 "uid": str(table.uid),
                 "identifier": table.identifier,
-                "namespace": namespace_names.get(table.namespace_uid),
+                "namespaces": namespaces[table.uid],
                 "physical_schema": table.physical_schema,
                 "physical_table_name": table.physical_table_name,
             }

@@ -16,6 +16,7 @@ from metatables.api.backend.domain.catalog_rules import (
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import (
     MetaTable,
+    MetaTableNamespace,
     Namespace,
     TimeIndexTable,
 )
@@ -76,7 +77,7 @@ class CatalogRepository:
     def delete_namespace(
         self, *, namespace_uid: UUID
     ) -> int:
-        """Remove a Namespace; the catalog FK unassigns its tables, not their data."""
+        """Remove a Namespace; its tables leave it and keep their data and other namespaces."""
         lock_catalog(self.session)
         namespace = self.session.get(Namespace, namespace_uid, with_for_update=True)
         if (
@@ -85,7 +86,8 @@ class CatalogRepository:
             raise CatalogInvariantError("Namespace does not exist in the catalog")
         assigned = list(
             self.session.scalars(
-                select(MetaTable.uid).where(MetaTable.namespace_uid == namespace_uid)
+                select(MetaTableNamespace.meta_table_uid).where(
+                    MetaTableNamespace.namespace_uid == namespace_uid)
             )
         )
         from metatables.api.backend.search.index import mark_search_documents
@@ -117,15 +119,13 @@ class CatalogRepository:
                 data_source_uid=registration.data_source_uid,
                 contract=normalized_contract,
             )
-        if registration.namespace_uid is not None:
-            namespace = self.session.get(Namespace, registration.namespace_uid)
-            if namespace is None:
+        for namespace_uid in registration.namespace_uids:
+            if self.session.get(Namespace, namespace_uid) is None:
                 raise CatalogInvariantError("Namespace does not exist")
 
         protected = registration.schema_management_mode == "alembic_managed"
         table = MetaTable(
             data_source_uid=registration.data_source_uid,
-            namespace_uid=registration.namespace_uid,
             identifier=registration.normalized_identifier(),
             description=registration.description,
             kind=registration.kind,
@@ -143,6 +143,10 @@ class CatalogRepository:
         )
         self.session.add(table)
         self.session.flush()
+        for namespace_uid in dict.fromkeys(registration.namespace_uids):
+            self.session.add(MetaTableNamespace(
+                meta_table_uid=table.uid, namespace_uid=namespace_uid,
+                source=registration.namespace_source, added_by_user_uid=registration.created_by_user_uid))
         if normalized_contract is not None:
             materialize_contract_projection(
                 self.session,
@@ -163,18 +167,4 @@ class CatalogRepository:
                 )
             )
             self.session.flush()
-        return table
-
-    def assign_namespace(self, *, table_uid: UUID, namespace_uid: UUID | None) -> MetaTable:
-        table = self.session.get(MetaTable, table_uid)
-        if table is None:
-            raise CatalogInvariantError("MetaTable does not exist")
-        if namespace_uid is not None:
-            namespace = self.session.get(Namespace, namespace_uid)
-            if namespace is None:
-                raise CatalogInvariantError("Namespace does not exist")
-        lock_catalog(self.session)
-        table.namespace_uid = namespace_uid
-        self.session.flush()
-
         return table

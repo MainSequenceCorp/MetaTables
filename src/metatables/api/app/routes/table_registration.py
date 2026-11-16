@@ -45,7 +45,8 @@ class RegistrationRequest(BaseModel):
     physical_schema: str | None = Field(default=None, max_length=128)
     physical_table_name: str | None = Field(default=None, max_length=128)
     identifier: str | None = Field(default=None, max_length=255)
-    namespace: str | None = Field(default=None, max_length=255)
+    # Every namespace the table is created in (ADR 0028).
+    namespaces: list[str] = Field(default_factory=list, max_length=50)
     description: str | None = None
     labels: list[str] = Field(default_factory=list, max_length=200)
     protect_from_deletion: bool = False
@@ -195,7 +196,9 @@ def _register(payload, response, actor, session, sources, creator, introspector,
         output = project_meta_tables(session, rows=(result.table,), actor=actor, sources={source.uid: source})[0]
         output['registration'] = {'created': result.created, 'matched_by': result.matched_by,
             'physical': {'schema_name': result.table.physical_schema, 'table_name': result.table.physical_table_name},
-            'introspection_snapshot': result.table.introspection_snapshot, 'physical_table_recreated': False}
+            'introspection_snapshot': result.table.introspection_snapshot, 'physical_table_recreated': False,
+            # Registering an existing table again leaves its namespaces alone (ADR 0028).
+            'namespaces_not_applied': list(result.namespaces_not_applied)}
         session.commit()
     except (CatalogInvariantError, ContractValidationError, PhysicalTableError, PhysicalIntrospectionError,
             DataSourceAdmissionError, DataSourceIntegrationError, PhysicalConnectionUnavailable, SQLAlchemyError, ValueError) as exc:

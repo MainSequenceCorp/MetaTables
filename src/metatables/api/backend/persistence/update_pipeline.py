@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.memberships import names_by_table
 from metatables.api.backend.persistence.models import (
     MetaTable,
-    Namespace,
     UpdateDependency,
     UpdateDetails,
     UpdateNode,
@@ -37,8 +37,7 @@ def table_update_pipeline(
         row.uid: row
         for row in session.execute(
             select(MetaTable.uid, MetaTable.physical_table_name, MetaTable.identifier,
-                   MetaTable.kind, Namespace.name.label("namespace"))
-            .outerjoin(Namespace, Namespace.uid == MetaTable.namespace_uid)
+                   MetaTable.kind)
             .where(GrantRepository.table_access_predicate(actor))
         )
     }
@@ -116,12 +115,15 @@ def table_update_pipeline(
     if len(selected_edges) > MAX_PIPELINE_EDGES:
         raise CatalogInvariantError("Update pipeline exceeds the edge limit")
     nodes = []
+    shown = [uid for uid in tables if table_id(uid) in selected]
+    shown += [row.output_table_uid for uid, row in updates.items() if update_id(uid) in selected]
+    namespaces = names_by_table(session, dict.fromkeys(shown))
     for uid, row in tables.items():
         if table_id(uid) in selected:
             nodes.append({"id": table_id(uid), "uid": str(uid),
                           "kind": "time_index_table" if row.kind == "time_index" else "table",
                           "label": row.physical_table_name or row.identifier or str(uid),
-                          "namespace": row.namespace, "status": None, "last_update": None})
+                          "namespaces": namespaces[uid], "status": None, "last_update": None})
     for uid, row in updates.items():
         if update_id(uid) in selected:
             path = row.build_configuration.get("table_updater_class_import_path", {})
@@ -131,7 +133,7 @@ def table_update_pipeline(
             nodes.append({"id": update_id(uid), "uid": str(uid), "kind": "update",
                           "label": name or row.update_hash, "update_hash": row.update_hash,
                           "output_table_uid": str(row.output_table_uid),
-                          "namespace": tables[row.output_table_uid].namespace,
+                          "namespaces": namespaces[row.output_table_uid],
                           "status": row.active_update_status, "last_update": row.last_update,
                           "latest_run_uid": str(row.execution_run_uid) if row.execution_run_uid else None})
     return {"root_id": root_id, "nodes": sorted(nodes, key=lambda node: node["id"]),

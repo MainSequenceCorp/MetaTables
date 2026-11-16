@@ -240,9 +240,9 @@ def me_document(session, actor, kind, row, managed=None):
 def access_document(session, actor, kind, row):
     rows = grant_rows(session, kind, row.uid)
     inherited = []
-    if kind == "table" and row.namespace_uid:
-        inherited = [binding(g, "namespace") | {"namespace_uid": str(row.namespace_uid)}
-                     for g in grant_rows(session, "namespace", row.namespace_uid)]
+    if kind == "table":
+        inherited = [binding(g, "namespace") | {"namespace_uid": str(g.namespace_uid)}
+                     for g in GrantRepository(session).namespace_grants_of_table(row.uid)]
     can_manage = holds(session, actor, kind, row.uid, SET_ACCESS[kind])
     users, teams = directory_candidates() if can_manage else ([], [])
     named = {str(g.principal_uid) for g in rows if g.principal_kind == "user"}
@@ -329,8 +329,8 @@ def explain(session, actor, kind, row, user_uid, action):
         except PrincipalUnavailable as exc:
             raise HTTPException(422, str(exc)) from exc
         bound = grant_rows(session, kind, row.uid)
-        if kind == "table" and row.namespace_uid:
-            bound += grant_rows(session, "namespace", row.namespace_uid)
+        if kind == "table":
+            bound += GrantRepository(session).namespace_grants_of_table(row.uid)
         granted = sorted({g.principal_uid for g in bound if g.principal_kind == "team"}, key=str)
         # Another User's Teams follow the caller's directory: the members of each Team bound
         # here that the caller can see.
