@@ -7,8 +7,9 @@ migration handler and the Analyst's tools. System migration `0016_table_namespac
 converts existing catalogs. Non-container tests pass on SQLite, including the migration
 from a populated catalog and the database privileges following memberships. The
 migration and the privilege refresh have not been run on PostgreSQL, TimescaleDB, MySQL
-or SQL Server. The MetaTables Admin still reads the single `namespace` field and has no
-control to add or remove a table from a namespace. Hosted deployment is pending.
+or SQL Server. The MetaTables Admin reads the `namespaces` list and adds or removes a table from a
+namespace on the table's Access tab (its `development` branch); adding is browser-tested
+against mocked routes, removing is not. Hosted deployment is pending.
 
 Owner: MetaTables API, with client and Admin consumers.
 
