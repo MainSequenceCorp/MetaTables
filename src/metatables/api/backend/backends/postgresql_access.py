@@ -10,6 +10,8 @@ from sqlalchemy import text
 
 from metatables.api.backend.backends.access import (
     DatabaseAccess,
+    PrincipalRow,
+    SecurityStateRow,
     manifest_changes,
     ordinary_table_required,
 )
@@ -92,6 +94,19 @@ TRANSACTION_CONTROL_TAGS = frozenset({
     "BEGIN", "START TRANSACTION", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE",
     "PREPARE TRANSACTION", "COMMIT PREPARED", "ROLLBACK PREPARED",
 })
+
+
+# The shared guard and the rows a fast admission compares, in one round trip
+# (MetaTables #115). Each statement takes its own snapshot, so the rows are read
+# once the guard is held, as the separate statements read them.
+GUARDED_ADMISSION = (
+    "SET LOCAL lock_timeout = {timeout}; "
+    "SELECT id FROM metatables.sql_security_state WHERE id = 1 FOR SHARE; "
+    "SELECT s.ready, s.pending, s.manifest, p.user_uid, p.teams, p.is_admin, p.credential_revision "
+    "FROM metatables.sql_security_state s "
+    "LEFT JOIN metatables.sql_principal p ON p.user_uid = CAST(:user_uid AS uuid) "
+    "WHERE s.id = 1"
+)
 
 
 class PostgreSQLAccess(DatabaseAccess):
@@ -633,9 +648,23 @@ class PostgreSQLAccess(DatabaseAccess):
         sent = self._send(connection, role_statements) + self._set_passwords(connection, credentials)
         return sent + self._send(connection, statements)
 
+    def guard_shared(self, session, actor, *, write):
+        from metatables.transfer_contract import remaining_seconds
+
+        timeout = max(1, int(remaining_seconds() * 1000))
+        row = session.execute(
+            text(GUARDED_ADMISSION.format(timeout=timeout)), {"user_uid": str(actor.user_uid)}
+        ).first()
+        if row is None:
+            return None, None
+        principal = None if row.user_uid is None else PrincipalRow(
+            row.teams, row.is_admin, row.credential_revision)
+        return SecurityStateRow(row.ready, row.pending, row.manifest), principal
+
     @contextmanager
     def connection(self, identity, *, write, timeout):
         import psycopg
+        from psycopg.pq import TransactionStatus
 
         from metatables.api.backend.backends.adapters.postgresql_connection import login_session
         from metatables.api.request_timing import database_statement
@@ -643,13 +672,17 @@ class PostgreSQLAccess(DatabaseAccess):
         @database_statement
         def begin(connection):
             # A reused connection keeps nothing: every use sets its own (ADR 0022).
-            connection.read_only = not write
+            # The session is in autocommit, so this one round trip opens the use's
+            # transaction and sets its mode, timeout and search path (MetaTables #115).
             connection.execute(
-                "SELECT set_config('statement_timeout', %s, true), "
-                "set_config('search_path', 'public,pg_catalog', true)",
-                (str(int(timeout)),),
+                f"BEGIN READ {'WRITE' if write else 'ONLY'}; "
+                f"SET LOCAL statement_timeout = {int(timeout)}; "
+                "SET LOCAL search_path = public, pg_catalog",
                 prepare=False,
             )
+            # psycopg opens no transaction of its own here: never run caller SQL outside one.
+            if connection.info.transaction_status != TransactionStatus.INTRANS:
+                raise RuntimeError("the session did not open its transaction")
 
         with login_session(
             self.source.connection, identity.role, identity.password, prepare=begin

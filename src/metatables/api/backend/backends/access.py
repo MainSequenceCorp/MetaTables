@@ -9,6 +9,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from hashlib import sha256
+from typing import NamedTuple
 
 from sqlalchemy import select
 
@@ -100,6 +101,22 @@ def manifest_changes(previous, desired):
             row for row in new_privileges if row[0] in reset or row not in old_privileges
         )),
     )
+
+
+class SecurityStateRow(NamedTuple):
+    """The security state as ``guard_shared`` read it: compared, never changed."""
+
+    ready: bool
+    pending: bool
+    manifest: dict
+
+
+class PrincipalRow(NamedTuple):
+    """The caller's principal as ``guard_shared`` read it: compared, never changed."""
+
+    teams: list
+    is_admin: bool
+    credential_revision: str
 
 
 class DatabaseAccess:
@@ -433,14 +450,16 @@ class DatabaseAccess:
     def apply(self, session, desired, previous, *, full=True):
         raise NotImplementedError
 
-    def admit(self, session, actor, *, write, reconcile=True):
+    def admit(self, session, actor, *, write, reconcile=True, rows=None):
+        """``rows`` are the state and principal ``guard_shared`` already read for an
+        admission that only compares (``reconcile=False``)."""
         if not actor.user_active:
             raise SQLExecutionError(code="sql_caller_inactive")
         require_data_source_access(self.source, access='write' if write else 'read')
-        state = session.get(SQLSecurityState, 1)
+        state = session.get(SQLSecurityState, 1) if rows is None else rows[0]
         if state is None or not state.ready:
             raise SQLExecutionError(code="sql_security_not_initialized")
-        principal = session.get(SQLPrincipal, actor.user_uid)
+        principal = session.get(SQLPrincipal, actor.user_uid) if rows is None else rows[1]
         role = self.role("login", actor.user_uid, write)
         password = None if self.source.class_type == "sqlite" else self.password(role)
         revision = sha256(
@@ -504,6 +523,16 @@ class DatabaseAccess:
             raise SQLExecutionError(code="relation_source_mismatch")
         return None if external else self.admit_committed(session, actor, write=False)
 
+    def guard_shared(self, session, actor, *, write):
+        """Take the shared execution guard.
+
+        An engine that reads the security state and the caller's principal in the
+        same round trip returns them as ``(SecurityStateRow, PrincipalRow)``, either
+        of them None when its row is missing; ``admit`` then reads neither.
+        """
+        self.backend.catalog.lock_shared(session, write=write)
+        return None
+
     def admit_committed(self, session, actor, *, write):
         """Shared execution guard, exclusive reconciliation, then fresh admission.
 
@@ -516,9 +545,9 @@ class DatabaseAccess:
         for _ in range(3):
             remaining_seconds()
             session.expire_all()
-            self.backend.catalog.lock_shared(session, write=write)
+            rows = self.guard_shared(session, actor, write=write)
             try:
-                return self.admit(session, actor, write=write, reconcile=False)
+                return self.admit(session, actor, write=write, reconcile=False, rows=rows)
             except SQLExecutionError as exc:
                 if exc.code != "sql_admission_refresh_required":
                     raise

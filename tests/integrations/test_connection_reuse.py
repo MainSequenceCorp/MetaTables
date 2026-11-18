@@ -237,15 +237,19 @@ class FakeSession:
     def __init__(self, **params):
         from psycopg.pq import TransactionStatus
 
-        self.params, self.closed, self.autocommit, self.read_only = params, False, False, None
+        self.params, self.closed, self.autocommit = params, False, params.get("autocommit", False)
+        self.status = TransactionStatus
         self.info = SimpleNamespace(transaction_status=TransactionStatus.IDLE)
         self.statements, self.commits, self.cancelled = [], 0, False
 
     def execute(self, statement, parameters=None, *, prepare=None):
-        self.statements.append((statement, parameters, prepare, self.autocommit, self.read_only))
+        self.statements.append((statement, parameters, prepare, self.autocommit))
+        if statement.startswith("BEGIN"):
+            self.info.transaction_status = self.status.INTRANS
 
     def commit(self):
         self.commits += 1
+        self.info.transaction_status = self.status.IDLE
 
     def close(self):
         self.closed = True
@@ -283,21 +287,39 @@ def test_postgresql_sessions_set_their_own_mode_timeout_and_search_path(postgres
         pass
     assert second is first and len(postgresql.sessions) == 1
     assert first.params["user"] == "mt_reader" and "options" not in first.params
-    uses = [s for s in first.statements if "set_config" in s[0]]
-    # Transaction-local settings, applied before the caller's statement in every use.
-    assert [(params, prepare, autocommit, read_only) for _, params, prepare, autocommit, read_only in uses] == [
-        (("1500",), False, False, True), (("900",), False, False, False)]
-    assert "set_config('search_path', 'public,pg_catalog', true)" in uses[0][0]
+    # The session is in autocommit, so each use opens its own transaction: its mode and
+    # its transaction-local settings in one string, one round trip, before the caller's
+    # statement (MetaTables #115).
+    assert first.params["autocommit"] is True
+    assert [s for s in first.statements if s[0].startswith("BEGIN")] == [
+        ("BEGIN READ ONLY; SET LOCAL statement_timeout = 1500; "
+         "SET LOCAL search_path = public, pg_catalog", None, False, True),
+        ("BEGIN READ WRITE; SET LOCAL statement_timeout = 900; "
+         "SET LOCAL search_path = public, pg_catalog", None, False, True)]
+    assert not any("set_config" in s[0] for s in first.statements)
     assert first.commits == 2
+
+
+def test_postgresql_never_runs_caller_sql_outside_its_transaction(postgresql, monkeypatch):
+    def stays_idle(self, statement, parameters=None, *, prepare=None):
+        self.statements.append((statement, parameters, prepare, self.autocommit))
+
+    monkeypatch.setattr(FakeSession, "execute", stays_idle)
+    with pytest.raises(RuntimeError, match="did not open its transaction"):
+        with postgresql.access.connection(postgresql.identity("mt_reader"), write=False, timeout=1000):
+            raise AssertionError("the caller's statement must not run")
+    session, = postgresql.sessions
+    # The session that failed to start is closed, never lent again.
+    assert session.closed and session.commits == 0
 
 
 def test_postgresql_returns_sessions_through_discard_all(postgresql):
     with postgresql.access.connection(postgresql.identity("mt_reader"), write=False, timeout=1000) as session:
         pass
-    reset = [s[:4] for s in session.statements if s[0] == "DISCARD ALL"]
+    reset = [s for s in session.statements if s[0] == "DISCARD ALL"]
     # Unprepared, outside a transaction; psycopg keeps no prepared statement to desync.
     assert reset == [("DISCARD ALL", None, False, True)]
-    assert session.autocommit is False
+    assert session.autocommit is True
 
 
 def test_postgresql_never_shares_sessions_across_roles_or_credentials(postgresql):
