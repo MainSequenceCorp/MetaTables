@@ -1,5 +1,9 @@
 """Database-enforced access: identical caller scenarios on every real engine."""
 
+import os
+import socket
+import threading
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -662,3 +666,116 @@ def test_database_access_follows_namespace_membership(engine, backend, secured):
     with pytest.raises(SQLExecutionError):
         read(subset_team)
     read(secured.team)
+
+
+class CountingRelay:
+    """Relays TCP to the database, counting the client's round trips.
+
+    A round trip starts when the client sends after the server last answered.
+    ``delay`` seconds are added to each, to see the wall time at a given latency.
+    """
+
+    def __init__(self, host, port, delay=0.0):
+        self.target, self.delay, self.round_trips, self.sockets = (host, port), delay, 0, []
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                client, _ = self.listener.accept()
+                server = socket.create_connection(self.target)
+            except OSError:
+                return
+            self.sockets += [client, server]
+            answered = threading.Event()
+            answered.set()
+            for source, sink, from_client in ((client, server, True), (server, client, False)):
+                threading.Thread(
+                    target=self._relay, args=(source, sink, from_client, answered), daemon=True
+                ).start()
+
+    def _relay(self, source, sink, from_client, answered):
+        try:
+            while data := source.recv(65536):
+                if not from_client:
+                    answered.set()
+                elif answered.is_set():
+                    answered.clear()
+                    self.round_trips += 1
+                    time.sleep(self.delay)
+                sink.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for end in (source, sink):
+                try:
+                    end.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def close(self):
+        for end in (self.listener, *self.sockets):
+            end.close()
+
+
+def test_postgresql_warm_statement_round_trips(engine, source, secured):
+    """A warm statement costs eight round trips to the database (MetaTables #115).
+
+    The catalog pool, the admission and the caller's session are the hosted API's own;
+    the statement runs as ``POST /meta-tables/execute-operation/`` runs it. Set
+    ``METATABLES_TEST_ROUND_TRIP_DELAY_MS`` and run with ``-s`` to see the wall time
+    at that latency.
+    """
+    if source.class_type not in {"postgresql", "timescale_db"}:
+        return
+    from dataclasses import replace
+
+    from metatables.api.backend.backends import connection_pool
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.persistence.database import create_catalog_engine
+
+    relay = CountingRelay(source.connection.host, source.connection.port)
+    catalog = connection_pool.limit_catalog_pool(
+        create_catalog_engine(engine.url.set(host="127.0.0.1", port=relay.port)))
+    backend = backend_for(replace(
+        source, connection=replace(source.connection, host="127.0.0.1", port=relay.port)))
+
+    def statement(sql, *, user, write):
+        with Session(catalog) as session:
+            identity = backend.access.admit_committed(
+                session, TrustedActorFacts(user, True, frozenset()), write=write)
+            result = backend.sql.execute(
+                identity=identity, sql_text=sql, operation="update" if write else "select")
+            session.commit()
+        return result
+
+    measured = {}
+    try:
+        for name, user, write, sql in (
+            ("read", secured.reader, False, "SELECT value FROM allowed WHERE id = 1"),
+            ("write", secured.writer, True, "UPDATE allowed SET value = value + 1 WHERE id = 1"),
+        ):
+            # The first statements store the caller's principal and open both connections.
+            for _ in range(2):
+                statement(sql, user=user, write=write)
+            relay.round_trips = 0
+            relay.delay = float(os.environ.get("METATABLES_TEST_ROUND_TRIP_DELAY_MS", 0)) / 1000
+            started = time.perf_counter()
+            result = statement(sql, user=user, write=write)
+            measured[name] = (relay.round_trips, round((time.perf_counter() - started) * 1000))
+            relay.delay = 0.0
+            assert result["rows"] == [{"value": 7}] if not write else result["row_count"] == 1
+        print(f"\n{source.class_type} warm statement (round trips, ms): {measured}")
+        # The reader still cannot write, and the writer's three updates all committed.
+        with pytest.raises(SQLExecutionError):
+            statement("UPDATE allowed SET value = 0", user=secured.reader, write=False)
+        assert secured.execute("SELECT value FROM allowed WHERE id = 1")["rows"] == [{"value": 10}]
+        # The catalog's ping, BEGIN, guarded admission and COMMIT; the caller session's
+        # start, statement, COMMIT and reset.
+        assert {name: count for name, (count, _) in measured.items()} == {"read": 8, "write": 8}, measured
+    finally:
+        catalog.dispose()
+        connection_pool.close_all()
+        relay.close()

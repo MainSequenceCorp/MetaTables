@@ -135,7 +135,8 @@ def validate_login(settings, user, password):
 def login_session(settings, user, password, *, prepare):
     """A psycopg connection as ``user``, reused only under the same login (ADR 0022).
 
-    ``prepare`` applies the use's own settings before the caller's statement.
+    ``prepare`` opens the use's transaction with its own settings before the caller's
+    statement. The session is in autocommit: psycopg sends no ``BEGIN`` of its own.
     """
     import psycopg
 
@@ -144,6 +145,7 @@ def login_session(settings, user, password, *, prepare):
     params = dict(
         host=settings.host, port=settings.port, dbname=settings.database_name,
         user=user, password=password, sslmode=settings.ssl_mode, connect_timeout=5,
+        autocommit=True,
     )
     key = connection_key("psycopg", params, _tls_material(settings))
     with server_pool(settings.host, settings.port).lease(
@@ -161,11 +163,9 @@ def _reset_session(connection):
 
     if connection.closed or connection.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError("connection is not idle")
-    connection.autocommit = True
     # Caller SQL streams through unnamed statements and this runs unprepared, so
     # psycopg's prepared-statement cache stays empty and agrees with the server.
     connection.execute("DISCARD ALL", prepare=False)
-    connection.autocommit = False
 
 
 def _open_table_session(params, settings):
