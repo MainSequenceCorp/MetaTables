@@ -699,6 +699,15 @@ def scaffold(
         "--alembic-version-table-name",
         help="Physical Alembic version table name.",
     ),
+    branch_access: list[str] | None = typer.Option(
+        None,
+        "--branch-access",
+        help=(
+            "Role of every workload deployed from this repository's branch on a namespace, "
+            "as NAMESPACE=ROLE; repeat for each namespace (ADR 0029). Never owner. Written "
+            "into the provider as branch_access."
+        ),
+    ),
     force: bool = typer.Option(
         False,
         "--force",
@@ -707,10 +716,15 @@ def scaffold(
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
 ) -> None:
     """Create a MetaTables migration package skeleton."""
+    from metatables.migrations.branch_access import parse_branch_access_options
 
     normalized_schema = alembic_version_schema
     if normalized_schema == "":
         normalized_schema = None
+    try:
+        declared_branch_access = parse_branch_access_options(branch_access)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--branch-access") from exc
     try:
         result = scaffold_migration_package(
             code_repository_root=code_repository_root,
@@ -726,6 +740,7 @@ def scaffold(
             alembic_version_table_name=alembic_version_table_name,
             source_root=source_root,
             force=force,
+            branch_access=declared_branch_access,
         )
     except (FileExistsError, ValueError) as exc:
         raise typer.BadParameter(str(exc)) from exc

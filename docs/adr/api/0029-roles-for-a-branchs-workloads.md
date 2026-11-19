@@ -89,7 +89,7 @@ that does.
 The migration provider declares a role per namespace for its own branch:
 
 ```python
-AlembicMetaTableMigration(
+build_metatable_migration_provider(
     ...,
     branch_access={
         "orders": "editor",
@@ -97,6 +97,13 @@ AlembicMetaTableMigration(
     },
 )
 ```
+
+Every way of making a provider takes the same mapping and checks it the same way, before
+anything is sent: `AlembicMetaTableMigration`, `build_metatable_migration_provider`, which
+the scaffold writes, and `metatables migrations scaffold --branch-access NAMESPACE=ROLE`.
+Names are read as the API reads them, trimmed and case-folded. A test fails when a
+provider option is missing from the builder, and another when the client's declarable
+roles differ from the API's (issue #119: 0.1.69 shipped a builder without the option).
 
 Each `upgrade` and `downgrade` already finalizes the catalog (ADR 0028). After a successful
 finalization the provider sends this declaration to `POST /namespaces/branch-access/`
@@ -119,7 +126,12 @@ binding for the **caller's own branch**:
   leaving the branch's other workloads refused.
 
 The declaration is the branch's whole set. A repository with several migration providers
-gives each the same `branch_access`, for example from one shared constant.
+gives each the same `branch_access`, for example from one shared constant. The migration
+Job runs every provider in one process, so the client enforces this: a provider whose
+mapping differs from one another provider already sent from the process raises
+`BranchAccessConflict` before sending, instead of removing that provider's namespaces.
+Two Jobs of one branch that each run different providers are not checked; one migration
+Job per repository is the documented layout.
 
 Declarations are per namespace only. A narrower set of tables is a namespace of its own,
 as ADR 0028 describes.
@@ -199,8 +211,8 @@ Every new Environment and every rename needs a person. The broken state looks li
 *With branch access:*
 
 ```python
-# migrations/env.py of the orders repository
-AlembicMetaTableMigration(..., branch_access={"orders": "editor"})
+# orders/migrations/__init__.py, the provider the scaffold wrote
+migration = build_metatable_migration_provider(..., branch_access={"orders": "editor"})
 ```
 
 ```text
@@ -292,5 +304,10 @@ role (see Consequences).
 - The example application in section 7 deploys to a new Environment and survives a Job
   rename with no person granting anything. Its cross-repository reader needs one hand
   grant per Environment.
+- A provider made directly, by the builder or by the scaffold carries `branch_access`, and
+  each refuses `owner` before anything is sent or written. The builder takes every
+  provider option, and the client's declarable roles equal the API's.
+- A second provider of one run with a different mapping raises `BranchAccessConflict`
+  and sends nothing.
 - The skills and guides listed in section 7 describe `branch_access` and the branch
   principal, and the docs check passes.

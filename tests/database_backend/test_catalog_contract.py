@@ -1,8 +1,9 @@
 """Identical system-schema contract for every advertised database backend."""
 
 import sqlalchemy as sa
+from alembic.script import ScriptDirectory
 
-from metatables.api.backend.persistence.database import upgrade_catalog
+from metatables.api.backend.persistence.database import migration_config, upgrade_catalog
 from metatables.api.backend.persistence.models import Base
 
 
@@ -15,10 +16,9 @@ def test_explicit_bootstrap_creates_complete_catalog(engine):
         assert set(table.columns.keys()) == {c["name"] for c in inspector.get_columns(table.name)}
     upgrade_catalog(engine)
     with engine.connect() as connection:
-        assert (
-            connection.scalar(sa.text("SELECT version_num FROM metatables_catalog_version"))
-            == "0016_table_namespaces"
-        )
+        # The heads this package ships; a new revision changes them, not this test.
+        assert [connection.scalar(sa.text("SELECT version_num FROM metatables_catalog_version"))] == sorted(
+            ScriptDirectory.from_config(migration_config()).get_heads())
 
 
 def test_runtime_uniqueness_null_identifiers_and_catalog_cascade(engine):

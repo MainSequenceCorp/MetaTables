@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import MetaData
@@ -101,8 +101,15 @@ def build_metatable_migration_provider(
     supported_dialects: Sequence[str] = ("postgresql", "sqlite"),
     include_name_hook: Any | None = None,
     include_object_hook: Any | None = None,
+    branch_access: Mapping[str, str] | None = None,
 ) -> Any:
-    """Build a MetaTables Alembic migration provider."""
+    """Build a MetaTables Alembic migration provider.
+
+    Every option of ``AlembicMetaTableMigration`` is accepted here except the version
+    locations, which ``version_location_prefix`` derives. ``branch_access`` declares the
+    roles of every workload of the repository's branch, by namespace (ADR 0029); give
+    every provider of a repository the same mapping.
+    """
 
     from metatables.migrations import AlembicMetaTableMigration
 
@@ -123,6 +130,7 @@ def build_metatable_migration_provider(
         supported_dialects=tuple(supported_dialects),
         include_name_hook=include_name_hook,
         include_object_hook=include_object_hook,
+        branch_access=branch_access,
     )
 
 

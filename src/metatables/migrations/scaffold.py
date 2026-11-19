@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import importlib.resources
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from .alembic import namespace_version_slug
+from .branch_access import normalize_branch_access
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,9 +36,16 @@ def scaffold_migration_package(
     alembic_version_table_name: str = "alembic_version",
     source_root: str | Path = "src",
     force: bool = False,
+    branch_access: Mapping[str, str] | None = None,
 ) -> MigrationScaffoldResult:
-    """Create an MetaTables migration migration package skeleton."""
+    """Create an MetaTables migration migration package skeleton.
 
+    ``branch_access`` is written into the provider as its declaration of the roles of
+    every workload of the repository's branch (ADR 0029); it is checked before any file
+    is written. Without it the provider says where to add one.
+    """
+
+    branch_access = normalize_branch_access(branch_access)
     if not module:
         raise ValueError("Migration scaffold module cannot be empty.")
     if not package:
@@ -67,6 +76,7 @@ def scaffold_migration_package(
                 ),
                 alembic_version_schema=alembic_version_schema,
                 alembic_version_table_name=alembic_version_table_name,
+                branch_access=branch_access,
             ),
             force=force,
         ),
@@ -110,8 +120,17 @@ def _render_package_init(
     alembic_version_identifier: str,
     alembic_version_schema: str | None,
     alembic_version_table_name: str,
+    branch_access: dict[str, str] | None = None,
 ) -> str:
     metadata_import, metadata_expression = _import_statement_for_ref(metadata_ref)
+    if branch_access is None:
+        branch_access_argument = (
+            "    # Roles for every workload deployed from this repository's branch, by namespace\n"
+            "    # (ADR 0029). Give every provider of the repository the same mapping:\n"
+            '    # branch_access={"<namespace>": "editor"},\n'
+        )
+    else:
+        branch_access_argument = f"    branch_access={branch_access!r},\n"
     registry_import, registry_expression = _import_statement_for_ref(model_registry_ref)
     schema_literal = repr(alembic_version_schema)
     return f'''from __future__ import annotations
@@ -141,7 +160,7 @@ migration = build_metatable_migration_provider(
     target_metadata={metadata_expression},
     alembic_registry={alembic_version_name},
     metatable_models={registry_expression}(),
-)
+{branch_access_argument})
 
 
 __all__ = ["{alembic_version_name}", "migration"]

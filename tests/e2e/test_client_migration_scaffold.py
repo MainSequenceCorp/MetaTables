@@ -62,3 +62,56 @@ def test_generated_client_alembic_environment_executes_upgrade_and_downgrade(tmp
         for name in tuple(sys.modules):
             if name == 'migration_example' or name.startswith('migration_example.'):
                 del sys.modules[name]
+
+
+def test_scaffold_writes_branch_access_into_the_provider_or_says_where_it_goes(tmp_path, monkeypatch):
+    """ADR 0029 and issue #119: the scaffold's builder call carries the branch's roles."""
+    import importlib
+    import sys
+
+    import pytest
+
+    def scaffold(package, **options):
+        root = scaffold_migration_package(code_repository_root=tmp_path, module=f'{package}.migrations',
+            package=package, namespace='daily-prices', metadata_ref=f'{package}.models:metadata',
+            alembic_version_schema=None, **options).root
+        (root.parent / '__init__.py').touch()
+        (root.parent / 'models.py').write_text('from sqlalchemy import MetaData\nmetadata = MetaData()\n')
+        return root
+
+    declared = scaffold('branch_declared', branch_access={'Orders': 'editor', 'orders-reporting': 'data_viewer'})
+    plain = scaffold('branch_plain')
+    assert "branch_access={'orders': 'editor', 'orders-reporting': 'data_viewer'}," in (
+        declared / '__init__.py').read_text()
+    assert '# branch_access={"<namespace>": "editor"},' in (plain / '__init__.py').read_text()
+    with pytest.raises(ValueError, match='never owner'):
+        scaffold_migration_package(code_repository_root=tmp_path, module='branch_refused.migrations',
+            package='branch_refused', namespace='daily-prices', metadata_ref='branch_refused.models:metadata',
+            branch_access={'orders': 'owner'})
+    assert not (tmp_path / 'src/branch_refused').exists()
+    monkeypatch.syspath_prepend(str(tmp_path / 'src'))
+    try:
+        assert importlib.import_module('branch_declared.migrations').migration.branch_access == {
+            'orders': 'editor', 'orders-reporting': 'data_viewer'}
+        assert importlib.import_module('branch_plain.migrations').migration.branch_access is None
+    finally:
+        for name in tuple(sys.modules):
+            if name.split('.')[0] in {'branch_declared', 'branch_plain'}:
+                del sys.modules[name]
+
+
+def test_scaffold_command_takes_branch_access_and_refuses_owner(tmp_path):
+    from typer.testing import CliRunner
+
+    from metatables.cli.app import app
+
+    base = ['--json', 'migrations', 'scaffold', '--package', 'cli_branch', '--namespace', 'cli-branch',
+            '--metadata', 'cli_branch.models:metadata', '--code-repository-root', str(tmp_path)]
+    refused = CliRunner().invoke(app, [*base, '--module', 'cli_refused.migrations', '--branch-access', 'orders=owner'])
+    assert refused.exit_code != 0 and 'never owner' in refused.output
+    assert not (tmp_path / 'src/cli_refused').exists()
+    result = CliRunner().invoke(app, [*base, '--module', 'cli_branch.migrations',
+                                      '--branch-access', 'Orders=editor', '--branch-access', 'reporting=data_viewer'])
+    assert result.exit_code == 0, result.output
+    assert "branch_access={'orders': 'editor', 'reporting': 'data_viewer'}," in (
+        tmp_path / 'src/cli_branch/migrations/__init__.py').read_text()

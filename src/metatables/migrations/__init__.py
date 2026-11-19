@@ -49,6 +49,7 @@ from .alembic import (
     namespace_version_location,
     namespace_version_slug,
 )
+from .branch_access import normalize_branch_access
 from .env import run_mainsequence_alembic_env
 from .registry import build_metatable_model_registry
 from .scaffold import (
@@ -103,7 +104,31 @@ class BranchAccessRefused(RuntimeError):
             f"MetaTables refused branch access declared by provider {migration_provider_key}: {details}")
 
 
-BRANCH_DECLARABLE_ROLES = ("metadata_viewer", "data_viewer", "data_writer", "editor")
+class BranchAccessConflict(RuntimeError):
+    """Raised before a provider sends a ``branch_access`` that differs from the one another
+    provider already sent from this process (ADR 0029).
+
+    A declaration replaces the branch's whole set, so two providers of one migration Job
+    with different mappings would each remove the other's namespaces on every deployment.
+    Nothing is sent: give every provider of the repository the same mapping.
+    """
+
+    def __init__(self, *, migration_provider_key: str, declared: Mapping[str, str],
+                 other_provider_key: str, other: Mapping[str, str]) -> None:
+        self.migration_provider_key = migration_provider_key
+        self.declared = dict(declared)
+        self.other_provider_key = other_provider_key
+        self.other = dict(other)
+        super().__init__(
+            f"Provider {migration_provider_key} declares branch_access {self.declared}, but provider "
+            f"{other_provider_key} already declared {self.other} from this process. Each declaration "
+            "replaces the branch's whole set: give every provider of the repository the same "
+            "branch_access, for example from one shared constant.")
+
+
+# What each provider sent from this process, by provider key (ADR 0029). A migration Job runs
+# every provider of its repository in one process, one after another.
+_SENT_BRANCH_ACCESS: dict[str, dict[str, str]] = {}
 
 
 class AlembicProviderPhysicalStateError(RuntimeError):
@@ -397,7 +422,9 @@ class AlembicMetaTableMigration:
     include_object_hook: Any | None = None
     # Namespace name -> role for every workload of the code repository branch this
     # migration runs on (ADR 0029). Sent after each finalization; it replaces the branch's
-    # previous declaration. None declares nothing and changes nothing.
+    # previous declaration, so every provider of a repository declares the same one. None
+    # declares nothing and changes nothing. ``build_metatable_migration_provider`` and the
+    # scaffold pass it here.
     branch_access: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
@@ -413,17 +440,7 @@ class AlembicMetaTableMigration:
             self.after_register_metatables
         ):
             raise TypeError("after_register_metatables must be callable when provided.")
-        if self.branch_access is not None:
-            if not isinstance(self.branch_access, Mapping):
-                raise TypeError("branch_access must map namespace names to roles.")
-            for name, role in self.branch_access.items():
-                if not isinstance(name, str) or not name.strip():
-                    raise ValueError("branch_access keys must be namespace names.")
-                if role not in BRANCH_DECLARABLE_ROLES:
-                    raise ValueError(
-                        f"branch_access gives namespace {name!r} the role {role!r}; a branch is "
-                        f"declared one of {', '.join(BRANCH_DECLARABLE_ROLES)}, never owner.")
-            self.branch_access = dict(self.branch_access)
+        self.branch_access = normalize_branch_access(self.branch_access)
         self.resolved_version_locations()
         self.resolved_version_path()
         _normalize_provider_default_schemas(self.metatable_models)
@@ -792,11 +809,19 @@ class AlembicMetaTableMigration:
         """Send ``branch_access`` for the caller's own branch (ADR 0029).
 
         A local run by a person has no branch: the API changes nothing and this reports it.
-        A refused namespace raises :class:`BranchAccessRefused`.
+        A refused namespace raises :class:`BranchAccessRefused`. A mapping that differs from
+        one another provider already sent from this process raises
+        :class:`BranchAccessConflict` before anything is sent, locally too.
         """
         if self.branch_access is None:
             return None
-        answer = Namespace.declare_branch_access(self.branch_access, timeout=timeout)
+        roles = normalize_branch_access(self.branch_access)
+        for other_key, other in _SENT_BRANCH_ACCESS.items():
+            if other_key != self.migration_provider_key and other != roles:
+                raise BranchAccessConflict(migration_provider_key=self.migration_provider_key,
+                                           declared=roles, other_provider_key=other_key, other=other)
+        _SENT_BRANCH_ACCESS[self.migration_provider_key] = roles
+        answer = Namespace.declare_branch_access(roles, timeout=timeout)
         if on_status is not None:
             if not answer.get("applied"):
                 on_status("Branch access not declared: the caller is not a workload with a branch.")
@@ -1835,6 +1860,7 @@ __all__ = [
     "AlembicMetaTableCatalogRefreshContext",
     "AlembicMetaTableMigration",
     "AlembicProviderPhysicalStateError",
+    "BranchAccessConflict",
     "BranchAccessRefused",
     "AlembicVersionMetaTable",
     "DEFAULT_ALEMBIC_PROVIDER_REFERENCE",

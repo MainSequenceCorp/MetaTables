@@ -129,16 +129,26 @@ by registering its first table there, and declares its branch's roles
    declare several namespaces creates each missing one the same way.
 3. **The migration gives the branch's workloads their roles.** The provider declares
    `branch_access`, and after each finalization the Job gives those roles to every
-   workload of its own code repository branch:
+   workload of its own code repository branch. In the provider the scaffold wrote:
 
    ```python
-   migration = AlembicMetaTableMigration(..., branch_access={"ledger": "editor"})
+   migration = build_metatable_migration_provider(
+       ...,
+       branch_access={"ledger": "editor"},
+   )
    ```
 
-   The FastAPI release and the other Jobs of the workflow file have the role on their
-   first request. Each role is at most the Job's own and never `owner`. The next
+   `metatables migrations scaffold --branch-access ledger=editor` writes it for a new
+   provider, and `AlembicMetaTableMigration(..., branch_access=...)` takes the same
+   mapping. The FastAPI release and the other Jobs of the workflow file have the role on
+   their first request. Each role is at most the Job's own and never `owner`. The next
    migration's declaration replaces this one. A refused namespace fails the Job with
    `BranchAccessRefused` after finalization.
+
+   Each declaration replaces the branch's whole set, so every provider the Job runs
+   declares the same mapping. Keep it in one constant that each provider imports. A
+   provider whose mapping differs from one an earlier provider sent in the same run
+   fails with `BranchAccessConflict` before it sends anything.
 4. **Grant an owner.** The people who manage the Job in the platform manage the
    namespace's access. In that Environment's Admin, open the namespace's **Access**
    panel and grant `owner` to yourself or to a Team you belong to, so the namespace
