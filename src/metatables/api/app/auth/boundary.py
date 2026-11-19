@@ -27,26 +27,40 @@ class AdmittedCaller:
     check_teams: Callable[[float | None], frozenset[UUID]] | None = field(
         default=None, compare=False, repr=False)
     check_workload: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+    check_branch: Callable[[bool], UUID | None] | None = field(default=None, compare=False, repr=False)
 
 
-def workload_checker(uid: str) -> Callable[[], bool]:
-    """Ask the platform once, when first needed, whether ``uid`` is a workload User."""
-    answer: list[bool] = []
+def identity_checkers(request: Request, uid: str) -> tuple[Callable[[], bool], Callable[[bool], UUID | None]]:
+    """Ask the platform, when first needed, whether ``uid`` is a workload User and which
+    code repository branch it is declared on (ADR 0029).
 
-    def check() -> bool:
+    Both are fixed for the life of a User, so this pod keeps the answer for a day. A branch
+    matters to access checks only once a binding names one: until then the branch check
+    answers None without asking, unless ``required``. A failed read fails the request.
+    """
+    from metatables.api.app.auth.team_membership import grant_branches
+
+    state: RuntimeState = request.app.state.runtime
+    answer: list[tuple[bool, UUID | None]] = []
+
+    def identity() -> tuple[bool, UUID | None]:
         if not answer:
             from metatables.api.backend.integrations.platform_principals import (
                 PrincipalUnavailable,
-                is_workload,
-                validate_principal,
+                caller_identity,
             )
             try:
-                answer.append(is_workload(validate_principal("user", UUID(uid))))
+                answer.append(state.caller_identity_cache.get(UUID(uid), lambda: caller_identity(UUID(uid))))
             except PrincipalUnavailable as exc:
                 raise HTTPException(503, "The caller's platform identity is unavailable.") from exc
         return answer[0]
 
-    return check
+    def branch(required: bool = False) -> UUID | None:
+        if not required and not grant_branches(request):
+            return None
+        return identity()[1]
+
+    return (lambda: identity()[0]), branch
 
 
 def local_operator_is_admin(state: RuntimeState) -> bool:
@@ -99,10 +113,11 @@ def _admitted_caller(request: Request) -> AdmittedCaller:
         )
     # The assertion no longer lists teams: ask about the teams MetaTables grants name.
     check = team_checker(request, caller)
+    check_workload, check_branch = identity_checkers(request, caller.uid)
     return AdmittedCaller(
         user_uid=UUID(caller.uid), is_admin=caller.is_organization_admin,
         active_team_uids=check(request_max_age(request)), check_teams=check,
-        environment_uid=environment_uid, check_workload=workload_checker(caller.uid),
+        environment_uid=environment_uid, check_workload=check_workload, check_branch=check_branch,
     )
 
 
@@ -144,7 +159,8 @@ def platform_facts(identity):
 def trusted_actor_facts(caller: AdmittedCaller = Depends(admit_request)) -> TrustedActorFacts:
     return TrustedActorFacts(user_uid=caller.user_uid, user_active=True,
                              active_team_uids=caller.active_team_uids, is_admin=caller.is_admin,
-                             check_teams=caller.check_teams, check_workload=caller.check_workload)
+                             check_teams=caller.check_teams, check_workload=caller.check_workload,
+                             check_branch=caller.check_branch)
 
 
 def require_admin(caller: AdmittedCaller = Depends(admit_request)) -> AdmittedCaller:

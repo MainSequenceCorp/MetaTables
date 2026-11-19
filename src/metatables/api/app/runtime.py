@@ -19,6 +19,7 @@ from fastapi import HTTPException, Request
 from mainsequence.server.caller_assertions import ASSERTION_HEADER
 
 from metatables.api.app.platform_cache import (
+    CALLER_IDENTITY_SECONDS,
     GRANT_TEAMS_SECONDS,
     PLATFORM_FACTS_TTL_SECONDS,
     PlatformCache,
@@ -227,6 +228,13 @@ class RuntimeState:
         default_factory=PlatformCache, repr=False, compare=False)
     agent_cache: PlatformCache[UUID, HostedAgent] = field(
         default_factory=PlatformCache, repr=False, compare=False)
+    # Whether a hosted caller is a workload, and its branch (ADR 0029): fixed per User.
+    caller_identity_cache: PlatformCache[UUID, tuple[bool, UUID | None]] = field(
+        default_factory=lambda: PlatformCache(ttl=CALLER_IDENTITY_SECONDS, max_entries=4096),
+        repr=False, compare=False)
+    # The branches this catalog's grants name, keyed by the local grant generation.
+    grant_branches: PlatformCache[int, frozenset[str]] = field(
+        default_factory=lambda: PlatformCache(ttl=GRANT_TEAMS_SECONDS), repr=False, compare=False)
     # The teams this catalog's grants name, keyed by the local grant generation.
     grant_teams: PlatformCache[int, frozenset[str]] = field(
         default_factory=lambda: PlatformCache(ttl=GRANT_TEAMS_SECONDS), repr=False, compare=False)

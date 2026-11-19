@@ -1429,9 +1429,12 @@ class _AccessRoles:
         return self._access_request("GET", "access/", timeout=timeout)
 
     @pin_api_endpoint
-    def grant_role(self, principal_uid: str, role: Role, *, principal_kind: Literal["user", "team"] = "user",
+    def grant_role(self, principal_uid: str, role: Role, *,
+                   principal_kind: Literal["user", "team", "branch"] = "user",
                    timeout=None) -> dict[str, Any]:
-        """Grant ``role`` to a User or Team, replacing their current binding on this object."""
+        """Grant ``role`` to a User, Team or code repository branch, replacing its current
+        binding on this object. A branch (ADR 0029) is named by its branch UID: every workload
+        declared on it gets the role, and it is never granted ``owner``."""
         uid = str(UUID(str(principal_uid)))
         current = self._access_request("GET", "access/me/", timeout=timeout)
         return self._access_request("POST", "access/changes/", body={
@@ -1439,9 +1442,9 @@ class _AccessRoles:
             "grant": [{"principal_kind": principal_kind, "principal_uid": uid, "role": role}]}, timeout=timeout)
 
     @pin_api_endpoint
-    def revoke_role(self, principal_uid: str, *, principal_kind: Literal["user", "team"] = "user",
+    def revoke_role(self, principal_uid: str, *, principal_kind: Literal["user", "team", "branch"] = "user",
                     timeout=None) -> dict[str, Any]:
-        """Remove a User's or Team's binding; access through other bindings remains."""
+        """Remove a User's, Team's or branch's binding; access through other bindings remains."""
         uid = str(UUID(str(principal_uid)))
         current = self._access_request("GET", "access/me/", timeout=timeout)
         return self._access_request("POST", "access/changes/", body={
@@ -1489,6 +1492,22 @@ class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
                                 url=f"{cls.get_object_url().rstrip('/')}/", payload=payload, time_out=timeout)
         raise_for_response(response, payload=payload)
         return cls(**response.json())
+
+    @classmethod
+    @pin_api_endpoint
+    def declare_branch_access(cls, roles: Mapping[str, str], *, timeout=None) -> dict[str, Any]:
+        """Declare the roles of every workload on the caller's own branch (ADR 0029).
+
+        ``roles`` maps namespace names to roles below ``owner``. It replaces the branch's
+        previous declaration. A caller that is not a workload with a branch changes nothing
+        and gets ``applied: False``. Migration providers call this through ``branch_access``.
+        """
+        payload = {"json": {"roles": dict(roles)}}
+        response = make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
+                                url=f"{cls.get_object_url().rstrip('/')}/branch-access/", payload=payload,
+                                time_out=timeout)
+        raise_for_response(response, payload=payload)
+        return response.json()
 
     def _public_uid(self) -> str:
         return str(UUID(str(self.uid)))

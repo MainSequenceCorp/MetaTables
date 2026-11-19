@@ -18,6 +18,7 @@ from metatables.api.backend.domain.catalog_rules import (
     normalize_namespace_name,
 )
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts, is_workload
+from metatables.api.backend.operations.branch_access import declare_branch_access
 from metatables.api.backend.operations.register_catalog import namespace_owners
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -124,9 +125,35 @@ def create_namespace(payload: NamespaceCreate, actor: TrustedActorFacts = Depend
     namespace, _ = repository.get_or_create_namespace(name=name, description=(payload.description or "").strip() or None)
     GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
                                                  principal_uid=actor.user_uid, role="owner",
-                                                 granted_by_user_uid=actor.user_uid)
+                                                 granted_by_user_uid=actor.user_uid, source="creator")
     session.flush()
     result = namespace_payloads(session, actor, (namespace,))[0]
+    session.commit()
+    return result
+
+
+class BranchAccessDeclaration(BaseModel):
+    """The roles of the caller's own branch, by namespace name (ADR 0029)."""
+    model_config = ConfigDict(extra="forbid")
+
+    roles: dict[str, str] = Field(default_factory=dict, max_length=200)
+
+
+@router.post("/branch-access/")
+def declare_branch_access_route(payload: BranchAccessDeclaration,
+                                actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                                session: Session = Depends(catalog_session)):
+    """A migration declares the roles of every workload on its own branch (ADR 0029).
+
+    The request never names a branch: the API uses the caller's. Each role is at most the
+    caller's own role on the namespace, never ``owner``; the caller needs ``tables.create``.
+    The declaration replaces the branch's previous one; ``explicit`` bindings are kept.
+    """
+    try:
+        result = declare_branch_access(session, actor, payload.roles)
+    except CatalogInvariantError as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
     session.commit()
     return result
 

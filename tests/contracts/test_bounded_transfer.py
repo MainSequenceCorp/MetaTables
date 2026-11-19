@@ -266,7 +266,8 @@ def test_sql_early_read_stops_but_write_finishes_all_results(write):
     access = SimpleNamespace(connection=connection, result_cursor=lambda _: cursor,
         submit=lambda *args: None, cancel=lambda *args: None,
         complete=lambda _: completed.append(True),
-        close_result=lambda conn, cur, incomplete: closed.append(incomplete))
+        close_result=lambda conn, cur, incomplete: closed.append(incomplete),
+        written_relations=lambda conn: frozenset({("main", "t")}))
     backend = SimpleNamespace(access=access,
         source=SimpleNamespace(storage_access_mode="read_write", status="AVAILABLE"),
         descriptor=SimpleNamespace(dialect="sqlite"))
@@ -276,6 +277,8 @@ def test_sql_early_read_stops_but_write_finishes_all_results(write):
     assert cursor.fetched == (26 if write else 2)
     assert completed == ([True] if write else [])
     assert closed == [not write]
+    # Only a write asks what it changed, for the route's statistics rebuild (MetaTables #117).
+    assert result.get("written_relations") == ({("main", "t")} if write else None)
 
 
 def test_postgresql_stream_command_completion_preserves_affected_count(monkeypatch):

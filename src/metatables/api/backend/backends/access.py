@@ -10,6 +10,7 @@ import logging
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import NamedTuple
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -117,6 +118,7 @@ class PrincipalRow(NamedTuple):
     teams: list
     is_admin: bool
     credential_revision: str
+    branch_uid: object = None
 
 
 class DatabaseAccess:
@@ -180,6 +182,17 @@ class DatabaseAccess:
         Read from the driver after the statement finished; never from the SQL text.
         """
         raise SQLExecutionError(code="compiled_sql_statement_list_unsupported")
+
+    def written_relations(self, connection):
+        """The relations a write transaction changed, as (schema, table), before it commits.
+
+        Read from the driver or the server, never from the SQL text, so a statement's
+        targets count with the tables its foreign keys' actions change; a table it could
+        have changed but did not may also count. ``schema`` follows
+        ``catalog.schema(...)``. None means this engine cannot tell, and then no table's
+        statistics are rebuilt after compiled SQL (MetaTables #117).
+        """
+        return None
 
     def result_cursor(self, connection):
         return connection.cursor()
@@ -403,6 +416,9 @@ class DatabaseAccess:
                 memberships.add((login, role("user", principal.user_uid, write)))
                 for team in principal.teams:
                     memberships.add((login, role("team", team, write)))
+                if principal.branch_uid is not None:
+                    # A workload's login is a member of its branch's role (ADR 0029).
+                    memberships.add((login, role("branch", principal.branch_uid, write)))
                 if principal.is_admin:
                     memberships.add((login, role("admins", ADMINS, write)))
         return dict(roles=roles, memberships=sorted(memberships), privileges=sorted(privileges))
@@ -477,17 +493,30 @@ class DatabaseAccess:
         # The platform signs admin status on every request; a demoted admin loses the admin
         # role at their next statement.
         admin = bool(actor.is_admin)
-        if not reconcile and (state.pending or principal is None or principal.teams != teams
-                              or principal.is_admin != admin or principal.credential_revision != revision):
+        # A workload's branch never changes. It is stored once known, so the daily check
+        # rebuilds the login's branch membership, and never cleared: a pod that has not yet
+        # seen a branch binding answers None and must not take the membership away.
+        branch = actor.branch_uid
+        branch = None if branch is None else UUID(str(branch))
+
+        def stale(principal):
+            stored = getattr(principal, "branch_uid", None)
+            return (principal.teams != teams or principal.is_admin != admin
+                    or principal.credential_revision != revision
+                    or (branch is not None and (None if stored is None else UUID(str(stored))) != branch))
+
+        if not reconcile and (state.pending or principal is None or stale(principal)):
             raise SQLExecutionError(code="sql_admission_refresh_required")
         if principal is None:
             principal = SQLPrincipal(
-                user_uid=actor.user_uid, teams=teams, is_admin=admin, credential_revision=revision
+                user_uid=actor.user_uid, teams=teams, is_admin=admin, credential_revision=revision,
+                branch_uid=branch,
             )
             session.add(principal)
             state.pending = True
-        elif principal.teams != teams or principal.is_admin != admin or principal.credential_revision != revision:
+        elif stale(principal):
             principal.teams, principal.is_admin, principal.credential_revision = teams, admin, revision
+            principal.branch_uid = branch or principal.branch_uid
             state.pending = True
         session.flush()
         if state.pending:

@@ -61,7 +61,7 @@ def row(access, caller, **changes):
     revision = sha256(access.password(access.role("login", caller.user_uid, True)).encode()).hexdigest()
     reader = access.role("login", caller.user_uid)
     values = dict(ready=True, pending=False, user_uid=caller.user_uid, teams=[], is_admin=False,
-                  credential_revision=revision,
+                  credential_revision=revision, branch_uid=None,
                   manifest={"memberships": [], "privileges": [[reader, "public", "orders", False]]})
     return SimpleNamespace(**{**values, **changes})
 
@@ -90,6 +90,19 @@ def test_a_caller_whose_facts_changed_takes_the_reconciling_admission(access, ch
     with pytest.raises(ReconcilingPath):
         access.admit_committed(session, caller, write=False)
     assert len(session.sent) == 1
+
+
+def test_a_newly_known_branch_takes_the_reconciling_admission_and_a_stored_one_is_kept(access):
+    """A workload's branch is stored once known (ADR 0029). A pod that has not seen a branch
+    binding yet answers no branch, and must not take the login's branch role away."""
+    branch = uuid4()
+    caller = actor(check_branch=lambda required=False: branch)
+    session = Session(row(access, caller))
+    with pytest.raises(ReconcilingPath):
+        access.admit_committed(session, caller, write=False)
+    unaware = actor()
+    identity = access.admit_committed(Session(row(access, unaware, branch_uid=branch)), unaware, write=False)
+    assert identity.readable == {("public", "orders")}
 
 
 def test_a_database_without_its_security_state_refuses_admission(access):

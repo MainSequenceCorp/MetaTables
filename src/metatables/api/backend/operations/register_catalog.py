@@ -173,7 +173,7 @@ def admit_namespaces(session: Session, actor: TrustedActorFacts, names: list[str
         if created:
             grants.set_namespace_grant(
                 namespace_uid=namespace.uid, principal_kind="user", principal_uid=actor.user_uid,
-                role="editor" if workload else "owner", granted_by_user_uid=actor.user_uid)
+                role="editor" if workload else "owner", granted_by_user_uid=actor.user_uid, source="creator")
     return actor, [found[name] for name in names]
 
 
@@ -374,6 +374,7 @@ def register_catalog_entry(
             principal_uid=actor.user_uid,
             role="owner",
             granted_by_user_uid=actor.user_uid,
+            source="creator",
         )
     labels = payload.get("labels") or []
     if not isinstance(labels, list):

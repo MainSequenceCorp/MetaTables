@@ -74,6 +74,23 @@ def fetch_index_statistics(
     )
 
 
+def rebuild_index_statistics(
+    *,
+    source: RuntimeDataSource,
+    physical_schema: str | None,
+    physical_table_name: str,
+    time_index_name: str,
+    identity_dimensions: tuple[str, ...],
+):
+    """A time-index table's statistics rebuilt from its rows, read as ``source``'s identity."""
+    return backend_for(source).tables.rebuild_statistics(
+        physical_schema=physical_schema,
+        physical_table_name=physical_table_name,
+        time_index_name=time_index_name,
+        identity_dimensions=identity_dimensions,
+    )
+
+
 def fetch_time_index_tail(
     *,
     source: RuntimeDataSource,

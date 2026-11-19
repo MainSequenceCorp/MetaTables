@@ -5,8 +5,6 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
-from typing import Any
 
 from psycopg2 import sql
 from psycopg2.extras import Json
@@ -16,6 +14,9 @@ from metatables.api.backend.backends.adapters.postgresql_connection import (
     open_postgresql_connection,
 )
 from metatables.api.backend.backends.adapters.postgresql_time_index_queries import _identifier
+from metatables.api.backend.backends.adapters.postgresql_time_index_stats import (
+    rebuild_index_statistics,
+)
 from metatables.api.backend.backends.adapters.sqlite_connection import insert_rows, lock_relation
 from metatables.api.backend.backends.adapters.table_cursor import table_cursor
 from metatables.api.backend.backends.contracts import (
@@ -24,18 +25,6 @@ from metatables.api.backend.backends.contracts import (
     TimeIndexWriteSnapshot,
 )
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
-
-
-def _timestamp(value: object) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-    if isinstance(value, (datetime, date)):
-        return value.isoformat()
-    raise TimeIndexWriteError("invalid_physical_time_index")
 
 
 def _adapt(value: object) -> object:
@@ -136,40 +125,9 @@ def write_postgresql_time_index_chunk(
                 )
                 for start in range(0, len(values), 1000):
                     insert_rows(cursor, statement, values[start:start + 1000])
-                cursor.execute(
-                    sql.SQL("SELECT MIN({time}) AS low, MAX({time}) AS high FROM {relation}").format(
-                        time=sql.Identifier(time_name), relation=relation
-                    )
+                stats = rebuild_index_statistics(
+                    cursor, relation, time_name, dimensions, error=TimeIndexWriteError
                 )
-                extrema = cursor.fetchone() or {}
-                low = _timestamp(extrema.get("low"))
-                high = _timestamp(extrema.get("high"))
-                progress: dict[str, Any] = {}
-                minimum: dict[str, Any] = {}
-                if dimensions and high is not None:
-                    names = sql.SQL(", ").join(sql.Identifier(name) for name in dimensions)
-                    cursor.execute(
-                        sql.SQL(
-                            "SELECT {names}, MIN({time}) AS low, MAX({time}) AS high "
-                            "FROM {relation} GROUP BY {names} LIMIT 10001"
-                        ).format(names=names, time=sql.Identifier(time_name), relation=relation)
-                    )
-                    rows = cursor.fetchall()
-                    if len(rows) > 10_000:
-                        raise TimeIndexWriteError("too_many_index_coordinates")
-                    for row in rows:
-                        upper, lower = progress, minimum
-                        for name in dimensions[:-1]:
-                            upper = upper.setdefault(str(row[name]), {})
-                            lower = lower.setdefault(str(row[name]), {})
-                        key = str(row[dimensions[-1]])
-                        upper[key] = _timestamp(row["high"])
-                        lower[key] = _timestamp(row["low"])
-                stats = {
-                    "_GLOBAL_": {"min": low, "max": high},
-                    "index_progress": progress,
-                    "index_min": minimum,
-                }
         except (*DATABASE_ERRORS, TimeIndexWriteError) as exc:
             try:
                 conn.rollback()

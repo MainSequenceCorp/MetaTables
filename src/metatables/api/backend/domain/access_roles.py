@@ -174,7 +174,7 @@ def catalog() -> dict:
 
     def object_roles(kind, texts):
         return [{"role": role, "actions": list(role_actions(kind, role)),
-                 "principals": ["user", "team"] if role == OWNER_ROLE else ["user", "workload", "team"],
+                 "principals": ["user", "team"] if role == OWNER_ROLE else ["user", "workload", "team", "branch"],
                  **vars(texts[role])} for role in ROLES]
 
     return {

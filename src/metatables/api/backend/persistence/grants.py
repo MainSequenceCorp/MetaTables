@@ -21,14 +21,20 @@ from metatables.api.backend.persistence.models import (
     NamespaceGrant,
 )
 
-PrincipalKind = Literal["user", "team"]
+PrincipalKind = Literal["user", "team", "branch"]
+PRINCIPAL_KINDS = ("user", "team", "branch")
 
 
 def principal_predicate(model, actor):
-    return or_(
+    """SQL: the binding names the actor, one of its Teams, or its branch (ADR 0029)."""
+    clauses = [
         and_(model.principal_kind == "user", model.principal_uid == actor.user_uid),
         and_(model.principal_kind == "team", model.principal_uid.in_(actor.active_team_uids)),
-    )
+    ]
+    branch = actor.branch_uid
+    if branch is not None:
+        clauses.append(and_(model.principal_kind == "branch", model.principal_uid == branch))
+    return or_(*clauses)
 
 
 class GrantRepository:
@@ -47,8 +53,8 @@ class GrantRepository:
             raise CatalogInvariantError("Resource does not exist in the catalog")
         return target
 
-    def _set(self, kind, uid, principal_kind, principal_uid, role, granted_by_user_uid):
-        if principal_kind not in ("user", "team") or not isinstance(principal_uid, UUID):
+    def _set(self, kind, uid, principal_kind, principal_uid, role, granted_by_user_uid, source="explicit"):
+        if principal_kind not in PRINCIPAL_KINDS or not isinstance(principal_uid, UUID):
             raise CatalogInvariantError("Invalid grant principal")
         if role not in ROLES:
             raise CatalogInvariantError(f"Unknown role {role!r}; revoke a binding instead of granting no role")
@@ -60,10 +66,12 @@ class GrantRepository:
         previous = grant.access_level if grant else None
         if grant is None:
             grant = model(**{target_column.key: uid}, principal_kind=principal_kind,
-                          principal_uid=principal_uid, access_level=role, granted_by_user_uid=granted_by_user_uid)
+                          principal_uid=principal_uid, access_level=role, granted_by_user_uid=granted_by_user_uid,
+                          source=source)
             self.session.add(grant)
-        elif previous != role:
-            grant.access_level, grant.granted_by_user_uid = role, granted_by_user_uid
+        elif previous != role or grant.source != source:
+            # A person's change makes a declared binding explicit: finalization leaves it alone.
+            grant.access_level, grant.granted_by_user_uid, grant.source = role, granted_by_user_uid, source
         if previous != role:
             self.session.add(GrantAudit(target_kind=kind, target_uid=uid, principal_kind=principal_kind,
                 principal_uid=principal_uid, previous_access=previous, new_access=role, actor_user_uid=granted_by_user_uid))
@@ -88,14 +96,16 @@ class GrantRepository:
         self.session.flush()
         return True
 
-    def set_table_grant(self, *, table_uid, principal_kind, principal_uid, role, granted_by_user_uid=None):
-        return self._set("table", table_uid, principal_kind, principal_uid, role, granted_by_user_uid)
+    def set_table_grant(self, *, table_uid, principal_kind, principal_uid, role, granted_by_user_uid=None,
+                        source="explicit"):
+        return self._set("table", table_uid, principal_kind, principal_uid, role, granted_by_user_uid, source)
 
     def revoke_table_grant(self, *, table_uid, principal_kind, principal_uid, actor_user_uid=None):
         return self._revoke("table", table_uid, principal_kind, principal_uid, actor_user_uid)
 
-    def set_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, role, granted_by_user_uid=None):
-        grant = self._set("namespace", namespace_uid, principal_kind, principal_uid, role, granted_by_user_uid)
+    def set_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, role, granted_by_user_uid=None,
+                            source="explicit"):
+        grant = self._set("namespace", namespace_uid, principal_kind, principal_uid, role, granted_by_user_uid, source)
         return grant, self.session.scalar(select(func.count()).select_from(MetaTableNamespace).where(
             MetaTableNamespace.namespace_uid == namespace_uid))
 
@@ -184,7 +194,8 @@ class GrantRepository:
             direct = direct.where(principal_predicate(MetaTableGrant, actor))
             inherited = inherited.where(principal_predicate(NamespaceGrant, actor))
         return [{"grant_uid": str(g.uid), "source": source, "namespace_uid": str(g.namespace_uid) if source == "namespace" else None,
-                 "principal_kind": g.principal_kind, "principal_uid": str(g.principal_uid), "role": g.access_level}
+                 "principal_kind": g.principal_kind, "principal_uid": str(g.principal_uid), "role": g.access_level,
+                 "grant_source": g.source}
                 for source, query in (("direct", direct), ("namespace", inherited)) for g in self.session.scalars(query)]
 
     def namespace_grants_of_table(self, table_uid):

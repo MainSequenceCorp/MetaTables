@@ -38,6 +38,7 @@ FRESH_ROUTES = frozenset({
     ("POST", "/time-index-meta-tables/{table_uid}/delete-after-date/"),
     ("POST", "/meta-tables/{uid}/access/changes/"),
     ("POST", "/namespaces/{uid}/access/changes/"),
+    ("POST", "/namespaces/branch-access/"),
 })
 
 _grant_changes = itertools.count()
@@ -90,6 +91,30 @@ def grant_teams(request: Request, *, fresh: bool = False) -> frozenset[str]:
         raise HTTPException(503, "MetaTables catalog is unavailable.") from exc
     cache.seed(generation, teams, expires_at=cache.clock() + cache.ttl)
     return teams
+
+
+def grant_branches(request: Request) -> frozenset[str]:
+    """The code repository branches this catalog's grants name (ADR 0029); none before a
+    catalog is active. Other pods see a new branch binding within ``GRANT_TEAMS_SECONDS``,
+    the pod that wrote it at once."""
+    from metatables.api.app.auth.local_actor import active_catalog_factory
+
+    factory = active_catalog_factory(request.app)
+    if factory is None:
+        return frozenset()
+
+    def load() -> frozenset[str]:
+        query = union(
+            select(NamespaceGrant.principal_uid).where(NamespaceGrant.principal_kind == "branch"),
+            select(MetaTableGrant.principal_uid).where(MetaTableGrant.principal_kind == "branch"),
+        )
+        with factory() as session:
+            return frozenset(str(uid) for uid in session.scalars(query))
+
+    try:
+        return request.app.state.runtime.grant_branches.get(_grant_generation, load)
+    except Exception as exc:
+        raise HTTPException(503, "MetaTables catalog is unavailable.") from exc
 
 
 def team_checker(request: Request, person) -> Callable[[float | None], frozenset[UUID]]:

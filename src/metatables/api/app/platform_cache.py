@@ -10,6 +10,8 @@ PLATFORM_FACTS_TTL_SECONDS = 60 * 60
 # Other pods see a new team grant within this time; the pod that wrote it, and any
 # pod checking membership fresh, at once.
 GRANT_TEAMS_SECONDS = 60
+# Identity type and code repository branch never change for a User.
+CALLER_IDENTITY_SECONDS = 24 * 60 * 60
 
 
 class PlatformCache[K, V]:

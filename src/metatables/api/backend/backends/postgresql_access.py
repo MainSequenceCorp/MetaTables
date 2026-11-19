@@ -96,13 +96,26 @@ TRANSACTION_CONTROL_TAGS = frozenset({
 })
 
 
+# The relations this transaction wrote (MetaTables #117). INSERT, UPDATE, DELETE and MERGE
+# lock their target, and a foreign key's action the table it changes, in ROW EXCLUSIVE
+# mode until the transaction ends; a hypertable's statement locks the hypertable itself.
+# Caller SQL may have changed search_path, so every name and operator is qualified.
+WRITTEN_RELATIONS = (
+    "SELECT n.nspname, c.relname FROM pg_catalog.pg_locks AS l "
+    "JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) l.relation "
+    "JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace "
+    "WHERE l.pid OPERATOR(pg_catalog.=) pg_catalog.pg_backend_pid() "
+    "AND l.mode OPERATOR(pg_catalog.=) 'RowExclusiveLock'"
+)
+
+
 # The shared guard and the rows a fast admission compares, in one round trip
 # (MetaTables #115). Each statement takes its own snapshot, so the rows are read
 # once the guard is held, as the separate statements read them.
 GUARDED_ADMISSION = (
     "SET LOCAL lock_timeout = {timeout}; "
     "SELECT id FROM metatables.sql_security_state WHERE id = 1 FOR SHARE; "
-    "SELECT s.ready, s.pending, s.manifest, p.user_uid, p.teams, p.is_admin, p.credential_revision "
+    "SELECT s.ready, s.pending, s.manifest, p.user_uid, p.teams, p.is_admin, p.credential_revision, p.branch_uid "
     "FROM metatables.sql_security_state s "
     "LEFT JOIN metatables.sql_principal p ON p.user_uid = CAST(:user_uid AS uuid) "
     "WHERE s.id = 1"
@@ -658,7 +671,7 @@ class PostgreSQLAccess(DatabaseAccess):
         if row is None:
             return None, None
         principal = None if row.user_uid is None else PrincipalRow(
-            row.teams, row.is_admin, row.credential_revision)
+            row.teams, row.is_admin, row.credential_revision, row.branch_uid)
         return SecurityStateRow(row.ready, row.pending, row.manifest), principal
 
     @contextmanager
@@ -705,6 +718,14 @@ class PostgreSQLAccess(DatabaseAccess):
         if connection.closed or connection.info.transaction_status != TransactionStatus.INTRANS:
             return False
         return (cursor.statusmessage or "").upper() not in TRANSACTION_CONTROL_TAGS
+
+    def written_relations(self, connection):
+        # The server's lock table, read before the commit releases the locks. Unprepared,
+        # so psycopg's prepared-statement cache stays empty (see _reset_session).
+        return frozenset(
+            (schema, name)
+            for schema, name in connection.execute(WRITTEN_RELATIONS, prepare=False).fetchall()
+        )
 
     def submit(self, cursor, statement, parameters):
         # prepare=True forces extended protocol even when there are no parameters.

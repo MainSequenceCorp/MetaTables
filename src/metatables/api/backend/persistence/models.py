@@ -80,6 +80,8 @@ class SQLPrincipal(Base):
     teams: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     # Organization admins hold every table's data (ADR 0024) through the admin role.
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # A workload's code repository branch: its login is a member of the branch's role (ADR 0029).
+    branch_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     credential_revision: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
@@ -267,7 +269,7 @@ class MetaTableNamespace(Base):
 
 
 class GrantAccess:
-    """A binding: one role (ADR 0024) granted to one User or Team on one object."""
+    """A binding: one role (ADR 0024) granted to one User, Team or branch (ADR 0029) on one object."""
 
     object_kind = ""
 
@@ -280,8 +282,14 @@ class GrantAccess:
         return cls.access_level.in_(roles_allowing(cls.object_kind, action))
 
 
+# ``explicit``: granted through the access routes or migrated; ``creator``: given to whoever
+# created the object; ``converted``: rewritten from an older role; ``declared``: a branch's role
+# declared by its own migration (ADR 0029).
+GRANT_SOURCES = "source IN ('explicit', 'creator', 'converted', 'declared')"
+
+
 class MetaTableGrant(GrantAccess, Base):
-    """Local object grant to a platform User or Team UID."""
+    """Local object grant to a platform User, Team or code repository branch UID."""
 
     __tablename__ = "meta_table_grant"
     object_kind = "table"
@@ -293,8 +301,9 @@ class MetaTableGrant(GrantAccess, Base):
             name="uq_metatable_grant_principal",
         ),
         CheckConstraint(
-            "principal_kind IN ('user', 'team')", name="ck_metatable_grant_principal_kind"
+            "principal_kind IN ('user', 'team', 'branch')", name="ck_metatable_grant_principal_kind"
         ),
+        CheckConstraint(GRANT_SOURCES, name="ck_metatable_grant_source"),
         CheckConstraint("access_level IN ('metadata_viewer', 'data_viewer', 'data_writer', 'editor', 'owner')", name="ck_metatable_grant_access_level"),
         Index("ix_metatable_grant_principal", "principal_kind", "principal_uid"),
         Index("ix_metatable_grant_table", "meta_table_uid"),
@@ -309,6 +318,8 @@ class MetaTableGrant(GrantAccess, Base):
     access_level: Mapped[str] = mapped_column(String(16), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     granted_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    # How the binding came to be (ADR 0029): only ``declared`` bindings change at finalization.
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="explicit", server_default="explicit")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
@@ -337,8 +348,9 @@ class NamespaceGrant(GrantAccess, Base):
             name="uq_namespace_grant_principal",
         ),
         CheckConstraint(
-            "principal_kind IN ('user', 'team')", name="ck_namespace_grant_principal_kind"
+            "principal_kind IN ('user', 'team', 'branch')", name="ck_namespace_grant_principal_kind"
         ),
+        CheckConstraint(GRANT_SOURCES, name="ck_namespace_grant_source"),
         CheckConstraint("access_level IN ('metadata_viewer', 'data_viewer', 'data_writer', 'editor', 'owner')", name="ck_namespace_grant_access_level"),
         Index("ix_namespace_grant_principal", "principal_kind", "principal_uid"),
     )
@@ -352,6 +364,8 @@ class NamespaceGrant(GrantAccess, Base):
     access_level: Mapped[str] = mapped_column(String(16), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     granted_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    # How the binding came to be (ADR 0029): only ``declared`` bindings change at finalization.
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="explicit", server_default="explicit")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
