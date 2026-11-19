@@ -6,7 +6,10 @@ from typing import Any, Literal
 
 from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
 
-_DIALECTS = {"postgresql": (postgresql, "pyformat"), "sqlite": (sqlite, "named"),
+# SQLite binds by position: it numbers each named parameter by searching the names before
+# it, so preparing a statement takes time quadratic in its values, and CPython's sqlite3
+# searches again to bind them. Plain ``?`` takes the next number (MetaTables #121).
+_DIALECTS = {"postgresql": (postgresql, "pyformat"), "sqlite": (sqlite, "qmark"),
              "mysql": (mysql, "pyformat"), "mssql": (mssql, "qmark")}
 
 from metatables.dtype_codec import DATE, JSON, TIMESTAMP_TZ, sqlalchemy_type_to_token

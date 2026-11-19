@@ -64,7 +64,7 @@ def test_statement_lists_compile_each_statement_with_its_guard():
     assert isinstance(transaction, MetaTableCompiledSQLTransaction)
     assert transaction.dialect == "sqlite" and transaction.limits.statement_timeout_ms == 30000
     first, second, third = transaction.statements
-    assert first.parameters == {"id_1_1": 1, "id_1_2": 2} and first.paramstyle == "named"
+    assert first.parameters == [1, 2] and first.paramstyle == "qmark"
     assert (first.expect_rows, first.label) == (2, "live")
     assert (second.expect_rows, second.label) == (None, None)
     assert third.expect_rows == "at_least_one" and third.sql.endswith("RETURNING value")

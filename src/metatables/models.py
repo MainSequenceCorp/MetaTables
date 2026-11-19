@@ -187,7 +187,8 @@ StorageAccessMode = Literal["read_write", "read_only", "disabled"]
 COMPILED_SQL_V1 = "compiled-sql.v1"
 MetaTableCompiledSQLVersion = Literal["compiled-sql.v1"]
 MetaTableCompiledSQLDialect = Literal["postgresql", "sqlite", "mysql", "mssql"]
-MetaTableCompiledSQLParamstyle = Literal["pyformat", "named", "qmark"]
+# SQLite and SQL Server bind by position (qmark); PostgreSQL and MySQL by name (pyformat).
+MetaTableCompiledSQLParamstyle = Literal["pyformat", "qmark"]
 
 
 def _strip_client_metadata(value: Any) -> Any:

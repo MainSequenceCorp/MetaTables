@@ -42,7 +42,8 @@ ENGINES = {
     "sqlite": EngineDescriptor(
         "sqlite",
         "sqlite",
-        "named",
+        # Positional: named parameters make preparing a statement quadratic (#121).
+        "qmark",
         SQLiteBackend,
         SQLiteCatalog(),
         SQLiteRelations,
