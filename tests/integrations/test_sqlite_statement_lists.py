@@ -212,3 +212,52 @@ def test_a_write_reports_every_table_it_may_change_and_a_read_reports_none(sourc
         sql_text="SELECT id FROM portfolio",
     )
     assert "written_relations" not in read
+
+
+def compiled(source, statements):
+    """``statements`` as the client compiles them for this SQLite source, ready to run."""
+    from metatables.compiled_sql.v1 import compile_sqlalchemy_statements
+
+    transaction = compile_sqlalchemy_statements(statements, operation="upsert", dialect="sqlite",
+                                                data_source_uid=str(source.uid))
+    for statement in transaction.statements:
+        assert statement.paramstyle == "qmark" and isinstance(statement.parameters, list)
+        assert statement.sql.count("?") == len(statement.parameters)
+    return [statement.model_dump(include={"sql", "parameters", "parameter_types", "expect_rows", "label"})
+            for statement in transaction.statements]
+
+
+def test_a_statement_near_sqlites_parameter_limit_prepares_in_linear_time(source):
+    """#121: named parameters made preparing this list take seconds of CPU, past its deadline."""
+    from sqlalchemy import Column, Integer, MetaData, String, Table, delete, insert
+
+    holding = Table("holding", MetaData(), Column("snapshot_id", Integer), Column("symbol", String),
+                    Column("quantity", Integer))
+    rows = [{"snapshot_id": 1, "symbol": f"S{n:05d}", "quantity": n} for n in range(10_900)]
+    statements = compiled(source, [delete(holding).where(holding.c.snapshot_id == 1),
+                                   insert(holding).values(rows)])
+    assert len(statements[1]["parameters"]) == 32_700  # SQLite allows 32,766 per statement.
+    started = time.process_time()
+    run(source, statements)
+    # The same list with named parameters took about 7 s of CPU on the machine in #121; by
+    # position it takes a fraction of a second. CPU time does not grow with machine load.
+    assert time.process_time() - started < 3, "Preparing the statement is no longer linear"
+    with sqlite3.connect(source.connection.path) as raw:
+        assert raw.execute("SELECT count(*), sum(quantity) FROM holding").fetchone() == (
+            10_900, sum(range(10_900)))
+
+
+def test_a_repeated_parameter_and_an_expanding_list_bind_by_position(source):
+    from sqlalchemy import Column, Integer, MetaData, String, Table, bindparam, select, update
+
+    portfolio = Table("portfolio", MetaData(), Column("id", Integer, primary_key=True), Column("retired", Integer))
+    snapshot = Table("snapshot", MetaData(), Column("id", Integer, primary_key=True), Column("label", String))
+    label = bindparam("label", "twice")
+    statements = compiled(source, [
+        update(snapshot).where(snapshot.c.id == 1).values(label=label + "-" + label),
+        select(portfolio.c.id).where(portfolio.c.id.in_([1, 2, 3])).order_by(portfolio.c.id),
+    ])
+    assert statements[0]["parameters"].count("twice") == 2
+    assert statements[1]["parameters"] == [1, 2, 3]
+    assert [row["id"] for row in run(source, statements)["rows"]] == [1, 2]
+    assert state(source)[0] == [("twice-twice",)]

@@ -337,14 +337,14 @@ def test_the_data_path_descriptor_answers_from_memory(bootstrap_client, monkeypa
     context = response.json()
     assert statements == []
     assert context["data_source"] == full["data_source"]
-    assert (context["dialect"], context["paramstyle"]) == ("sqlite", "named")
+    assert (context["dialect"], context["paramstyle"]) == ("sqlite", "qmark")
     assert context["default_schema"] == full["default_schema"]
     assert context["transfer_limits"]["version"] == 1
     assert context["runtime_instance_id"] == full["runtime_instance_id"]
     assert not {"bootstrap", "credential_store", "hosted_environment", "hosted_agent"} & context.keys()
     # Clients since 0.1.62 parse it with this same model.
     from metatables.runtime_contract import RuntimeContext
-    assert RuntimeContext.model_validate(context).require_sql_dialect() == ("sqlite", "named")
+    assert RuntimeContext.model_validate(context).require_sql_dialect() == ("sqlite", "qmark")
 
 
 def test_migration_comparison_reads_new_files_without_restarting(bootstrap_client, monkeypatch, tmp_path):

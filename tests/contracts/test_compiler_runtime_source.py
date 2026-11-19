@@ -11,7 +11,7 @@ from metatables.runtime_contract import RuntimeContext
 
 SOURCE_UID = "00000000-0000-0000-0000-000000000001"
 OTHER_UID = "00000000-0000-0000-0000-000000000002"
-DIALECTS = [("postgresql", "pyformat"), ("sqlite", "named"), ("mysql", "pyformat"), ("mssql", "qmark")]
+DIALECTS = [("postgresql", "pyformat"), ("sqlite", "qmark"), ("mysql", "pyformat"), ("mssql", "qmark")]
 
 
 def context(**changes):
@@ -72,7 +72,14 @@ def test_unavailable_source_cannot_be_used_even_with_a_uid(runtime):
 @pytest.mark.parametrize("dialect,paramstyle", [(None, None), ("postgresql", None), ("postgresql", "qmark")])
 def test_runtime_must_supply_coherent_sql_metadata(runtime, dialect, paramstyle):
     runtime.return_value = context(dialect=dialect, paramstyle=paramstyle)
-    with pytest.raises(DataSourceResolutionError, match="incomplete or inconsistent"):
+    with pytest.raises(DataSourceResolutionError, match="inconsistent DataSource SQL dialect"):
+        compile_sqlalchemy_statement(statement(), operation="select")
+
+
+def test_an_api_of_another_version_says_to_install_the_same_one(runtime):
+    """An API before 0.1.71 binds SQLite by name (#121); this client compiles by position."""
+    runtime.return_value = context(dialect="sqlite", paramstyle="named")
+    with pytest.raises(DataSourceResolutionError, match="binds sqlite statements with 'named'.*same mainsequence-metatable version"):
         compile_sqlalchemy_statement(statement(), operation="select")
 
 
@@ -102,7 +109,7 @@ def test_explicit_source_and_dialect_preserve_offline_compilation(runtime, diale
 
 
 def test_runtime_source_and_dialect_are_refreshed_for_each_compilation(runtime):
-    runtime.side_effect = [context(), context(data_source={"uid": OTHER_UID}, dialect="sqlite", paramstyle="named")]
+    runtime.side_effect = [context(), context(data_source={"uid": OTHER_UID}, dialect="sqlite", paramstyle="qmark")]
     first = compile_sqlalchemy_statement(statement(), operation="select")
     second = compile_sqlalchemy_statement(statement(), operation="select")
     assert (first.data_source_uid, first.dialect) == (SOURCE_UID, "postgresql")

@@ -86,6 +86,8 @@ class Statement(BaseModel):
     parameter_types: dict[str, str] | None = None
     # Result columns the API renders by type; "uuid" is dashed text on every engine (ADR 0027).
     result_types: dict[str, Literal["uuid"]] | None = None
+    # "named" is no engine's paramstyle since #121. It is still read, so a statement that a
+    # client before 0.1.71 compiled for SQLite gets compiled_sql_dialect_mismatch.
     paramstyle: Literal["pyformat", "named", "qmark"] = "pyformat"
 
 

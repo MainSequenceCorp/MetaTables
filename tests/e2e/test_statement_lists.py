@@ -206,7 +206,7 @@ def test_the_route_refuses_reads_long_lists_and_engines_without_the_check(api_ru
 
     context = get_runtime_context()
     body = {"dialect": "sqlite", "operation": "insert", "data_source_uid": context.data_source["uid"],
-            "statements": [{"sql": "SELECT 1", "paramstyle": "named"}]}
+            "statements": [{"sql": "SELECT 1", "paramstyle": "qmark"}]}
 
     def post(**changes):
         return requests.post(f"{api_runtime.url}/meta-tables/execute-transaction/",
@@ -217,6 +217,9 @@ def test_the_route_refuses_reads_long_lists_and_engines_without_the_check(api_ru
     assert post(statements=body["statements"] * 33).status_code == 422
     assert post(statements=[{**body["statements"][0], "expect_rows": True}]).status_code == 422
     assert post(statements=[{**body["statements"][0], "paramstyle": "pyformat"}]).json()["detail"] \
+        == "compiled_sql_dialect_mismatch"
+    # A client before 0.1.71 compiled SQLite with named parameters (#121).
+    assert post(statements=[{**body["statements"][0], "paramstyle": "named"}]).json()["detail"] \
         == "compiled_sql_dialect_mismatch"
     assert post(statements=[{**body["statements"][0], "expect_rows": 0, "label": "none"}]).json()[
         "detail"]["code"] == "compiled_sql_guard_failed"

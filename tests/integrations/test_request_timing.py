@@ -70,7 +70,7 @@ def test_a_row_operation_logs_where_its_time_went(bootstrap_client, monkeypatch)
     monkeypatch.setattr(request_timing, "log_fields", log_fields)
     response = client.post("/meta-tables/execute-operation/", json={
         "dialect": "sqlite", "operation": "select", "data_source_uid": source,
-        "statement": {"sql": "SELECT 1 AS one", "paramstyle": "named"}})
+        "statement": {"sql": "SELECT 1 AS one", "paramstyle": "qmark"}})
     assert response.status_code == 200, response.text
     assert response.json()["rows"] == [{"one": 1}]
     fields = logged["/meta-tables/execute-operation/"]

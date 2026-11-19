@@ -307,7 +307,7 @@ def test_real_tutorial(api_runtime):
     context = get_runtime_context()
     if context.dialect == "sqlite":
         assert context.git_source is not None
-        assert context.paramstyle == "named"
+        assert context.paramstyle == "qmark"
     else:
         assert context.git_source is None
     for iteration in range(2):

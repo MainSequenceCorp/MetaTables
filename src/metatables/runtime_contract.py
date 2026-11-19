@@ -96,9 +96,17 @@ class RuntimeContext(BaseModel):
     def require_sql_dialect(self) -> tuple[str, str]:
         """Read one coherent SQL wire contract from the selected runtime."""
         self.require_data_source_uid()
-        expected = {"postgresql": "pyformat", "sqlite": "named", "mysql": "pyformat", "mssql": "qmark"}
-        if self.dialect not in expected or self.paramstyle != expected[self.dialect]:
+        expected = {"postgresql": "pyformat", "sqlite": "qmark", "mysql": "pyformat", "mssql": "qmark"}
+        if self.dialect not in expected or self.paramstyle is None:
             raise DataSourceResolutionError(
                 "The MetaTables API returned an incomplete or inconsistent DataSource SQL dialect."
+            )
+        if self.paramstyle != expected[self.dialect]:
+            # MetaTables 0.1.71 moved SQLite from named to positional parameters (#121).
+            raise DataSourceResolutionError(
+                "The MetaTables API returned an inconsistent DataSource SQL dialect: it binds "
+                f"{self.dialect} statements with {self.paramstyle!r} parameters and this client "
+                f"compiles them with {expected[self.dialect]!r}. Install the same "
+                "mainsequence-metatable version as the API."
             )
         return self.dialect, self.paramstyle
