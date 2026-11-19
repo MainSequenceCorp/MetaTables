@@ -10,8 +10,8 @@ from alembic.script import ScriptDirectory
 import metatables.api.app.bootstrap as bootstrap
 from metatables.api.app.bootstrap import BootstrapError, RuntimeBootstrap, deploy_runtime_database
 from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
-from metatables.cli import app as cli
 from metatables.api.backend.persistence.database import migration_config
+from metatables.cli import app as cli
 from tests.auth.test_runtime_bootstrap import bootstrap_client
 
 # The system migration heads this package ships; a new revision changes them, not the tests.
