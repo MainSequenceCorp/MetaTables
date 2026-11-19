@@ -5,12 +5,17 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from alembic.script import ScriptDirectory
 
 import metatables.api.app.bootstrap as bootstrap
 from metatables.api.app.bootstrap import BootstrapError, RuntimeBootstrap, deploy_runtime_database
 from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
 from metatables.cli import app as cli
+from metatables.api.backend.persistence.database import migration_config
 from tests.auth.test_runtime_bootstrap import bootstrap_client
+
+# The system migration heads this package ships; a new revision changes them, not the tests.
+CATALOG_HEADS = sorted(ScriptDirectory.from_config(migration_config()).get_heads())
 
 USER = uuid4()
 SOURCE = uuid4()
@@ -139,10 +144,10 @@ def test_deployment_validates_schema_once_under_lock_and_reapplies_access(sqlite
     monkeypatch.setattr(SQLiteAccess, "initialize", initialize)
     result = deploy_runtime_database(USER)
     assert result["status"] == {"fresh": "initialized", "current": "up_to_date", "pending": "upgraded"}[state]
-    assert result["revisions"] == ["0016_table_namespaces"]
+    assert result["revisions"] == CATALOG_HEADS
     assert len(checks) == len(access_updates) == 1
     # Access setup learns the system migration heads it runs at (ADR 0023).
-    assert access_updates == [["0016_table_namespaces"]]
+    assert access_updates == [CATALOG_HEADS]
 
 
 @pytest.mark.parametrize(("damage", "error"), [
@@ -235,7 +240,7 @@ def test_hosted_migration_inspects_once_under_lock_and_rechecks_registration(sql
     monkeypatch.setattr(SQLiteCatalog, "bootstrap_lock", lock)
     monkeypatch.setattr(target, "inspect", inspect)
     monkeypatch.setattr(target, "inspect_registration", registration)
-    assert target.migrate(USER) == ["0016_table_namespaces"]
+    assert target.migrate(USER) == CATALOG_HEADS
     assert len(checks) == 1 and len(registrations) == 2
 
 

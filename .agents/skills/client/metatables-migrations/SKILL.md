@@ -61,14 +61,24 @@ migrations. Read `docs/client/deploy-application-migrations.md`.
    user to create the namespace before the push.
 4. **Give the other workloads their roles through the branch.** Declare
    `branch_access` on the provider, one role per namespace the application's
-   resources use (ADR 0029):
+   resources use (ADR 0029). In a scaffolded provider it is an argument of the
+   builder call (client 0.1.70 and later; 0.1.69 accepts it only on
+   `AlembicMetaTableMigration`):
 
    ```python
-   migration = AlembicMetaTableMigration(
+   # ledger/migrations/access.py: one constant for every provider of the repository
+   BRANCH_ACCESS = {"orders": "editor"}
+
+   # ledger/migrations/__init__.py
+   migration = build_metatable_migration_provider(
        ...,
-       branch_access={"orders": "editor"},
+       branch_access=BRANCH_ACCESS,
    )
    ```
+
+   A new provider gets it from `metatables migrations scaffold --branch-access
+   orders=editor`. Never set `migration.branch_access` after construction: that skips
+   the checks that refuse `owner` and unknown roles before anything is sent.
 
    After each finalization the Job declares those roles for every workload of its own
    code repository branch: the FastAPI, Agents and other Jobs deployed from the same
@@ -77,9 +87,12 @@ migrations. Read `docs/client/deploy-application-migrations.md`.
    at most the Job's own (`editor` on a namespace it created) and never `owner`. The
    declaration replaces the previous one, so a namespace removed from `branch_access`
    loses the branch's role at the next migration. With several providers in one
-   repository, give each the same `branch_access`, for example from one constant. A
-   refused namespace fails the Job with `BranchAccessRefused` after finalization; its
-   message says who to ask. A local run by a developer declares nothing and continues.
+   repository, give each the same `branch_access` from one constant: a provider whose
+   mapping differs from one an earlier provider sent in the same run fails with
+   `BranchAccessConflict` before sending, because it would remove the other's
+   namespaces. A refused namespace fails the Job with `BranchAccessRefused` after
+   finalization; its message says who to ask. A local run by a developer declares
+   nothing and continues.
 
    Every workload of a branch gets the same role. When one resource of the branch must
    not hold another's role, leave that namespace out of `branch_access` and use hand
@@ -208,7 +221,9 @@ table in it; a table's role for a caller is the strongest across its namespaces.
 
    Always pass `--module` and `--alembic-version-table-name`. Without them the
    scaffold creates a top-level `migrations` module and the shared
-   `public.alembic_version` table.
+   `public.alembic_version` table. Pass `--branch-access NAMESPACE=ROLE` for each
+   namespace the application's workloads use (step 4 of the recommended workflow);
+   without it the provider carries a comment showing where `branch_access` goes.
 
    `--namespace` names the provider: its migration namespace, its revisions folder
    `versions/<namespace>/` and the catalog namespace of its Alembic version table.

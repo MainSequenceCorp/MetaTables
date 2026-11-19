@@ -27,7 +27,7 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables migrations current` | --provider, --verbose/-v, --timeout, --ttl-seconds | Show the application's current Alembic revisions on the selected database. |
 | `metatables migrations downgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic downgrade and reconcile its catalog tables. |
 | `metatables migrations revision` | --message/-m, --autogenerate, --provider, --rev-id, --head, --timeout, --ttl-seconds, --sqlalchemy-url, --json | Create a normal Alembic revision for the selected provider. |
-| `metatables migrations scaffold` | --package, --namespace, --metadata, --module, --code-repository-root, --source-root, --base, --models, --alembic-version-name, --alembic-version-identifier, --alembic-version-schema, --alembic-version-table-name, --force, --json | Create a MetaTables migration package skeleton. |
+| `metatables migrations scaffold` | --package, --namespace, --metadata, --module, --code-repository-root, --source-root, --base, --models, --alembic-version-name, --alembic-version-identifier, --alembic-version-schema, --alembic-version-table-name, --branch-access, --force, --json | Create a MetaTables migration package skeleton. |
 | `metatables migrations upgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic upgrade and finalize its catalog tables. |
 | `metatables runtime check-security` | --trigger | Run the full database security check on the runtime database this deployment declares. |
 | `metatables runtime initialize` |  | Explicitly apply a Local API's system migrations; hosted deployments migrate their declared database. |
