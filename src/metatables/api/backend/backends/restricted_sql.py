@@ -100,6 +100,8 @@ def parameters_for(values, types, dialect):
 
 # One statement list is one bounded request; ms-markets' largest write needs five.
 MAX_TRANSACTION_STATEMENTS = 32
+# The result key that carries a write's written relations to the route (MetaTables #117).
+WRITTEN_RELATIONS = "written_relations"
 
 
 def _statement_reference(index, statement):
@@ -212,6 +214,7 @@ class RestrictedSQL:
                 raise SQLExecutionError(code="invalid_sql_parameters", extra=where(index)) from error
         timed_out = False
         current = None
+        written = None
         last = len(statements) - 1
         try:
             # One connection, one transaction and one deadline for every statement.
@@ -310,6 +313,10 @@ class RestrictedSQL:
                                    seen if cursor.description else max(cursor.rowcount, 0))
                     # A failure from here on, such as the commit, belongs to no one statement.
                     current = None
+                    if write:
+                        # What the transaction wrote, reported by the engine before the
+                        # commit, so the route can rebuild time-index statistics (#117).
+                        written = self.backend.access.written_relations(connection)
                 finally:
                     try:
                         self.backend.access.close_result(connection, cursor, incomplete=incomplete)
@@ -325,7 +332,7 @@ class RestrictedSQL:
                 code="sql_deadline_exceeded" if timed_out else "compiled_sql_database_error",
                 extra=where(current),
             ) from exc
-        return dict(
+        result = dict(
             ok=True,
             operation=operation,
             dialect=self.descriptor.dialect,
@@ -341,3 +348,7 @@ class RestrictedSQL:
                 next_offset=offset + len(rows) if full else None,
             ),
         )
+        if written is not None:
+            # For the route only, never the response: (schema, table) the write changed.
+            result[WRITTEN_RELATIONS] = written
+        return result

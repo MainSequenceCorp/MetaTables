@@ -46,6 +46,9 @@ class TableGrants:
         self.keys = None  # foreign_keys(), read the first time they are needed.
         self.written = None  # The tables a statement writes, while it is being checked.
         self.reads = self.writes = frozenset()  # What its foreign keys reach.
+        # Every table a write was allowed on, its foreign keys' actions included, for
+        # the whole connection: the tables whose statistics may need a rebuild (#117).
+        self.changed = set()
 
     def __call__(self, action, table, column, database, origin):
         if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE, sqlite3.SQLITE_FUNCTION):
@@ -66,8 +69,10 @@ class TableGrants:
             if table in self.writable:
                 if self.written is not None:
                     self.written.add(table)
+                self.changed.add(table)
                 return sqlite3.SQLITE_OK
             if action != sqlite3.SQLITE_INSERT and table in self.writes:
+                self.changed.add(table)
                 return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
 
@@ -133,6 +138,12 @@ class SQLiteAccess(DatabaseAccess):
         # The authorizer already denies BEGIN, COMMIT, ROLLBACK and savepoints; an
         # error that makes SQLite roll back the whole transaction also shows here.
         return connection.in_transaction
+
+    def written_relations(self, connection):
+        # The authorizer is asked about every table a statement writes as SQLite compiles
+        # it. Setting it expires cached statements, so each one compiles again in a use.
+        grants = GRANTS.get(connection)
+        return frozenset((None, name) for name in grants.changed) if grants else frozenset()
 
     def cancel(self, connection, cursor):
         connection.interrupt()

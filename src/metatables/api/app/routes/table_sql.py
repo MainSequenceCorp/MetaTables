@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
 from typing import Annotated, Any, Callable, Literal
 from uuid import UUID
 
@@ -9,6 +11,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from metatables.api.app.auth.boundary import trusted_actor_facts
@@ -17,21 +20,36 @@ from metatables.api.app.routes.table_introspection import data_source_provider
 from metatables.api.backend.backends.connection_pool import CONNECTIONS_BUSY
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
+    PhysicalIndexStatisticsError,
     SQLExecutionError,
     execute_sql,
     execute_sql_transaction,
+    rebuild_index_statistics,
 )
 from metatables.api.backend.backends.registry import backend_for
-from metatables.api.backend.backends.restricted_sql import MAX_TRANSACTION_STATEMENTS
+from metatables.api.backend.backends.restricted_sql import (
+    MAX_TRANSACTION_STATEMENTS,
+    WRITTEN_RELATIONS,
+)
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.runtime_binding import RuntimeBindingError
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.models import MetaTable
+from metatables.api.backend.persistence.locking import lock_shared_catalog
+from metatables.api.backend.persistence.models import MetaTable, SQLTablePolicy, TimeIndexTable
 from metatables.api.request_timing import phase
+from metatables.transfer_contract import TransferError
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
+logger = logging.getLogger(__name__)
+
+# A write's outcome for each time-index table it changed (MetaTables #117): rebuilt, or why
+# the stored statistics stayed as they were. The rebuild's too_many_index_coordinates is one.
+REBUILT = "rebuilt"
+NOT_READABLE = "not_readable"
+# The statistics could not be rebuilt or stored; they still describe the rows before the write.
+RECONCILIATION_REQUIRED = "reconciliation_required"
 
 
 def sql_executor() -> Callable:
@@ -105,6 +123,97 @@ def _resolve_backend(sources, uid):
         raise HTTPException(503, "DataSource is unavailable.") from exc
 
 
+def _relation_key(backend, schema, name):
+    """A table's physical identity as the engine reports written relations."""
+    catalog = backend.catalog
+    return catalog.schema(catalog.registration_schema(backend.source, schema)), name
+
+
+def _refresh_one(session, backend, identity, uid, keys):
+    """Rebuild one written time-index table's stored statistics; None when it keeps none."""
+    table = session.get(MetaTable, uid, with_for_update=True, populate_existing=True)
+    specialization = session.get(TimeIndexTable, uid, with_for_update=True, populate_existing=True)
+    if (
+        table is None or specialization is None or table.data_source_uid != backend.source.uid
+        or table.provisioning_status != "active"
+        or _relation_key(backend, table.physical_schema, table.physical_table_name) not in keys
+    ):
+        return None  # The table changed after the write; that change owns its statistics.
+    if not specialization.index_stats:
+        return None  # Nothing stored can be stale; the first chunk insert builds them.
+    policy = session.get(SQLTablePolicy, uid)
+    if policy is None or (policy.schema_name or "main", policy.table_name) not in identity.readable:
+        # Only a foreign key's action can write a table its caller cannot read.
+        return NOT_READABLE
+    try:
+        stats = rebuild_index_statistics(
+            source=replace(backend.source, execution_identity=identity),
+            physical_schema=table.physical_schema,
+            physical_table_name=table.physical_table_name,
+            time_index_name=specialization.time_index_name,
+            identity_dimensions=tuple(specialization.index_names[1:]),
+        )
+    except PhysicalIndexStatisticsError as exc:
+        if exc.code == "too_many_index_coordinates":
+            return exc.code
+        logger.warning("Time-index statistics rebuild failed: %s", exc.code, exc_info=True)
+        return RECONCILIATION_REQUIRED
+    except (DataSourceAdmissionError, DataSourceIntegrationError, PhysicalConnectionUnavailable,
+            TransferError):
+        # Never fail the write: the next rebuild of this table corrects its statistics.
+        logger.warning("Time-index statistics rebuild did not run", exc_info=True)
+        return RECONCILIATION_REQUIRED
+    # An emptied table keeps no statistics, as after delete-after-date.
+    specialization.index_stats = stats if stats["_GLOBAL_"]["max"] is not None else {}
+    return REBUILT
+
+
+def _written_time_index_tables(session, backend, written):
+    """The UIDs of the active time-index tables among a write's written relations, sorted."""
+    keys = set(written)
+    if not keys:
+        return []
+    candidates = session.execute(
+        select(MetaTable.uid, MetaTable.physical_schema, MetaTable.physical_table_name)
+        .join(TimeIndexTable, TimeIndexTable.meta_table_uid == MetaTable.uid)
+        .where(
+            MetaTable.data_source_uid == backend.source.uid,
+            MetaTable.provisioning_status == "active",
+            MetaTable.physical_table_name.in_(sorted({name for _, name in keys})),
+        )
+    ).all()
+    return sorted(uid for uid, schema, name in candidates if _relation_key(backend, schema, name) in keys)
+
+
+def _refresh_index_statistics(session, backend, identity, written, uids, *, shared):
+    """Make the stored statistics of each time-index table a write changed describe its rows.
+
+    Each outcome is ``rebuilt`` or why the stored statistics stayed as they were; a
+    table that keeps no statistics is left out (MetaTables #117, ADR 0026). ``shared``:
+    the physical writes are still uncommitted in ``session``'s transaction, which then
+    commits both. Otherwise they have committed: each table is rebuilt under its catalog
+    row lock, which every statistics writer holds, and committed on its own. A failure
+    there leaves that table's statistics as they were and never fails the committed write.
+    """
+    keys, outcomes = set(written), {}
+    for uid in uids:
+        if shared:
+            outcome = _refresh_one(session, backend, identity, uid, keys)
+        else:
+            try:
+                lock_shared_catalog(session)
+                outcome = _refresh_one(session, backend, identity, uid, keys)
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.warning("Time-index statistics were not stored after a committed write",
+                               exc_info=True)
+                outcome = RECONCILIATION_REQUIRED
+        if outcome is not None:
+            outcomes[str(uid)] = outcome
+    return outcomes
+
+
 def _execute(executor, backend, session, actor, **kwargs):
     try:
         with phase("resolution"):
@@ -113,7 +222,21 @@ def _execute(executor, backend, session, actor, **kwargs):
             )
         with phase("execution"):
             result = executor(source=backend.source, identity=identity, **kwargs)
+            written = result.pop(WRITTEN_RELATIONS, None)
+            if written is not None:
+                uids = _written_time_index_tables(session, backend, written)
+                context = getattr(backend.source, "operation_context", None)
+                # On the local runtime the tables commit with the catalog session.
+                shared = context is not None and context.session is session
+                if shared:
+                    result["index_statistics"] = _refresh_index_statistics(
+                        session, backend, identity, written, uids, shared=True
+                    )
             session.commit()
+            if written is not None and not shared:
+                result["index_statistics"] = _refresh_index_statistics(
+                    session, backend, identity, written, uids, shared=False
+                )
         return result
     except DataSourceAdmissionError as exc:
         raise HTTPException(exc.status_code, exc.code) from exc

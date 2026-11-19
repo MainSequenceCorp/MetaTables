@@ -176,6 +176,10 @@ label=...)`; a miss rolls back and raises `MetaTableTransactionGuardError`. Neve
 put `COMMIT` or savepoints in a list. PostgreSQL and SQLite only; see the query
 guide's "Several statements in one transaction".
 
+Compiled writes keep time-index statistics: the API rebuilds those of each time-index
+table a write changed, and `result["index_statistics"]` maps its UID to `rebuilt` or
+to why not. Do not follow a compiled delete with `delete_after_date` to refresh them.
+
 Select or return `Uuid` columns typed, not cast to text: compiled `Uuid` results come
 back dashed on every engine, while a `CAST` or untyped SQL returns SQLite's stored hex.
 Do not reformat uids in the application to paper over engine differences.

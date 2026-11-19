@@ -181,6 +181,17 @@ class DatabaseAccess:
         """
         raise SQLExecutionError(code="compiled_sql_statement_list_unsupported")
 
+    def written_relations(self, connection):
+        """The relations a write transaction changed, as (schema, table), before it commits.
+
+        Read from the driver or the server, never from the SQL text, so a statement's
+        targets count with the tables its foreign keys' actions change; a table it could
+        have changed but did not may also count. ``schema`` follows
+        ``catalog.schema(...)``. None means this engine cannot tell, and then no table's
+        statistics are rebuilt after compiled SQL (MetaTables #117).
+        """
+        return None
+
     def result_cursor(self, connection):
         return connection.cursor()
 

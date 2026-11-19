@@ -188,3 +188,27 @@ def test_one_deadline_covers_the_whole_list(source):
     assert error.value.code in {"sql_deadline_exceeded", "compiled_sql_database_error"}
     assert error.value.extra["statement_index"] in {1, 2, 3}
     assert state(source) == ([("old",)], [("OLD", 5)])
+
+
+def test_a_write_reports_every_table_it_may_change_and_a_read_reports_none(source):
+    """The authorizer names each statement's targets and what its foreign keys change (#117)."""
+    with sqlite3.connect(source.connection.path) as raw:
+        raw.execute("CREATE TABLE note (snapshot_id INTEGER NOT NULL REFERENCES snapshot(id) "
+                    "ON DELETE CASCADE, body TEXT NOT NULL)")
+        raw.execute("INSERT INTO note VALUES (1, 'about the old snapshot')")
+    result = run(source, [
+        dict(sql=LIVE, parameters={"a": 1, "b": 2}, expect_rows=2),
+        dict(sql=CLEAR, parameters={}),
+        dict(sql="DELETE FROM snapshot WHERE id = 1", parameters={}),
+    ])
+    # The guard only read portfolio; the delete's foreign key changed note, which the
+    # caller holds no grant on.
+    assert result["written_relations"] == {(None, "holding"), (None, "snapshot"), (None, "note")}
+    with sqlite3.connect(source.connection.path) as raw:
+        assert raw.execute("SELECT count(*) FROM note").fetchone() == (0,)
+    tables = frozenset(("main", name) for name in ("portfolio", "snapshot", "holding", "filler"))
+    read = backend_for(source).sql.execute(
+        identity=ExecutionIdentity(uuid4(), "fixture", None, tables, tables),
+        sql_text="SELECT id FROM portfolio",
+    )
+    assert "written_relations" not in read

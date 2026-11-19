@@ -189,7 +189,8 @@ def test_snapshot_writes_commit_together_or_not_at_all(api_runtime, application,
     result = snapshot_write()
     assert sorted((row["symbol"], row["quantity"]) for row in result["rows"]) == [("A", 1), ("B", 2)]
     assert set(result) == {"ok", "operation", "dialect", "row_count", "rows", "truncated", "max_rows",
-                           "pagination", "data_source_uid"}
+                           "pagination", "data_source_uid", "index_statistics"}
+    assert result["index_statistics"] == {}  # No time-index table was written (MetaTables #117).
     assert result["operation"] == "upsert" and result["row_count"] == 2 and result["truncated"] is False
     assert state() == (["new"], [("A", 1), ("B", 2)])
     if dialect == "sqlite":

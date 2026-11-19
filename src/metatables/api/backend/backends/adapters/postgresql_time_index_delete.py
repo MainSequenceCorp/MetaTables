@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
-from typing import Any
 
 from psycopg2 import sql
 
@@ -18,6 +16,9 @@ from metatables.api.backend.backends.adapters.postgresql_time_index_queries impo
     _identifier,
     _selection,
 )
+from metatables.api.backend.backends.adapters.postgresql_time_index_stats import (
+    rebuild_index_statistics,
+)
 from metatables.api.backend.backends.adapters.sqlite_connection import lock_relation
 from metatables.api.backend.backends.adapters.table_cursor import table_cursor
 from metatables.api.backend.backends.contracts import (
@@ -26,18 +27,6 @@ from metatables.api.backend.backends.contracts import (
     TimeIndexDeleteSnapshot,
 )
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
-
-
-def _timestamp(value: object) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-    if isinstance(value, (datetime, date)):
-        return value.isoformat()
-    raise TimeIndexDeleteError("invalid_physical_time_index")
 
 
 def delete_postgresql_time_index_tail(
@@ -88,39 +77,10 @@ def delete_postgresql_time_index_tail(
                     sql.SQL("DELETE FROM {}{}").format(relation, where), params
                 )
                 deleted_count = max(cursor.rowcount or 0, 0)
-                cursor.execute(
-                    sql.SQL("SELECT MIN({time}) AS low, MAX({time}) AS high FROM {relation}").format(
-                        time=sql.Identifier(time_name), relation=relation
-                    )
+                stats = rebuild_index_statistics(
+                    cursor, relation, time_name, dimensions, error=TimeIndexDeleteError
                 )
-                extrema = cursor.fetchone() or {}
-                low, high = _timestamp(extrema.get("low")), _timestamp(extrema.get("high"))
-                progress: dict[str, Any] = {}
-                minimum: dict[str, Any] = {}
-                if high is not None and dimensions:
-                    names = sql.SQL(", ").join(sql.Identifier(name) for name in dimensions)
-                    cursor.execute(
-                        sql.SQL(
-                            "SELECT {names}, MIN({time}) AS low, MAX({time}) AS high "
-                            "FROM {relation} GROUP BY {names} LIMIT 10001"
-                        ).format(names=names, time=sql.Identifier(time_name), relation=relation)
-                    )
-                    rows = cursor.fetchall()
-                    if len(rows) > 10_000:
-                        raise TimeIndexDeleteError("too_many_index_coordinates")
-                    for row in rows:
-                        upper, lower = progress, minimum
-                        for name in dimensions[:-1]:
-                            upper = upper.setdefault(str(row[name]), {})
-                            lower = lower.setdefault(str(row[name]), {})
-                        key = str(row[dimensions[-1]])
-                        upper[key] = _timestamp(row["high"])
-                        lower[key] = _timestamp(row["low"])
-                stats = (
-                    {"_GLOBAL_": {"min": low, "max": high},
-                     "index_progress": progress, "index_min": minimum}
-                    if high is not None else None
-                )
+                high = stats["_GLOBAL_"]["max"]
         except (*DATABASE_ERRORS, TimeIndexDeleteError, TimeIndexQueryError) as exc:
             try:
                 conn.rollback()
@@ -136,5 +96,5 @@ def delete_postgresql_time_index_tail(
     return TimeIndexDeleteSnapshot(
         deleted_count=deleted_count,
         table_empty=high is None,
-        multi_index_stats=stats,
+        multi_index_stats=stats if high is not None else None,
     )
