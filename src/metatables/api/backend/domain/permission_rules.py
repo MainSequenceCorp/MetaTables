@@ -25,6 +25,21 @@ class TrustedActorFacts:
         default=None, compare=False, repr=False)
     # Asks the platform whether the caller is a workload User; None means a person.
     check_workload: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+    # Asks the platform for the code repository branch a workload caller is declared on
+    # (ADR 0029); None, or an answer of None, means no branch. Called with ``True`` it
+    # always asks; otherwise it may answer None while no binding names a branch.
+    check_branch: Callable[[bool], UUID | None] | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def branch_uid(self) -> UUID | None:
+        """The caller's branch for access checks: its branch bindings apply to it, as a
+        Team's do to members."""
+        return self.check_branch(False) if self.check_branch is not None else None
+
+
+def own_branch(actor: TrustedActorFacts) -> UUID | None:
+    """The caller's code repository branch, always asked of the platform (cached)."""
+    return actor.check_branch(True) if actor.check_branch is not None else None
 
 
 def is_workload(actor: TrustedActorFacts) -> bool:

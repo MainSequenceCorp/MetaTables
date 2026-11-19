@@ -115,7 +115,7 @@ WRITTEN_RELATIONS = (
 GUARDED_ADMISSION = (
     "SET LOCAL lock_timeout = {timeout}; "
     "SELECT id FROM metatables.sql_security_state WHERE id = 1 FOR SHARE; "
-    "SELECT s.ready, s.pending, s.manifest, p.user_uid, p.teams, p.is_admin, p.credential_revision "
+    "SELECT s.ready, s.pending, s.manifest, p.user_uid, p.teams, p.is_admin, p.credential_revision, p.branch_uid "
     "FROM metatables.sql_security_state s "
     "LEFT JOIN metatables.sql_principal p ON p.user_uid = CAST(:user_uid AS uuid) "
     "WHERE s.id = 1"
@@ -671,7 +671,7 @@ class PostgreSQLAccess(DatabaseAccess):
         if row is None:
             return None, None
         principal = None if row.user_uid is None else PrincipalRow(
-            row.teams, row.is_admin, row.credential_revision)
+            row.teams, row.is_admin, row.credential_revision, row.branch_uid)
         return SecurityStateRow(row.ready, row.pending, row.manifest), principal
 
     @contextmanager

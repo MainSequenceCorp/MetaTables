@@ -1,8 +1,11 @@
 # ADR 0029: Roles for a branch's workloads
 
-Status: Proposed.
+Status: Accepted.
 
-Implementation status: not implemented. It depends on one platform change (section 2).
+Implementation status: implemented in the API, the Python client and the client skills. The
+platform change it depends on (section 2) has shipped. The Admin does not yet show a binding's
+source or name a branch (Open questions). Non-container tests pass; the container matrix has
+not been run for this change.
 
 Owner: MetaTables API, with client and Admin consumers.
 
@@ -64,15 +67,22 @@ another Environment.
 
 ### 2. The caller's branch
 
-At admission, MetaTables reads the caller's branch from its platform User row, the same
-row it already reads to tell a workload from a person. It caches the branch per User,
-as it caches Team facts. A person has no branch. A row without the field gives no
-branch, so the caller matches no branch binding.
+MetaTables reads the caller's branch from its platform User row, the same row it already
+reads to tell a workload from a person, and keeps the answer for a day: a User's identity
+type and branch never change. A person has no branch. A row without the field gives no
+branch, so the caller matches no branch binding. A failed read fails the request; it is
+never read as "no branch".
 
-This needs one platform change, and that change names nothing about MetaTables.
-tdag-django adds `code_repository_branch_uid` and `code_repository_uid` to the workload
-fields of a User's representation, next to `job_uid`. The platform already stores the
-branch on each workload User.
+The row is read only when it can matter. Access checks ask for the branch only while some
+binding in the catalog names a branch; the set of branches named is cached like the Teams
+named, so another pod sees a new branch binding within a minute and the pod that wrote it
+at once. A declaration (section 3) always reads the branch.
+
+This needed one platform change, which names nothing about MetaTables. The platform added
+`code_repository_branch_uid` and `code_repository_uid` to the workload fields of a User's
+representation, next to `job_uid`, shown to every member of the Organization. The SDK's
+`User` model does not declare them yet, so MetaTables reads User rows through a subclass
+that does.
 
 ### 3. Declaring access in the application
 
@@ -88,9 +98,10 @@ AlembicMetaTableMigration(
 )
 ```
 
-Each `upgrade` and `downgrade` already finalizes the catalog (ADR 0028), and finalization
-sends this declaration. For each named namespace, the API writes a `declared` binding for
-the **caller's own branch**:
+Each `upgrade` and `downgrade` already finalizes the catalog (ADR 0028). After a successful
+finalization the provider sends this declaration to `POST /namespaces/branch-access/`
+(`Namespace.declare_branch_access`). For each named namespace, the API writes a `declared`
+binding for the **caller's own branch**:
 
 - The request never names a branch. The API uses the branch from the caller's admission.
 - The declaring caller must be a workload with a branch, and must hold `tables.create`
@@ -101,6 +112,14 @@ the **caller's own branch**:
   binding. A changed role replaces the binding.
 - If the branch already holds an `explicit` binding on that namespace, finalization
   leaves it unchanged and its answer says so. One principal holds one binding per object.
+- A caller that is not a workload with a branch, such as a developer migrating locally,
+  changes nothing and gets `applied: false`. The migration continues.
+- Each namespace answers on its own. If any is refused, the provider raises
+  `BranchAccessRefused` after finalization, so the migration Job fails visibly instead of
+  leaving the branch's other workloads refused.
+
+The declaration is the branch's whole set. A repository with several migration providers
+gives each the same `branch_access`, for example from one shared constant.
 
 Declarations are per namespace only. A narrower set of tables is a namespace of its own,
 as ADR 0028 describes.
@@ -143,9 +162,13 @@ redeploy, and the billing code declares nothing about orders.
   is the caller's branch. Checks, list filters, `access/me` and `explain` all use that
   one evaluator.
 - In the database, a branch has a group role like a Team's. The caller's login role is a
-  member of its branch's role while its admission reports that branch. This is refreshed
-  at SQL admission, like Team membership, and repaired by the daily security check
-  (ADR 0023).
+  member of its branch's role. SQL admission stores the branch on the caller's
+  `sql_principal` row once it is known and never clears it, since a workload's branch
+  never changes; a pod that has not yet seen a branch binding therefore cannot take the
+  membership away. The daily security check (ADR 0023) rebuilds memberships from those rows.
+- Bindings created by registration (a namespace's or table's creator) are `creator`. A
+  person's change through the access routes makes a binding `explicit`, including a
+  `declared` one.
 
 ### 7. Skills and documentation
 

@@ -21,6 +21,34 @@ class PrincipalUnavailable(ValueError):
     pass
 
 
+class DirectoryUser(User):
+    """A User row with its workload's code repository branch (ADR 0029).
+
+    The platform returns the branch and repository UIDs on every workload row, next to
+    ``job_uid``; this SDK release's ``User`` does not declare them yet and would drop them.
+    """
+
+    code_repository_branch_uid: str | None = None
+    code_repository_uid: str | None = None
+
+
+def workload_branch(user):
+    """The code repository branch a workload User is declared on; None for a person or an
+    external workload."""
+    branch = getattr(user, "code_repository_branch_uid", None) if is_workload(user) else None
+    return UUID(str(branch)) if branch else None
+
+
+def caller_identity(uid):
+    """Whether User ``uid`` is a workload, and its branch, read as the caller.
+
+    Both are fixed for the life of a User, so an answer can be kept. A failed read raises
+    and is never read as "a person" or "no branch".
+    """
+    user = validate_principal("user", uid)
+    return is_workload(user), workload_branch(user)
+
+
 @contextmanager
 def caller_directory():
     from mainsequence.client import RequestIdentityError
@@ -40,7 +68,7 @@ def caller_directory():
 def validate_principal(kind, uid):
     """Resolve a principal the caller can see; a workload row says whether the caller manages it."""
     try:
-        model = User if kind == "user" else Team
+        model = DirectoryUser if kind == "user" else Team
         with caller_directory():
             value = model.get_by_uid(str(uid))
         if UUID(str(value.uid)) != uid or value.is_active is not True:

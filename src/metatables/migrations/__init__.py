@@ -20,6 +20,7 @@ from metatables.models import (
     MetaTableContract,
     MetaTablePhysicalContract,
     MetaTableRegistrationRequest,
+    Namespace,
     SchemaManagementRequest,
     TimeIndexMetaTable,
     get_session_data_source,
@@ -84,6 +85,25 @@ class AlembicMetaTableCatalogRefreshContext:
     registered_metatables: list[MetaTable]
     reserved_policy: Literal["reconcile"] | None = None
     metatable_models: list[type[Any]] = field(default_factory=list)
+
+
+class BranchAccessRefused(RuntimeError):
+    """Raised when the API refuses part of a provider's ``branch_access`` (ADR 0029).
+
+    Finalization has already succeeded. The refused namespaces' other workloads have no
+    role through the branch, so the migration fails loudly instead of leaving them refused.
+    """
+
+    def __init__(self, *, migration_provider_key: str, answer: Mapping[str, Any]) -> None:
+        self.migration_provider_key = migration_provider_key
+        self.answer = dict(answer)
+        self.refused = [row for row in answer.get("namespaces") or () if row.get("error")]
+        details = "; ".join(f"{row['namespace']}: {row['error'].get('detail')}" for row in self.refused)
+        super().__init__(
+            f"MetaTables refused branch access declared by provider {migration_provider_key}: {details}")
+
+
+BRANCH_DECLARABLE_ROLES = ("metadata_viewer", "data_viewer", "data_writer", "editor")
 
 
 class AlembicProviderPhysicalStateError(RuntimeError):
@@ -375,6 +395,10 @@ class AlembicMetaTableMigration:
     after_register_metatables: Callable[[AlembicMetaTableCatalogRefreshContext], Any] | None = None
     include_name_hook: Any | None = None
     include_object_hook: Any | None = None
+    # Namespace name -> role for every workload of the code repository branch this
+    # migration runs on (ADR 0029). Sent after each finalization; it replaces the branch's
+    # previous declaration. None declares nothing and changes nothing.
+    branch_access: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         if not self.package:
@@ -389,6 +413,17 @@ class AlembicMetaTableMigration:
             self.after_register_metatables
         ):
             raise TypeError("after_register_metatables must be callable when provided.")
+        if self.branch_access is not None:
+            if not isinstance(self.branch_access, Mapping):
+                raise TypeError("branch_access must map namespace names to roles.")
+            for name, role in self.branch_access.items():
+                if not isinstance(name, str) or not name.strip():
+                    raise ValueError("branch_access keys must be namespace names.")
+                if role not in BRANCH_DECLARABLE_ROLES:
+                    raise ValueError(
+                        f"branch_access gives namespace {name!r} the role {role!r}; a branch is "
+                        f"declared one of {', '.join(BRANCH_DECLARABLE_ROLES)}, never owner.")
+            self.branch_access = dict(self.branch_access)
         self.resolved_version_locations()
         self.resolved_version_path()
         _normalize_provider_default_schemas(self.metatable_models)
@@ -745,7 +780,34 @@ class AlembicMetaTableMigration:
                     metatable_models=list(self.metatable_models),
                 )
             )
+        self.declare_branch_access(timeout=timeout, on_status=on_metatable_finalize_status)
         return response
+
+    def declare_branch_access(
+        self,
+        *,
+        timeout: int | float | tuple[float, float] | None = None,
+        on_status: Callable[[str], Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Send ``branch_access`` for the caller's own branch (ADR 0029).
+
+        A local run by a person has no branch: the API changes nothing and this reports it.
+        A refused namespace raises :class:`BranchAccessRefused`.
+        """
+        if self.branch_access is None:
+            return None
+        answer = Namespace.declare_branch_access(self.branch_access, timeout=timeout)
+        if on_status is not None:
+            if not answer.get("applied"):
+                on_status("Branch access not declared: the caller is not a workload with a branch.")
+            else:
+                for row in answer.get("namespaces") or ():
+                    on_status(f"Branch access {row['namespace']}={row['role']}: {row['status']}.")
+                for name in answer.get("removed") or ():
+                    on_status(f"Branch access removed from namespace {name}.")
+        if any(row.get("error") for row in answer.get("namespaces") or ()):
+            raise BranchAccessRefused(migration_provider_key=self.migration_provider_key, answer=answer)
+        return answer
 
     def prepare_for_alembic(
         self,
@@ -1773,6 +1835,7 @@ __all__ = [
     "AlembicMetaTableCatalogRefreshContext",
     "AlembicMetaTableMigration",
     "AlembicProviderPhysicalStateError",
+    "BranchAccessRefused",
     "AlembicVersionMetaTable",
     "DEFAULT_ALEMBIC_PROVIDER_REFERENCE",
     "DEFAULT_ALEMBIC_VERSION_COLUMN_NAME",

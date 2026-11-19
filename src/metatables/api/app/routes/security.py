@@ -28,6 +28,7 @@ from metatables.api.backend.integrations.platform_principals import (
     search_principals,
     team_member_uids,
     validate_principal,
+    workload_branch,
     workloads_managed_by_caller,
 )
 from metatables.api.backend.integrations.platform_principals import is_workload as is_workload_user
@@ -114,7 +115,8 @@ SEE = {"table": "tables.get", "namespace": "namespaces.get"}
 
 class PrincipalRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    principal_kind: Literal["user", "team"]
+    # A branch is named by its code repository branch UID (ADR 0029).
+    principal_kind: Literal["user", "team", "branch"]
     principal_uid: UUID
 
 
@@ -211,7 +213,8 @@ def revision(rows):
 
 
 def binding(g, source="direct"):
-    return dict(uid=str(g.uid), source=source, principal_kind=g.principal_kind, principal_uid=str(g.principal_uid),
+    return dict(uid=str(g.uid), source=source, grant_source=g.source,
+                principal_kind=g.principal_kind, principal_uid=str(g.principal_uid),
                 role=g.access_level, granted_by_user_uid=str(g.granted_by_user_uid) if g.granted_by_user_uid else None,
                 created_at=g.created_at, updated_at=g.updated_at)
 
@@ -276,6 +279,17 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     team_uids = [principal for principal_kind, principal in grants if principal_kind == "team"]
     my_teams = caller_team_memberships(team_uids, actor.active_team_uids) if team_uids and not actor.is_admin else frozenset()
     for (principal_kind, principal_uid), role in grants.items():
+        if principal_kind == "branch":
+            # Every workload of a branch shares the role, so only people who manage the
+            # object's access grant it, never owner (ADR 0029). The platform cannot name a
+            # branch for the caller yet, so its UID is taken as given.
+            if role == OWNER_ROLE:
+                raise HTTPException(422, "A branch is never granted owner.")
+            if not manager:
+                raise HTTPException(404, "Resource not found.")
+            if ROLE_RANK[role] > own_rank and not creator_manager:
+                raise HTTPException(403, "You can grant only roles whose actions you hold.")
+            continue
         try:
             principal = validate_principal(principal_kind, principal_uid)
         except PrincipalUnavailable as exc:
@@ -293,6 +307,8 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     for principal_kind, principal_uid in revokes:
         if manager or (principal_kind, principal_uid) == ("user", actor.user_uid):
             continue
+        if principal_kind == "branch":
+            raise HTTPException(404, "Resource not found.")
         try:
             principal = validate_principal(principal_kind, principal_uid)
         except PrincipalUnavailable:
@@ -325,9 +341,10 @@ def explain(session, actor, kind, row, user_uid, action):
     if user_uid not in (None, actor.user_uid):
         authorize(session, actor, kind, row.uid, GET_ACCESS[kind])
         try:
-            validate_principal("user", user_uid)
+            principal = validate_principal("user", user_uid)
         except PrincipalUnavailable as exc:
             raise HTTPException(422, str(exc)) from exc
+        branch = workload_branch(principal)
         bound = grant_rows(session, kind, row.uid)
         if kind == "table":
             bound += GrantRepository(session).namespace_grants_of_table(row.uid)
@@ -336,7 +353,8 @@ def explain(session, actor, kind, row, user_uid, action):
         # here that the caller can see.
         members, unreadable = team_member_uids(granted)
         teams = frozenset(team for team, uids in members.items() if str(user_uid) in uids)
-        subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams)
+        subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams,
+                                    check_branch=lambda _required=False: branch)
     # Whether another User manages the creating workload is not shown: the platform tells
     # only the caller which workloads they manage.
     me = me_document(session, subject, kind, row, managed=None if subject is actor else False)

@@ -189,7 +189,11 @@ To find tables, use `MetaTable.search` as described in the
 sharing/label actions are not supported API workflows.
 Use `get_access`, `grant_role`, `revoke_role`, `allowed_actions` and `explain` on a
 table or `Namespace` for roles (`metadata_viewer`, `data_viewer`, `data_writer`,
-`editor`, `owner`); `Namespace.create(name)` makes the caller its owner. Registering a
+`editor`, `owner`); `Namespace.create(name)` makes the caller its owner. A role is
+granted to a User, a Team or a code repository branch (ADR 0029):
+`grant_role(<branch_uid>, "data_viewer", principal_kind="branch")` gives it to every
+workload of that branch, never `owner`. Each binding has a `grant_source`: `explicit`,
+`creator`, `converted`, or `declared` by a migration's `branch_access`. Registering a
 table into a missing namespace also creates it: a person gets `owner`, a workload `editor`
 (see the [migrations skill](../metatables-migrations/SKILL.md)). A table can be in
 several namespaces: `table.namespaces` lists each with its `source` (`declared` by the
