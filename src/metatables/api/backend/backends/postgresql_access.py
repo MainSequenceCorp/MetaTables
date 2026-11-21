@@ -735,6 +735,9 @@ class PostgreSQLAccess(DatabaseAccess):
         from .streaming import StreamingCursor
         return StreamingCursor(connection)
 
+    def finished(self, cursor):
+        return cursor.finished()
+
     def close_result(self, connection, cursor, *, incomplete=False):
         if incomplete:
             try:

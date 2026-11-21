@@ -283,6 +283,10 @@ class RestrictedSQL:
                                         break
                                     rows.append(row)
                                 full = full or len(rows) == max_rows
+                                if incomplete and not write and self.backend.access.finished(cursor):
+                                    # The page ended exactly with the result (MetaTables #123):
+                                    # keep the connection, and the page still reports more.
+                                    incomplete = False
                             else:
                                 incomplete = False
                             if write:

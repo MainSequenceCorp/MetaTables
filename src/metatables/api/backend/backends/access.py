@@ -197,6 +197,14 @@ class DatabaseAccess:
     def result_cursor(self, connection):
         return connection.cursor()
 
+    def finished(self, cursor):
+        """Whether a read stopped at its row limit had already received its whole result.
+
+        Must answer without waiting on the database. True lets the connection end its
+        transaction normally instead of being cancelled (MetaTables #123).
+        """
+        return False
+
     def close_result(self, connection, cursor, *, incomplete=False):
         if incomplete:
             self.cancel(connection, cursor)

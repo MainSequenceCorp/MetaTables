@@ -245,7 +245,8 @@ def test_receipt_claim_race_restart_conflict_and_controlled_retry(tmp_path):
 
 
 @pytest.mark.parametrize("write", [False, True])
-def test_sql_early_read_stops_but_write_finishes_all_results(write):
+@pytest.mark.parametrize("finished", [False, True])
+def test_sql_early_read_stops_but_write_finishes_all_results(write, finished):
     from contextlib import contextmanager
 
     from metatables.api.backend.backends.restricted_sql import RestrictedSQL
@@ -267,6 +268,7 @@ def test_sql_early_read_stops_but_write_finishes_all_results(write):
         submit=lambda *args: None, cancel=lambda *args: None,
         complete=lambda _: completed.append(True),
         close_result=lambda conn, cur, incomplete: closed.append(incomplete),
+        finished=lambda _: finished,
         written_relations=lambda conn: frozenset({("main", "t")}))
     backend = SimpleNamespace(access=access,
         source=SimpleNamespace(storage_access_mode="read_write", status="AVAILABLE"),
@@ -274,11 +276,54 @@ def test_sql_early_read_stops_but_write_finishes_all_results(write):
     result = RestrictedSQL(backend).execute(identity=None, sql_text="caller SQL unchanged",
                                            operation="insert" if write else "select", max_rows=2)
     assert result["pagination"]["next_offset"] == 2
+    # A page that ended with the result keeps its connection and still reports more (#123).
     assert cursor.fetched == (26 if write else 2)
-    assert completed == ([True] if write else [])
-    assert closed == [not write]
+    assert completed == ([True] if write or finished else [])
+    assert closed == [not write and not finished]
     # Only a write asks what it changed, for the route's statistics rebuild (MetaTables #117).
     assert result.get("written_relations") == ({("main", "t")} if write else None)
+
+
+@pytest.mark.parametrize("ready, expected", [
+    # Nothing buffered: fetch would wait on the server.
+    ([], False),
+    # An unread row: the page really truncated the result.
+    (["row"], False),
+    # The terminal result arrived but protocol completion is still on its way.
+    (["end"], False),
+    # Both arrived: the result is complete and the connection reusable.
+    (["end", None], True),
+])
+def test_postgresql_stream_finished_never_waits(monkeypatch, ready, expected):
+    from psycopg.pq import ExecStatus
+
+    from metatables.api.backend.backends import streaming
+    results = {"row": SimpleNamespace(status=ExecStatus.SINGLE_TUPLE, ntuples=1),
+               "end": SimpleNamespace(status=ExecStatus.TUPLES_OK, command_tuples=1)}
+    buffered = iter(ready)
+    def fetch(_):
+        item = next(buffered, "wait")
+        if item == "wait":
+            yield "WAIT_R"
+            raise AssertionError("finished() waited on the server")
+        return results.get(item)
+    monkeypatch.setattr(streaming, "fetch", fetch)
+    consumed = []
+    pgconn = SimpleNamespace(consume_input=lambda: consumed.append(True))
+    inner = SimpleNamespace(_pgconn=pgconn, _tx=SimpleNamespace(set_pgresult=lambda *a, **k: None))
+    inner._stream_fetchone_gen = lambda first: streaming.CommandStreamCursor._stream_fetchone_gen(
+        inner, first)
+    cursor = object.__new__(streaming.StreamingCursor)
+    cursor.cursor, cursor.first = inner, None
+    assert cursor.finished() is expected
+    assert consumed == [True]
+
+
+def test_postgresql_stream_finished_keeps_an_unreturned_first_row():
+    from metatables.api.backend.backends import streaming
+    cursor = object.__new__(streaming.StreamingCursor)
+    cursor.cursor, cursor.first = None, ("row",)
+    assert cursor.finished() is False
 
 
 def test_postgresql_stream_command_completion_preserves_affected_count(monkeypatch):

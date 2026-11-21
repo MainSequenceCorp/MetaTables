@@ -64,6 +64,28 @@ class StreamingCursor:
             return row
         return next(self.iterator, None)
 
+    def finished(self):
+        """Whether the result already ended, known without waiting on the server.
+
+        True only when libpq already holds both the terminal result and protocol
+        completion; they are consumed so the connection can be reused. An unread row
+        or anything still on its way answers False, leaving the read to cancellation.
+        """
+        if self.first is not None:
+            return False
+        pgconn = self.cursor._pgconn
+        try:
+            pgconn.consume_input()
+            ending = self.cursor._stream_fetchone_gen(False)
+            # The generator yields only when it would wait for the server.
+            next(ending)
+        except StopIteration as stop:
+            return stop.value is None
+        except Exception:
+            return False
+        ending.close()
+        return False
+
     def close(self):
         if self.iterator is not None:
             self.iterator.close()
