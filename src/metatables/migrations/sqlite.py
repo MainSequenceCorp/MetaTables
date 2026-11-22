@@ -9,8 +9,9 @@ and other dialects keep Alembic's own implementations.
 from __future__ import annotations
 
 from alembic.operations import BatchOperations, Operations, ops
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, JSONB
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.types import UUID
 
 AUTO_BATCH_OPTION = "metatables_sqlite_auto_batch"
 # Set on connections where MetaTables issues BEGIN itself, so DDL rolls back too (#128).
@@ -22,6 +23,37 @@ def _sqlite_jsonb(_type, _compiler, **_kw):
     # Applications declare PostgreSQL JSONB; the local runtime stores and
     # decodes it as JSON, so models and reflected columns compare equal.
     return "JSON"
+
+
+@compiles(UUID, "sqlite")
+def _sqlite_uuid(_type, _compiler, **_kw):
+    # SQLite gives a column declared UUID numeric affinity, which turns a value of digits
+    # into a float on insert. Store it as text, as SQLAlchemy's Uuid does (#135).
+    return "CHAR(32)"
+
+
+# Declared types that SQLite reflects as another type: UUID as NUMERIC, DOUBLE PRECISION
+# as REAL. Read as that, every revision changed the column's type (#135).
+_DECLARED_TYPES = {"UUID": UUID, "DOUBLE PRECISION": DOUBLE_PRECISION}
+
+
+def preserve_columns(impl) -> None:
+    """Make autogenerate and batch rebuilds keep a column's type and its values."""
+    reflect = impl.autogen_column_reflect
+
+    def column_reflect(inspector, table, column):
+        reflect(inspector, table, column)
+        quote = inspector.dialect.identifier_preparer.quote_identifier
+        schema = f"{quote(table.schema)}." if table.schema not in (None, "public") else ""
+        rows = inspector.bind.exec_driver_sql(f"PRAGMA {schema}table_info({quote(table.name)})")
+        declared = {row[1]: str(row[2]).upper() for row in rows}.get(column["name"])
+        if declared in _DECLARED_TYPES:
+            column["type"] = _DECLARED_TYPES[declared]()
+
+    impl.autogen_column_reflect = column_reflect
+    # A rebuild copies each value as it is, and the new column's affinity converts what it
+    # can without loss. CAST does not: it turns '2026-11-22' AS DATE into 2026 (#135).
+    impl.cast_for_batch_migrate = lambda existing, existing_transfer, new_type: None
 
 
 def _table(operation):

@@ -42,6 +42,7 @@ def run_mainsequence_alembic_env(
         AUTO_BATCH_OPTION,
         TRANSACTIONAL_DDL_OPTION,
         check_foreign_keys,
+        preserve_columns,
     )
 
     def migration_provider() -> Any:
@@ -156,6 +157,8 @@ def run_mainsequence_alembic_env(
         }
 
     def run(connection) -> None:
+        if connection.dialect.name == "sqlite":
+            preserve_columns(context.get_context().impl)
         event.listen(connection, "rollback", record_rollback)
         try:
             with context.begin_transaction():

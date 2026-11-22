@@ -140,6 +140,14 @@ float64 on every engine. Unsigned 64-bit integers and arrays have no SQLite type
 registration rejects them with `unsupported_sqlite_type`, naming the table and
 column.
 
+A `UUID` column is created as `CHAR(32)` on SQLite, whose numeric affinity for a type
+named `UUID` would turn a value of digits into a float. A rebuild copies every value
+as it is and never casts it: the new column's affinity converts what it can without
+loss, so a value that does not fit the new type stays as written instead of becoming
+`0` or `2026`. Before 0.1.74 such a rebuild truncated `UUID`, date and time values
+([#135](https://github.com/mainsequence-projects/MetaTables/issues/135)); values
+already truncated cannot be recovered from that database.
+
 Application revisions written for PostgreSQL run unchanged. SQLite cannot alter
 columns or constraints in place, so the migration environment runs `alter_column`,
 `add_column`, `drop_column` and constraint operations through Alembic batch mode,
