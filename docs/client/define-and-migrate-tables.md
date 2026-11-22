@@ -97,6 +97,15 @@ drop in a revision created with `--no-autogenerate`. A provider that sets
 `include_name_hook` declares its own scope instead and gets neither protection, so
 that hook must admit only the application's tables.
 
+Once the provider has a revision, autogenerate through the environment connection
+needs the applied baseline: the provider's version table at the script heads, and its
+active tables visible on that connection. Tables that the new revision adds are not
+part of that baseline. A refused baseline reserves no table; run
+`metatables migrations upgrade` and author again. When the models are already ahead of
+the history, that upgrade applies the existing revisions and then reports
+`physical_table_missing` for the tables still to author; the next `revision` creates
+them.
+
 For local work, initialize the runtime explicitly and select its API connection:
 
 ```bash

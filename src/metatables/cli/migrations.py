@@ -499,8 +499,11 @@ def _build_revision_alembic_config(
 ) -> Any:
     if requires_database and not sqlalchemy_url:
         prepared, config = _prepare_alembic_config(
-            migration, timeout=timeout, ttl_seconds=ttl_seconds, alembic_output=alembic_output)
-        _assert_autogenerate_baseline_visible(prepared, config)
+            migration, timeout=timeout, ttl_seconds=ttl_seconds, alembic_output=alembic_output,
+            prepare_provider_metatables=False)
+        _assert_autogenerate_baseline_visible(migration, prepared, config, timeout=timeout)
+        # Only now, so that a refused baseline reserves no table (MetaTables #127).
+        migration.prepare_for_alembic(timeout=timeout)
         return config
     return alembic_config_for_provider(
         migration, sqlalchemy_url=sqlalchemy_url or "postgresql://",
@@ -508,53 +511,60 @@ def _build_revision_alembic_config(
     )
 
 
-def _prepared_physical_table_refs(prepared: Any) -> list[tuple[str | None, str]]:
-    refs: list[tuple[str | None, str]] = []
-    for item in getattr(prepared, "reserved_tables", []) or []:
+def _active_table_refs(prepared: Any, *, timeout: float | None) -> list[tuple[str, str]]:
+    uids = prepared.meta_table_uids
+    if not uids:
+        return []
+    refs: list[tuple[str, str]] = []
+    for item in _model("MetaTable").filter_by_body(
+        uid__in=uids, provisioning_status="active", limit=len(uids), timeout=timeout
+    ):
         table_name = _item_value(item, "physical_table_name") or _contract_physical_table_name(item)
         if table_name in (None, ""):
             continue
-        schema = _contract_physical_schema(item)
-        refs.append((str(schema) if schema not in (None, "") else "public", str(table_name)))
+        refs.append((str(_contract_physical_schema(item) or "public"), str(table_name)))
     return list(dict.fromkeys(refs))
 
 
-def _alembic_script_heads(config: Any) -> list[str]:
-    try:
-        from alembic.script import ScriptDirectory
-    except ImportError as exc:
-        raise RuntimeError("Alembic is required for migration commands.") from exc
+def _assert_autogenerate_baseline_visible(
+    migration: AlembicMetaTableMigration, prepared: Any, config: Any, *, timeout: float | None
+) -> None:
+    """Judge the baseline by what is applied: the version table and the active tables."""
+    from alembic.script import ScriptDirectory
+
     with _forward_alembic_logging():
-        return [str(head) for head in ScriptDirectory.from_config(config).get_heads()]
-
-
-def _assert_autogenerate_baseline_visible(prepared: Any, config: Any) -> None:
-    script_heads = _alembic_script_heads(config)
+        script = ScriptDirectory.from_config(config)
+        script_heads = script.get_heads()
     if not script_heads:
         _emit_status("No existing Alembic heads; allowing initial autogenerate baseline.")
         return
 
-    table_refs = _prepared_physical_table_refs(prepared)
-    if not table_refs:
-        _emit_status(
-            "No provider physical table names were available for autogenerate "
-            "baseline visibility check."
-        )
-        return
+    active = _active_table_refs(prepared, timeout=timeout)
 
     from sqlalchemy import inspect
 
     from metatables.migrations.connection import migration_engine
+    from metatables.migrations.runner import _heads
 
     visible, missing = [], []
     with migration_engine(config) as engine, engine.connect() as connection:
+        applied = _heads(connection, migration, config)
         inspector = inspect(connection)
-        for schema, table_name in table_refs:
-            if schema in (None, "public"):
+        for schema, table_name in active:
+            if schema == "public":
                 schema = None if connection.dialect.name in {"sqlite", "mysql"} else config.attributes.get("metatables_default_schema") or schema
             (visible if inspector.has_table(table_name, schema=schema) else missing).append((schema, table_name))
 
-    if visible:
+    # The condition Alembic autogenerates on, checked before anything is reserved.
+    if set(script.get_revisions(applied)) != set(script.get_revisions("heads")):
+        reason = (
+            f"its version table {migration.version_table} is at {','.join(applied) or '<none>'}, "
+            f"not at {','.join(script_heads)}"
+        )
+    elif missing and not visible:
+        sample = ",".join(_format_table_ref(ref) for ref in missing[:5])
+        reason = f"the migration connection sees none of its active tables ({sample})"
+    else:
         _emit_status(
             "Alembic autogenerate baseline is visible "
             f"existing_tables={len(visible)} missing_tables={len(missing)}."
@@ -562,21 +572,16 @@ def _assert_autogenerate_baseline_visible(prepared: Any, config: Any) -> None:
         if missing:
             sample = ",".join(_format_table_ref(ref) for ref in missing[:5])
             _emit_status(
-                "Some provider physical tables were not visible during preflight; "
-                f"Alembic may treat them as new if they are not intentional additions. "
-                f"sample={sample}"
+                "Some active provider tables were not visible during preflight; "
+                f"Alembic treats them as new where models still declare them. sample={sample}"
             )
         return
 
-    sample = ",".join(_format_table_ref(ref) for ref in table_refs[:5])
     raise RuntimeError(
-        "Refusing to autogenerate a migration because this provider already has "
-        f"Alembic head(s) {','.join(script_heads)}, but the migration "
-        "connection cannot see any provider physical tables. Alembic would emit a "
-        "duplicate initial create-all migration instead of a schema diff. Apply the "
-        "existing baseline with `metatables migrations upgrade ... head`, or fix "
-        "the migration connection/table visibility before running revision "
-        f"again. checked_sample={sample}"
+        f"Refusing to autogenerate for provider {migration.migration_provider_key}: {reason}. "
+        "A schema diff needs the applied baseline. Apply the existing revisions with "
+        "`metatables migrations upgrade ... head`, or fix the migration connection/table "
+        "visibility before running revision again."
     )
 
 
