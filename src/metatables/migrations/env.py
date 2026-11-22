@@ -45,6 +45,8 @@ def run_mainsequence_alembic_env(
 
     def include_name(name: str | None, type_: str, parent_names: dict[str, Any]) -> bool:
         if type_ == "schema":
+            # Alembic asks about schemas first, and only to autogenerate.
+            migration_provider().require_autogenerate_target()
             return schema_is_included(name)
         schema_name = parent_names.get("schema_name") if parent_names else None
         if not schema_is_included(schema_name):
