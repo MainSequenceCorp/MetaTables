@@ -253,6 +253,11 @@ table in it; a table's role for a caller is the strongest across its namespaces.
    existing revisions and reports `physical_table_missing` for the tables still to
    author; run `revision` again to create them.
 
+Do not call `commit()` or `rollback()` on the connection inside a revision. Its own
+commit cannot be undone when the run later fails, and its own rollback fails the
+migration without recording the revision. Use `op.get_bind().begin_nested()` to
+recover from an error.
+
 Use `--source-root` and `--code-repository-root` when the application does not
 use the default `src/` layout. Keep applied revisions immutable; add a new
 revision for every later schema change.

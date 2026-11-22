@@ -34,6 +34,7 @@ def run_mainsequence_alembic_env(
     """Run the MetaTables-owned Alembic environment for a MetaTable migration provider."""
 
     from alembic import context
+    from sqlalchemy import event
 
     from metatables.migrations import apply_mainsequence_migration_role
     from metatables.migrations.connection import migration_engine, require_default_schema_session
@@ -107,6 +108,27 @@ def run_mainsequence_alembic_env(
             return "sa.Text()"
         return _render_postgresql_type(obj, autogen_context)
 
+    rollbacks: list[Any] = []
+
+    def record_rollback(connection) -> None:
+        rollbacks.append(connection)
+
+    def settle_revision_transaction(*, ctx, step, **_kwargs) -> None:
+        # Alembic calls this after it writes each revision's version row. That row must
+        # not be committed for work the revision rolled back.
+        if rollbacks:
+            ctx.connection.rollback()
+            raise RuntimeError(
+                f"Revision {step.up_revision_id} rolled back the migration transaction, "
+                "discarding its uncommitted work, so it is not recorded. To recover from an "
+                "error inside a revision, use op.get_bind().begin_nested()."
+            )
+        # A revision's own commit() ends the transaction Alembic began, on any dialect.
+        # What follows, this version row included, would be rolled back on close. Hand
+        # Alembic that transaction, as its autocommit_block does, to commit or roll back.
+        if ctx._transaction is not None and not ctx._transaction.is_active:
+            ctx._transaction = ctx.connection.get_transaction()
+
     def configure_kwargs(connection=None) -> dict[str, Any]:
         migration = migration_provider()
         return {
@@ -122,6 +144,7 @@ def run_mainsequence_alembic_env(
             # Generated revisions alter tables in batch blocks: plain ALTERs on
             # PostgreSQL, copy-and-swap on the local SQLite runtime.
             "render_as_batch": True,
+            "on_version_apply": settle_revision_transaction,
             AUTO_BATCH_OPTION: connection is not None and connection.dialect.name == "sqlite",
             # One transaction for every revision and the key check, where DDL can roll back
             # (#128). None keeps Alembic's default for the dialect.
@@ -133,17 +156,14 @@ def run_mainsequence_alembic_env(
         }
 
     def run(connection) -> None:
-        owns_transaction = not connection.in_transaction() and connection.get_execution_options().get(
-            TRANSACTIONAL_DDL_OPTION
-        )
-        with context.begin_transaction():
-            context.run_migrations()
-            if connection.dialect.name == "sqlite":
-                check_foreign_keys(connection)
-        if owns_transaction and connection.in_transaction():
-            # A revision that committed by itself ended Alembic's transaction. What ran
-            # after it passed the check and would otherwise be rolled back on close.
-            connection.commit()
+        event.listen(connection, "rollback", record_rollback)
+        try:
+            with context.begin_transaction():
+                context.run_migrations()
+                if connection.dialect.name == "sqlite":
+                    check_foreign_keys(connection)
+        finally:
+            event.remove(connection, "rollback", record_rollback)
 
     def run_migrations_offline() -> None:
         context.configure(

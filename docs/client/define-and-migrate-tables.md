@@ -106,6 +106,13 @@ the history, that upgrade applies the existing revisions and then reports
 `physical_table_missing` for the tables still to author; the next `revision` creates
 them.
 
+Leave the transaction to Alembic inside a revision. On every engine, what a revision
+commits itself stays committed if the run later fails; on success the work and version
+rows after that commit are committed too. A revision that rolls back the transaction,
+with `op.get_bind().rollback()` or a session's `rollback()`, fails and is not recorded.
+To recover from an error inside a revision, use a savepoint from
+`op.get_bind().begin_nested()`.
+
 For local work, initialize the runtime explicitly and select its API connection:
 
 ```bash
