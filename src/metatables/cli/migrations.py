@@ -818,6 +818,13 @@ def revision(
 
     command = _load_alembic_command("revision")
     migration = _load_migration(provider)
+    if autogenerate:
+        # Before anything is reserved in the catalog or connected to.
+        try:
+            migration.require_autogenerate_target()
+        except RuntimeError as exc:
+            _emit_status(str(exc))
+            raise typer.Exit(1) from exc
     resolved_message = (message or "").strip() or "migration"
     alembic_output = _AlembicOutput()
     resolved_rev_id = rev_id or _next_sequential_revision_id(

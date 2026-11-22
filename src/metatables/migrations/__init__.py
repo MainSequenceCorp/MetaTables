@@ -479,17 +479,29 @@ class AlembicMetaTableMigration:
             )
         return None
 
+    def require_autogenerate_target(self) -> None:
+        """Refuse to autogenerate from an empty target, unless a name hook declares the scope."""
+        if self.include_name_hook is None and not _metadata_tables(self.target_metadata):
+            raise RuntimeError(
+                f"Refusing to autogenerate for provider {self.migration_provider_key}: its "
+                "target_metadata holds no table. Import or define its models before authoring. "
+                "Models on another declarative base need that base's metadata as the target, or "
+                "metadata_for_models(models). For a revision written by hand, such as the drop "
+                "of the provider's last table, use --no-autogenerate."
+            )
+
     def include_name(self, name: str | None, type_: str, parent_names: dict[str, Any]) -> bool:
         if self.include_name_hook is not None:
             return bool(self.include_name_hook(name, type_, parent_names))
         if type_ != "table":
             return True
-        target_tables = set(_metadata_table_names(self.target_metadata))
-        if not target_tables:
-            return True
         schema = parent_names.get("schema_name") if parent_names else None
-        qualified_name = f"{schema}.{name}" if schema else str(name)
-        return str(name) in target_tables or qualified_name in target_tables
+        # Alembic passes no schema for the default one, which the target may also name, so
+        # only the name can be matched there. include_object excludes any namesake.
+        return any(
+            table.name == name and schema in (None, table.schema)
+            for table in _metadata_tables(self.target_metadata)
+        )
 
     def include_object(
         self,
@@ -499,6 +511,10 @@ class AlembicMetaTableMigration:
         reflected: bool,
         compare_to: Any,
     ) -> bool:
+        if self.include_name_hook is None and type_ == "table" and reflected and compare_to is None:
+            # Alembic found no target table with this schema and name, so it would write a
+            # drop_table. The table is not this provider's to drop (MetaTables #125).
+            return False
         if self.include_object_hook is not None:
             return bool(self.include_object_hook(object_, name, type_, reflected, compare_to))
         return self.include_name(name, type_, {"schema_name": getattr(object_, "schema", None)})
@@ -1410,20 +1426,9 @@ def _code_repository_package_name(*, cwd: str | pathlib.Path | None = None) -> s
     return package_name or None
 
 
-def _metadata_table_names(target_metadata: Any) -> list[str]:
+def _metadata_tables(target_metadata: Any) -> list[Any]:
     tables = getattr(target_metadata, "tables", None)
-    if tables is None:
-        return []
-    names: list[str] = []
-    for key, table in tables.items():
-        for candidate in (
-            key,
-            getattr(table, "fullname", None),
-            getattr(table, "name", None),
-        ):
-            if candidate not in (None, ""):
-                names.append(str(candidate))
-    return list(dict.fromkeys(names))
+    return [] if tables is None else list(tables.values())
 
 
 def _normalize_provider_default_schemas(models: Sequence[type[Any]]) -> None:
