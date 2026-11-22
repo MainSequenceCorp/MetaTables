@@ -233,7 +233,7 @@ DEFAULTS = {
 
 
 @pytest.mark.parametrize("kind, default, expected", DEFAULTS.values(), ids=DEFAULTS)
-def test_a_server_default_is_postgresql_in_both_directions(application, kind, default, expected):
+def test_a_server_default_is_hosted_sql_in_both_directions(application, kind, default, expected):
     column = lambda: sa.Column("value", kind, server_default=default)  # noqa: E731
     application.author(column())
     assert f"DEFAULT {expected}" in application.on_postgresql()
@@ -278,7 +278,7 @@ def predicate_columns():
 
 
 @pytest.mark.parametrize("condition, expected", PREDICATES.values(), ids=PREDICATES)
-def test_a_partial_index_is_postgresql_in_both_directions(application, condition, expected):
+def test_a_partial_index_is_hosted_sql_in_both_directions(application, condition, expected):
     def items():
         table = sa.Table("thing", sa.MetaData(), *predicate_columns())
         where = condition(table)
@@ -306,7 +306,7 @@ def test_a_partial_index_is_postgresql_in_both_directions(application, condition
     [PREDICATES["is-true"], PREDICATES["negated"], PREDICATES["distinct"]],
     ids=["is-true", "negated", "distinct"],
 )
-def test_a_check_constraint_is_postgresql(application, condition, expected):
+def test_a_check_constraint_is_hosted_sql(application, condition, expected):
     table = sa.Table("thing", sa.MetaData(), *predicate_columns())
     check = sa.CheckConstraint(str(expected), name="thing_check")
     check.sqltext = condition(table)
@@ -624,7 +624,7 @@ def test_the_authoring_dialect_does_not_change_the_revision():
     assert rendered("sqlite") == rendered("postgresql")
 
 
-def test_an_expression_index_is_postgresql_and_applies_on_sqlite(application):
+def test_an_expression_index_is_hosted_sql_and_applies_on_sqlite(application):
     table = sa.Table("thing", sa.MetaData(), sa.Column("number", sa.Integer))
     expression = sa.cast(table.c.number, sa.Double)
     application.author(sa.Column("number", sa.Integer), sa.Index("thing_cast", sa.text("number")))
@@ -716,7 +716,7 @@ CONSTRAINT_CHANGES = {
 @pytest.mark.parametrize(
     "before, after, upgrade, downgrade", CONSTRAINT_CHANGES.values(), ids=CONSTRAINT_CHANGES
 )
-def test_an_unnamed_constraint_has_postgresqls_name(application, before, after, upgrade, downgrade):
+def test_an_unnamed_constraint_has_its_hosted_name(application, before, after, upgrade, downgrade):
     application.author(*before())
     application.apply()
     application.author(*after())
@@ -762,7 +762,7 @@ def test_a_constraint_written_unnamed_is_named_when_sqlite_applies_it(applicatio
         ("t" * 70, ["c" * 70], "fkey", "t" * 29 + "_" + "c" * 28 + "_fkey"),
     ],
 )
-def test_the_name_is_truncated_as_postgresql_truncates_it(table, columns, suffix, expected):
+def test_the_default_name_is_truncated_as_hosted(table, columns, suffix, expected):
     from metatables.migrations.sqlite import postgresql_constraint_name
 
     assert len(expected) == 63 or len(table) < 63
