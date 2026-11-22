@@ -269,6 +269,17 @@ migration never needs the Secret. Changing a column between `String` and
 catalog's mark, and the application re-encrypts or decrypts existing rows itself.
 See the [contracts skill](../metatables-meta-tables/SKILL.md#secrets-in-columns-application-encrypted-columns).
 
+## Retire a table
+
+A plain `delete()` of an Alembic-managed table answers 409. Retire it through its
+provider: remove the model from the registry and the metadata, write the
+`op.drop_table` in a `--no-autogenerate` revision, and upgrade. Use
+`delete_with_cascade(confirm_cascade_delete=True, override_schema_management_protection=True)`
+only for a teardown the user confirmed, after
+`get_impact(action="drop_table", override_schema_management_protection=True)`: it
+also deletes the referencing tables, changes one runtime only and writes no revision.
+See "Retire a table" in `docs/client/define-and-migrate-tables.md`.
+
 ## Provider placement
 
 The application decides where its provider lives. The module name, however,
