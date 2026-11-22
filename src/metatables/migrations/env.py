@@ -4,6 +4,28 @@ from collections.abc import Callable
 from typing import Any
 
 
+def _render_postgresql_type(type_: Any, autogen_context: Any) -> str | bool:
+    """Render a PostgreSQL type as Alembic does on PostgreSQL, whatever dialect authors (#129).
+
+    Only Alembic's PostgreSQL implementation qualifies a subtype, such as JSONB's
+    ``astext_type``; another dialect writes its bare ``repr``, which is not imported.
+    """
+    from alembic.autogenerate.render import _repr_type
+    from alembic.ddl.postgresql import PostgresqlImpl
+    from sqlalchemy.dialects import postgresql
+
+    impl = PostgresqlImpl(postgresql.dialect(), None, False, None, None, {})
+    rendered = impl.render_type(type_, autogen_context)
+    if not rendered:
+        return False
+    autogen_context.imports.add("from sqlalchemy.dialects import postgresql")
+    # A type that render_item answers for skips Alembic's variant rendering.
+    for dialect, variant in sorted(type_._variant_mapping.items()):
+        variant_code = _repr_type(variant, autogen_context, _skip_variants=True)
+        rendered += f".with_variant({variant_code}, {dialect!r})"
+    return rendered
+
+
 def run_mainsequence_alembic_env(
     *,
     default_provider: Any | None = None,
@@ -79,9 +101,11 @@ def run_mainsequence_alembic_env(
         # never needs the client's type or its Secret.
         from metatables.encryption import EncryptedString
 
-        if type_ == "type" and isinstance(obj, EncryptedString):
+        if type_ != "type":
+            return False
+        if isinstance(obj, EncryptedString):
             return "sa.Text()"
-        return False
+        return _render_postgresql_type(obj, autogen_context)
 
     def configure_kwargs(connection=None) -> dict[str, Any]:
         migration = migration_provider()
