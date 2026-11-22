@@ -235,41 +235,60 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
                 # Fallback if TimeIndexTableUpdater is not in the MRO.
                 classes_to_inspect = [self.__class__]
 
+            def _name_positional_arguments() -> dict[str, Any]:
+                # Only the signature that was called receives the positional arguments; the
+                # others see them by name (MetaTables #130). What it takes as *args goes on
+                # to the next constructor's parameters, as a pass-through would hand it.
+                named: dict[str, Any] = {}
+                remaining = list(args)
+                for candidate in mro[mro.index(cls) : mro.index(TimeIndexTableUpdater) + 1]:
+                    if not remaining:
+                        break
+                    if "__init__" not in candidate.__dict__:
+                        continue
+                    for param in inspect.signature(candidate.__init__).parameters.values():
+                        if not remaining:
+                            break
+                        if param.name == "self" or param.name in named:
+                            continue
+                        if param.kind in (
+                            inspect.Parameter.POSITIONAL_ONLY,
+                            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        ):
+                            # At the base, *args counts only if it really was passed through.
+                            if candidate is TimeIndexTableUpdater and (
+                                getattr(self, param.name, None) is not remaining[0]
+                            ):
+                                break
+                            named[param.name] = remaining.pop(0)
+                return named
+
+            positional_by_name = _name_positional_arguments()
+            arguments_by_name = {**positional_by_name, **kwargs}
+
             def _bind_supported_arguments(sig: inspect.Signature) -> inspect.BoundArguments:
-                remaining_args = list(args)
-                positional_args: list[Any] = []
-                consumed_positionally: set[str] = set()
+                positional_only: dict[str, Any] = {}
                 accepts_var_keyword = False
 
                 for param in sig.parameters.values():
                     if param.name == "self":
                         continue
 
-                    if param.kind in (
-                        inspect.Parameter.POSITIONAL_ONLY,
-                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    ):
-                        if remaining_args:
-                            positional_args.append(remaining_args.pop(0))
-                            consumed_positionally.add(param.name)
-                    elif param.kind == inspect.Parameter.VAR_POSITIONAL:
-                        positional_args.extend(remaining_args)
-                        remaining_args.clear()
+                    if param.kind == inspect.Parameter.POSITIONAL_ONLY:
+                        if param.name in positional_by_name:
+                            positional_only[param.name] = positional_by_name[param.name]
                     elif param.kind == inspect.Parameter.VAR_KEYWORD:
                         accepts_var_keyword = True
 
                 filtered_kwargs: dict[str, Any] = {}
                 extra_kwargs: dict[str, Any] = {}
 
-                for key, value in kwargs.items():
+                for key, value in arguments_by_name.items():
                     param = sig.parameters.get(key)
 
                     if param is None:
                         if accepts_var_keyword:
                             extra_kwargs[key] = value
-                        continue
-
-                    if key in consumed_positionally:
                         continue
 
                     if param.kind in (
@@ -283,7 +302,9 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
                 if accepts_var_keyword:
                     filtered_kwargs.update(extra_kwargs)
 
-                return sig.bind_partial(self, *positional_args, **filtered_kwargs)
+                bound = sig.bind_partial(self, **filtered_kwargs)
+                bound.arguments.update(positional_only)
+                return bound
 
             for cls_to_inspect in classes_to_inspect:
                 # Only inspect the __init__ defined on the class itself.

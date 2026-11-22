@@ -38,6 +38,14 @@ non-configuration constants. A field excluded with
 source/dependency selection. An explicit hash namespace isolates an experiment's
 producer identity, but does not isolate the physical output table or its rows.
 
+Constructor arguments give the same hash by position and by keyword. Before 0.1.74
+they could differ when a class stood between `TimeIndexTableUpdater` and the producer,
+with or without its own `__init__`, and named or ordered its parameters differently,
+or when a constructor passed `*args` through. A producer of that shape that is
+constructed with positional arguments gets its keyword hash from 0.1.74, so its next
+run starts a new update record, once, and so does each producer whose hash includes
+it as a dependency. The old records stay. Other producers keep their hashes.
+
 ## Dependencies and execution state
 
 Return dependencies deterministically from `dependencies()`. Updater dependencies
