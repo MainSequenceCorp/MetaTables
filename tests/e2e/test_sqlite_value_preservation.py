@@ -162,3 +162,99 @@ def test_a_numeric_or_text_conversion_still_converts(application, before, after,
     application.author(sa.Column("value", after))
     application.migrate()
     assert application.execute("SELECT value FROM thing") == [(stored,)]
+
+
+REBUILT = {
+    "expression": "CREATE UNIQUE INDEX kept ON thing (lower(name))",
+    "descending": "CREATE INDEX kept ON thing (number DESC)",
+    "collated": "CREATE INDEX kept ON thing (name COLLATE NOCASE)",
+    "predicate-on-two-lines": (
+        "CREATE UNIQUE INDEX kept ON thing (number)\n WHERE number > 0\n AND name IS NOT NULL"
+    ),
+    "trigger": "CREATE TRIGGER kept AFTER INSERT ON thing BEGIN SELECT 1; END",
+}
+
+
+@pytest.mark.parametrize("sql", REBUILT.values(), ids=REBUILT)
+def test_a_rebuild_keeps_indexes_and_triggers_as_they_were(application, tmp_path, sql):
+    columns = lambda: (sa.Column("name", sa.Text), sa.Column("number", sa.Integer))  # noqa: E731
+    application.author(*columns())
+    application.migrate()
+    application.execute(sql)
+    folder = tmp_path / "src" / PACKAGE / "migrations" / "versions" / PACKAGE
+    (folder / "0002_default.py").write_text(
+        'from alembic import op\nrevision = "0002"\ndown_revision = "0001"\n'
+        "branch_labels = depends_on = None\n"
+        "def upgrade():\n"
+        '    op.alter_column("thing", "name", server_default="x")\n'
+        "def downgrade():\n    pass\n"
+    )
+    application.migrate()
+    assert application.execute("SELECT sql FROM sqlite_master WHERE name = 'kept'") == [(sql,)]
+
+
+def test_a_rebuild_follows_a_renamed_column_into_an_index(application, tmp_path):
+    application.author(sa.Column("name", sa.Text))
+    application.migrate()
+    application.execute("CREATE UNIQUE INDEX kept ON thing (lower(name))")
+    folder = tmp_path / "src" / PACKAGE / "migrations" / "versions" / PACKAGE
+    (folder / "0002_rename.py").write_text(
+        'from alembic import op\nrevision = "0002"\ndown_revision = "0001"\n'
+        "branch_labels = depends_on = None\n"
+        "def upgrade():\n"
+        '    op.alter_column("thing", "name", new_column_name="title")\n'
+        "def downgrade():\n    pass\n"
+    )
+    application.migrate()
+    [(sql,)] = application.execute("SELECT sql FROM sqlite_master WHERE name = 'kept'")
+    assert "title" in sql and "lower" in sql
+
+
+def test_a_rebuild_drops_an_index_with_its_column(application):
+    application.author(sa.Column("name", sa.Text))
+    application.migrate()
+    application.execute("CREATE UNIQUE INDEX kept ON thing (lower(name))")
+    application.author()
+    application.migrate()
+    assert application.execute("SELECT sql FROM sqlite_master WHERE name = 'kept'") == []
+
+
+CHECKED = {
+    "kept": ("number >= 0", '"number", server_default="1"', "number >= 0"),
+    "with-a-colon": ("name <> '12 :30'", '"number", server_default="1"', "name <> '12 :30'"),
+    "renamed": ("number >= 0", '"number", new_column_name="amount"', '"amount" >= 0'),
+    "retyped": ("number >= 0", '"number", type_=sa.BigInteger()', "number >= 0"),
+}
+
+
+@pytest.mark.parametrize("check, change, expected", CHECKED.values(), ids=CHECKED)
+def test_a_rebuild_keeps_an_unnamed_check(application, tmp_path, check, change, expected):
+    application.author(sa.Column("other", sa.Integer))
+    application.migrate()
+    application.execute("DROP TABLE thing")
+    application.execute(
+        f"CREATE TABLE thing (id INTEGER PRIMARY KEY, number INTEGER, name TEXT, CHECK ({check}))"
+    )
+    folder = tmp_path / "src" / PACKAGE / "migrations" / "versions" / PACKAGE
+    (folder / "0002_change.py").write_text(
+        'import sqlalchemy as sa\nfrom alembic import op\nrevision = "0002"\n'
+        'down_revision = "0001"\nbranch_labels = depends_on = None\n'
+        f'def upgrade():\n    op.alter_column("thing", {change})\n'
+        "def downgrade():\n    pass\n"
+    )
+    application.migrate()
+    [(sql,)] = application.execute("SELECT sql FROM sqlite_master WHERE name = 'thing'")
+    assert f"CHECK ({expected})" in sql
+
+
+def test_a_rebuild_drops_an_unnamed_check_with_its_column(application):
+    application.author(sa.Column("other", sa.Integer))
+    application.migrate()
+    application.execute("DROP TABLE thing")
+    application.execute(
+        "CREATE TABLE thing (id INTEGER PRIMARY KEY, other INTEGER, gone INTEGER, CHECK (gone >= 0))"
+    )
+    application.author(sa.Column("other", sa.Integer))
+    application.migrate()
+    [(sql,)] = application.execute("SELECT sql FROM sqlite_master WHERE name = 'thing'")
+    assert "gone" not in sql

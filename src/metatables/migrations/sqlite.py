@@ -8,7 +8,11 @@ and other dialects keep Alembic's own implementations.
 
 from __future__ import annotations
 
+import re
+
 from alembic.operations import BatchOperations, Operations, ops
+from alembic.operations.batch import BatchOperationsImpl
+from sqlalchemy import CheckConstraint, inspect, literal_column
 from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import UUID
@@ -54,6 +58,81 @@ def preserve_columns(impl) -> None:
     # A rebuild copies each value as it is, and the new column's affinity converts what it
     # can without loss. CAST does not: it turns '2026-11-22' AS DATE into 2026 (#135).
     impl.cast_for_batch_migrate = lambda existing, existing_transfer, new_type: None
+
+
+_LITERAL_OR_NAME = re.compile(r"'(?:[^']|'')*'|(?:\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\w+)(?!\s*\()")
+
+
+def _follow_renames(sql, renamed, quote):
+    """``sql`` with renamed columns followed, and the names it uses."""
+    names = set()
+
+    def follow(match):
+        word = match[0]
+        if word.startswith("'"):
+            return word
+        column = word.strip('"`[]')
+        names.add(column)
+        return quote(renamed[column]) if column in renamed else word
+
+    return _LITERAL_OR_NAME.sub(follow, sql), names
+
+
+def _keeping_dependents(flush):
+    def run(batch):
+        migration = batch.operations.migration_context
+        if (
+            migration.as_sql
+            or not migration.opts.get(AUTO_BATCH_OPTION)
+            or batch.schema not in (None, "public", "main")
+            or not batch._should_recreate()
+        ):
+            return flush(batch)
+        connection = migration.connection
+        kept = connection.exec_driver_sql(
+            "SELECT type, name, sql FROM sqlite_master "
+            "WHERE type IN ('index', 'trigger') AND sql IS NOT NULL AND tbl_name = ?",
+            (batch.table_name,),
+        ).all()
+        replaced, dropped, retyped, renamed = set(), set(), set(), {}
+        for operation, arguments, options in batch.batch:
+            if operation in ("create_index", "drop_index"):
+                replaced.add(arguments[0].name)
+            elif operation == "drop_column":
+                dropped.add(arguments[1].name)
+            elif operation == "alter_column":
+                if options.get("name"):
+                    renamed[arguments[1]] = options["name"]
+                if options.get("type_") is not None:
+                    retyped.add(arguments[1])
+        quote = connection.dialect.identifier_preparer.quote_identifier
+        # Alembic leaves unnamed checks out of a rebuild, unable to tell one that a Boolean or
+        # Enum type made (column IN (...)). Only that one goes, with its type (#135).
+        if not any(isinstance(item, CheckConstraint) for item in batch.table_args):
+            for check in inspect(connection).get_check_constraints(batch.table_name):
+                if check["name"]:
+                    continue
+                body, names = _follow_renames(check["sqltext"], renamed, quote)
+                of_its_type = names & retyped and re.match(r"\W*\w+\W+IN\s*\(", check["sqltext"], re.I)
+                if not (names & dropped or of_its_type):
+                    batch.table_args = (*batch.table_args, CheckConstraint(literal_column(body)))
+        flush(batch)
+        for kind, name, sql in kept:
+            if kind == "index" and name in replaced:
+                continue
+            start = sql.find("(") if kind == "index" else sql.upper().find(" ON ")
+            body, names = _follow_renames(sql[start:], renamed, quote)
+            if kind == "index" and names & dropped:
+                continue  # It goes with its column, as on PostgreSQL.
+            # Reflection loses expressions, DESC, collations, a predicate's later lines and
+            # triggers; what it created in their place would be another index (#135).
+            connection.exec_driver_sql(f"DROP {kind.upper()} IF EXISTS {quote(name)}")
+            connection.exec_driver_sql(sql[:start] + body)
+
+    return run
+
+
+BatchOperationsImpl.flush = _keeping_dependents(BatchOperationsImpl.flush)
 
 
 def _table(operation):
