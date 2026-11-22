@@ -15,7 +15,11 @@ def run_mainsequence_alembic_env(
 
     from metatables.migrations import apply_mainsequence_migration_role
     from metatables.migrations.connection import migration_engine, require_default_schema_session
-    from metatables.migrations.sqlite import AUTO_BATCH_OPTION, check_foreign_keys
+    from metatables.migrations.sqlite import (
+        AUTO_BATCH_OPTION,
+        TRANSACTIONAL_DDL_OPTION,
+        check_foreign_keys,
+    )
 
     def migration_provider() -> Any:
         provider = context.config.attributes.get("mainsequence_migration_provider")
@@ -95,13 +99,27 @@ def run_mainsequence_alembic_env(
             # PostgreSQL, copy-and-swap on the local SQLite runtime.
             "render_as_batch": True,
             AUTO_BATCH_OPTION: connection is not None and connection.dialect.name == "sqlite",
+            # One transaction for every revision and the key check, where DDL can roll back
+            # (#128). None keeps Alembic's default for the dialect.
+            "transactional_ddl": (
+                connection.get_execution_options().get(TRANSACTIONAL_DDL_OPTION)
+                if connection is not None
+                else None
+            ),
         }
 
     def run(connection) -> None:
+        owns_transaction = not connection.in_transaction() and connection.get_execution_options().get(
+            TRANSACTIONAL_DDL_OPTION
+        )
         with context.begin_transaction():
             context.run_migrations()
             if connection.dialect.name == "sqlite":
                 check_foreign_keys(connection)
+        if owns_transaction and connection.in_transaction():
+            # A revision that committed by itself ended Alembic's transaction. What ran
+            # after it passed the check and would otherwise be rolled back on close.
+            connection.commit()
 
     def run_migrations_offline() -> None:
         context.configure(
