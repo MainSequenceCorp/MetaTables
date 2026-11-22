@@ -148,8 +148,25 @@ loss, so a value that does not fit the new type stays as written instead of beco
 checks as they were written, following a renamed column as SQLite's `RENAME COLUMN`
 does; an index or check goes with a column it uses that is dropped. A trigger that
 uses a dropped column, and a constraint added under a name already taken, fail the
-migration instead: drop or rewrite that first. Before 0.1.75 a rebuild truncated `UUID`, date and time values, dropped
-expression indexes and triggers, and shortened some partial-index predicates
+migration instead: drop or rewrite that first.
+
+A rebuild keeps a column's `COLLATE`, `AUTOINCREMENT` and the last id it gave out,
+inline `UNIQUE` constraints, foreign-key actions, generated columns, and the exact SQL
+of defaults and checks, colons included. An unnamed `IN` check goes only with a Boolean
+or Enum type that made it. A single integer key stays `INTEGER`, which is 64 bits on
+SQLite and is what numbers new rows, when a revision widens it. Views and other tables'
+triggers keep working. A revision that only renames a column renames it in place.
+
+What a rebuild cannot keep fails the migration before the table changes: an
+`ON CONFLICT` clause, `COLLATE` inside a key or unique constraint, an inline
+`DEFERRABLE` key, `AUTOINCREMENT` on a key that is also a foreign key, two foreign keys
+that differ only in their action, and a dropped or batch-renamed column that a view or
+another table's trigger uses. Write that change as SQL in the revision, branched on the
+dialect.
+
+Before 0.1.75 a rebuild truncated `UUID`, date and time values, dropped expression
+indexes, triggers and the attributes above, rewrote a default or check such as
+`'{"a":1}'` to `'{"a"NULL}'`, and shortened some partial-index predicates
 ([#135](https://github.com/mainsequence-projects/MetaTables/issues/135)). Values
 already truncated cannot be recovered from that database, and an index already lost
 has to be created again there.

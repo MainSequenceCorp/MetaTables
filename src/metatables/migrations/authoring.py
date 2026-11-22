@@ -23,6 +23,7 @@ from sqlalchemy.exc import CompileError
 
 from .history import POSTGRESQL, RevisionHistory
 from .sqlite import unnamed_constraint_name
+from .table_definition import escaped, verbatim
 
 _POSTGRESQL = PostgresqlImpl(POSTGRESQL, None, False, None, None, {})
 _SQLITE = SQLiteImpl(sqlite.dialect(), None, False, None, None, {})
@@ -69,22 +70,25 @@ def render_for_both_dialects(migration_context: Any) -> None:
             return None
 
     def render(expression, **options):
+        # An index's expression is written as literal_column(), everything else as text().
+        written = str if options.get("is_index") else escaped
+        expression = verbatim(expression)
         if isinstance(expression, _DeclaredSQL):
             on_postgresql, on_sqlite = expression.on_postgresql, expression.on_sqlite
         else:
             on_postgresql = compiled(_POSTGRESQL, expression, **options)
             if on_postgresql is None:
-                return native(expression, **options)
+                return written(native(expression, **options))
             on_sqlite = compiled(_SQLITE, expression, **options)
             # No SQLite form, or one that kept a placeholder (IS DISTINCT FROM): SQLite
             # runs PostgreSQL's or has none.
             if on_sqlite is None or ("?" in on_sqlite and "?" not in on_postgresql):
-                return on_postgresql
+                return written(on_postgresql)
         if on_sqlite == f"({on_postgresql})":
-            return on_sqlite  # SQLite needs the parentheses and PostgreSQL accepts them
+            return written(on_sqlite)  # SQLite needs the parentheses and PostgreSQL accepts them
         if on_sqlite == on_postgresql or on_postgresql == f"({on_sqlite})":
-            return on_postgresql
-        return _SQLPerDialect(on_postgresql, on_sqlite, prefix)
+            return written(on_postgresql)
+        return _SQLPerDialect(written(on_postgresql), written(on_sqlite), prefix)
 
     impl.render_ddl_sql_expr = render
 
@@ -232,6 +236,11 @@ class SQLiteAuthoring:
         table = inspected.table.name
         declared = self.history.column(inspected.table.schema, table, inspected.name)
         if declared is None:
+            if _is_integer_key(inspected) and _is_integer(model_type):
+                altered = self.history.altered_type(inspected.table.schema, table, inspected.name)
+                if altered is not None and _is_integer(altered):
+                    if altered.compile(POSTGRESQL) == model_type.compile(POSTGRESQL):
+                        return False  # a revision already changed it
             try:
                 on_sqlite = inspected.type.compile(dialect=_SQLITE.dialect).upper()
                 # SQLite cannot show a change between types it stores alike: to or from JSONB,
@@ -250,7 +259,9 @@ class SQLiteAuthoring:
             )
         except CompileError:
             return None
-        return True if changed else None
+        if changed:
+            return True
+        return False if _is_integer_key(inspected) and _is_integer(declared.type) else None
 
     def restore_previous_state(self, script: ops.MigrationScript) -> None:
         if self._not_comparable:
@@ -387,6 +398,20 @@ class SQLiteAuthoring:
             **{key: value for key, value in declared.kw.items() if not key.startswith("sqlite_")},
             **{key: value for key, value in operation.kw.items() if key.startswith("sqlite_")},
         }
+
+
+def _is_integer(type_: Any) -> bool:
+    return type_._type_affinity is sa.Integer
+
+
+def _is_integer_key(column: sa.Column) -> bool:
+    """An integer key stays INTEGER on SQLite, whatever its width on PostgreSQL."""
+    return (
+        column.primary_key
+        and len(column.table.primary_key.columns) == 1
+        and _is_integer(column.type)
+        and column.type.compile(dialect=_SQLITE.dialect).upper() == "INTEGER"
+    )
 
 
 def _type_for_both(declared: Any, reflected: Any) -> Any:

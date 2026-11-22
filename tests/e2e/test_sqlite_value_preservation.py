@@ -40,6 +40,9 @@ def application(tmp_path, monkeypatch):
         def author(self, *columns):
             metadata = sa.MetaData()
             sa.Table("thing", metadata, sa.Column("id", sa.Integer, primary_key=True), *columns)
+            return self.author_from(metadata)
+
+        def author_from(self, metadata):
             self.revisions += 1
             config = alembic_config_for_provider(
                 replace(provider, target_metadata=metadata),
@@ -61,6 +64,7 @@ def application(tmp_path, monkeypatch):
                 result = connection.exec_driver_sql(sql, values)
                 return result.all() if result.returns_rows else None
 
+    Application.engine = engine
     yield Application()
     engine.dispose()
     for module in list(sys.modules):
@@ -416,3 +420,236 @@ def test_dropping_another_constraint_keeps_keys_that_share_a_default_name(applic
     )
     revise('    op.drop_constraint("named", "thing", type_="unique")\n')
     assert keys(application) == [("one", "value"), ("two", "value")]
+
+
+OTHER = '    op.alter_column("thing", "other", type_=sa.BigInteger())\n'
+VALUE = '    op.alter_column("thing", "value", existing_type=sa.String(10), type_=sa.String(20))\n'
+KEY = '    op.alter_column("thing", "id", existing_type=sa.Integer(), type_=sa.BigInteger())\n'
+BOTH = ("INSERT INTO thing (value) VALUES ('A'), ('a')",)
+UNCARRIED = {
+    "collation": ("value TEXT COLLATE NOCASE UNIQUE", OTHER, BOTH),
+    "collation-retyped": ("value VARCHAR(10) COLLATE NOCASE UNIQUE", VALUE, BOTH),
+    "sized-unique": ("value VARCHAR(5) UNIQUE", OTHER, ("INSERT INTO thing (value) VALUES ('a'), ('a')",)),
+    "unnamed-in-check": ("value VARCHAR(10), CHECK (value IN ('A', 'B'))", VALUE, BOTH),
+    "compound-check": ("value VARCHAR(10), CHECK (value IN ('A', 'a') AND other > 0)", VALUE, (
+        "INSERT INTO thing (value, other) VALUES ('A', -1)",
+    )),
+    "cascade": ("value INTEGER REFERENCES thing ON DELETE CASCADE", OTHER, (
+        "INSERT INTO thing (id) VALUES (1)",
+        "INSERT INTO thing (id, value) VALUES (2, 1)",
+        "DELETE FROM thing WHERE id = 1",
+        "SELECT count(*) FROM thing",
+    )),
+    "default-with-a-colon": ("value TEXT DEFAULT 'a :b'", OTHER, (
+        "INSERT INTO thing DEFAULT VALUES",
+        "SELECT value FROM thing",
+    )),
+    "check-with-a-colon": ("""value TEXT, CONSTRAINT named CHECK (value <> '{"a":1}')""", OTHER, (
+        """INSERT INTO thing (value) VALUES ('{"a":1}')""",
+    )),
+    "untyped": ("value", OTHER, ("INSERT INTO thing (value) VALUES (1)", "SELECT typeof(value) FROM thing")),
+    "computed": ("value INTEGER AS (other * (2 + 1)) STORED", OTHER, (
+        "INSERT INTO thing (other) VALUES (2)",
+        "SELECT value FROM thing",
+    )),
+    "integer-key": ("value TEXT", KEY, ("INSERT INTO thing (value) VALUES ('a')", "SELECT id FROM thing")),
+}
+
+
+def behavior(application, statements):
+    """What SQLite does with the statements, which are then undone."""
+    seen = []
+
+    class Undo(Exception):
+        pass
+
+    engine = application.engine
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA foreign_keys = ON")
+        connection.commit()
+        try:
+            with connection.begin():
+                for sql in statements:
+                    try:
+                        result = connection.exec_driver_sql(sql)
+                        seen.append(result.all() if result.returns_rows else None)
+                    except sa.exc.IntegrityError as error:
+                        seen.append(str(error.orig).split(":")[0])
+                raise Undo
+        except Undo:
+            pass
+        connection.exec_driver_sql("PRAGMA foreign_keys = OFF")
+    return seen
+
+
+@pytest.mark.parametrize("column, change, statements", UNCARRIED.values(), ids=UNCARRIED)
+def test_a_rebuild_keeps_what_reflection_does_not_tell(
+    application, revise, column, change, statements
+):
+    application.execute(f"CREATE TABLE thing (id INTEGER PRIMARY KEY, other INTEGER, {column})")
+    before = behavior(application, statements)
+    revise(change)
+    assert behavior(application, statements) == before
+
+
+@pytest.mark.parametrize("change", [OTHER, KEY], ids=["another-column", "the-key"])
+def test_a_rebuild_never_hands_out_an_id_again(application, revise, change):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY AUTOINCREMENT, other INTEGER)")
+    application.execute("INSERT INTO thing (id) VALUES (50)")
+    application.execute("DELETE FROM thing")
+    revise(change)
+    application.execute("INSERT INTO thing DEFAULT VALUES")
+    assert application.execute("SELECT id FROM thing") == [(51,)]
+
+
+REFUSED = {
+    "conflict-clause": ("value TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'x'", "ON CONFLICT"),
+    "collated-constraint": ("value TEXT, UNIQUE (value COLLATE NOCASE)", "COLLATE"),
+    "inline-deferrable": (
+        "value INTEGER REFERENCES thing (id) DEFERRABLE INITIALLY DEFERRED",
+        "DEFERRABLE",
+    ),
+    "ambiguous-action": (
+        "value INTEGER, FOREIGN KEY (value) REFERENCES thing (id), "
+        "FOREIGN KEY (value) REFERENCES thing (id) ON DELETE CASCADE",
+        "action",
+    ),
+}
+
+
+@pytest.mark.parametrize("column, lost", REFUSED.values(), ids=REFUSED)
+def test_a_rebuild_refuses_what_it_cannot_keep(application, revise, column, lost):
+    sql = f"CREATE TABLE thing (id INTEGER PRIMARY KEY, other INTEGER, {column})"
+    application.execute(sql)
+    with pytest.raises(RuntimeError, match=lost):
+        revise(OTHER)
+    assert application.execute("SELECT sql FROM sqlite_master WHERE name = 'thing'") == [(sql,)]
+
+
+TYPE_MADE = {
+    "boolean": ("value BOOLEAN, CHECK (value IN (0, 1))", "sa.BOOLEAN()", "sa.Integer()", "5"),
+    "enum": (
+        "value VARCHAR(1), CHECK (value IN ('a', 'b'))",
+        "sa.Enum('a', 'b', create_constraint=True)",
+        "sa.Text()",
+        "'z'",
+    ),
+    "wider-enum": (
+        "value VARCHAR(1), CHECK (value IN ('a', 'b'))",
+        "sa.VARCHAR(1)",
+        "sa.Enum('a', 'b', 'z', create_constraint=True)",
+        "'z'",
+    ),
+}
+
+
+@pytest.mark.parametrize("column, before, after, value", TYPE_MADE.values(), ids=TYPE_MADE)
+def test_a_check_a_type_made_goes_with_the_type(application, revise, column, before, after, value):
+    application.execute(f"CREATE TABLE thing (id INTEGER PRIMARY KEY, {column})")
+    revise(f'    op.alter_column("thing", "value", existing_type={before}, type_={after})\n')
+    application.execute(f"INSERT INTO thing (value) VALUES ({value})")
+
+
+@pytest.mark.parametrize(
+    "dependent",
+    [
+        "CREATE VIEW dependent AS SELECT other FROM thing",
+        "CREATE TRIGGER dependent AFTER INSERT ON log BEGIN INSERT INTO thing (other) VALUES (1); END",
+    ],
+    ids=["view", "trigger"],
+)
+def test_a_rebuild_works_under_what_uses_the_table(application, revise, dependent):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY, other INTEGER)")
+    application.execute("CREATE TABLE log (id INTEGER PRIMARY KEY)")
+    application.execute(dependent)
+    revise(OTHER)
+    assert application.execute("SELECT sql FROM sqlite_master WHERE name = 'dependent'") == [(dependent,)]
+
+
+def test_a_dropped_column_that_a_view_uses_is_refused(application, revise):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY, other INTEGER)")
+    application.execute("CREATE VIEW shown AS SELECT other FROM thing")
+    with pytest.raises(RuntimeError, match="shown"):
+        revise('    op.drop_column("thing", "other")\n')
+
+
+def test_a_rename_reaches_another_tables_key_and_a_view(application, revise):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY, code TEXT UNIQUE)")
+    application.execute("CREATE TABLE child (code TEXT REFERENCES thing (code))")
+    application.execute("CREATE VIEW shown AS SELECT code FROM thing")
+    revise('    op.alter_column("thing", "code", new_column_name="name")\n')
+    stored = dict(application.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL"))
+    assert "name" in stored["child"] and "name" in stored["shown"]
+
+
+@pytest.mark.parametrize("history", ["known", "unknown"])
+def test_a_wider_integer_key_is_authored_once(application, tmp_path, history):
+    application.author(sa.Column("other", sa.Integer))
+    if history == "unknown":
+        [first] = (tmp_path / "src" / PACKAGE / "migrations" / "versions" / PACKAGE).glob("0001*.py")
+        first.write_text(
+            first.read_text().replace(
+                "def upgrade() -> None:\n",
+                "def upgrade() -> None:\n"
+                "    if op.get_context().dialect.name != 'sqlite':\n"
+                "        raise RuntimeError('needs a database')\n",
+                1,
+            )
+        )
+        assert "needs a database" in first.read_text()
+    application.migrate()
+    metadata = lambda: sa.Table(  # noqa: E731
+        "thing",
+        sa.MetaData(),
+        sa.Column("id", sa.BigInteger, primary_key=True),
+        sa.Column("other", sa.Integer),
+    ).metadata
+    assert "BigInteger" in application.author_from(metadata())
+    application.migrate()
+    application.execute("INSERT INTO thing (other) VALUES (1)")
+    assert application.execute("SELECT id FROM thing") == [(1,)]
+    assert "alter_column" not in application.author_from(metadata())
+
+
+WITH_A_COLON = {
+    "string-default": lambda: [sa.Column("value", sa.Text, server_default='{"a":1}')],
+    "literal-default": lambda: [sa.Column("value", sa.Text, server_default=sa.literal('{"a":1}'))],
+    "text-default": lambda: [sa.Column("value", sa.Text, server_default=sa.text("""'{"a"\\:1}'"""))],
+    "check": lambda: [
+        sa.Column("value", sa.Text),
+        sa.CheckConstraint(sa.column("value") != '{"a":1}', name="named"),
+    ],
+    "predicate": lambda: [
+        sa.Column("value", sa.Text),
+        sa.Index("kept", "value", sqlite_where=sa.column("value") != '{"a":1}'),
+    ],
+    "computed": lambda: [
+        sa.Column("value", sa.Text),
+        sa.Column("marked", sa.Text, sa.Computed(sa.column("value") + '{"a":1}')),
+    ],
+}
+
+
+@pytest.mark.parametrize("case", WITH_A_COLON)
+def test_a_colon_in_sql_is_never_read_as_a_parameter(application, case):
+    declared = WITH_A_COLON[case]
+    def stored():
+        rows = application.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")
+        return any('{"a":1}' in sql for (sql,) in rows)
+
+    application.author(*declared())
+    application.migrate()
+    assert stored()
+    application.author(*declared(), sa.Column("note", sa.Integer))
+    application.migrate()
+    assert stored()
+    application.author(*declared(), sa.Column("note", sa.Text))  # a rebuild
+    application.migrate()
+    assert stored()
+    if case in ("check", "computed"):
+        # Alembic compares no check, and would restore a computed column before its source.
+        return
+    application.author(sa.Column("note", sa.Text))
+    application.migrate()
+    application.migrate("downgrade", "0003")
+    assert stored()

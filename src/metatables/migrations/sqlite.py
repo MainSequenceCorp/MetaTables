@@ -11,7 +11,8 @@ from __future__ import annotations
 import re
 
 from alembic.operations import BatchOperations, Operations, ops
-from alembic.operations.batch import BatchOperationsImpl
+from alembic.operations.batch import ApplyBatchImpl, BatchOperationsImpl
+from alembic.util.sqla_compat import _is_type_bound
 from sqlalchemy import (
     CheckConstraint,
     ForeignKeyConstraint,
@@ -23,6 +24,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import UUID
+
+from .table_definition import TableDefinition
 
 AUTO_BATCH_OPTION = "metatables_sqlite_auto_batch"
 # Set on connections where MetaTables issues BEGIN itself, so DDL rolls back too (#128).
@@ -68,6 +71,8 @@ def preserve_columns(impl) -> None:
 
 
 _PARKED = "__metatables_parked_"
+# All of a check, and no more: the form a Boolean or Enum type gives its own.
+_IN_LIST = re.compile(r"""(?:"([^"]+)"|(\w+))\s+IN\s*\(((?:'[^']*'|[^()'])*)\)""", re.I)
 
 
 def postgresql_constraint_name(table, columns, suffix):
@@ -154,6 +159,18 @@ def _dependents(connection, table):
     }
 
 
+def _dependents_elsewhere(connection, table):
+    return {
+        (kind, name): sql
+        for kind, name, sql in connection.exec_driver_sql(
+            "SELECT type, name, sql FROM sqlite_master WHERE type IN ('view', 'trigger') "
+            "AND sql IS NOT NULL AND tbl_name <> ? COLLATE NOCASE "
+            "AND instr(lower(sql), lower(?)) > 0",
+            (table, table),
+        )
+    }
+
+
 def _after_column_changes(connection, table, dropped, renamed):
     """The table's dependents and checks as SQLite's own RENAME COLUMN rewrites them.
 
@@ -173,10 +190,29 @@ def _after_column_changes(connection, table, dropped, renamed):
             connection.exec_driver_sql(
                 f"ALTER TABLE {quote(table)} RENAME COLUMN {quote(old)} TO {quote(new)}"
             )
-        return _dependents(connection, table), inspect(connection).get_check_constraints(table)
+        return (
+            _dependents(connection, table),
+            inspect(connection).get_check_constraints(table),
+            _dependents_elsewhere(connection, table),
+        )
     finally:
         connection.exec_driver_sql("ROLLBACK TO metatables_rebuild")
         connection.exec_driver_sql("RELEASE metatables_rebuild")
+
+
+def _made_by_a_type(check, retyped, type_bound, definition):
+    """Whether a retyped column's old type made this check, so that it goes with it."""
+    found = _IN_LIST.fullmatch(check.strip())
+    if not found:
+        return False
+    column, values = (found[1] or found[2]).lower(), found[3]
+    if column not in retyped:
+        return False
+    return column in type_bound or (
+        definition is not None
+        and definition.types.get(column) == "BOOLEAN"
+        and values.replace(" ", "") == "0,1"
+    )
 
 
 def _keeping_dependents(flush):
@@ -191,8 +227,12 @@ def _keeping_dependents(flush):
             return flush(batch)
         connection, table = migration.connection, batch.table_name
         replaced, dropped, retyped, renamed = set(), set(), set(), {}
-        unconstrained, added = set(), []
+        unconstrained, added, type_bound = set(), [], set()
         for operation, arguments, options in batch.batch:
+            if operation in ("drop_constraint", "add_constraint"):
+                if isinstance(arguments[0], CheckConstraint) and _is_type_bound(arguments[0]):
+                    # The revision names this column's type as one that makes a check.
+                    type_bound.update(column.name.lower() for column in arguments[0].columns)
             if operation in ("create_index", "drop_index"):
                 replaced.add(arguments[0].name)
             elif operation == "drop_constraint":
@@ -205,15 +245,30 @@ def _keeping_dependents(flush):
                 if options.get("name"):
                     renamed[arguments[1]] = options["name"]
                 if options.get("type_") is not None:
-                    retyped.add(arguments[1])
+                    retyped.add(arguments[1].lower())
         inspector = inspect(connection)
+        definition = None
+        if batch.copy_from is None:
+            definition = TableDefinition.read(connection, inspector, table)
+        if definition:
+            for number, (operation, arguments, options) in enumerate(batch.batch):
+                if operation == "alter_column" and options.get("type_") is not None:
+                    type_ = definition.retyped(arguments[1], options["type_"], connection.dialect)
+                    batch.batch[number] = (operation, arguments, {**options, "type_": type_})
         if added or unconstrained:
             _name_batch_constraints(batch, inspector, table, added, unconstrained)
         originals = _dependents(connection, table)
         original_checks = inspector.get_check_constraints(table)
         kept, checks = originals, original_checks
-        if (dropped or renamed) and (originals or original_checks):
-            kept, checks = _after_column_changes(connection, table, dropped, renamed)
+        elsewhere = _dependents_elsewhere(connection, table)
+        if (dropped or renamed) and (originals or original_checks or elsewhere):
+            kept, checks, changed = _after_column_changes(connection, table, dropped, renamed)
+            for (kind, name), sql in changed.items():
+                if sql != elsewhere.get((kind, name)):
+                    raise RuntimeError(
+                        f"{kind.capitalize()} {name} uses a column this revision drops or "
+                        f"renames in {table}. Drop it first, or rename in its own operation."
+                    )
         for (kind, name), sql in kept.items():
             if kind == "trigger" and _PARKED in sql:
                 raise RuntimeError(
@@ -242,8 +297,7 @@ def _keeping_dependents(flush):
             else:
                 # Alembic leaves unnamed checks out, unable to tell one that a Boolean or Enum
                 # type made (column IN (...)). Only that one goes, with its type.
-                of_type = re.match(r"\W*(\w+)\W+IN\s*\(", original["sqltext"], re.I)
-                if of_type and of_type[1] in retyped:
+                if _made_by_a_type(original["sqltext"], retyped, type_bound, definition):
                     continue
             if _PARKED not in text:
                 batch.table_args = (
@@ -251,7 +305,17 @@ def _keeping_dependents(flush):
                     CheckConstraint(literal_column(text), name=name),
                 )
         batch.batch[:0] = superseded
-        flush(batch)
+        legacy = connection.exec_driver_sql("PRAGMA legacy_alter_table").scalar()
+        # Otherwise the swap fails on any view, or other table's trigger, that uses the table.
+        connection.exec_driver_sql("PRAGMA legacy_alter_table = ON")
+        migration.impl._metatables_definition = definition
+        try:
+            flush(batch)
+        finally:
+            del migration.impl._metatables_definition
+            connection.exec_driver_sql(f"PRAGMA legacy_alter_table = {int(legacy)}")
+        if definition:
+            definition.restore_last_id(connection)
         quote = connection.dialect.identifier_preparer.quote_identifier
         for (kind, name), sql in kept.items():
             if kind == "index" and (name in replaced or _PARKED in sql):
@@ -265,10 +329,41 @@ def _keeping_dependents(flush):
 BatchOperationsImpl.flush = _keeping_dependents(BatchOperationsImpl.flush)
 
 
+def _completing_reflection(init):
+    def run(batch_impl, impl, table, *args, **options):
+        definition = getattr(impl, "_metatables_definition", None)
+        if definition:
+            definition.complete(table)
+        init(batch_impl, impl, table, *args, **options)
+        if definition:
+            for column in table.columns:
+                if column.computed is not None:
+                    # SQLite computes it, and refuses a copied value.
+                    batch_impl.column_transfers[column.name].pop("expr", None)
+
+    return run
+
+
+ApplyBatchImpl.__init__ = _completing_reflection(ApplyBatchImpl.__init__)
+
+
 def _table(operation):
     if isinstance(operation, ops.CreateForeignKeyOp):
         return operation.source_table, operation.kw.get("source_schema")
     return operation.table_name, operation.schema
+
+
+def _only_renames(operation):
+    return (
+        isinstance(operation, ops.AlterColumnOp)
+        and operation.modify_name not in (None, operation.column_name)
+        and operation.modify_type is None
+        and operation.modify_nullable is None
+        and operation.modify_server_default is False
+        and operation.modify_comment is False
+        and operation.schema in (None, "public", "main")
+        and not operation.kw
+    )
 
 
 def _batched(default):
@@ -279,6 +374,14 @@ def _batched(default):
         ):
             return default(operations, operation)
         connection = operations.migration_context.connection
+        if _only_renames(operation):
+            # SQLite renames in place, and follows it into views, triggers and others' keys.
+            quote = connection.dialect.identifier_preparer.quote_identifier
+            connection.exec_driver_sql(
+                f"ALTER TABLE {quote(operation.table_name)} RENAME COLUMN "
+                f"{quote(operation.column_name)} TO {quote(operation.modify_name)}"
+            )
+            return None
         if connection.exec_driver_sql("PRAGMA foreign_keys").scalar():
             # Rebuilding a parent table with enforcement on deletes or rejects
             # its children; the environment checks every key after migrating.

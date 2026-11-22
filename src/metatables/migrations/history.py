@@ -70,6 +70,7 @@ class RevisionHistory:
         self.columns: dict[tuple[str | None, str], dict[str, sa.Column]] = {}
         self.indexes: dict[tuple[str | None, str], ops.CreateIndexOp] = {}
         self.uniques: dict[tuple[str | None, str, str], ops.CreateUniqueConstraintOp] = {}
+        self.altered_types: dict[tuple[str | None, str, str], Any] = {}
         self.renamed: set[str] = set()
         self._reasons: dict[str, str] = {}
         self._reason: str | None = None
@@ -85,6 +86,10 @@ class RevisionHistory:
 
     def unique(self, schema: str | None, table: str, name: str) -> Any:
         return self.uniques.get((schema_key(schema), table, name))
+
+    def altered_type(self, schema: str | None, table: str, name: str) -> Any:
+        """The type a revision gave the column, known even where the rest of it is not."""
+        return self.altered_types.get((schema_key(schema), table, name))
 
     def why_unknown(self, table: str) -> str:
         return (
@@ -172,6 +177,7 @@ class RevisionHistory:
             self._rename_table(schema, operation.table_name, operation.new_table_name)
         elif isinstance(operation, ops.DropColumnOp):
             self.columns.get((schema, operation.table_name), {}).pop(operation.column_name, None)
+            self.altered_types.pop((schema, operation.table_name, operation.column_name), None)
         elif isinstance(operation, ops.AlterColumnOp):
             self._alter_column(schema, operation)
         elif isinstance(operation, ops.CreateIndexOp):
@@ -239,6 +245,12 @@ class RevisionHistory:
     def _alter_column(self, schema: str | None, operation: ops.AlterColumnOp) -> None:
         if operation.modify_name and operation.modify_name != operation.column_name:
             self._rename_indexed_column(schema, operation)
+        table, new_name = operation.table_name, operation.modify_name or operation.column_name
+        altered = self.altered_types.pop((schema, table, str(operation.column_name)), None)
+        if operation.modify_type is not None:
+            altered = sa.types.to_instance(operation.modify_type)
+        if altered is not None:
+            self.altered_types[(schema, table, str(new_name))] = altered
         columns = self.columns.get((schema, operation.table_name), {})
         column = columns.pop(operation.column_name, None)
         if column is None:
@@ -278,6 +290,8 @@ class RevisionHistory:
 
     def _rename_table(self, schema: str | None, old: str, new: str) -> None:
         self.renamed.add(new)
+        for key in [key for key in self.altered_types if key[:2] == (schema, old)]:
+            self.altered_types[(schema, new, key[2])] = self.altered_types.pop(key)
         if (schema, old) in self.columns:
             self.columns[(schema, new)] = self.columns.pop((schema, old))
         for (index_schema, _name), index in self.indexes.items():
@@ -288,6 +302,8 @@ class RevisionHistory:
 
     def _drop_table(self, schema: str | None, name: str) -> None:
         self.columns.pop((schema, name), None)
+        for key in [key for key in self.altered_types if key[:2] == (schema, name)]:
+            del self.altered_types[key]
         for key, index in list(self.indexes.items()):
             if key[0] == schema and index.table_name == name:
                 del self.indexes[key]
@@ -339,10 +355,13 @@ class RevisionHistory:
                 del self.indexes[key]
         for key in [key for key in self.uniques if key[1].lower() == name]:
             del self.uniques[key]
+        for key in [key for key in self.altered_types if key[1].lower() == name]:
+            del self.altered_types[key]
 
     def _forget_everything(self, reason: str) -> None:
         self.columns.clear()
         self.indexes.clear()
         self.uniques.clear()
+        self.altered_types.clear()
         self._reasons.clear()
         self._reason = reason
