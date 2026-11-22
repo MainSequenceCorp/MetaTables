@@ -660,3 +660,110 @@ def test_an_expression_index_of_a_new_table_is_authored(application):
         warnings.simplefilter("ignore")
         application.author(name, sa.Index("thing_lower_name", sa.func.lower(name), unique=True))
     assert "CREATE UNIQUE INDEX thing_lower_name ON thing (" in application.on_postgresql()
+
+
+def number(*constraints, **options):
+    return sa.Column("value", sa.Integer, *constraints, **options)
+
+
+REFERENCE = "FOREIGN KEY(value) REFERENCES thing (id)"
+CONSTRAINT_CHANGES = {
+    "column-with-a-key-added": (
+        lambda: [],
+        lambda: [number(sa.ForeignKey("thing.id"))],
+        f"ADD CONSTRAINT thing_value_fkey {REFERENCE}",
+        "DROP COLUMN value",  # which takes the key with it
+    ),
+    "key-added": (
+        lambda: [number()],
+        lambda: [number(sa.ForeignKey("thing.id"))],
+        f"ADD CONSTRAINT thing_value_fkey {REFERENCE}",
+        "DROP CONSTRAINT thing_value_fkey",
+    ),
+    "key-removed": (
+        lambda: [number(sa.ForeignKey("thing.id"))],
+        lambda: [number()],
+        "DROP CONSTRAINT thing_value_fkey",
+        f"ADD CONSTRAINT thing_value_fkey {REFERENCE}",
+    ),
+    "key-changed": (
+        lambda: [number(sa.ForeignKey("thing.id"))],
+        lambda: [number(sa.ForeignKey("thing.id", ondelete="CASCADE"))],
+        f"ADD CONSTRAINT thing_value_fkey {REFERENCE} ON DELETE CASCADE",
+        f"ADD CONSTRAINT thing_value_fkey {REFERENCE}",
+    ),
+    "column-with-a-key-dropped": (
+        lambda: [number(sa.ForeignKey("thing.id"))],
+        lambda: [],
+        "DROP COLUMN value",
+        f"ADD CONSTRAINT thing_value_fkey {REFERENCE}",
+    ),
+    "unique-added": (
+        lambda: [number()],
+        lambda: [number(unique=True)],
+        "ADD CONSTRAINT thing_value_key UNIQUE (value)",
+        "DROP CONSTRAINT thing_value_key",
+    ),
+    "unique-removed": (
+        lambda: [number(unique=True)],
+        lambda: [number()],
+        "DROP CONSTRAINT thing_value_key",
+        "ADD CONSTRAINT thing_value_key UNIQUE (value)",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "before, after, upgrade, downgrade", CONSTRAINT_CHANGES.values(), ids=CONSTRAINT_CHANGES
+)
+def test_an_unnamed_constraint_has_postgresqls_name(application, before, after, upgrade, downgrade):
+    application.author(*before())
+    application.apply()
+    application.author(*after())
+    assert upgrade in application.on_postgresql()
+    assert downgrade in application.on_postgresql("downgrade")
+    application.apply()
+    application.apply("downgrade", "0001")
+    application.apply()
+    assert "op." not in application.author(*after())
+
+
+DEPENDENTS = {
+    "check": lambda: [sa.CheckConstraint("value >= 0", name="thing_check")],
+    "check-with-a-kept-column": lambda: [sa.CheckConstraint("value >= other", name="thing_check")],
+    "predicate": lambda: [sa.Index("thing_other", "other", postgresql_where=sa.text("value > 0"))],
+}
+
+
+@pytest.mark.parametrize("dependents", DEPENDENTS.values(), ids=DEPENDENTS)
+def test_what_uses_a_dropped_column_goes_with_it(application, dependents):
+    application.author(number(), sa.Column("other", sa.Integer), *dependents())
+    application.apply()
+    application.write('    op.drop_column("thing", "value")\n')
+    application.apply()
+    assert "value" not in application.schema()[0]
+    assert "thing_other" not in application.schema()[1]
+
+
+def test_a_constraint_written_unnamed_is_named_when_sqlite_applies_it(application):
+    application.write(CREATE_THING + '    op.add_column("thing", sa.Column("value", sa.Integer()))\n')
+    application.write('    op.create_foreign_key(None, "thing", "thing", ["value"], ["id"])\n')
+    application.apply()
+    [(sql,)] = application.rows("SELECT sql FROM sqlite_master WHERE name = 'thing'")
+    assert "thing_value_fkey" in sql
+
+
+@pytest.mark.parametrize(
+    "table, columns, suffix, expected",
+    [
+        ("thing", ["value"], "fkey", "thing_value_fkey"),
+        ("thing", ["a", "b"], "key", "thing_a_b_key"),
+        ("t" * 70, ["value"], "fkey", "t" * 52 + "_value_fkey"),
+        ("t" * 70, ["c" * 70], "fkey", "t" * 29 + "_" + "c" * 28 + "_fkey"),
+    ],
+)
+def test_the_name_is_truncated_as_postgresql_truncates_it(table, columns, suffix, expected):
+    from metatables.migrations.sqlite import postgresql_constraint_name
+
+    assert len(expected) == 63 or len(table) < 63
+    assert postgresql_constraint_name(table, columns, suffix) == expected

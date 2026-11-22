@@ -23,6 +23,8 @@ from alembic.runtime.environment import EnvironmentContext
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy.dialects import postgresql
 
+from .sqlite import unnamed_constraint_name
+
 POSTGRESQL = postgresql.dialect(paramstyle="named")  # named, so a literal % is not doubled
 
 _LITERAL_OR_COMMENT = re.compile(
@@ -68,6 +70,7 @@ class RevisionHistory:
         self.columns: dict[tuple[str | None, str], dict[str, sa.Column]] = {}
         self.indexes: dict[tuple[str | None, str], ops.CreateIndexOp] = {}
         self.uniques: dict[tuple[str | None, str, str], ops.CreateUniqueConstraintOp] = {}
+        self.renamed: set[str] = set()
         self._reasons: dict[str, str] = {}
         self._reason: str | None = None
         self._revision = ""
@@ -177,9 +180,11 @@ class RevisionHistory:
         elif isinstance(operation, ops.DropIndexOp):
             self.indexes.pop((schema, str(operation.index_name)), None)
         elif isinstance(operation, ops.CreateUniqueConstraintOp):
-            if operation.constraint_name:
-                name = operation.to_constraint(context).name  # its naming convention applied
-                self.uniques[(schema, operation.table_name, str(name))] = operation
+            constraint = operation.to_constraint(context)  # applies its naming convention
+            name = constraint.name
+            if not isinstance(name, str):
+                name = unnamed_constraint_name(constraint)
+            self.uniques[(schema, operation.table_name, str(name))] = operation
         elif isinstance(operation, ops.DropConstraintOp):
             self.uniques.pop((schema, operation.table_name, str(operation.constraint_name)), None)
         elif isinstance(operation, ops.ExecuteSQLOp):
@@ -205,8 +210,11 @@ class RevisionHistory:
         for index in table.indexes:
             self._declare_index(schema, ops.CreateIndexOp.from_index(index))
         for constraint in table.constraints:
-            if isinstance(constraint, sa.UniqueConstraint) and isinstance(constraint.name, str):
-                self.uniques[(schema, table.name, str(constraint.name))] = (
+            if isinstance(constraint, sa.UniqueConstraint):
+                name = constraint.name
+                if not isinstance(name, str):
+                    name = unnamed_constraint_name(constraint)
+                self.uniques[(schema, table.name, str(name))] = (
                     ops.CreateUniqueConstraintOp.from_constraint(constraint)
                 )
 
@@ -253,6 +261,7 @@ class RevisionHistory:
 
     def _rename_indexed_column(self, schema: str | None, operation: ops.AlterColumnOp) -> None:
         old, new = str(operation.column_name), str(operation.modify_name)
+        self.renamed.add(operation.table_name)
         for key, index in list(self.indexes.items()):
             if key[0] != schema or index.table_name != operation.table_name:
                 continue
@@ -268,6 +277,7 @@ class RevisionHistory:
                 index.columns = [new if column == old else column for column in index.columns]
 
     def _rename_table(self, schema: str | None, old: str, new: str) -> None:
+        self.renamed.add(new)
         if (schema, old) in self.columns:
             self.columns[(schema, new)] = self.columns.pop((schema, old))
         for (index_schema, _name), index in self.indexes.items():

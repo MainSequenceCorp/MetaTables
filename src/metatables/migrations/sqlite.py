@@ -12,7 +12,14 @@ import re
 
 from alembic.operations import BatchOperations, Operations, ops
 from alembic.operations.batch import BatchOperationsImpl
-from sqlalchemy import CheckConstraint, inspect, literal_column
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKeyConstraint,
+    Index,
+    UniqueConstraint,
+    inspect,
+    literal_column,
+)
 from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import UUID
@@ -63,6 +70,32 @@ def preserve_columns(impl) -> None:
 _LITERAL_OR_NAME = re.compile(r"'(?:[^']|'')*'|(?:\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\w+)(?!\s*\()")
 
 
+def postgresql_constraint_name(table, columns, suffix):
+    """The name PostgreSQL gives an unnamed constraint, truncated as it truncates."""
+    table, columns = str(table), "_".join(map(str, columns))
+    first, second = len(table), len(columns)
+    while first + second > 63 - len(suffix) - 2:
+        if first > second:
+            first -= 1
+        else:
+            second -= 1
+    return f"{table[:first]}_{columns[:second]}_{suffix}"
+
+
+def unnamed_constraint_name(constraint, table=None):
+    suffix = "fkey" if isinstance(constraint, ForeignKeyConstraint) else "key"
+    table = table if table is not None else constraint.table
+    return postgresql_constraint_name(table.name, [c.name for c in constraint.columns], suffix)
+
+
+# For a rebuild: what SQLite left unnamed answers to the name PostgreSQL gave it.
+_UNNAMED = {
+    "fk": "%(postgresql_name)s",
+    "uq": "%(postgresql_name)s",
+    "postgresql_name": unnamed_constraint_name,
+}
+
+
 def _follow_renames(sql, renamed, quote):
     """``sql`` with renamed columns followed, and the names it uses."""
     names = set()
@@ -95,9 +128,20 @@ def _keeping_dependents(flush):
             (batch.table_name,),
         ).all()
         replaced, dropped, retyped, renamed = set(), set(), set(), {}
+        unconstrained = set()
         for operation, arguments, options in batch.batch:
             if operation in ("create_index", "drop_index"):
                 replaced.add(arguments[0].name)
+            elif operation == "drop_constraint":
+                unconstrained.add(arguments[0].name)
+                if batch.naming_convention is None and arguments[0].name:
+                    batch.naming_convention = _UNNAMED
+            elif operation == "add_constraint":
+                constraint = arguments[0]
+                if not isinstance(constraint.name, str) and isinstance(
+                    constraint, (ForeignKeyConstraint, UniqueConstraint)
+                ):
+                    constraint.name = unnamed_constraint_name(constraint)
             elif operation == "drop_column":
                 dropped.add(arguments[1].name)
             elif operation == "alter_column":
@@ -106,10 +150,26 @@ def _keeping_dependents(flush):
                 if options.get("type_") is not None:
                     retyped.add(arguments[1])
         quote = connection.dialect.identifier_preparer.quote_identifier
+        inspector = inspect(connection)
+        if dropped:
+            # PostgreSQL drops a check or index that uses a dropped column along with it.
+            gone = []
+            for check in inspector.get_check_constraints(batch.table_name):
+                name = check["name"]
+                if name and name not in unconstrained:
+                    if _follow_renames(check["sqltext"], {}, quote)[1] & dropped:
+                        gone.append(("drop_constraint", (CheckConstraint("", name=name),), {}))
+            reflected = {index["name"] for index in inspector.get_indexes(batch.table_name)}
+            for kind, name, sql in kept:
+                if kind == "index" and name in reflected - replaced:
+                    if _follow_renames(sql[sql.find("(") :], {}, quote)[1] & dropped:
+                        gone.append(("drop_index", (Index(name),), {}))
+                        replaced.add(name)
+            batch.batch[:0] = gone
         # Alembic leaves unnamed checks out of a rebuild, unable to tell one that a Boolean or
         # Enum type made (column IN (...)). Only that one goes, with its type (#135).
         if not any(isinstance(item, CheckConstraint) for item in batch.table_args):
-            for check in inspect(connection).get_check_constraints(batch.table_name):
+            for check in inspector.get_check_constraints(batch.table_name):
                 if check["name"]:
                     continue
                 body, names = _follow_renames(check["sqltext"], renamed, quote)

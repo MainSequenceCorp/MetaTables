@@ -21,6 +21,7 @@ from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import CompileError
 
 from .history import POSTGRESQL, RevisionHistory
+from .sqlite import unnamed_constraint_name
 
 _POSTGRESQL = PostgresqlImpl(POSTGRESQL, None, False, None, None, {})
 _SQLITE = SQLiteImpl(sqlite.dialect(), None, False, None, None, {})
@@ -146,6 +147,10 @@ class SQLiteAuthoring:
         correct = migration_context.impl.correct_for_autogen_constraints
 
         def correct_constraints(conn_uniques, conn_indexes, model_uniques, model_indexes):
+            # PostgreSQL names every constraint; unnamed, a removed one cannot even be seen.
+            for constraint in conn_uniques:
+                if not isinstance(constraint.name, str):
+                    constraint.name = unnamed_constraint_name(constraint)
             # Alembic leaves every expression index out, as SQLite cannot compare one. It does
             # know each index's name, so one it lacks and no revision declares is still created.
             created = {
@@ -158,6 +163,15 @@ class SQLiteAuthoring:
             model_indexes.update(created)
 
         migration_context.impl.correct_for_autogen_constraints = correct_constraints
+        correct_keys = migration_context.impl.correct_for_autogen_foreignkeys
+
+        def correct_foreign_keys(conn_keys, model_keys):
+            for constraint in conn_keys:
+                if not isinstance(constraint.name, str):
+                    constraint.name = unnamed_constraint_name(constraint)
+            correct_keys(conn_keys, model_keys)
+
+        migration_context.impl.correct_for_autogen_foreignkeys = correct_foreign_keys
 
     @property
     def history(self) -> RevisionHistory:
@@ -236,6 +250,8 @@ class SQLiteAuthoring:
                 f"{_listed(self._not_comparable, 5)}. Write a change of such a type by hand, "
                 "or author it on PostgreSQL."
             )
+        for changes in (*script.upgrade_ops_list, *script.downgrade_ops_list):
+            self._name_constraints(changes)
         for downgrade in script.downgrade_ops_list:
             unknown: dict[str, str] = {}
             self._restore(downgrade, unknown)
@@ -245,6 +261,37 @@ class SQLiteAuthoring:
                     f"SQLite does not record the PostgreSQL definition of {_listed(unknown, 5)}. "
                     "The generated downgrade refuses on other dialects until it is written; "
                     "autogenerate that revision on PostgreSQL to get it written for you."
+                )
+
+    def _name_constraints(self, container: ops.OpContainer) -> None:
+        dropped = {op.column_name for op in container.ops if isinstance(op, ops.DropColumnOp)}
+        for operation in list(container.ops):
+            if isinstance(operation, ops.OpContainer):
+                self._name_constraints(operation)
+                continue
+            creates = isinstance(
+                operation, (ops.CreateForeignKeyOp, ops.CreateUniqueConstraintOp)
+            )
+            if not creates and not (
+                isinstance(operation, ops.DropConstraintOp)
+                and operation.constraint_type in ("foreignkey", "unique")
+            ):
+                continue
+            constraint = operation.to_constraint()
+            table, name = constraint.table.name, operation.constraint_name
+            default = unnamed_constraint_name(constraint)
+            if isinstance(name, str) and name != default:
+                continue
+            if not creates and {column.name for column in constraint.columns} & dropped:
+                container.ops.remove(operation)  # It goes with its column, whatever its name.
+                continue
+            if not isinstance(name, str):
+                operation.constraint_name = default
+            if not creates and table in self.history.renamed:
+                util.warn(
+                    f"{default} is the name PostgreSQL gives that constraint of {table}, but "
+                    "a revision renamed the table or one of its columns, which keeps the "
+                    "earlier name. Check the name before applying the revision there."
                 )
 
     def _restore(self, container: ops.OpContainer, unknown: dict[str, str]) -> None:
