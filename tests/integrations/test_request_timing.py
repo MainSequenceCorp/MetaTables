@@ -25,8 +25,9 @@ PHASES = {"admission_ms", "resolution_ms", "execution_ms", "serialization_ms"}
 
 
 class Launcher:
-    """Copies each request's platform_log_fields after the app returns, as the
-    platform launcher does for its "HTTP request completed" line."""
+    """Keeps what the platform's log API returns of each request's app fields: the
+    ``data`` of the launcher's "HTTP request completed" line. It drops other
+    fields it does not know (issue 115)."""
 
     def __init__(self, app):
         self.app, self.fields = app, {}
@@ -34,7 +35,7 @@ class Launcher:
     async def __call__(self, scope, receive, send):
         await self.app(scope, receive, send)
         if scope["type"] == "http":
-            self.fields[scope["path"]] = dict(scope["state"].get("platform_log_fields", {}))
+            self.fields[scope["path"]] = dict(scope["state"]["platform_log_fields"].get("data", {}))
 
 
 def test_each_request_logs_its_timings_through_the_app(platform_caller_assertions, monkeypatch):
@@ -264,7 +265,7 @@ def test_data_requests_log_their_admission_wait():
 
     scope = {"type": "http", "path": "/meta-tables/run-query/", "state": {}}
     asyncio.run(TransferMiddleware(app)(scope, receive, send))
-    assert scope["state"]["platform_log_fields"]["admission_wait_ms"] >= 0
+    assert scope["state"]["platform_log_fields"]["data"]["admission_wait_ms"] >= 0
 
 
 class FakeSession:

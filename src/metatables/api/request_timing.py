@@ -4,8 +4,10 @@ Each HTTP request carries one ``RequestTimings`` in a context variable. Route
 threads run in a copy of the request's context, so they find the same object and
 add to it; a value reassigned in a thread would never reach the event loop. At the
 end of the request the middleware writes the totals into
-``scope["state"]["platform_log_fields"]``, which the platform launcher copies into
-its "HTTP request completed" line. Without the launcher nobody reads them.
+``scope["state"]["platform_log_fields"]["data"]``. The platform launcher copies
+``platform_log_fields`` into its "HTTP request completed" line, and the platform's
+log API returns only its own fields and ``data`` (issue 115). Without the launcher
+nobody reads them.
 
 - ``thread_wait_ms``: from the request reaching the routes until its first step
   runs on a route thread (``thread_started``).
@@ -151,12 +153,19 @@ database_statement = _measured("database", counted=True)
 
 
 def log_fields(scope):
-    """The launcher's fields for this request's completion log, created when absent."""
+    """MetaTables' fields in this request's completion log, created when absent.
+
+    They go under the launcher's ``data`` field: the platform's log API drops any
+    other field it does not know (issue 115).
+    """
     state = scope.setdefault("state", {})
     fields = state.get("platform_log_fields")
     if not isinstance(fields, dict):
         fields = state["platform_log_fields"] = {}
-    return fields
+    data = fields.get("data")
+    if not isinstance(data, dict):
+        data = fields["data"] = {}
+    return data
 
 
 class RequestTimingMiddleware:
