@@ -37,6 +37,7 @@ def run_mainsequence_alembic_env(
     from sqlalchemy import event
 
     from metatables.migrations import apply_mainsequence_migration_role
+    from metatables.migrations.authoring import SQLiteAuthoring, render_for_both_dialects
     from metatables.migrations.connection import migration_engine, require_default_schema_session
     from metatables.migrations.sqlite import (
         AUTO_BATCH_OPTION,
@@ -71,10 +72,22 @@ def run_mainsequence_alembic_env(
             for table in migration.target_metadata.tables.values()
         )
 
+    authoring: SQLiteAuthoring | None = None  # set on SQLite, the only lossy authoring target
+
+    def compare_type(_context, inspected, model, _inspected_type, model_type) -> bool | None:
+        return authoring.compare_type(inspected, model, model_type) if authoring else None
+
+    def process_revision_directives(_context, _revision, directives) -> None:
+        if authoring and authoring.autogenerating:
+            for script in directives:
+                authoring.restore_previous_state(script)
+
     def include_name(name: str | None, type_: str, parent_names: dict[str, Any]) -> bool:
         if type_ == "schema":
             # Alembic asks about schemas first, and only to autogenerate.
             migration_provider().require_autogenerate_target()
+            if authoring:
+                authoring.autogenerating = True
             return schema_is_included(name)
         schema_name = parent_names.get("schema_name") if parent_names else None
         if not schema_is_included(schema_name):
@@ -140,7 +153,8 @@ def run_mainsequence_alembic_env(
             "include_schemas": uses_named_schemas(),
             "include_name": include_name,
             "include_object": include_object,
-            "compare_type": True,
+            "compare_type": compare_type,
+            "process_revision_directives": process_revision_directives,
             "compare_server_default": True,
             # Generated revisions alter tables in batch blocks: plain ALTERs on
             # PostgreSQL, copy-and-swap on the local SQLite runtime.
@@ -157,8 +171,12 @@ def run_mainsequence_alembic_env(
         }
 
     def run(connection) -> None:
+        nonlocal authoring
+        if connection.dialect.name in ("sqlite", "postgresql"):
+            render_for_both_dialects(context.get_context())
         if connection.dialect.name == "sqlite":
             preserve_columns(context.get_context().impl)
+            authoring = SQLiteAuthoring(context.get_context(), migration_provider().target_metadata)
         event.listen(connection, "rollback", record_rollback)
         try:
             with context.begin_transaction():
