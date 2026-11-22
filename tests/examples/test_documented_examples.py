@@ -3,8 +3,10 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pandas as pd
+from pandas.testing import assert_frame_equal
 
 from metatables import (
+    UpdateStatistics,
     external_registered_registration_request_from_sqlalchemy_model,
     table_contract_from_sqlalchemy_model,
 )
@@ -12,7 +14,7 @@ from metatables.api.backend.contracts.table_contracts import normalize_table_con
 from metatables.examples.external_table import positions
 from metatables.examples.query import account_query
 from metatables.examples.tables import Account, Balance
-from metatables.examples.updater import BalanceConfig, sample_balances
+from metatables.examples.updater import BalanceConfig, BalanceUpdater, sample_balances
 
 
 def test_managed_contracts_have_physical_identity_foreign_key_and_unique_grain():
@@ -58,6 +60,22 @@ def test_updater_example_is_incremental_and_matches_output_grain():
     later = sample_balances(config, datetime(2026, 1, 2, tzinfo=timezone.utc))
     assert len(later) == 1 and later.iloc[0].balance == 103.0
     assert sample_balances(config, first.index.get_level_values("time_index").max()).empty
+
+
+def test_updater_example_starts_each_account_after_its_own_rows():
+    # Every account writes to Balance: another account's newer rows must not cut a backfill.
+    from types import SimpleNamespace
+
+    start, last = datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 1, 3, tzinfo=timezone.utc)
+    written, new = uuid4(), uuid4()
+    stats = UpdateStatistics(global_index_progress={"max": last}, index_progress={str(written): last})
+
+    def update(account):
+        config = BalanceConfig(account_uid=account, start=start)
+        return BalanceUpdater.update(SimpleNamespace(config=config, update_statistics=stats))
+
+    assert update(written).empty
+    assert_frame_equal(update(new), sample_balances(BalanceConfig(account_uid=new, start=start)))
 
 
 def test_bounded_reader_example_consumes_each_page(monkeypatch):
