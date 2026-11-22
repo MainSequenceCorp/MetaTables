@@ -161,6 +161,10 @@ Runtime connection credentials are private and must not be logged or persisted.
 The client reserves bindings, executes Alembic, closes its database connection,
 and finalizes physical contracts through the API. Finalization refreshes catalog
 metadata and governed-SQL permissions, including cleanup of dropped provider tables.
+A time-index table's cadence follows its model: `upgrade head` stores a changed
+`__cadence__` and clears one the model no longer declares, with no revision. An empty
+description, by contrast, keeps the stored one. Refreshing the cadence needs an API
+of 0.1.74 or later; an earlier one refuses the finalization with 422.
 
 ## Put tables in namespaces
 

@@ -715,6 +715,8 @@ class AlembicMetaTableMigration:
                     for column in contract.get("columns") or []
                 ],
             }
+            if hasattr(request, "cadence"):  # only a time-index model declares one
+                metadata["cadence"] = request.cadence
             changes = _changed_authored_metadata(_bound_meta_table_for_model(model), metadata)
             if changes:
                 authored_metadata[str(uid)] = changes
@@ -1235,6 +1237,10 @@ def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]
             columns.append({"name": column["name"], **fields})
     if columns:
         changes["columns"] = columns
+    # Unlike a description, a cadence the model no longer declares is sent, as null, to
+    # clear the stored one (MetaTables #131).
+    if "cadence" in metadata and metadata["cadence"] != getattr(table, "cadence", None):
+        changes["cadence"] = metadata["cadence"]
     return changes
 
 
@@ -1850,6 +1856,7 @@ def _metatable_from_finalize_result(
         physical_table_name=item.physical_table_name,
         table_kind=item.table_kind,
         time_indexed=item.time_indexed,
+        **({"cadence": item.cadence} if resource_cls is TimeIndexMetaTable else {}),
     )
 
 

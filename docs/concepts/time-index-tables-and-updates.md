@@ -11,7 +11,8 @@ Python HTTP representation is `TimeIndexMetaTable`; the authoring base is
 ## Coordinates, cadence, and layout
 
 The time column leads `index_names`. Cadence describes an expected interval such
-as `1m`, `1h`, or `1d`; it does not schedule execution. Storage layout describes
+as `1m`, `1h`, or `1d`; it does not schedule execution. Each migration upgrade sets
+it to what the model declares, including none. Storage layout describes
 coordinate uniqueness, indexing, and tail-deletion scope. Statistics describe
 observed progress globally and by coordinate. These are separate concerns.
 

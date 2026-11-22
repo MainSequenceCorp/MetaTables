@@ -129,6 +129,14 @@ def contract_from_physical_snapshot(
             "target_columns": list(item.get("target_columns") or ()),
             "on_delete": item.get("on_delete") or "restrict",
         })
+    authoring = existing.get("authoring")
+    profile = authoring.get("time_indexed") if isinstance(authoring, Mapping) else None
+    if isinstance(profile, Mapping) and "cadence" in (authored_metadata or {}):
+        # The contract's authored copy follows the declaration too; none drops the key (#131).
+        profile = {key: value for key, value in profile.items() if key != "cadence"}
+        if authored_metadata["cadence"]:
+            profile["cadence"] = authored_metadata["cadence"]
+        existing = {**existing, "authoring": {**authoring, "time_indexed": profile}}
     contract = {
         **existing,
         "physical": {"schema": schema, "table_name": name},
