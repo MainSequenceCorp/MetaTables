@@ -241,7 +241,9 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
                 # to the next constructor's parameters, as a pass-through would hand it.
                 named: dict[str, Any] = {}
                 remaining = list(args)
-                for candidate in mro[mro.index(cls) : mro.index(TimeIndexTableUpdater) + 1]:
+                # A borrowed constructor, or one of a rebuilt class, is not in this MRO.
+                start = mro.index(cls) if cls in mro else 0
+                for candidate in mro[start : mro.index(TimeIndexTableUpdater) + 1]:
                     if not remaining:
                         break
                     if "__init__" not in candidate.__dict__:

@@ -186,6 +186,14 @@ def test_hash_namespace_is_part_of_both_call_styles():
     assert by_position.update_hash != Specific(CONFIG).update_hash
 
 
+def test_a_constructor_from_outside_the_mro_still_constructs():
+    # As when a class borrows another's constructor or a decorator rebuilds the class.
+    Borrowed = updater("Borrowed", TimeIndexTableUpdater, Direct.__init__)
+    by_position = Borrowed(CONFIG)
+    assert by_position.update_hash == Borrowed(series_config=CONFIG).update_hash
+    assert by_position.output_table is Series
+
+
 def test_an_inner_positional_call_does_not_choose_the_output_table():
     def fixed_init(self, settings):
         Abstract.__init__(self, config=settings, output_table=Series)
