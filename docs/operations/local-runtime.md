@@ -145,8 +145,10 @@ named `UUID` would turn a value of digits into a float. A rebuild copies every v
 as it is and never casts it: the new column's affinity converts what it can without
 loss, so a value that does not fit the new type stays as written instead of becoming
 `0` or `2026`. A rebuild also restores the table's indexes, triggers and unnamed
-checks as they were written, following a renamed column; an index or check goes with
-a column it uses that is dropped. Before 0.1.75 a rebuild truncated `UUID`, date and time values, dropped
+checks as they were written, following a renamed column as SQLite's `RENAME COLUMN`
+does; an index or check goes with a column it uses that is dropped. A trigger that
+uses a dropped column, and a constraint added under a name already taken, fail the
+migration instead: drop or rewrite that first. Before 0.1.75 a rebuild truncated `UUID`, date and time values, dropped
 expression indexes and triggers, and shortened some partial-index predicates
 ([#135](https://github.com/mainsequence-projects/MetaTables/issues/135)). Values
 already truncated cannot be recovered from that database, and an index already lost

@@ -767,3 +767,33 @@ def test_the_default_name_is_truncated_as_hosted(table, columns, suffix, expecte
 
     assert len(expected) == 63 or len(table) < 63
     assert postgresql_constraint_name(table, columns, suffix) == expected
+
+
+def test_a_second_key_on_a_column_is_never_given_the_firsts_name(application):
+    application.write(
+        '    op.create_table("one", sa.Column("id", sa.Integer(), primary_key=True))\n'
+        '    op.create_table("two", sa.Column("id", sa.Integer(), primary_key=True))\n'
+        '    op.create_table("thing", sa.Column("id", sa.Integer(), primary_key=True),\n'
+        '                    sa.Column("value", sa.Integer(), sa.ForeignKey("one.id")))\n'
+    )
+    application.apply()
+    metadata = sa.MetaData()
+    for name in ("one", "two"):
+        sa.Table(name, metadata, sa.Column("id", sa.Integer, primary_key=True))
+    sa.Table(
+        "thing",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("value", sa.Integer, sa.ForeignKey("one.id"), sa.ForeignKey("two.id")),
+    )
+    application.count += 1
+    with pytest.warns(UserWarning, match="More than one constraint of thing"):
+        script = command.revision(
+            application.config(target=metadata), autogenerate=True, rev_id="0002"
+        )
+    application.path = Path(script.path)
+    upgrade = application.body("upgrade")
+    assert "create_foreign_key(None" in upgrade
+    application.apply()
+    rows = application.rows("SELECT \"table\" FROM pragma_foreign_key_list('thing')")
+    assert sorted(row[0] for row in rows) == ["one", "two"]

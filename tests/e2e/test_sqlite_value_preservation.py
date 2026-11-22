@@ -2,6 +2,7 @@
 
 import importlib
 import io
+import re
 import sys
 from dataclasses import replace
 
@@ -258,3 +259,160 @@ def test_a_rebuild_drops_an_unnamed_check_with_its_column(application):
     application.migrate()
     [(sql,)] = application.execute("SELECT sql FROM sqlite_master WHERE name = 'thing'")
     assert "gone" not in sql
+
+
+@pytest.fixture
+def revise(application, tmp_path):
+    """Apply a hand-written revision after the one already applied."""
+
+    def apply(upgrade):
+        folder = tmp_path / "src" / PACKAGE / "migrations" / "versions" / PACKAGE
+        (folder / "0002_by_hand.py").write_text(
+            'import sqlalchemy as sa\nfrom alembic import op\nrevision = "0002"\n'
+            'down_revision = "0001"\nbranch_labels = depends_on = None\n'
+            f"def upgrade():\n{upgrade}def downgrade():\n    pass\n"
+        )
+        application.migrate()
+
+    application.author(sa.Column("other", sa.Integer))
+    application.migrate()
+    application.execute("DROP TABLE thing")
+    return apply
+
+
+def test_a_dropped_column_named_like_a_type_or_collation_takes_only_what_uses_it(
+    application, revise
+):
+    application.execute(
+        "CREATE TABLE thing (id INTEGER PRIMARY KEY, number INTEGER, text TEXT, nocase TEXT, "
+        "name TEXT, CHECK (CAST(number AS text) <> ''), "
+        "CONSTRAINT named CHECK (name <> '' COLLATE nocase))"
+    )
+    kept = {
+        "by_cast": "CREATE UNIQUE INDEX by_cast ON thing (CAST(number AS text))",
+        "by_collation": "CREATE UNIQUE INDEX by_collation ON thing (name COLLATE nocase)",
+    }
+    for sql in kept.values():
+        application.execute(sql)
+    application.execute("CREATE INDEX by_text ON thing (text)")
+    revise(
+        '    with op.batch_alter_table("thing") as batch_op:\n'
+        '        batch_op.drop_column("text")\n'
+        '        batch_op.drop_column("nocase")\n'
+    )
+    stored = dict(application.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL"))
+    assert {name: stored.get(name) for name in kept} == kept
+    assert "by_text" not in stored
+    assert "CAST(number AS text)" in stored["thing"] and "CONSTRAINT named" in stored["thing"]
+
+
+def test_a_rename_changes_only_that_tables_column_in_a_trigger(application, revise):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY, name TEXT)")
+    application.execute("CREATE TABLE log (name TEXT)")
+    application.execute(
+        "CREATE TRIGGER logged AFTER INSERT ON thing "
+        "BEGIN INSERT INTO log (name) VALUES (NEW.name); END"
+    )
+    revise('    op.alter_column("thing", "name", new_column_name="title")\n')
+    application.execute("INSERT INTO thing VALUES (1, 'x')")
+    assert application.execute("SELECT name FROM log") == [("x",)]
+
+
+def test_columns_that_take_each_others_names_take_their_indexes_along(application, revise):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY, a TEXT, b TEXT, c TEXT)")
+    application.execute("CREATE UNIQUE INDEX lower_b ON thing (lower(b))")
+    application.execute("CREATE UNIQUE INDEX lower_c ON thing (lower(c))")
+    revise(
+        '    with op.batch_alter_table("thing") as batch_op:\n'
+        '        batch_op.drop_column("a")\n'
+        '        batch_op.alter_column("b", new_column_name="a")\n'
+    )
+    stored = dict(application.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index'"))
+    assert re.search(r'lower\("?a"?\)', stored["lower_b"])
+    assert "lower(c)" in stored["lower_c"]
+
+
+def test_a_trigger_that_uses_a_dropped_column_is_refused(application, revise):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY, name TEXT, gone TEXT)")
+    application.execute(
+        "CREATE TRIGGER uses_gone AFTER INSERT ON thing BEGIN SELECT NEW.gone; END"
+    )
+    with pytest.raises(RuntimeError, match="uses_gone"):
+        revise('    op.drop_column("thing", "gone")\n')
+    assert application.execute("SELECT count(*) FROM pragma_table_info('thing')") == [(3,)]
+
+
+def test_a_rename_reaches_a_named_check_and_a_predicate(application, revise):
+    application.execute(
+        "CREATE TABLE thing (id INTEGER PRIMARY KEY, number INTEGER, CONSTRAINT named CHECK (number >= 0))"
+    )
+    application.execute("CREATE UNIQUE INDEX positive ON thing (id) WHERE number > 0")
+    revise('    op.alter_column("thing", "number", new_column_name="amount")\n')
+    stored = dict(application.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL"))
+    assert "amount" in stored["positive"] and "number" not in stored["positive"]
+    assert re.search(r'CONSTRAINT named CHECK \("?amount"? >= 0\)', stored["thing"])
+
+
+def test_a_rebuild_never_enforces_a_shortened_predicate(application, revise):
+    application.execute("CREATE TABLE thing (id INTEGER PRIMARY KEY, number INTEGER, name TEXT)")
+    application.execute(
+        "CREATE UNIQUE INDEX live ON thing (number)\n WHERE number > 0\n AND name IS NOT NULL"
+    )
+    # Duplicates the whole predicate allows and its first line alone would refuse.
+    application.execute("INSERT INTO thing (number, name) VALUES (1, NULL), (1, NULL)")
+    revise('    op.alter_column("thing", "name", server_default="x")\n')
+    assert application.execute("SELECT count(*) FROM thing") == [(2,)]
+
+
+def keys(application):
+    rows = application.execute('SELECT "table", "from" FROM pragma_foreign_key_list(\'thing\')')
+    return sorted(tuple(row) for row in rows)
+
+
+def test_adding_a_second_key_on_a_column_keeps_the_first(application, revise):
+    application.execute("CREATE TABLE one (id INTEGER PRIMARY KEY)")
+    application.execute("CREATE TABLE two (id INTEGER PRIMARY KEY)")
+    application.execute(
+        "CREATE TABLE thing (id INTEGER PRIMARY KEY, value INTEGER, "
+        "CONSTRAINT thing_value_fkey FOREIGN KEY (value) REFERENCES one (id))"
+    )
+    revise('    op.create_foreign_key(None, "thing", "two", ["value"], ["id"])\n')
+    assert keys(application) == [("one", "value"), ("two", "value")]
+    [(sql,)] = application.execute("SELECT sql FROM sqlite_master WHERE name = 'thing'")
+    assert "thing_value_fkey1" in sql  # as PostgreSQL numbers it
+
+
+def test_a_name_already_taken_is_refused_not_replaced(application, revise):
+    application.execute("CREATE TABLE one (id INTEGER PRIMARY KEY)")
+    application.execute("CREATE TABLE two (id INTEGER PRIMARY KEY)")
+    application.execute(
+        "CREATE TABLE thing (id INTEGER PRIMARY KEY, value INTEGER, "
+        "CONSTRAINT taken FOREIGN KEY (value) REFERENCES one (id))"
+    )
+    with pytest.raises(ValueError, match="taken"):
+        revise('    op.create_foreign_key("taken", "thing", "two", ["value"], ["id"])\n')
+    assert keys(application) == [("one", "value")]
+
+
+def test_dropping_by_a_default_name_never_loses_another_key(application, revise):
+    application.execute("CREATE TABLE one (id INTEGER PRIMARY KEY)")
+    application.execute("CREATE TABLE two (id INTEGER PRIMARY KEY)")
+    application.execute(
+        "CREATE TABLE thing (id INTEGER PRIMARY KEY, value INTEGER, "
+        "FOREIGN KEY (value) REFERENCES one (id), FOREIGN KEY (value) REFERENCES two (id))"
+    )
+    # Which of the two PostgreSQL named thing_value_fkey cannot be told here.
+    with pytest.raises(ValueError, match="thing_value_fkey"):
+        revise('    op.drop_constraint("thing_value_fkey", "thing", type_="foreignkey")\n')
+    assert keys(application) == [("one", "value"), ("two", "value")]
+
+
+def test_dropping_another_constraint_keeps_keys_that_share_a_default_name(application, revise):
+    application.execute("CREATE TABLE one (id INTEGER PRIMARY KEY)")
+    application.execute("CREATE TABLE two (id INTEGER PRIMARY KEY)")
+    application.execute(
+        "CREATE TABLE thing (id INTEGER PRIMARY KEY, value INTEGER, CONSTRAINT named UNIQUE (value), "
+        "FOREIGN KEY (value) REFERENCES one (id), FOREIGN KEY (value) REFERENCES two (id))"
+    )
+    revise('    op.drop_constraint("named", "thing", type_="unique")\n')
+    assert keys(application) == [("one", "value"), ("two", "value")]

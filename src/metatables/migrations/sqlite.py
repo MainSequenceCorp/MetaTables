@@ -67,7 +67,7 @@ def preserve_columns(impl) -> None:
     impl.cast_for_batch_migrate = lambda existing, existing_transfer, new_type: None
 
 
-_LITERAL_OR_NAME = re.compile(r"'(?:[^']|'')*'|(?:\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\w+)(?!\s*\()")
+_PARKED = "__metatables_parked_"
 
 
 def postgresql_constraint_name(table, columns, suffix):
@@ -96,19 +96,87 @@ _UNNAMED = {
 }
 
 
-def _follow_renames(sql, renamed, quote):
-    """``sql`` with renamed columns followed, and the names it uses."""
-    names = set()
+def _name_batch_constraints(batch, inspector, table, added, unconstrained):
+    """Answer to PostgreSQL's names, and never let one constraint replace another.
 
-    def follow(match):
-        word = match[0]
-        if word.startswith("'"):
-            return word
-        column = word.strip('"`[]')
-        names.add(column)
-        return quote(renamed[column]) if column in renamed else word
+    Alembic keeps a batch's constraints by name, so a second one of a name drops the first.
+    """
+    named, unnamed = set(), []
+    for suffix, found, key in (
+        ("fkey", inspector.get_foreign_keys(table), "constrained_columns"),
+        ("key", inspector.get_unique_constraints(table), "column_names"),
+    ):
+        for item in found:
+            if item["name"]:
+                named.add(item["name"])
+            else:
+                unnamed.append((item[key], suffix))
+    named.update(c["name"] for c in inspector.get_check_constraints(table) if c["name"])
 
-    return _LITERAL_OR_NAME.sub(follow, sql), names
+    def numbered(columns, suffix, taken):
+        number, name = 0, postgresql_constraint_name(table, columns, suffix)
+        while name in taken:
+            number += 1
+            name = postgresql_constraint_name(table, columns, f"{suffix}{number}")
+        return name
+
+    defaults = [postgresql_constraint_name(table, *item) for item in unnamed]
+    # Only when each default name means one constraint can one be dropped by it.
+    distinct = len(set(defaults)) == len(defaults) and named.isdisjoint(defaults)
+    if distinct and batch.naming_convention is None and (unconstrained - named) & set(defaults):
+        batch.naming_convention = _UNNAMED
+    taken = set(named)
+    for item in unnamed:
+        taken.add(numbered(*item, taken))
+    taken -= unconstrained
+    for constraint in added:
+        if isinstance(constraint.name, str):
+            if constraint.name in taken:
+                raise ValueError(
+                    f"Constraint {constraint.name} already exists on {table}. Drop it first."
+                )
+        elif isinstance(constraint, (ForeignKeyConstraint, UniqueConstraint)):
+            suffix = "fkey" if isinstance(constraint, ForeignKeyConstraint) else "key"
+            constraint.name = numbered([c.name for c in constraint.columns], suffix, taken)
+        else:
+            continue
+        taken.add(str(constraint.name))
+
+
+def _dependents(connection, table):
+    return {
+        (kind, name): sql
+        for kind, name, sql in connection.exec_driver_sql(
+            "SELECT type, name, sql FROM sqlite_master "
+            "WHERE type IN ('index', 'trigger') AND sql IS NOT NULL AND tbl_name = ?",
+            (table,),
+        )
+    }
+
+
+def _after_column_changes(connection, table, dropped, renamed):
+    """The table's dependents and checks as SQLite's own RENAME COLUMN rewrites them.
+
+    SQLite resolves every name: a column from a type, a collation or another table's
+    column. A dropped column takes a placeholder, which marks what uses it. The savepoint
+    undoes it all.
+    """
+    quote = connection.dialect.identifier_preparer.quote_identifier
+    present = {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({quote(table)})")}
+    changed = sorted((dropped | renamed.keys()) & present)
+    parked = {column: f"{_PARKED}{number}" for number, column in enumerate(changed)}
+    steps = list(parked.items())  # first out of each other's way, as names may be swapped
+    steps += [(parked[old], new) for old, new in renamed.items() if old in parked and old not in dropped]
+    connection.exec_driver_sql("SAVEPOINT metatables_rebuild")
+    try:
+        for old, new in steps:
+            connection.exec_driver_sql(
+                f"ALTER TABLE {quote(table)} RENAME COLUMN {quote(old)} TO {quote(new)}"
+            )
+        return _dependents(connection, table), inspect(connection).get_check_constraints(table)
+    finally:
+        connection.exec_driver_sql("ROLLBACK TO metatables_rebuild")
+        connection.exec_driver_sql("RELEASE metatables_rebuild")
 
 
 def _keeping_dependents(flush):
@@ -121,27 +189,16 @@ def _keeping_dependents(flush):
             or not batch._should_recreate()
         ):
             return flush(batch)
-        connection = migration.connection
-        kept = connection.exec_driver_sql(
-            "SELECT type, name, sql FROM sqlite_master "
-            "WHERE type IN ('index', 'trigger') AND sql IS NOT NULL AND tbl_name = ?",
-            (batch.table_name,),
-        ).all()
+        connection, table = migration.connection, batch.table_name
         replaced, dropped, retyped, renamed = set(), set(), set(), {}
-        unconstrained = set()
+        unconstrained, added = set(), []
         for operation, arguments, options in batch.batch:
             if operation in ("create_index", "drop_index"):
                 replaced.add(arguments[0].name)
             elif operation == "drop_constraint":
                 unconstrained.add(arguments[0].name)
-                if batch.naming_convention is None and arguments[0].name:
-                    batch.naming_convention = _UNNAMED
             elif operation == "add_constraint":
-                constraint = arguments[0]
-                if not isinstance(constraint.name, str) and isinstance(
-                    constraint, (ForeignKeyConstraint, UniqueConstraint)
-                ):
-                    constraint.name = unnamed_constraint_name(constraint)
+                added.append(arguments[0])
             elif operation == "drop_column":
                 dropped.add(arguments[1].name)
             elif operation == "alter_column":
@@ -149,45 +206,58 @@ def _keeping_dependents(flush):
                     renamed[arguments[1]] = options["name"]
                 if options.get("type_") is not None:
                     retyped.add(arguments[1])
-        quote = connection.dialect.identifier_preparer.quote_identifier
         inspector = inspect(connection)
-        if dropped:
-            # PostgreSQL drops a check or index that uses a dropped column along with it.
-            gone = []
-            for check in inspector.get_check_constraints(batch.table_name):
-                name = check["name"]
-                if name and name not in unconstrained:
-                    if _follow_renames(check["sqltext"], {}, quote)[1] & dropped:
-                        gone.append(("drop_constraint", (CheckConstraint("", name=name),), {}))
-            reflected = {index["name"] for index in inspector.get_indexes(batch.table_name)}
-            for kind, name, sql in kept:
-                if kind == "index" and name in reflected - replaced:
-                    if _follow_renames(sql[sql.find("(") :], {}, quote)[1] & dropped:
-                        gone.append(("drop_index", (Index(name),), {}))
-                        replaced.add(name)
-            batch.batch[:0] = gone
-        # Alembic leaves unnamed checks out of a rebuild, unable to tell one that a Boolean or
-        # Enum type made (column IN (...)). Only that one goes, with its type (#135).
-        if not any(isinstance(item, CheckConstraint) for item in batch.table_args):
-            for check in inspector.get_check_constraints(batch.table_name):
-                if check["name"]:
+        if added or unconstrained:
+            _name_batch_constraints(batch, inspector, table, added, unconstrained)
+        originals = _dependents(connection, table)
+        original_checks = inspector.get_check_constraints(table)
+        kept, checks = originals, original_checks
+        if (dropped or renamed) and (originals or original_checks):
+            kept, checks = _after_column_changes(connection, table, dropped, renamed)
+        for (kind, name), sql in kept.items():
+            if kind == "trigger" and _PARKED in sql:
+                raise RuntimeError(
+                    f"Trigger {name} uses a column this revision drops from {table}. "
+                    "Drop or rewrite the trigger first."
+                )
+
+        # Reflection loses expressions, DESC, collations, a predicate's later lines and
+        # triggers (#135). So the rebuild creates no index itself: each comes back from its
+        # SQL, and what uses a dropped column goes with it, as on PostgreSQL.
+        reflected = {index["name"] for index in inspector.get_indexes(table)}
+        superseded = [
+            ("drop_index", (Index(name),), {})
+            for kind, name in kept
+            if kind == "index" and name in reflected - replaced
+        ]
+        restated = any(isinstance(item, CheckConstraint) for item in batch.table_args)
+        for original, check in zip(original_checks, checks):
+            name, text = check["name"], check["sqltext"]
+            if name:
+                if name in unconstrained or text == original["sqltext"]:
                     continue
-                body, names = _follow_renames(check["sqltext"], renamed, quote)
-                of_its_type = names & retyped and re.match(r"\W*\w+\W+IN\s*\(", check["sqltext"], re.I)
-                if not (names & dropped or of_its_type):
-                    batch.table_args = (*batch.table_args, CheckConstraint(literal_column(body)))
-        flush(batch)
-        for kind, name, sql in kept:
-            if kind == "index" and name in replaced:
+                superseded.append(("drop_constraint", (CheckConstraint("", name=name),), {}))
+            elif restated:
                 continue
-            start = sql.find("(") if kind == "index" else sql.upper().find(" ON ")
-            body, names = _follow_renames(sql[start:], renamed, quote)
-            if kind == "index" and names & dropped:
-                continue  # It goes with its column, as on PostgreSQL.
-            # Reflection loses expressions, DESC, collations, a predicate's later lines and
-            # triggers; what it created in their place would be another index (#135).
+            else:
+                # Alembic leaves unnamed checks out, unable to tell one that a Boolean or Enum
+                # type made (column IN (...)). Only that one goes, with its type.
+                of_type = re.match(r"\W*(\w+)\W+IN\s*\(", original["sqltext"], re.I)
+                if of_type and of_type[1] in retyped:
+                    continue
+            if _PARKED not in text:
+                batch.table_args = (
+                    *batch.table_args,
+                    CheckConstraint(literal_column(text), name=name),
+                )
+        batch.batch[:0] = superseded
+        flush(batch)
+        quote = connection.dialect.identifier_preparer.quote_identifier
+        for (kind, name), sql in kept.items():
+            if kind == "index" and (name in replaced or _PARKED in sql):
+                continue
             connection.exec_driver_sql(f"DROP {kind.upper()} IF EXISTS {quote(name)}")
-            connection.exec_driver_sql(sql[:start] + body)
+            connection.exec_driver_sql(sql)
 
     return run
 

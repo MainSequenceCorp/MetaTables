@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 import sqlalchemy as sa
@@ -135,6 +136,7 @@ class SQLiteAuthoring:
         self._history: RevisionHistory | None = None
         self._uncertain_defaults: set[tuple[str, str]] = set()
         self._not_comparable: dict[str, str] = {}
+        self._taken: dict[str, set[str]] = {}
         reflect = migration_context.impl.autogen_column_reflect
 
         def column_reflect(inspector, table, column):
@@ -148,9 +150,7 @@ class SQLiteAuthoring:
 
         def correct_constraints(conn_uniques, conn_indexes, model_uniques, model_indexes):
             # PostgreSQL names every constraint; unnamed, a removed one cannot even be seen.
-            for constraint in conn_uniques:
-                if not isinstance(constraint.name, str):
-                    constraint.name = unnamed_constraint_name(constraint)
+            self._name_reflected(conn_uniques)
             # Alembic leaves every expression index out, as SQLite cannot compare one. It does
             # know each index's name, so one it lacks and no revision declares is still created.
             created = {
@@ -166,9 +166,7 @@ class SQLiteAuthoring:
         correct_keys = migration_context.impl.correct_for_autogen_foreignkeys
 
         def correct_foreign_keys(conn_keys, model_keys):
-            for constraint in conn_keys:
-                if not isinstance(constraint.name, str):
-                    constraint.name = unnamed_constraint_name(constraint)
+            self._name_reflected(conn_keys)
             correct_keys(conn_keys, model_keys)
 
         migration_context.impl.correct_for_autogen_foreignkeys = correct_foreign_keys
@@ -212,6 +210,17 @@ class SQLiteAuthoring:
         elif (default is None) != (reflected is None):
             self._uncertain_defaults.add((table.name, column["name"]))
 
+    def _name_reflected(self, constraints: set[Any]) -> None:
+        named = {str(item.name) for item in constraints if isinstance(item.name, str)}
+        unnamed = [item for item in constraints if not isinstance(item.name, str)]
+        defaults = Counter(unnamed_constraint_name(item) for item in unnamed)
+        for constraint in constraints:
+            self._taken.setdefault(constraint.table.name, set()).update(named, defaults)
+        for constraint in unnamed:
+            name = unnamed_constraint_name(constraint)
+            if defaults[name] == 1 and name not in named:  # else which one it is cannot be told
+                constraint.name = name
+
     def _is_new_index(self, index: sa.Index) -> bool:
         found = self._context.connection.exec_driver_sql(
             "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (str(index.name),)
@@ -250,8 +259,10 @@ class SQLiteAuthoring:
                 f"{_listed(self._not_comparable, 5)}. Write a change of such a type by hand, "
                 "or author it on PostgreSQL."
             )
-        for changes in (*script.upgrade_ops_list, *script.downgrade_ops_list):
-            self._name_constraints(changes)
+        for upgrade, downgrade in zip(script.upgrade_ops_list, script.downgrade_ops_list):
+            ambiguous = self._ambiguous_names(upgrade)
+            self._name_constraints(upgrade, ambiguous)
+            self._name_constraints(downgrade, ambiguous)
         for downgrade in script.downgrade_ops_list:
             unknown: dict[str, str] = {}
             self._restore(downgrade, unknown)
@@ -263,11 +274,32 @@ class SQLiteAuthoring:
                     "autogenerate that revision on PostgreSQL to get it written for you."
                 )
 
-    def _name_constraints(self, container: ops.OpContainer) -> None:
+    def _ambiguous_names(self, upgrade: ops.OpContainer) -> set[tuple[str, str]]:
+        """Default names that would not mean one constraint after this upgrade."""
+        created: Counter[tuple[str, str]] = Counter()
+        freed: set[tuple[str, str]] = set()
+        containers = [upgrade]
+        while containers:
+            for operation in containers.pop().ops:
+                if isinstance(operation, ops.OpContainer):
+                    containers.append(operation)
+                elif isinstance(operation, ops.DropConstraintOp) and operation.constraint_name:
+                    freed.add((operation.table_name, str(operation.constraint_name)))
+                elif isinstance(
+                    operation, (ops.CreateForeignKeyOp, ops.CreateUniqueConstraintOp)
+                ) and not isinstance(operation.constraint_name, str):
+                    constraint = operation.to_constraint()
+                    created[(constraint.table.name, unnamed_constraint_name(constraint))] += 1
+        taken = {(table, name) for table, names in self._taken.items() for name in names} - freed
+        return {key for key, count in created.items() if count > 1} | taken
+
+    def _name_constraints(
+        self, container: ops.OpContainer, ambiguous: set[tuple[str, str]]
+    ) -> None:
         dropped = {op.column_name for op in container.ops if isinstance(op, ops.DropColumnOp)}
         for operation in list(container.ops):
             if isinstance(operation, ops.OpContainer):
-                self._name_constraints(operation)
+                self._name_constraints(operation, ambiguous)
                 continue
             creates = isinstance(
                 operation, (ops.CreateForeignKeyOp, ops.CreateUniqueConstraintOp)
@@ -286,6 +318,14 @@ class SQLiteAuthoring:
                 container.ops.remove(operation)  # It goes with its column, whatever its name.
                 continue
             if not isinstance(name, str):
+                if (table, default) in ambiguous:
+                    if not creates:
+                        util.warn(
+                            f"More than one constraint of {table} would be named {default}, so "
+                            "SQLite cannot tell the name PostgreSQL gave this one. Write the "
+                            "name in the revision."
+                        )
+                    continue
                 operation.constraint_name = default
             if not creates and table in self.history.renamed:
                 util.warn(
