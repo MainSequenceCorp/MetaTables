@@ -76,7 +76,11 @@ def destroy_meta_table(
     ):
         raise HTTPException(status_code=404, detail="MetaTable not found.")
     if table.schema_management_mode == "alembic_managed":
-        raise HTTPException(status_code=409, detail="Alembic-managed MetaTables require provider reset.")
+        raise HTTPException(status_code=409, detail=(
+            "Alembic-managed MetaTables are not deleted directly. Drop the table in a revision of its "
+            "migration provider and upgrade, or call delete_with_cascade with confirm_cascade_delete=True "
+            "and override_schema_management_protection=True, which also deletes the tables that reference it."
+        ))
     if table.protect_from_deletion:
         raise HTTPException(status_code=409, detail="MetaTable is protected from deletion.")
     inbound = session.scalar(

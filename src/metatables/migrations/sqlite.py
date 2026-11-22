@@ -13,6 +13,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.compiler import compiles
 
 AUTO_BATCH_OPTION = "metatables_sqlite_auto_batch"
+# Set on connections where MetaTables issues BEGIN itself, so DDL rolls back too (#128).
+TRANSACTIONAL_DDL_OPTION = "metatables_transactional_ddl"
 
 
 @compiles(JSONB, "sqlite")

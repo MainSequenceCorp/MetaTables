@@ -4,6 +4,28 @@ from collections.abc import Callable
 from typing import Any
 
 
+def _render_postgresql_type(type_: Any, autogen_context: Any) -> str | bool:
+    """Render a PostgreSQL type as Alembic does on PostgreSQL, whatever dialect authors (#129).
+
+    Only Alembic's PostgreSQL implementation qualifies a subtype, such as JSONB's
+    ``astext_type``; another dialect writes its bare ``repr``, which is not imported.
+    """
+    from alembic.autogenerate.render import _repr_type
+    from alembic.ddl.postgresql import PostgresqlImpl
+    from sqlalchemy.dialects import postgresql
+
+    impl = PostgresqlImpl(postgresql.dialect(), None, False, None, None, {})
+    rendered = impl.render_type(type_, autogen_context)
+    if not rendered:
+        return False
+    autogen_context.imports.add("from sqlalchemy.dialects import postgresql")
+    # A type that render_item answers for skips Alembic's variant rendering.
+    for dialect, variant in sorted(type_._variant_mapping.items()):
+        variant_code = _repr_type(variant, autogen_context, _skip_variants=True)
+        rendered += f".with_variant({variant_code}, {dialect!r})"
+    return rendered
+
+
 def run_mainsequence_alembic_env(
     *,
     default_provider: Any | None = None,
@@ -12,10 +34,15 @@ def run_mainsequence_alembic_env(
     """Run the MetaTables-owned Alembic environment for a MetaTable migration provider."""
 
     from alembic import context
+    from sqlalchemy import event
 
     from metatables.migrations import apply_mainsequence_migration_role
     from metatables.migrations.connection import migration_engine, require_default_schema_session
-    from metatables.migrations.sqlite import AUTO_BATCH_OPTION, check_foreign_keys
+    from metatables.migrations.sqlite import (
+        AUTO_BATCH_OPTION,
+        TRANSACTIONAL_DDL_OPTION,
+        check_foreign_keys,
+    )
 
     def migration_provider() -> Any:
         provider = context.config.attributes.get("mainsequence_migration_provider")
@@ -75,9 +102,32 @@ def run_mainsequence_alembic_env(
         # never needs the client's type or its Secret.
         from metatables.encryption import EncryptedString
 
-        if type_ == "type" and isinstance(obj, EncryptedString):
+        if type_ != "type":
+            return False
+        if isinstance(obj, EncryptedString):
             return "sa.Text()"
-        return False
+        return _render_postgresql_type(obj, autogen_context)
+
+    rollbacks: list[Any] = []
+
+    def record_rollback(connection) -> None:
+        rollbacks.append(connection)
+
+    def settle_revision_transaction(*, ctx, step, **_kwargs) -> None:
+        # Alembic calls this after it writes each revision's version row. That row must
+        # not be committed for work the revision rolled back.
+        if rollbacks:
+            ctx.connection.rollback()
+            raise RuntimeError(
+                f"Revision {step.up_revision_id} rolled back the migration transaction, "
+                "discarding its uncommitted work, so it is not recorded. To recover from an "
+                "error inside a revision, use op.get_bind().begin_nested()."
+            )
+        # A revision's own commit() ends the transaction Alembic began, on any dialect.
+        # What follows, this version row included, would be rolled back on close. Hand
+        # Alembic that transaction, as its autocommit_block does, to commit or roll back.
+        if ctx._transaction is not None and not ctx._transaction.is_active:
+            ctx._transaction = ctx.connection.get_transaction()
 
     def configure_kwargs(connection=None) -> dict[str, Any]:
         migration = migration_provider()
@@ -94,14 +144,26 @@ def run_mainsequence_alembic_env(
             # Generated revisions alter tables in batch blocks: plain ALTERs on
             # PostgreSQL, copy-and-swap on the local SQLite runtime.
             "render_as_batch": True,
+            "on_version_apply": settle_revision_transaction,
             AUTO_BATCH_OPTION: connection is not None and connection.dialect.name == "sqlite",
+            # One transaction for every revision and the key check, where DDL can roll back
+            # (#128). None keeps Alembic's default for the dialect.
+            "transactional_ddl": (
+                connection.get_execution_options().get(TRANSACTIONAL_DDL_OPTION)
+                if connection is not None
+                else None
+            ),
         }
 
     def run(connection) -> None:
-        with context.begin_transaction():
-            context.run_migrations()
-            if connection.dialect.name == "sqlite":
-                check_foreign_keys(connection)
+        event.listen(connection, "rollback", record_rollback)
+        try:
+            with context.begin_transaction():
+                context.run_migrations()
+                if connection.dialect.name == "sqlite":
+                    check_foreign_keys(connection)
+        finally:
+            event.remove(connection, "rollback", record_rollback)
 
     def run_migrations_offline() -> None:
         context.configure(

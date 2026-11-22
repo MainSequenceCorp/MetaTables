@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
-from . import sqlite as _sqlite  # noqa: F401  Registers SQLite DDL and batch rules.
+from . import sqlite as _sqlite  # Registers SQLite DDL and batch rules.
 from .tls import migration_tls_arguments
 
 CATALOG_SCHEMA = "metatables"
@@ -86,7 +86,10 @@ def migration_engine(config):
                 def sqlite_begin(connection):
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
 
-                engine = engine.execution_options(schema_translate_map={"public": None})
+                engine = engine.execution_options(
+                    schema_translate_map={"public": None},
+                    **{_sqlite.TRANSACTIONAL_DDL_OPTION: True},
+                )
             elif dialect == "mysql":
                 engine = engine.execution_options(schema_translate_map={"public": None})
 

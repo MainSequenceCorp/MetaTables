@@ -89,6 +89,11 @@ class AuthoredTableMetadata(BaseModel):
     # The namespaces the application's code declares for the table (ADR 0028). Present
     # only when they differ from the table's declared ones; absent changes nothing.
     namespaces: list[str] | None = Field(default=None, max_length=50)
+    # The cadence a time-index model declares, null when it declares none. Present only
+    # when it differs; absent changes nothing (MetaTables #131).
+    cadence: str | None = Field(
+        default=None, max_length=32, pattern=r"^[1-9][0-9]*(mo|s|m|h|d|w|q|y)$"
+    )
 
     @field_validator("labels")
     @classmethod
@@ -334,6 +339,12 @@ def finalize_managed(
             # Do not dirty equal-valued rows: pre-flush hooks see assignments
             # before SQLAlchemy decides whether they need an UPDATE.
             changes = {field: value for field, value in updates.items() if getattr(table, field) != value}
+            cadence_changed = (
+                specialization is not None
+                and authored is not None
+                and "cadence" in authored.model_fields_set
+                and specialization.cadence != authored.cadence
+            )
             labels = authored.labels if authored is not None else None
             namespaces = authored.namespaces if authored is not None else None
             if namespaces is not None and guards["migration_provider_key"] is None:
@@ -344,7 +355,7 @@ def finalize_managed(
                     "migration provider.")
             # Only a table with catalog writes needs a savepoint (two round trips).
             writes = bool(replace_projection or changes or labels or new_specialization is not None
-                          or namespaces is not None)
+                          or namespaces is not None or cadence_changed)
             written += writes
             with session.begin_nested() if writes else nullcontext():
                 if replace_projection:
@@ -363,6 +374,8 @@ def finalize_managed(
                 if new_specialization is not None:
                     specialization = new_specialization
                     session.add(specialization)
+                if cadence_changed:
+                    specialization.cadence = authored.cadence
                 for field, value in changes.items():
                     setattr(table, field, value)
                 convert_time_index_table(source, table, specialization, convert=make_hypertable)
