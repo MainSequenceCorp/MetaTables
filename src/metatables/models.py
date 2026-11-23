@@ -635,6 +635,20 @@ class MetaTableCompiledSQLTransaction(BasePydanticModel):
         return {} if value is None else value
 
 
+class UpdateExecutionActiveError(ConflictError):
+    """Another process is running this update: HTTP 409 ``update_execution_active``.
+
+    ``run_uid`` is the run that holds the update's execution, or ``None`` when the
+    API recorded none (MetaTables #148).
+    """
+
+    code = "update_execution_active"
+
+    def __init__(self, message: str, *, run_uid: str | None, response: Any = None, payload: Any = None):
+        super().__init__(message, response=response, payload=payload)
+        self.run_uid = run_uid
+
+
 class MetaTableTransactionGuardError(ConflictError):
     """A statement of ``MetaTable.execute_transaction`` missed its ``expect_rows``.
 
@@ -3030,6 +3044,16 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         r = make_request(
             s=s, loaders=self.LOADERS, r_type="PATCH", url=url, payload=payload, accept_gzip=True
         )
+        if r.status_code == 409:
+            try:
+                body = r.json()
+            except ValueError:
+                body = None
+            detail = body.get("detail") if isinstance(body, Mapping) else None
+            if isinstance(detail, Mapping) and detail.get("code") == UpdateExecutionActiveError.code:
+                raise UpdateExecutionActiveError(
+                    str(detail.get("message") or UpdateExecutionActiveError.code),
+                    run_uid=detail.get("execution_run_uid"), response=r, payload=body)
         if r.status_code != 201:
             raise Exception(f"Error in request {r.text}")
 

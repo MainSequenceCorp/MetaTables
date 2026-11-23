@@ -31,7 +31,7 @@ from metatables.dtype_codec import (
 from metatables.instrumentation import tracer
 
 # Client and ORM Models
-from metatables.models import BaseUpdateStatistics
+from metatables.models import BaseUpdateStatistics, TableUpdateRun, UpdateExecutionActiveError
 from metatables.run_logging import configure_run_logging, platform_job_reference, run_log_context
 
 if TYPE_CHECKING:
@@ -41,6 +41,24 @@ if TYPE_CHECKING:
 # Custom Exceptions
 class DependencyUpdateError(Exception):
     pass
+
+
+# How long a run waits for a dependency that another process is updating (MetaTables #148).
+DEPENDENCY_WAIT_SECONDS = 30 * 60
+
+
+def _ended_run(run_uid: str, deadline: float) -> TableUpdateRun | None:
+    """The run once it has ended, or ``None`` if it is still running at ``deadline``."""
+    delay = 1.0
+    while True:
+        run = TableUpdateRun.get(pk=run_uid)
+        if run.update_time_end is not None:
+            return run
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, 15.0)
 
 
 LocalUpdateResult = None | pd.DataFrame | Sequence[Any]
@@ -798,6 +816,35 @@ class UpdateRunner:
 
         return dependency_map
 
+    def _start_dependency(self, dep_runner: UpdateRunner, update_node_uid: str):
+        """Update a dependency, waiting while another process updates it (MetaTables #148).
+
+        The API never lets two runs of one update overlap. When another process holds
+        the dependency, this run waits for that run to end and then starts the
+        dependency again: its data is then current, and this run's graph records it.
+        """
+        deadline = time.monotonic() + DEPENDENCY_WAIT_SECONDS
+        while True:
+            try:
+                return dep_runner._start_update()
+            except UpdateExecutionActiveError as active:
+                if active.run_uid is None:
+                    raise
+                self.logger.info(
+                    f"Dependency {update_node_uid} is being updated by run {active.run_uid}; waiting for it."
+                )
+                holder = _ended_run(active.run_uid, deadline)
+                if holder is None:
+                    raise DependencyUpdateError(
+                        f"Dependency {update_node_uid} was still being updated by run {active.run_uid} "
+                        f"after waiting {DEPENDENCY_WAIT_SECONDS} s."
+                    ) from active
+                if holder.error_on_update:
+                    raise DependencyUpdateError(
+                        f"Dependency {update_node_uid} failed in run {active.run_uid}, which another "
+                        "process ran."
+                    ) from active
+
     def _execute_dependencies_sequentially(
         self,
         dependencies_df: pd.DataFrame,
@@ -844,7 +891,7 @@ class UpdateRunner:
                         execution_trace_id=self.execution_trace_id,
                         root_run_uid=self.root_run_uid,
                     )
-                    dep_runner._start_update()
+                    self._start_dependency(dep_runner, update_node_uid)
                 except Exception as e:
                     self.logger.exception(f"Failed to update dependency {update_node_uid}")
                     raise e  # Re-raise to halt the entire process on failure

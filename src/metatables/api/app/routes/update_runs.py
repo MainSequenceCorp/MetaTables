@@ -28,7 +28,7 @@ from metatables.api.backend.persistence.models import (
     UpdateTableDependency,
     utc_now,
 )
-from metatables.api.backend.persistence.updates import UpdateRepository
+from metatables.api.backend.persistence.updates import UpdateExecutionActive, UpdateRepository
 
 router = APIRouter(prefix="/table-update-runs", tags=["TimeIndexTableUpdates"])
 execution_router = APIRouter(prefix="/time-index-table-updates", tags=["TimeIndexTableUpdates"])
@@ -182,6 +182,12 @@ def start_execution(
             elif graph is not None:
                 run_graphs.link_dependency(graph, run)
         session.commit()
+    except UpdateExecutionActive as exc:
+        # The dependent run waits for the holding run instead of failing (MetaTables #148).
+        session.rollback()
+        raise HTTPException(status_code=409, detail={
+            "code": exc.code, "message": str(exc),
+            "execution_run_uid": str(exc.run_uid) if exc.run_uid else None}) from exc
     except CatalogInvariantError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
