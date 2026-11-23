@@ -19,7 +19,11 @@ def test_client_chunk_read_grants_and_authoritative_statistics(
     api_client, source, physical_table, monkeypatch
 ):
     from metatables import transport, upload
+    from metatables.transfer import DEFAULT_LIMITS
 
+    # Since #106 an upload asks the API's runtime context for its transfer limits, through
+    # a request this test does not route to its API (MetaTables #142).
+    monkeypatch.setattr(upload, "effective_transfer_limits", lambda resource: DEFAULT_LIMITS)
     with api_client.factory() as session:
         table = CatalogRepository(session).register_table(
             TableRegistration(
