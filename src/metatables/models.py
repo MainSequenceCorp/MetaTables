@@ -3308,7 +3308,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         update_priority_dict: Mapping[str, int] | None,
     ):
         """
-        {'local_hash_id__in': [{'update_hash': 'alpacaequitybarstest_97018e7280c1bad321b3f4153cc7e986', 'data_source_uid': '...'},
+        {'local_hash_id__in': [{'update_hash': 'equitybarstest_97018e7280c1bad321b3f4153cc7e986', 'data_source_uid': '...'},
         :param local_hash_id__in:
         :param update_details_kwargs:
         :param update_priority_dict:
