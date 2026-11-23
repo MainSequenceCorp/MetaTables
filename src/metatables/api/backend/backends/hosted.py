@@ -430,12 +430,15 @@ class MSSQLCatalog(HostedCatalog):
             ).scalar()
             if result is None or result < 0:
                 raise CatalogConfigurationError("bootstrap_lock_unavailable")
+            # The bootstrap checks the lock before it commits (MetaTables #65, #144).
+            from metatables.api.backend.backends.catalog import HeldLock
+            lock = HeldLock(
+                connection, "EXEC sp_releaseapplock @Resource='metatables:bootstrap', @LockOwner='Session'"
+            )
             try:
-                yield
+                yield lock
             finally:
-                connection.exec_driver_sql(
-                    "EXEC sp_releaseapplock @Resource='metatables:bootstrap', @LockOwner='Session'"
-                )
+                lock.release()
 
     def ensure_schema(self, connection, schema):
         if schema not in sa.inspect(connection).get_schema_names():
