@@ -11,6 +11,8 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -56,6 +58,9 @@ class ChunkUpload(BaseModel):
         return self
 
     chunk_stats: dict | None = None
+    # The writer's progress for the whole upload, sent with its last chunk and merged
+    # like set-last-update-index-time-from-update-stats (MetaTables #154).
+    update_statistics: str | None = None
     overwrite: bool = False
     chunk_index: int = Field(default=0, ge=0)
     total_chunks: int = Field(default=1, ge=1)
@@ -113,7 +118,7 @@ def _decode_chunk(encoded: str) -> list[dict]:
     return records
 
 
-@router.post("/{update_uid}/insert-data-into-table/", status_code=204)
+@router.post("/{update_uid}/insert-data-into-table/", status_code=200)
 def insert_data_into_table(
     update_uid: UUID,
     payload: ChunkUpload,
@@ -122,7 +127,11 @@ def insert_data_into_table(
     sources: DataSourceProvider = Depends(data_source_provider),
     physical_write: Callable[..., TimeIndexWriteSnapshot] = Depends(physical_chunk_writer),
 ) -> Response:
-    """Persist intent, then serialize writes to this table through finalization."""
+    """Persist intent, then serialize writes to this table through finalization.
+
+    A chunk that writes answers the table's statistics after it; a receipt that was
+    already applied answers 204 without them.
+    """
     if payload.chunk_index >= payload.total_chunks:
         raise HTTPException(status_code=422, detail="Invalid chunk index.")
     update = session.get(UpdateNode, update_uid)
@@ -200,7 +209,21 @@ def insert_data_into_table(
         session.commit()
         status = 409 if exc.code == "physical_time_index_write_failed" else 422
         raise HTTPException(status_code=status, detail=exc.code) from exc
-    specialization.index_stats = snapshot.multi_index_stats
+    index_stats = snapshot.multi_index_stats
+    if payload.update_statistics is not None:
+        from metatables.api.app.routes.update_statistics import _decode_statistics
+        from metatables.api.backend.domain.index_statistics import (
+            IndexStatisticsError,
+            merge_index_statistics,
+        )
+        try:
+            index_stats = merge_index_statistics(index_stats, _decode_statistics(payload.update_statistics))
+        except IndexStatisticsError as exc:
+            session.rollback()
+            finish(session, payload.chunk_key, "failed")
+            session.commit()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    specialization.index_stats = index_stats
     finish(session, payload.chunk_key, "applied")
     try:
         session.commit()
@@ -213,7 +236,8 @@ def insert_data_into_table(
             status_code=503,
             detail="Catalog reconciliation is required after physical insertion.",
         ) from exc
-    return Response(status_code=204)
+    from metatables.api.app.routes.time_index_stats import stats_payload
+    return JSONResponse(jsonable_encoder(stats_payload(index_stats)))
 
 
 @router.get("/{update_uid}/upload-receipts/{chunk_key}/")

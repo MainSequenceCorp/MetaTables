@@ -350,3 +350,33 @@ def test_a_dependency_run_fails_naming_a_holder_that_failed_or_outlasted_the_wai
     monkeypatch.setattr(runner, "DEPENDENCY_WAIT_SECONDS", 0)
     with pytest.raises(runner.DependencyUpdateError, match=f"still being updated by run {holder}"):
         runner.UpdateRunner._start_dependency(me, dependency, "shared")
+
+
+def _head_runner(monkeypatch, outcomes):
+    """A runner whose own update another run holds once (MetaTables #153)."""
+    runner, me, held, holder, attempts = _dependency_runner(monkeypatch, outcomes)
+    me.override_update_stats = "stats"
+    me.updater = SimpleNamespace(update_hash="interpolatedprices_shared")
+    me._start_update = lambda override_update_stats: (
+        override_update_stats == "stats" or pytest.fail("override lost"), held._start_update())[1]
+    return runner, me, holder, attempts
+
+
+def test_a_head_run_waits_for_the_run_that_holds_its_update_then_starts_it_again(monkeypatch):
+    running, ended = (SimpleNamespace(update_time_end=end, error_on_update=False) for end in (None, "ended"))
+    runner, me, holder, attempts = _head_runner(monkeypatch, [running, ended])
+    assert runner.UpdateRunner._start_head(me) == (False, None)
+    assert len(attempts) == 2
+
+
+def test_a_head_run_fails_naming_a_holder_that_failed_or_outlasted_the_wait(monkeypatch):
+    failed = SimpleNamespace(update_time_end="ended", error_on_update=True)
+    runner, me, holder, attempts = _head_runner(monkeypatch, [failed])
+    with pytest.raises(runner.UpdateHeldError, match=f"^Update interpolatedprices_shared failed in run {holder}"):
+        runner.UpdateRunner._start_head(me)
+    assert len(attempts) == 1
+    running = SimpleNamespace(update_time_end=None, error_on_update=False)
+    runner, me, holder, attempts = _head_runner(monkeypatch, [running])
+    monkeypatch.setattr(runner, "DEPENDENCY_WAIT_SECONDS", 0)
+    with pytest.raises(runner.UpdateHeldError, match=f"still being updated by run {holder}"):
+        runner.UpdateRunner._start_head(me)
