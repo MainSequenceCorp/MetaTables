@@ -278,3 +278,75 @@ def test_dependency_only_root_and_readers_cannot_record_progress(graph_app):
         session.commit()
     assert graph(f, root)['outcome'] == 'succeeded'
     assert f.http.patch(f"/table-update-runs/{root['uid']}/node-state/", json={'state': 'running'}).status_code == 404
+
+
+def test_a_dependency_another_run_holds_names_that_run_and_is_admitted_after_it(graph_app, monkeypatch):
+    # A dependency another process was updating once failed the dependent run with an
+    # untyped 409 (MetaTables #148); the refusal now names the holding run.
+    from urllib.parse import urlsplit
+
+    from metatables import models
+    from metatables.models import TimeIndexTableUpdate, UpdateExecutionActiveError
+
+    f = graph_app
+    alone = {"update_tree": True, "nodes": [{"update_uid": str(f.updates["shared"]), "update_hash": "shared"}]}
+    holder, _ = start(f, "shared", plan=alone)
+    root, admission = start(f)
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18794")
+    monkeypatch.setattr(TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object()))
+    monkeypatch.setattr(models, "make_request", lambda *, r_type, url, payload=None, **kw: f.http.request(
+        r_type, urlsplit(url).path, json=(payload or {}).get("json")))
+    shared = TimeIndexTableUpdate.model_construct(uid=str(f.updates["shared"]), update_hash="shared")
+    with pytest.raises(UpdateExecutionActiveError) as refused:
+        shared.set_start_of_execution(admission_uid=str(uuid4()), trace_id=admission["trace_id"],
+                                      root_run_uid=root["uid"])
+    assert refused.value.run_uid == holder["uid"]
+    assert refused.value.payload["detail"] == {"code": "update_execution_active",
+        "message": "Update execution is already active", "execution_run_uid": holder["uid"]}
+    node = next(node for node in graph(f, root)["nodes"] if node["id"] == f"update:{f.updates['shared']}")
+    assert node["state"] == "pending" and node["run_uid"] is None
+    progress(f, holder)
+    finish(f, "shared", holder)
+    again, _ = start(f, "shared", root)
+    node = next(node for node in graph(f, root)["nodes"] if node["id"] == f"update:{f.updates['shared']}")
+    assert node["run_uid"] == again["uid"]
+
+
+def _dependency_runner(monkeypatch, outcomes):
+    """A runner whose dependency is held by another run once, and the holder's polled states."""
+    from metatables.models import UpdateExecutionActiveError
+    from metatables.updaters import runner
+
+    holder = str(uuid4())
+    polls = iter(outcomes)
+    monkeypatch.setattr(runner.TableUpdateRun, "get", classmethod(lambda cls, pk: next(polls)))
+    monkeypatch.setattr(runner.time, "sleep", lambda seconds: None)
+    attempts = []
+
+    def start_update():
+        attempts.append(holder)
+        if len(attempts) == 1:
+            raise UpdateExecutionActiveError("Update execution is already active", run_uid=holder)
+        return False, None
+    me = SimpleNamespace(logger=SimpleNamespace(info=lambda *args, **kwargs: None))
+    return runner, me, SimpleNamespace(_start_update=start_update), holder, attempts
+
+
+def test_a_dependency_run_waits_for_the_run_that_holds_it_then_starts_it(monkeypatch):
+    running, ended = (SimpleNamespace(update_time_end=end, error_on_update=False) for end in (None, "ended"))
+    runner, me, dependency, holder, attempts = _dependency_runner(monkeypatch, [running, ended])
+    assert runner.UpdateRunner._start_dependency(me, dependency, "shared") == (False, None)
+    assert len(attempts) == 2
+
+
+def test_a_dependency_run_fails_naming_a_holder_that_failed_or_outlasted_the_wait(monkeypatch):
+    failed = SimpleNamespace(update_time_end="ended", error_on_update=True)
+    runner, me, dependency, holder, attempts = _dependency_runner(monkeypatch, [failed])
+    with pytest.raises(runner.DependencyUpdateError, match=f"failed in run {holder}"):
+        runner.UpdateRunner._start_dependency(me, dependency, "shared")
+    assert len(attempts) == 1
+    running = SimpleNamespace(update_time_end=None, error_on_update=False)
+    runner, me, dependency, holder, attempts = _dependency_runner(monkeypatch, [running])
+    monkeypatch.setattr(runner, "DEPENDENCY_WAIT_SECONDS", 0)
+    with pytest.raises(runner.DependencyUpdateError, match=f"still being updated by run {holder}"):
+        runner.UpdateRunner._start_dependency(me, dependency, "shared")

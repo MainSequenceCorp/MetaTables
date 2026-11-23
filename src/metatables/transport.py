@@ -110,88 +110,140 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
         TransferLimitError,
         TransferOutcomeUnknown,
         TransferRetryExhausted,
+        operation_deadline,
+        operation_started,
         remaining_seconds,
     )
 
     limit = DEFAULT_LIMITS.deadline_seconds
     if time_out is not None:
         limit = min(limit, sum(time_out) if isinstance(time_out, tuple) else time_out)
-    deadline = time.monotonic() + remaining_seconds(limit)
+    started = time.monotonic()
+    deadline = started + remaining_seconds(limit)
+    # The deadline a failure reports: a paged read's whole collection when that is what bounds
+    # this request (MetaTables #147), else the request's own.
+    began = operation_started.get() if deadline < started + limit else None
+    window = (started, deadline) if began is None else (began, operation_deadline.get())
     refreshed = False
-    # Do not copy SDK adapters: they may retry POST, PUT and DELETE internally.
-    with requests.Session() as session:
-        session.headers.update(s.headers)
-        session.cookies.update(s.cookies)
-        session.verify, session.cert = s.verify, s.cert
-        session.proxies.update(s.proxies)
-        session.trust_env = s.trust_env
-        attempts = 0
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TransferDeadlineError("transfer_deadline_exceeded")
-            if loaders is not None:
-                session.headers.update(loaders.refresh_headers(session=session))
-            attempts += 1
+    failure = None  # the last attempt's client-side error, chained into a deadline error
+    session = _data_session(s)
+    attempts = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if failure is not None:
+                raise TransferDeadlineError(_client_failure_message(failure, url, payload, window)) from failure
+            raise TransferDeadlineError("transfer_deadline_exceeded")
+        if loaders is not None:
+            session.headers.update(loaders.refresh_headers(session=session))
+        attempts += 1
+        try:
+            response = session.request(
+                r_type, url, **(payload or {}), timeout=Timeout(connect=min(5, remaining), read=remaining, total=remaining),
+                stream=True, allow_redirects=False,
+            )
+            # Bound bytes while receiving, including chunked responses.
+            body = bytearray()
+            with response:
+                for part in response.iter_content(chunk_size=64 * 1024):
+                    if time.monotonic() >= deadline:
+                        raise requests.Timeout("Data response deadline exceeded")
+                    if len(body) + len(part) > DEFAULT_LIMITS.max_response_bytes:
+                        if not retry_safe:
+                            raise TransferOutcomeUnknown("Response exceeded the transfer budget; confirm the write outcome.",
+                                operation_id=operation_id, chunk_key=chunk_key)
+                        raise TransferLimitError("transfer_response_too_large")
+                    body.extend(part)
+            response._content = bytes(body)
+            response._content_consumed = True
+        except requests.RequestException as exc:
+            if not retry_safe:
+                raise TransferOutcomeUnknown(
+                    "Request outcome is unknown; inspect its receipt before resubmitting.",
+                    operation_id=operation_id, chunk_key=chunk_key,
+                ) from exc
+            if attempts >= 3:
+                raise TransferRetryExhausted("Read retry attempts exhausted.") from exc
+            response, failure = None, exc
+        if response is not None:
+            failure = None
+            note_runtime_signal(response)
+            if response.status_code == 401 and not refreshed and loaders is not None:
+                session.headers.update(loaders.refresh_headers(force=True, session=session))
+                refreshed = True
+                continue
+            if response.status_code == 413 and chunk_key is None:
+                raise TransferLimitError("Server transfer limit exceeded; narrow the selection or use batches.")
+            if response.status_code == 408:
+                raise TransferDeadlineError("Server transfer deadline exceeded.")
+            if not retry_safe and response.status_code >= 500:
+                raise TransferOutcomeUnknown(
+                    f"Server returned HTTP {response.status_code}; confirm the outcome before resubmitting.",
+                    operation_id=operation_id, chunk_key=chunk_key)
+            if not retry_safe or response.status_code not in (429, 502, 503, 504):
+                return response
+            if attempts >= 3:
+                raise TransferRetryExhausted(f"Read retry attempts exhausted (HTTP {response.status_code}).")
+        delay = 0.25 * 2 ** (attempts - 1)
+        retry_after = response.headers.get("Retry-After") if response is not None else None
+        if retry_after:
             try:
-                response = session.request(
-                    r_type, url, **(payload or {}), timeout=Timeout(connect=min(5, remaining), read=remaining, total=remaining),
-                    stream=True, allow_redirects=False,
-                )
-                # Bound bytes while receiving, including chunked responses.
-                body = bytearray()
-                with response:
-                    for part in response.iter_content(chunk_size=64 * 1024):
-                        if time.monotonic() >= deadline:
-                            raise requests.Timeout("Data response deadline exceeded")
-                        if len(body) + len(part) > DEFAULT_LIMITS.max_response_bytes:
-                            if not retry_safe:
-                                raise TransferOutcomeUnknown("Response exceeded the transfer budget; confirm the write outcome.",
-                                    operation_id=operation_id, chunk_key=chunk_key)
-                            raise TransferLimitError("transfer_response_too_large")
-                        body.extend(part)
-                response._content = bytes(body)
-                response._content_consumed = True
-            except requests.RequestException as exc:
-                if not retry_safe:
-                    raise TransferOutcomeUnknown(
-                        "Request outcome is unknown; inspect its receipt before resubmitting.",
-                        operation_id=operation_id, chunk_key=chunk_key,
-                    ) from exc
-                if attempts >= 3:
-                    raise TransferRetryExhausted("Read retry attempts exhausted.") from exc
-                response = None
-            if response is not None:
-                note_runtime_signal(response)
-                if response.status_code == 401 and not refreshed and loaders is not None:
-                    session.headers.update(loaders.refresh_headers(force=True, session=session))
-                    refreshed = True
-                    continue
-                if response.status_code == 413 and chunk_key is None:
-                    raise TransferLimitError("Server transfer limit exceeded; narrow the selection or use batches.")
-                if response.status_code == 408:
-                    raise TransferDeadlineError("Server transfer deadline exceeded.")
-                if not retry_safe and response.status_code >= 500:
-                    raise TransferOutcomeUnknown(
-                        f"Server returned HTTP {response.status_code}; confirm the outcome before resubmitting.",
-                        operation_id=operation_id, chunk_key=chunk_key)
-                if not retry_safe or response.status_code not in (429, 502, 503, 504):
-                    return response
-                if attempts >= 3:
-                    raise TransferRetryExhausted(f"Read retry attempts exhausted (HTTP {response.status_code}).")
-            delay = 0.25 * 2 ** (attempts - 1)
-            if response is not None and response.headers.get("Retry-After"):
-                value = response.headers["Retry-After"]
+                delay = max(delay, float(retry_after))
+            except ValueError:
                 try:
-                    delay = max(delay, float(value))
-                except ValueError:
-                    try:
-                        delay = max(delay, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
-                    except (TypeError, ValueError, OverflowError):
-                        pass
-            if delay >= deadline - time.monotonic():
-                raise TransferDeadlineError("Retry-After exceeds the remaining transfer deadline.")
-            time.sleep(delay)
+                    delay = max(delay, (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds())
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        if delay >= deadline - time.monotonic():
+            if failure is not None:
+                raise TransferDeadlineError(_client_failure_message(failure, url, payload, window)) from failure
+            if retry_after:
+                raise TransferDeadlineError(
+                    f"HTTP {response.status_code} from {_request_label(url, payload)} asked to retry after "
+                    f"{retry_after}, which exceeds the remaining transfer deadline.")
+            raise TransferDeadlineError(
+                f"HTTP {response.status_code} from {_request_label(url, payload)}; no time left to retry "
+                f"within the {round(window[1] - window[0], 1):g} s transfer deadline.")
+        time.sleep(delay)
+
+
+def _data_session(s):
+    """This thread's session for data requests, carrying only the caller session's state.
+
+    It is kept so its connections are reused between requests (MetaTables #149). It is a
+    plain session: do not copy SDK adapters, they may retry POST, PUT and DELETE internally.
+    Each call replaces its headers, cookies and TLS settings with the caller session's, so
+    no request carries another caller's credentials.
+    """
+    session = getattr(_sessions, "data", None)
+    if session is None:
+        session = _sessions.data = requests.Session()
+    session.headers = requests.utils.default_headers()
+    session.headers.update(s.headers)
+    session.cookies = requests.cookies.cookiejar_from_dict({})
+    session.cookies.update(s.cookies)
+    session.verify, session.cert = s.verify, s.cert
+    session.proxies = dict(s.proxies)
+    session.trust_env = s.trust_env
+    return session
+
+
+def _request_label(url, payload):
+    """The route and, for a paged read, the page's offset."""
+    label = urlsplit(url).path or url
+    body = (payload or {}).get("json")
+    if isinstance(body, dict) and body.get("offset") is not None:
+        label += f" at offset {body['offset']}"
+    return label
+
+
+def _client_failure_message(failure, url, payload, window):
+    """What ran out when a request failed on the client and its deadline left no time to retry."""
+    what = "timed out" if isinstance(failure, requests.Timeout) else "failed"
+    began, deadline = window
+    return (f"Request to {_request_label(url, payload)} {what} on the client "
+            f"({type(failure).__name__}); {time.monotonic() - began:.1f} s of the "
+            f"{round(deadline - began, 1):g} s transfer deadline used.")
 
 
 def effective_transfer_limits(resource=None):

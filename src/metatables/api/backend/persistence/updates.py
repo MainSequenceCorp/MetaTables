@@ -22,6 +22,16 @@ from metatables.api.backend.persistence.models import (
 )
 
 
+class UpdateExecutionActive(CatalogInvariantError):
+    """Another run holds this update's execution; ``run_uid`` names it (MetaTables #148)."""
+
+    code = "update_execution_active"
+
+    def __init__(self, run_uid: UUID | None):
+        super().__init__("Update execution is already active")
+        self.run_uid = run_uid
+
+
 class UpdateRepository:
     def __init__(self, session: Session):
         self.session = session
@@ -171,7 +181,7 @@ class UpdateRepository:
         if details is None:
             raise CatalogInvariantError("Update details do not exist")
         if details.active_update:
-            raise CatalogInvariantError("Update execution is already active")
+            raise UpdateExecutionActive(details.execution_run_uid)
         run = UpdateRun(
             update_uid=update_uid,
             started_at=utc_now(),

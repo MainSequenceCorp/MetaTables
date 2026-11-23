@@ -1,6 +1,7 @@
 """Client collection budgets and public transfer exceptions."""
 
 import time
+from contextlib import contextmanager
 
 from .transfer_contract import (
     DEFAULT_LIMITS,
@@ -13,6 +14,7 @@ from .transfer_contract import (
     TransferOutcomeUnknown,
     TransferRetryExhausted,
     operation_deadline,
+    operation_started,
     remaining_seconds,
     wire_bytes,
 )
@@ -26,11 +28,22 @@ class CollectionBudget:
         if min(self.max_rows, self.max_bytes, seconds) <= 0:
             raise ValueError("Transfer budgets must be positive.")
         self.rows = self.bytes = 0
-        self.deadline = time.monotonic() + seconds
+        self.started = time.monotonic()
+        self.deadline = self.started + seconds
 
     def check(self):
         if time.monotonic() >= self.deadline:
             raise TransferDeadlineError("Collection deadline exceeded; use smaller selections.")
+
+    @contextmanager
+    def window(self):
+        """Bound a page's requests by this collection's deadline, and say when it began."""
+        deadline, started = operation_deadline.set(self.deadline), operation_started.set(self.started)
+        try:
+            yield
+        finally:
+            operation_started.reset(started)
+            operation_deadline.reset(deadline)
 
     def add(self, rows):
         self.check()

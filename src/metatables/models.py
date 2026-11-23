@@ -635,6 +635,20 @@ class MetaTableCompiledSQLTransaction(BasePydanticModel):
         return {} if value is None else value
 
 
+class UpdateExecutionActiveError(ConflictError):
+    """Another process is running this update: HTTP 409 ``update_execution_active``.
+
+    ``run_uid`` is the run that holds the update's execution, or ``None`` when the
+    API recorded none (MetaTables #148).
+    """
+
+    code = "update_execution_active"
+
+    def __init__(self, message: str, *, run_uid: str | None, response: Any = None, payload: Any = None):
+        super().__init__(message, response=response, payload=payload)
+        self.run_uid = run_uid
+
+
 class MetaTableTransactionGuardError(ConflictError):
     """A statement of ``MetaTable.execute_transaction`` missed its ``expect_rows``.
 
@@ -2126,17 +2140,14 @@ class MetaTable(
     def iter_rows(self, *, columns=None, filters=None, order_by=None, page_size=100,
                   max_rows=None, max_bytes=None, deadline_seconds=None):
         """Yield bounded lists of relation rows; ordering does not imply a snapshot."""
-        from .transfer import CollectionBudget, operation_deadline
+        from .transfer import CollectionBudget
         budget = CollectionBudget(max_rows, max_bytes, deadline_seconds)
         offset = 0
         while True:
             budget.check()
-            token = operation_deadline.set(budget.deadline)
-            try:
+            with budget.window():
                 page = self.read_rows(columns=columns, filters=filters, order_by=order_by,
                                       limit=page_size, offset=offset)
-            finally:
-                operation_deadline.reset(token)
             rows = page.get("rows", [])
             budget.add(rows)
             if page.get("has_more") and not rows:
@@ -3033,6 +3044,16 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         r = make_request(
             s=s, loaders=self.LOADERS, r_type="PATCH", url=url, payload=payload, accept_gzip=True
         )
+        if r.status_code == 409:
+            try:
+                body = r.json()
+            except ValueError:
+                body = None
+            detail = body.get("detail") if isinstance(body, Mapping) else None
+            if isinstance(detail, Mapping) and detail.get("code") == UpdateExecutionActiveError.code:
+                raise UpdateExecutionActiveError(
+                    str(detail.get("message") or UpdateExecutionActiveError.code),
+                    run_uid=detail.get("execution_run_uid"), response=r, payload=body)
         if r.status_code != 201:
             raise Exception(f"Error in request {r.text}")
 
@@ -4090,7 +4111,7 @@ class TimeIndexMetaTable(MetaTable):
         columns=None, table_update_uid=None, *, page_size=500, max_rows=None,
         max_bytes=None, deadline_seconds=None,
     ):
-        from .transfer import DEFAULT_LIMITS, CollectionBudget, operation_deadline
+        from .transfer import DEFAULT_LIMITS, CollectionBudget
         if not 1 <= page_size <= DEFAULT_LIMITS.max_page_rows:
             raise ValueError("page_size must be between 1 and 10000")
         budget = CollectionBudget(max_rows, max_bytes, deadline_seconds)
@@ -4110,12 +4131,9 @@ class TimeIndexMetaTable(MetaTable):
                                    ("table_update_uid", table_update_uid)):
                     if value is not None:
                         body[key] = str(value) if key == "table_update_uid" else value
-                token = operation_deadline.set(budget.deadline)
-                try:
+                with budget.window():
                     response = data_request(s=session, loaders=cls.LOADERS, r_type="POST",
                                             url=url, payload={"json": body}, retry_safe=True)
-                finally:
-                    operation_deadline.reset(token)
                 if response.status_code != 200:
                     raise_for_response(response)
                 page = response.json()
