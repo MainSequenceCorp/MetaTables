@@ -184,6 +184,27 @@ def api_runtime(request, tmp_path, monkeypatch):
             return session
 
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
+        # The branch's Harness Agent is a platform lookup; a hosted API makes it, so it
+        # stands in here instead of failing the test (MetaTables #133).
+        from metatables.runtime_contract import HostedAgent
+        monkeypatch.setattr("metatables.api.app.routes.runtime_context.branch_agent",
+                            lambda: HostedAgent(uid=None, status="not_found"))
+        # The deployment declares the runtime database and its migration Job sets it up
+        # before the API starts; Settings cannot configure a hosted one (MetaTables #133).
+        import metatables.api.app.configuration as deployment
+        import metatables.api.app.runtime_database as declared
+        from metatables.api.app.bootstrap import deploy_runtime_database
+
+        # Loopback trust authentication ignores the password the URI must carry.
+        uri, uri_uid = parsed.set(drivername="postgresql", password="trust-authentication"), uuid4()
+        monkeypatch.setattr(declared, "read_secret",
+                            lambda name: (uri_uid, uri.render_as_string(hide_password=False)))
+        monkeypatch.setattr(declared, "RUNTIME_LOGIN", parsed.username)
+        monkeypatch.setattr(deployment, "DEPLOYMENT_CONFIGURATION", configuration_file)
+        configuration_file.write_text(configuration_file.read_text() + (
+            "runtime_database:\n  engine: postgresql\n  uri_secret: METATABLES_RUNTIME_DATABASE\n"
+            "  tls:\n    mode: disable\n"))
+        deploy_runtime_database(user)
         config = RuntimeConfig(local_mode=False, configuration_path=configuration_file)
     app = create_app(config)
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
@@ -216,13 +237,13 @@ def api_runtime(request, tmp_path, monkeypatch):
 
     def initialize():
         context = requests.get(url + "/runtime-context/", headers=request_headers(), timeout=5).json()
+        if not config.local_mode:
+            # The deployment set the runtime database up before the API started.
+            assert context["bootstrap"]["active"], context["bootstrap"]
+            return
         if not context["bootstrap"]["active"]:
             if request.param == "sqlite_override":
                 candidate = dict(display_name="Custom SQLite", class_type="sqlite", configuration={"path": str(tmp_path / "custom-tables.sqlite")})
-            elif request.param == "postgresql":
-                candidate = dict(display_name="PostgreSQL runtime", class_type="postgresql", configuration={
-                    "host": parsed.host, "port": parsed.port, "database_name": parsed.database,
-                    "database_user": parsed.username, "ssl_mode": "disable", "password_secret_uid": str(uuid4())})
             else:
                 candidate = context["bootstrap"]["candidate"]
             response = requests.post(url + "/runtime-bootstrap/configure/", headers=request_headers(), json=candidate, timeout=5)
