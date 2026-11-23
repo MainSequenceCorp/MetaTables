@@ -144,6 +144,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     configuration_file = tmp_path / "configuration.yaml"
     configuration_file.write_text("local_mode_available: true\nlocal_credentials:\n  provider: file\n  key_directory: .test-credential-keys\n")
     platform = None
+    admin = [True]  # whether hosted requests sign the platform's admin flag; see as_person()
     if request.param.startswith("sqlite"):
         config = RuntimeConfig(
             configuration_path=configuration_file,
@@ -180,7 +181,7 @@ def api_runtime(request, tmp_path, monkeypatch):
 
         def hosted_session(cls):
             session = requests.Session()
-            session.headers[platform.header] = platform.sign(user, is_organization_admin=True)
+            session.headers[platform.header] = platform.sign(user, is_organization_admin=admin[0])
             return session
 
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
@@ -189,14 +190,18 @@ def api_runtime(request, tmp_path, monkeypatch):
         from metatables.runtime_contract import HostedAgent
         monkeypatch.setattr("metatables.api.app.routes.runtime_context.branch_agent",
                             lambda: HostedAgent(uid=None, status="not_found"))
+        # So is whether the caller is a workload User (ADR 0029): this caller is a person.
+        monkeypatch.setattr("metatables.api.backend.integrations.platform_principals.caller_identity",
+                            lambda uid: (False, None))
         # The deployment declares the runtime database and its migration Job sets it up
         # before the API starts; Settings cannot configure a hosted one (MetaTables #133).
         import metatables.api.app.configuration as deployment
         import metatables.api.app.runtime_database as declared
         from metatables.api.app.bootstrap import deploy_runtime_database
 
-        # Loopback trust authentication ignores the password the URI must carry.
-        uri, uri_uid = parsed.set(drivername="postgresql", password="trust-authentication"), uuid4()
+        # The URI must carry a password; a server with trust authentication ignores it.
+        uri = parsed.set(drivername="postgresql", password=parsed.password or "trust-authentication")
+        uri_uid = uuid4()
         monkeypatch.setattr(declared, "read_secret",
                             lambda name: (uri_uid, uri.render_as_string(hide_password=False)))
         monkeypatch.setattr(declared, "RUNTIME_LOGIN", parsed.username)
@@ -233,7 +238,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     def request_headers():
         if config.local_mode:
             return {"X-MetaTables-Local-Token": token}
-        return {platform.header: platform.sign(user, is_organization_admin=True)}  # An assertion lives two minutes.
+        return {platform.header: platform.sign(user, is_organization_admin=admin[0])}  # An assertion lives two minutes.
 
     def initialize():
         context = requests.get(url + "/runtime-context/", headers=request_headers(), timeout=5).json()
@@ -285,6 +290,14 @@ def api_runtime(request, tmp_path, monkeypatch):
         initialize()
 
     result.restart = restart
+
+    def as_person():
+        """Act as an ordinary person from now on: admins hold every action (ADR 0024)."""
+        monkeypatch.setattr("metatables.api.app.auth.boundary.local_operator_is_admin", lambda state: False)
+        result.app.state.runtime.actor_facts_cache.seed(user, (frozenset(), False), expires_at=float("inf"))
+        admin[0] = False  # a hosted API reads admin from the platform's signed assertion
+
+    result.as_person = as_person
     try:
         yield result
     finally:
@@ -484,9 +497,7 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
         for grant in [*session.query(MetaTableGrant).all(), *session.query(NamespaceGrant).all()]:
             grant.access_level = 'data_viewer'
         session.commit()
-    # As an ordinary person: admins hold every action (ADR 0024).
-    monkeypatch.setattr('metatables.api.app.auth.boundary.local_operator_is_admin', lambda state: False)
-    runtime.actor_facts_cache.seed(runtime.identity.user_uid, (frozenset(), False), expires_at=float('inf'))
+    api_runtime.as_person()
     with pytest.raises(Exception):
         setup_metatables()
     assert len(read_returns('SPY')) == 22
