@@ -695,6 +695,33 @@ class RelationalTables(RelationTables):
             stats["_GLOBAL_"]["max"] if stats else None, stats["index_progress"] if stats else {}
         )
 
+    def rebuild_statistics(
+        self,
+        *,
+        physical_schema,
+        physical_table_name,
+        time_index_name,
+        identity_dimensions,
+        column_types=None,
+    ):
+        """A table's statistics rebuilt from its rows in a read-only transaction (#141).
+
+        The shape of the native rebuild: an empty table has a null ``_GLOBAL_``. Read as
+        the source's identity, the table is built from the catalog's ``column_types``.
+        """
+        with self.connection(
+            write=False,
+            operation="time_index_statistics_rebuild",
+            error=PhysicalIndexStatisticsError,
+        ) as connection:
+            table = self.table(connection, physical_schema, physical_table_name, column_types)
+            self.validate_relations(connection, {(table.schema, table.name)}, set())
+            stats = self.extrema(
+                connection, table, time_index_name, identity_dimensions,
+                column_types=column_types,
+            )
+        return stats or {"_GLOBAL_": {"min": None, "max": None}, "index_progress": {}, "index_min": {}}
+
     def write_chunk(
         self,
         *,

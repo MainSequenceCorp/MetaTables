@@ -189,8 +189,9 @@ class DatabaseAccess:
         Read from the driver or the server, never from the SQL text, so a statement's
         targets count with the tables its foreign keys' actions change; a table it could
         have changed but did not may also count. ``schema`` follows
-        ``catalog.schema(...)``. None means this engine cannot tell, and then no table's
-        statistics are rebuilt after compiled SQL (MetaTables #117).
+        ``catalog.schema(...)``. None means this engine cannot tell, as MySQL and SQL
+        Server cannot; the route then counts every table the caller may write
+        (MetaTables #117, #141).
         """
         return None
 

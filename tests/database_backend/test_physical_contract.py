@@ -146,6 +146,15 @@ def test_declared_uuid_json_boolean_and_timestamp_round_trip(engine, source, bac
     if isinstance(instant, str):
         instant = datetime.fromisoformat(instant)
     assert instant == datetime(2026, 1, 1, 12, 34, 56, tzinfo=timezone.utc)
+    # Every engine rebuilds statistics (MetaTables #141) and keys them as the client
+    # spells the values, whatever it stores: a UUID dashed, a boolean `true` (#140).
+    rebuilt = backend.tables.rebuild_statistics(
+        physical_schema=source.connection.default_schema, physical_table_name=table.name,
+        time_index_name="at", identity_dimensions=["uid", "enabled"], column_types=types,
+    )
+    assert {key: list(value) for key, value in rebuilt["index_progress"].items()} == {
+        str(uid): ["true"]
+    }
 
 
 def test_disabled_source_cannot_read_or_write(source, physical_table):

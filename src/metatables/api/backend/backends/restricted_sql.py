@@ -100,7 +100,8 @@ def parameters_for(values, types, dialect):
 
 # One statement list is one bounded request; ms-markets' largest write needs five.
 MAX_TRANSACTION_STATEMENTS = 32
-# The result key that carries a write's written relations to the route (MetaTables #117).
+# The result key that carries a write's written relations to the route (MetaTables #117);
+# None when the engine cannot tell (#141).
 WRITTEN_RELATIONS = "written_relations"
 
 
@@ -352,7 +353,8 @@ class RestrictedSQL:
                 next_offset=offset + len(rows) if full else None,
             ),
         )
-        if written is not None:
-            # For the route only, never the response: (schema, table) the write changed.
+        if write:
+            # For the route only, never the response: (schema, table) the write changed,
+            # or None when the engine cannot tell (MetaTables #141).
             result[WRITTEN_RELATIONS] = written
         return result

@@ -244,3 +244,97 @@ def test_after_a_committed_write_each_table_is_rebuilt_and_stored_on_its_own(tmp
         stored = {name: session.get(TimeIndexTable, UUID(uid)).index_stats for name, uid in uids.items()}
     assert stored == {"kept": new, "emptied": {}, "wide": old, "failing": old, "crashing": old,
                       "hidden": old, "unstated": {}, "unwritten": old}
+
+
+def test_an_engine_that_cannot_tell_what_a_write_changed_rebuilds_what_its_caller_may_write(
+    tmp_path, monkeypatch
+):
+    """MySQL and SQL Server report no written relations (MetaTables #141).
+
+    After a compiled write there, the API rebuilds each time-index table of the
+    DataSource that the caller may write and that keeps statistics; a read rebuilds none.
+    """
+    from types import SimpleNamespace
+    from uuid import UUID, uuid4
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from metatables.api.app.routes import table_sql
+    from metatables.api.backend.backends.access import ExecutionIdentity
+    from metatables.api.backend.backends.hosted import MySQLCatalog
+    from metatables.api.backend.backends.restricted_sql import WRITTEN_RELATIONS
+    from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
+    from metatables.api.backend.integrations.runtime_data_sources import (
+        ConnectionSettings,
+        RuntimeDataSource,
+    )
+    from metatables.api.backend.persistence.catalog import CatalogRepository
+    from metatables.api.backend.persistence.models import (
+        Base,
+        MetaTableColumn,
+        SQLTablePolicy,
+        TimeIndexTable,
+    )
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    source = RuntimeDataSource(
+        uid=uuid4(), class_type="mysql", status="AVAILABLE", storage_access_mode="read_write",
+        connection=ConnectionSettings("127.0.0.1", 3306, "physical", "owner", None, "disable", "physical",
+                                      None, None, None, None, None),
+    )
+    old = {"_GLOBAL_": {"min": None, "max": "2026-01-03T00:00:00+00:00"},
+           "index_progress": {"A": "2026-01-03T00:00:00+00:00"}, "index_min": {}}
+    new = {"_GLOBAL_": {"min": "2026-01-01T00:00:00+00:00", "max": "2026-01-02T00:00:00+00:00"},
+           "index_progress": {"A": "2026-01-02T00:00:00+00:00"},
+           "index_min": {"A": "2026-01-01T00:00:00+00:00"}}
+    names = ("mine", "theirs", "unstated")
+    uids = {}
+    with Session(engine) as session:
+        for name in names:
+            table = CatalogRepository(session).register_table(TableRegistration(
+                data_source_uid=source.uid, physical_table_name=name,
+                management_mode="external_registered", schema_management_mode="external_registered",
+                provisioning_status="active",
+                time_index=TimeIndexSpec(
+                    time_index_name="time_index", index_names=("time_index", "symbol"),
+                    columns_by_name={"time_index": "timestamptz", "symbol": "text"},
+                ),
+            ))
+            uids[name] = str(table.uid)
+            session.get(TimeIndexTable, table.uid).index_stats = {} if name == "unstated" else old
+            # A MySQL table's policy holds its database as the schema.
+            session.add(SQLTablePolicy(table_uid=table.uid, schema_name="physical", table_name=name,
+                                       writable=True))
+            session.add_all([MetaTableColumn(meta_table_uid=table.uid, name=column, data_type=kind)
+                             for column, kind in (("time_index", "timestamptz"), ("symbol", "text"),
+                                                  ("price", "float"))])
+        session.commit()
+    readable = frozenset(("physical", name) for name in names)
+    identity = ExecutionIdentity(uuid4(), "caller_role", "secret", readable,
+                                 readable - {("physical", "theirs")})
+    rebuilt = []
+
+    def rebuild(*, source, physical_table_name, column_types, **_):
+        assert source.execution_identity is identity  # Read as the caller, never as the API.
+        assert column_types == {"time_index": "timestamptz", "symbol": "text"}
+        rebuilt.append(physical_table_name)
+        return new
+
+    def executor(*, source, identity, operation, **_):
+        # As MySQL's and SQL Server's executors do: a write cannot say what it changed.
+        return {"ok": True, **({WRITTEN_RELATIONS: None} if operation != "select" else {})}
+
+    monkeypatch.setattr(table_sql, "rebuild_index_statistics", rebuild)
+    backend = SimpleNamespace(source=source, catalog=MySQLCatalog(), access=SimpleNamespace(
+        admit_committed=lambda session, actor, *, write: identity))
+    with Session(engine) as session:
+        result = table_sql._execute(executor, backend, session, None, operation="delete")
+    assert result == {"ok": True, "index_statistics": {uids["mine"]: "rebuilt"}}
+    assert rebuilt == ["mine"]
+    with Session(engine) as session:
+        stored = {name: session.get(TimeIndexTable, UUID(uid)).index_stats for name, uid in uids.items()}
+        assert table_sql._execute(executor, backend, session, None, operation="select") == {"ok": True}
+    assert stored == {"mine": new, "theirs": old, "unstated": {}}
+    assert rebuilt == ["mine"]

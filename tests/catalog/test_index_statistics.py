@@ -60,6 +60,53 @@ def test_relational_statistics_read_stored_uuids_and_integer_booleans_as_values(
     assert stats["index_min"] == {str(ACCOUNT): {"true": "2026-01-01T00:00:00+00:00"}}
 
 
+def test_the_relational_rebuild_reads_as_the_caller_with_the_catalog_types(tmp_path):
+    # MetaTables #141: a stand-in for MySQL, which keeps a UUID as 32 hex digits and a
+    # boolean as an integer; SQLite stores them the same way.
+    from uuid import uuid4
+
+    from metatables.api.backend.backends.access import ExecutionIdentity
+    from metatables.api.backend.backends.hosted import MySQLCatalog
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'physical.sqlite'}")
+    metadata = sa.MetaData()
+    reading = sa.Table("reading", metadata, sa.Column("time_index", sa.DateTime),
+                       sa.Column("account", sa.CHAR(32)), sa.Column("active", sa.Integer))
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(sa.insert(reading), [
+            {"time_index": datetime(2026, 1, day), "account": ACCOUNT.hex, "active": 1}
+            for day in (1, 2, 3)
+        ])
+    identity = ExecutionIdentity(uuid4(), "caller_role", None, frozenset(), frozenset())
+    catalog = SimpleNamespace(column_type=MySQLCatalog().column_type,
+                              physical_schema=lambda source, schema: None,
+                              configure_operation=lambda connection, write: None)
+    tables = RelationalTables(SimpleNamespace(
+        source=SimpleNamespace(storage_access_mode="read_write", execution_identity=identity),
+        connection=engine.connect, catalog=catalog,
+    ))
+
+    def rebuild():
+        return tables.rebuild_statistics(
+            physical_schema=None, physical_table_name="reading", time_index_name="time_index",
+            identity_dimensions=("account", "active"),
+            column_types={"time_index": "timestamp with time zone", "account": "uuid",
+                          "active": "boolean"},
+        )
+
+    assert rebuild() == {
+        "_GLOBAL_": {"min": "2026-01-01T00:00:00+00:00", "max": LAST.isoformat()},
+        "index_progress": {str(ACCOUNT): {"true": LAST.isoformat()}},
+        "index_min": {str(ACCOUNT): {"true": "2026-01-01T00:00:00+00:00"}},
+    }
+    with engine.begin() as connection:
+        connection.execute(sa.delete(reading))
+    # An empty table has a null _GLOBAL_, as the native rebuild returns.
+    assert rebuild() == {"_GLOBAL_": {"min": None, "max": None}, "index_progress": {},
+                         "index_min": {}}
+
+
 def test_nested_progress_and_column_bounds_merge_without_regression():
     first = merge_index_statistics(
         {},
