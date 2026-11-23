@@ -40,6 +40,7 @@ from metatables.api.backend.backends.contracts import (
 )
 from metatables.api.backend.backends.restricted_sql import RestrictedSQL
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
+from metatables.api.backend.domain.index_statistics import coordinate_key
 
 logger = logging.getLogger(__name__)
 
@@ -636,7 +637,11 @@ class RelationalTables(RelationTables):
             rows, has_more = sqlalchemy_page(connection, statement, limit, backend=self.backend)
         return PhysicalSnapshotPage(tuple(rows), limit, offset, has_more)
 
-    def extrema(self, connection, table, time_index_name, dimensions, max_coordinates=10000):
+    def extrema(
+        self, connection, table, time_index_name, dimensions, max_coordinates=10000,
+        column_types=None,
+    ):
+        types = column_types or {}
         column = table.c[time_index_name]
         low, high = connection.execute(sa.select(sa.func.min(column), sa.func.max(column))).one()
         if high is None:
@@ -653,11 +658,12 @@ class RelationalTables(RelationTables):
                 raise PhysicalIndexStatisticsError("too_many_index_coordinates")
             for row in rows:
                 upper, lower = progress, minimum
-                for value in row[: len(dimensions) - 1]:
-                    upper = upper.setdefault(str(value), {})
-                    lower = lower.setdefault(str(value), {})
-                upper[str(row[len(dimensions) - 1])] = json_value(row[-1])
-                lower[str(row[len(dimensions) - 1])] = json_value(row[-2])
+                for name, value in zip(dimensions[:-1], row):
+                    upper = upper.setdefault(coordinate_key(value, types.get(name)), {})
+                    lower = lower.setdefault(coordinate_key(value, types.get(name)), {})
+                last = coordinate_key(row[len(dimensions) - 1], types.get(dimensions[-1]))
+                upper[last] = json_value(row[-1])
+                lower[last] = json_value(row[-2])
         return {
             "_GLOBAL_": {"min": json_value(low), "max": json_value(high)},
             "index_progress": progress,
@@ -672,6 +678,7 @@ class RelationalTables(RelationTables):
         time_index_name,
         identity_dimensions,
         max_coordinates=10000,
+        column_types=None,
     ):
         with self.connection(
             write=False,
@@ -681,7 +688,8 @@ class RelationalTables(RelationTables):
             table = self.table(connection, physical_schema, physical_table_name)
             self.validate_relations(connection, {(table.schema, table.name)}, set())
             stats = self.extrema(
-                connection, table, time_index_name, identity_dimensions, max_coordinates
+                connection, table, time_index_name, identity_dimensions, max_coordinates,
+                column_types,
             )
         return PhysicalIndexStatistics(
             stats["_GLOBAL_"]["max"] if stats else None, stats["index_progress"] if stats else {}
@@ -761,7 +769,10 @@ class RelationalTables(RelationTables):
                         )
                     )
             connection.execute(sa.insert(table), adapted)
-            stats = self.extrema(connection, table, time_index_name, identity_dimensions)
+            stats = self.extrema(
+                connection, table, time_index_name, identity_dimensions,
+                column_types=column_types,
+            )
         return TimeIndexWriteSnapshot(len(records), stats or {})
 
     def delete_tail(
@@ -775,6 +786,7 @@ class RelationalTables(RelationTables):
         dimension_filters,
         index_coordinates,
         dimension_range_map,
+        column_types=None,
     ):
         if after_date is None and not any(
             [dimension_filters, index_coordinates, dimension_range_map]
@@ -804,7 +816,10 @@ class RelationalTables(RelationTables):
                 raise TimeIndexDeleteError("delete_scope_required")
             result = connection.execute(sa.delete(table).where(*clauses))
             count = result.rowcount
-            stats = self.extrema(connection, table, time_index_name, identity_dimensions)
+            stats = self.extrema(
+                connection, table, time_index_name, identity_dimensions,
+                column_types=column_types,
+            )
         return TimeIndexDeleteSnapshot(count, stats is None, stats)
 
 

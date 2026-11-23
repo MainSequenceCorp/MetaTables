@@ -75,19 +75,20 @@ def delete_after_date(
         )
         from metatables.api.backend.backends.operations import caller_table_source
         source = caller_table_source(source, session, actor, write=True, table_uid=table.uid)
+        column_types = dict(
+            session.execute(
+                select(MetaTableColumn.name, MetaTableColumn.data_type).where(
+                    MetaTableColumn.meta_table_uid == table.uid
+                )
+            ).all()
+        )
         selection = coerce_selection(
             {
                 "dimension_filters": payload.dimension_filters,
                 "index_coordinates": payload.index_coordinates,
                 "dimension_range_map": payload.dimension_range_map,
             },
-            dict(
-                session.execute(
-                    select(MetaTableColumn.name, MetaTableColumn.data_type).where(
-                        MetaTableColumn.meta_table_uid == table.uid
-                    )
-                ).all()
-            ),
+            column_types,
         )
         snapshot = physical_delete(
             source=source,
@@ -96,6 +97,7 @@ def delete_after_date(
             time_index_name=specialization.time_index_name,
             identity_dimensions=tuple(specialization.index_names[1:]),
             after_date=payload.after_date,
+            column_types=column_types,
             **selection,
         )
     except DataSourceAdmissionError as exc:

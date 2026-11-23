@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -12,7 +13,7 @@ from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.memberships import in_namespace
-from metatables.api.backend.persistence.models import MetaTable
+from metatables.api.backend.persistence.models import MetaTable, MetaTableColumn
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,16 @@ class TableQueryRepository:
 
     def __init__(self, session: Session):
         self.session = session
+
+    def column_types(self, *, table_uid: UUID, names: Sequence[str]) -> dict[str, str]:
+        """The catalog data types of a table's columns ``names``; no query for no names."""
+        if not names:
+            return {}
+        return dict(self.session.execute(
+            select(MetaTableColumn.name, MetaTableColumn.data_type).where(
+                MetaTableColumn.meta_table_uid == table_uid, MetaTableColumn.name.in_(names)
+            )
+        ).all())
 
     def get_visible(
         self, *, table_uid: UUID, actor: TrustedActorFacts, action: str = "tables.get"

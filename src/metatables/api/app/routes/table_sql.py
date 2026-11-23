@@ -38,6 +38,7 @@ from metatables.api.backend.integrations.runtime_data_sources import DataSourceI
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.locking import lock_shared_catalog
 from metatables.api.backend.persistence.models import MetaTable, SQLTablePolicy, TimeIndexTable
+from metatables.api.backend.persistence.table_queries import TableQueryRepository
 from metatables.api.request_timing import phase
 from metatables.transfer_contract import TransferError
 
@@ -147,13 +148,16 @@ def _refresh_one(session, backend, identity, uid, keys):
     if policy is None or (policy.schema_name or "main", policy.table_name) not in identity.readable:
         # Only a foreign key's action can write a table its caller cannot read.
         return NOT_READABLE
+    dimensions = tuple(specialization.index_names[1:])
+    column_types = TableQueryRepository(session).column_types(table_uid=uid, names=dimensions)
     try:
         stats = rebuild_index_statistics(
             source=replace(backend.source, execution_identity=identity),
             physical_schema=table.physical_schema,
             physical_table_name=table.physical_table_name,
             time_index_name=specialization.time_index_name,
-            identity_dimensions=tuple(specialization.index_names[1:]),
+            identity_dimensions=dimensions,
+            column_types=column_types,
         )
     except PhysicalIndexStatisticsError as exc:
         if exc.code == "too_many_index_coordinates":

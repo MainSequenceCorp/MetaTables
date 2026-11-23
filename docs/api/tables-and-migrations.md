@@ -137,7 +137,10 @@ Both routes use the same permission-filtered implementation and return:
 
 Each field is an object or `null` when no statistics have been stored; explicitly
 stored empty objects remain `{}`. Additional stored statistics keys and nested
-index coordinates are preserved. Reads return catalog statistics without querying
+index coordinates are preserved. `index_progress` and `index_min` nest one level per
+identity dimension, keyed by each value's JSON form whatever the engine stores: a
+UUID's canonical text, `true` or `false`, `null`, a number, an ISO 8601 date, or a
+timestamp in UTC as ISO 8601 with `Z`. Reads return catalog statistics without querying
 the physical table, recalculating bounds, or changing stored progress.
 Missing, hidden, and relational tables return the same 404 response. `tables.get_data`
 (`data_viewer`) is sufficient; writes are not required. The `/stats/` spelling is also accepted

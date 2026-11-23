@@ -59,6 +59,9 @@ def set_last_update_index_time(
     physical_table_name = table.physical_table_name
     time_index_name = specialization.time_index_name
     identity_dimensions = tuple(specialization.index_names[1:])
+    column_types = TableQueryRepository(session).column_types(
+        table_uid=table_uid, names=identity_dimensions
+    )
     try:
         source = sources.get(
             source_uid,
@@ -76,6 +79,7 @@ def set_last_update_index_time(
             physical_table_name=physical_table_name,
             time_index_name=time_index_name,
             identity_dimensions=identity_dimensions,
+            column_types=column_types,
         )
     except DataSourceAdmissionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
