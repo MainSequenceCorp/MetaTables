@@ -38,6 +38,7 @@ from metatables.api.backend.integrations.runtime_data_sources import DataSourceI
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.locking import lock_shared_catalog
 from metatables.api.backend.persistence.models import MetaTable, SQLTablePolicy, TimeIndexTable
+from metatables.api.backend.persistence.table_queries import TableQueryRepository
 from metatables.api.request_timing import phase
 from metatables.transfer_contract import TransferError
 
@@ -147,13 +148,18 @@ def _refresh_one(session, backend, identity, uid, keys):
     if policy is None or (policy.schema_name or "main", policy.table_name) not in identity.readable:
         # Only a foreign key's action can write a table its caller cannot read.
         return NOT_READABLE
+    dimensions = tuple(specialization.index_names[1:])
+    column_types = TableQueryRepository(session).column_types(
+        table_uid=uid, names=(specialization.time_index_name, *dimensions)
+    )
     try:
         stats = rebuild_index_statistics(
             source=replace(backend.source, execution_identity=identity),
             physical_schema=table.physical_schema,
             physical_table_name=table.physical_table_name,
             time_index_name=specialization.time_index_name,
-            identity_dimensions=tuple(specialization.index_names[1:]),
+            identity_dimensions=dimensions,
+            column_types=column_types,
         )
     except PhysicalIndexStatisticsError as exc:
         if exc.code == "too_many_index_coordinates":
@@ -185,6 +191,22 @@ def _written_time_index_tables(session, backend, written):
         )
     ).all()
     return sorted(uid for uid, schema, name in candidates if _relation_key(backend, schema, name) in keys)
+
+
+def _writable_time_index_relations(session, backend, identity):
+    """The DataSource's time-index tables the caller may write, as an engine reports them."""
+    rows = session.execute(
+        select(SQLTablePolicy.schema_name, SQLTablePolicy.table_name,
+               MetaTable.physical_schema, MetaTable.physical_table_name)
+        .join(MetaTable, MetaTable.uid == SQLTablePolicy.table_uid)
+        .join(TimeIndexTable, TimeIndexTable.meta_table_uid == MetaTable.uid)
+        .where(MetaTable.data_source_uid == backend.source.uid)
+    ).all()
+    return frozenset(
+        _relation_key(backend, schema, name)
+        for policy_schema, policy_table, schema, name in rows
+        if (policy_schema or "main", policy_table) in identity.writable
+    )
 
 
 def _refresh_index_statistics(session, backend, identity, written, uids, *, shared):
@@ -224,6 +246,10 @@ def _execute(executor, backend, session, actor, **kwargs):
             )
         with phase("execution"):
             result = executor(source=backend.source, identity=identity, **kwargs)
+            if WRITTEN_RELATIONS in result and result[WRITTEN_RELATIONS] is None:
+                # MySQL and SQL Server cannot tell what a write changed: count every
+                # time-index table the caller may write instead (MetaTables #141).
+                result[WRITTEN_RELATIONS] = _writable_time_index_relations(session, backend, identity)
             written = result.pop(WRITTEN_RELATIONS, None)
             if written is not None:
                 uids = _written_time_index_tables(session, backend, written)

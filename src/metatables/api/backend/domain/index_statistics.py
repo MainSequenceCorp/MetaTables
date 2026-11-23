@@ -5,10 +5,31 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
+from uuid import UUID
+
+from metatables.statistics_keys import statistics_key
 
 
 class IndexStatisticsError(ValueError):
     pass
+
+
+def coordinate_key(value: Any, data_type: str | None) -> str:
+    """The statistics key of a dimension value read from a row, spelled as the client does.
+
+    An engine may store a value in another type: SQLite and MySQL keep a UUID as 32 hex
+    digits, and MySQL a boolean as an integer. A value of a column the catalog declares
+    ``uuid`` or ``boolean`` is read back as one first; any other keeps its stored form.
+    """
+    kind = (data_type or "").lower()
+    if kind == "uuid" and isinstance(value, str):
+        try:
+            value = UUID(value)
+        except ValueError:
+            pass
+    elif kind in {"bool", "boolean"} and type(value) is int and value in (0, 1):
+        value = bool(value)
+    return statistics_key(value)
 
 
 def _datetime(value: Any) -> datetime | None:

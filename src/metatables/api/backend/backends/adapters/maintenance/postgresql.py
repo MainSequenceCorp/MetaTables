@@ -25,6 +25,8 @@ from psycopg2 import errorcodes, sql
 from psycopg2.extras import Json, RealDictCursor, execute_values
 from tqdm import tqdm
 
+from metatables.statistics_keys import statistics_key
+
 from .temporal import (
     normalize_temporal_dataframe_columns,
     serialize_temporal_dataframe_columns_for_copy,
@@ -879,9 +881,9 @@ class PostgreSQLOperations:
         def set_nested_value(tree: dict[str, Any], path: Sequence[Any], value):
             current = tree
             for dimension_value in path[:-1]:
-                current = current.setdefault(str(dimension_value), {})
+                current = current.setdefault(statistics_key(dimension_value), {})
             if path:
-                current[str(path[-1])] = value
+                current[statistics_key(path[-1])] = value
 
         for row in rows:
             max_time_index = row["max_time_index"]

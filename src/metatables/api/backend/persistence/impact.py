@@ -3,20 +3,24 @@
 One planner serves the read-only preview and the confirmed cascade delete, so the
 two cannot disagree (ADR 0016). The database still enforces every rule when the
 action runs; this module only reads the catalog and the recorded cascade targets.
+
+The catalog can be far from the API, so each statement is a round trip. Read in
+sets: never send a statement per table, edge or level of the graph (issue 136).
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, union_all
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import namespace_names
+from metatables.api.backend.persistence.memberships import names_by_table
 from metatables.api.backend.persistence.models import (
     DataSource,
     MetaTable,
@@ -65,32 +69,20 @@ class ImpactPlanner:
         self.actor = actor
 
     def drop_closure(self, root_uid: UUID, options: DropOptions, *, lock: bool = False):
-        """Tables a confirmed cascade delete removes, and every reason it may not."""
-        planned = {root_uid}
-        while True:
-            related = set(
-                self.session.scalars(
-                    select(MetaTableForeignKey.source_table_uid).where(
-                        MetaTableForeignKey.target_table_uid.in_(planned)
-                    )
-                )
-            )
-            related.update(
-                self.session.scalars(
-                    select(MetaTable.uid).where(MetaTable.alembic_version_meta_table_uid.in_(planned))
-                )
-            )
-            remaining = related - planned
-            if not remaining:
-                break
-            planned.update(remaining)
+        """Tables a confirmed cascade delete removes, every reason it may not, and those
+        of the tables the caller may delete."""
+        dependents = self._dependents()
+        planned, frontier = {root_uid}, {root_uid}
+        while frontier:
+            frontier = {uid for target in frontier for uid in dependents[target]} - planned
+            planned.update(frontier)
             if len(planned) > MAX_IMPACT_NODES:
                 raise CatalogInvariantError("Impact graph exceeds the node limit")
         query = select(MetaTable).where(MetaTable.uid.in_(planned))
         rows = tuple(self.session.scalars(query.with_for_update() if lock else query))
-        if len(rows) != len(planned):
-            return rows, [Blocker("table_not_found", "MetaTable not found.", status=404)]
         editable = self._uids(planned, action="tables.delete")
+        if len(rows) != len(planned):
+            return rows, [Blocker("table_not_found", "MetaTable not found.", status=404)], editable
         blockers = []
         for row in rows:
             node = str(row.uid)
@@ -125,7 +117,7 @@ class ImpactPlanner:
                         node,
                     )
                 )
-        return rows, blockers
+        return rows, blockers, editable
 
     def plan(self, root_uid: UUID, action: str, options: DropOptions = DropOptions()) -> dict:
         if action not in ACTIONS:
@@ -141,7 +133,23 @@ class ImpactPlanner:
         graph.readers()
         return graph.payload(action)
 
+    def _dependents(self) -> defaultdict[UUID, set[UUID]]:
+        """By table, the tables a drop of it takes along: those with a foreign key to it
+        and those it is the Alembic version table of. One statement at any depth."""
+        query = union_all(
+            select(MetaTableForeignKey.source_table_uid, MetaTableForeignKey.target_table_uid),
+            select(MetaTable.uid, MetaTable.alembic_version_meta_table_uid).where(
+                MetaTable.alembic_version_meta_table_uid.is_not(None)
+            ),
+        )
+        dependents = defaultdict(set)
+        for dependent, target in self.session.execute(query):
+            dependents[target].add(dependent)
+        return dependents
+
     def _uids(self, uids, *, action="tables.get"):
+        if not uids:
+            return set()
         return set(
             self.session.scalars(
                 select(MetaTable.uid).where(
@@ -160,32 +168,15 @@ class _Graph:
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
         self.blockers: list[Blocker] = []
-        self.tables: dict[UUID, MetaTable] = {}
-        self.visible: set[UUID] = set()
+        # The caller was shown the root, so it is loaded and visible.
+        self.tables: dict[UUID, MetaTable] = {root.uid: root}
+        self.visible: set[UUID] = {root.uid}
         self.hidden: dict[UUID, str] = {}
-        source = self.session.get(DataSource, root.data_source_uid)
-        # Without a catalog row the database still enforces the access mode.
-        self.read_write = source is None or source.storage_access_mode == "read_write"
+        self.writable: set[UUID] = set()
         # The catalog shares the runtime database. SQLite has one schema and its
         # authorizer matches table names only.
         sqlite = self.session.get_bind().dialect.name == "sqlite"
         self.key = (lambda schema, table: table) if sqlite else (lambda schema, table: (schema, table))
-        self.policies = {
-            self.key(policy.schema_name or "main", policy.table_name): policy
-            for policy in self.session.scalars(
-                select(SQLTablePolicy)
-                .join(MetaTable, MetaTable.uid == SQLTablePolicy.table_uid)
-                .where(MetaTable.data_source_uid == root.data_source_uid)
-            )
-        }
-        # A table's write is its own grant; foreign keys that reference it never change it.
-        editable = self.planner._uids({policy.table_uid for policy in self.policies.values()},
-                                      action="tables.update_data")
-        self.writable = {
-            policy.table_uid
-            for policy in self.policies.values()
-            if self.read_write and policy.writable and policy.table_uid in editable
-        }
 
     def load(self, uids) -> None:
         missing = set(uids) - set(self.tables)
@@ -217,7 +208,7 @@ class _Graph:
             "type": "meta_table",
             "uid": str(table.uid),
             "identifier": table.identifier,
-            "namespaces": namespace_names(self.session, table.uid),
+            "namespaces": [],  # payload() reads every node's at once
             "table_kind": "time_indexed" if table.kind == "time_index" else "relational",
             "physical_schema": table.physical_schema,
             "physical_table_name": table.physical_table_name,
@@ -243,9 +234,10 @@ class _Graph:
         return node_id
 
     def drop(self, options: DropOptions) -> None:
-        rows, self.blockers = self.planner.drop_closure(self.root.uid, options)
+        rows, self.blockers, editable = self.planner.drop_closure(self.root.uid, options)
         uids = {row.uid for row in rows}
-        self.load(uids)
+        self.visible |= self.planner._uids(uids - self.visible)
+        self.tables.update((row.uid, row) for row in rows)
         for row in rows:
             self.table(row.uid, "drop")
             if row.alembic_version_meta_table_uid in uids:
@@ -259,7 +251,6 @@ class _Graph:
             edge.update(name=key.name, on_delete=key.on_delete)
             self.edges.append(edge)
         # Dropping needs an edit grant on every table; database privileges do not apply.
-        editable = self.planner._uids(uids, action="tables.delete")
         for node in self.nodes.values():
             if node["type"] == "meta_table":
                 node["can_write"] = UUID(node["id"]) in editable
@@ -269,62 +260,72 @@ class _Graph:
         ]
 
     def rows(self, action: str) -> None:
-        root_effect = "delete" if action == "delete_rows" else "update"
-        root_id = self.table(self.root.uid, root_effect)
-        policies = {policy.table_uid: policy for policy in self.policies.values()}
+        source = self.session.get(DataSource, self.root.data_source_uid)
+        # Without a catalog row the database still enforces the access mode.
+        read_write = source is None or source.storage_access_mode == "read_write"
+        by_key = {
+            self.key(policy.schema_name or "main", policy.table_name): policy
+            for policy in self.session.scalars(
+                select(SQLTablePolicy)
+                .join(MetaTable, MetaTable.uid == SQLTablePolicy.table_uid)
+                .where(MetaTable.data_source_uid == self.root.data_source_uid)
+            )
+        }
+        policies = {policy.table_uid: policy for policy in by_key.values()}
+        # A table's write is its own grant; foreign keys that reference it never change it.
+        editable = self.planner._uids({self.root.uid, *policies}, action="tables.update_data")
+        self.writable = {
+            uid
+            for uid, policy in policies.items()
+            if read_write and policy.writable and uid in editable
+        }
         # Policies store the resolved schema; the table's own schema may be empty.
         root_policy = policies.get(self.root.uid)
         root_key = root_policy and self.key(root_policy.schema_name or "main", root_policy.table_name)
-        if not self.read_write:
+
+        # Everything the action reaches is known, and loaded, before the first node is built.
+        cascades = self._cascades(by_key, root_key, action)
+        affected = {self.root.uid} | {child.table_uid for *_, child in cascades if child}
+        restricting = []
+        if action == "delete_rows":
+            restricting = list(
+                self.session.scalars(
+                    select(MetaTableForeignKey).where(
+                        MetaTableForeignKey.target_table_uid.in_(affected),
+                        MetaTableForeignKey.on_delete.in_(("restrict", "no action")),
+                    )
+                )
+            )
+        self.load(affected | {key.source_table_uid for key in restricting})
+
+        root_id = self.table(self.root.uid, "delete" if action == "delete_rows" else "update")
+        if not read_write:
             self.blockers.append(
                 Blocker("data_source_read_only", "The DataSource does not accept writes.")
             )
-        affected = {self.root.uid}
-        queue, seen = [(root_key, root_id, action)], set()
-        while queue:
-            key, node_id, operation = queue.pop()
-            if (key, operation) in seen:
-                continue
-            seen.add((key, operation))
-            policy = self.policies.get(key)
-            for target in (policy.cascade_targets or ()) if policy else ():
-                action_name = target["on_delete" if operation == "delete_rows" else "on_update"]
-                effect = ROW_EFFECTS.get((operation, action_name))
-                if effect is None:
-                    continue
-                child_key = self.key(target["schema"], target["table"])
-                row_effect = "delete" if effect == "cascade_delete" else "update"
-                # The referencing table's own foreign key authorizes these effects.
-                child = self.policies.get(child_key)
-                if child is None:
-                    child_id = self.relation(target["schema"], target["table"], row_effect)
-                else:
-                    affected.add(child.table_uid)
-                    child_id = self.table(child.table_uid, row_effect)
-                edge = {
-                    "source": child_id,
-                    "target": node_id,
-                    "kind": "foreign_key",
-                    "effect": effect,
-                    "on_delete": target["on_delete"],
-                    "on_update": target["on_update"],
-                }
-                if edge not in self.edges:
-                    self.edges.append(edge)
-                queue.append(
-                    (child_key, child_id, "delete_rows" if effect == "cascade_delete" else "update_keys")
-                )
-        if action == "delete_rows":
-            for key in self.session.scalars(
-                select(MetaTableForeignKey).where(
-                    MetaTableForeignKey.target_table_uid.in_(affected),
-                    MetaTableForeignKey.on_delete.in_(("restrict", "no action")),
-                )
-            ):
-                edge = self._edge(key.source_table_uid, key.target_table_uid, "foreign_key", "restrict")
-                edge.update(name=key.name, on_delete=key.on_delete)
+        node_ids = []
+        for cause, target, effect, child in cascades:
+            row_effect = "delete" if effect == "cascade_delete" else "update"
+            if child is None:
+                child_id = self.relation(target["schema"], target["table"], row_effect)
+            else:
+                child_id = self.table(child.table_uid, row_effect)
+            node_ids.append(child_id)
+            edge = {
+                "source": child_id,
+                "target": root_id if cause is None else node_ids[cause],
+                "kind": "foreign_key",
+                "effect": effect,
+                "on_delete": target["on_delete"],
+                "on_update": target["on_update"],
+            }
+            if edge not in self.edges:
                 self.edges.append(edge)
-        if not self.planner._uids({self.root.uid}, action="tables.update_data"):
+        for key in restricting:
+            edge = self._edge(key.source_table_uid, key.target_table_uid, "foreign_key", "restrict")
+            edge.update(name=key.name, on_delete=key.on_delete)
+            self.edges.append(edge)
+        if self.root.uid not in editable:
             self.blockers.append(
                 Blocker("table_not_writable", "You cannot write this table.", root_id)
             )
@@ -332,6 +333,32 @@ class _Graph:
             self.blockers.append(
                 Blocker("writes_unsupported", "This table does not accept writes.", root_id)
             )
+
+    def _cascades(self, by_key: dict, root_key, action: str) -> list[tuple]:
+        """Each effect the action sets off, as (index of the effect that caused it or None
+        for the root, recorded target, effect, the referencing table's policy or None).
+
+        Walks policies already read, so it sends no statement.
+        """
+        found, seen = [], set()
+        queue = [(root_key, None, action)]
+        while queue:
+            key, cause, operation = queue.pop()
+            if (key, operation) in seen:
+                continue
+            seen.add((key, operation))
+            policy = by_key.get(key)
+            for target in (policy.cascade_targets or ()) if policy else ():
+                action_name = target["on_delete" if operation == "delete_rows" else "on_update"]
+                effect = ROW_EFFECTS.get((operation, action_name))
+                if effect is None:
+                    continue
+                child_key = self.key(target["schema"], target["table"])
+                # The referencing table's own foreign key authorizes these effects.
+                found.append((cause, target, effect, by_key.get(child_key)))
+                following = "delete_rows" if effect == "cascade_delete" else "update_keys"
+                queue.append((child_key, len(found) - 1, following))
+        return found
 
     def readers(self) -> None:
         affected = {
@@ -372,8 +399,10 @@ class _Graph:
             return None
         return self.hidden.get(UUID(node), node)
 
-
     def payload(self, action: str) -> dict:
+        tables = {UUID(n["id"]): n for n in self.nodes.values() if n["type"] == "meta_table"}
+        for uid, names in names_by_table(self.session, tables).items():
+            tables[uid]["namespaces"] = names
         return {
             "root_uid": str(self.root.uid),
             "action": action,

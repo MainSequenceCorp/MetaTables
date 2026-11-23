@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from metatables import TimeIndexMetaTable, UpdateStatistics
 from metatables.examples.tutorial.frames import (
     START,
+    SYMBOLS,
     daily_returns,
     recorded_prices,
     rolling_volatility,
@@ -26,6 +27,7 @@ from metatables.examples.tutorial.tables import Asset, DailyClose, DailyReturn
 from metatables.examples.tutorial.tables import RollingVolatility as VolatilityTable
 from metatables.examples.tutorial.updaters import (
     DailyReturns,
+    PriceConfig,
     RecordedPrices,
     ReturnConfig,
     RollingVolatility,
@@ -34,6 +36,10 @@ from metatables.examples.tutorial.updaters import (
 )
 from metatables.migrations import alembic_config_for_provider
 
+
+def progress(at, symbols=SYMBOLS):
+    """Statistics as the API stores them once each symbol has rows through ``at``."""
+    return UpdateStatistics(global_index_progress={"max": at}, index_progress=dict.fromkeys(symbols, at))
 
 def test_recorded_prices_and_returns_preserve_grain_and_per_symbol_values():
     prices = recorded_prices()
@@ -112,9 +118,7 @@ def test_connected_updaters_use_explicit_storage_and_incremental_statistics(
 
     prices.update_statistics = UpdateStatistics()
     assert_frame_equal(prices.update(), recorded_prices())
-    prices.update_statistics = UpdateStatistics(
-        max_time_index_value=pd.Timestamp("2026-07-17", tz="UTC")
-    )
+    prices.update_statistics = progress(pd.Timestamp("2026-07-17", tz="UTC"))
     assert prices.update().empty
     reads = []
 
@@ -126,7 +130,7 @@ def test_connected_updaters_use_explicit_storage_and_incremental_statistics(
     updater.update_statistics = UpdateStatistics()
     assert_frame_equal(updater.update(), daily_returns(recorded_prices()))
     boundary = pd.Timestamp("2026-07-15", tz="UTC")
-    updater.update_statistics = UpdateStatistics(max_time_index_value=boundary)
+    updater.update_statistics = progress(boundary)
     assert_frame_equal(updater.update(), daily_returns(recorded_prices(), after=boundary))
     assert all(read["start_date"] == START for read in reads)
     assert all(read["dimension_filters"] == {"symbol": ["SPY", "QQQ", "IWM"]} for read in reads)
@@ -192,19 +196,35 @@ def test_roots_share_the_same_return_producer_and_volatility_reads_its_output(
     volatility_root.update_statistics = UpdateStatistics()
     assert_frame_equal(volatility_root.update(), rolling_volatility(returns))
     boundary = pd.Timestamp("2026-07-15", tz="UTC")
-    volatility_root.update_statistics = UpdateStatistics(max_time_index_value=boundary)
+    volatility_root.update_statistics = progress(boundary)
     assert_frame_equal(volatility_root.update(), rolling_volatility(returns, after=boundary))
     assert all(read == {"start_date": START, "dimension_filters": {"symbol": ["SPY", "QQQ", "IWM"]}} for read in reads)
 
+
+
+def test_producers_sharing_a_table_start_from_their_own_symbols(bound_tutorial_tables):
+    # A SPY-only producer has written DailyClose through the sample's last session.
+    stats = progress(pd.Timestamp("2026-07-17", tz="UTC"), symbols=("SPY",))
+    qqq = RecordedPrices(
+        config=PriceConfig(symbols=("QQQ",)), output_table=DailyClose, hash_namespace="test"
+    )
+    qqq.update_statistics = stats
+    assert_frame_equal(qqq.update(), recorded_prices(symbols=("QQQ",)))
+    # Together they start at the earlier symbol; the runner's per-key filter drops SPY's rows.
+    both = RecordedPrices(
+        config=PriceConfig(symbols=("SPY", "QQQ")), output_table=DailyClose, hash_namespace="test"
+    )
+    both.update_statistics = stats
+    assert_frame_equal(
+        stats.filter_df_by_latest_value(both.update()), recorded_prices(symbols=("QQQ",))
+    )
 
 @pytest.mark.parametrize("draw, fails", [(0.0, True), (0.499, True), (0.5, False), (0.999, False)])
 def test_returns_failure_draw_happens_once_even_when_sample_is_complete(
     monkeypatch, bound_tutorial_tables, draw, fails
 ):
     updater = build_pipeline("returns")
-    updater.update_statistics = UpdateStatistics(
-        max_time_index_value=pd.Timestamp("2026-07-17", tz="UTC")
-    )
+    updater.update_statistics = progress(pd.Timestamp("2026-07-17", tz="UTC"))
     draws = []
     reads = []
 

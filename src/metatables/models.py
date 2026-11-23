@@ -56,6 +56,7 @@ from .dtype_codec import (
     token_to_pandas_series,
 )
 from .endpoint import api_endpoint_scope, get_api_url, pin_api_endpoint, resolve_api_endpoint
+from .statistics_keys import statistics_key
 from .transport import api_loaders, data_request, release_session
 
 
@@ -4343,8 +4344,6 @@ class UpdateStatistics(BaseUpdateStatistics):
 
     @field_validator(
         "global_index_progress",
-        "index_progress",
-        "index_min",
         "multi_index_column_stats",
         mode="before",
     )
@@ -4352,6 +4351,13 @@ class UpdateStatistics(BaseUpdateStatistics):
     def _coerce_nested_timestamp_fields(cls, v):
         # Normalize before standard parsing so ints/strings become datetimes
         return cls._normalize_nested(v)
+
+    @field_validator("index_progress", "index_min", mode="before")
+    @classmethod
+    def _coerce_identity_progress(cls, v):
+        # Keep identity keys in the string form the API stores, so a UUID, int or
+        # str lookup finds the same entry.
+        return _normalize_update_stat_mapping_keys(cls._normalize_nested(v))
 
     @field_validator("max_time_index_value", mode="before")
     @classmethod
@@ -4371,8 +4377,7 @@ class UpdateStatistics(BaseUpdateStatistics):
         return self.index_progress or {}
 
     def _set_progress_stats(self, stats: dict[str, Any] | None) -> None:
-        normalized = self._normalize_nested(stats)
-        self.index_progress = normalized
+        self.index_progress = _normalize_update_stat_mapping_keys(self._normalize_nested(stats))
 
     @classmethod
     def return_empty(cls):
@@ -4554,10 +4559,10 @@ class UpdateStatistics(BaseUpdateStatistics):
         return dimension_range_map
 
     def get_last_update_for_identity(self, identity_value):
-        return self._progress_stats().get(identity_value)
+        return self._progress_stats().get(statistics_key(identity_value))
 
     def get_earliest_update_for_identity(self, identity_value):
-        stats = self._progress_stats().get(identity_value)
+        stats = self._progress_stats().get(statistics_key(identity_value))
         if not stats:
             return self._initial_fallback_date
 
@@ -4601,6 +4606,7 @@ class UpdateStatistics(BaseUpdateStatistics):
         # Determine the numeric depth of the target level
         #   0 == first identity level, 1 == second identity level, etc.
         target_depth = level - 1
+        allowed = {statistics_key(value) for value in filters}
 
         # Special-case: filtering on the first identity level.
         if target_depth == 0:
@@ -4608,12 +4614,11 @@ class UpdateStatistics(BaseUpdateStatistics):
                 {
                     identity_value: stats
                     for identity_value, stats in self._progress_stats().items()
-                    if identity_value in filters
+                    if identity_value in allowed
                 }
             )
             return self
 
-        allowed = set(filters)
         default = self._initial_fallback_date
 
         def _prune(node: Any, current_depth: int) -> Any:
@@ -4667,10 +4672,11 @@ class UpdateStatistics(BaseUpdateStatistics):
             identity_values = list((progress_stats or {}).keys())
 
         for identity_value in identity_values:
-            if progress_stats and identity_value in progress_stats:
-                new_update_statistics[identity_value] = progress_stats[identity_value]
+            key = statistics_key(identity_value)
+            if progress_stats and key in progress_stats:
+                new_update_statistics[key] = progress_stats[key]
             else:
-                new_update_statistics[identity_value] = init_fallback_date
+                new_update_statistics[key] = init_fallback_date
 
         def _max_in_nested(d):
             """
@@ -4736,17 +4742,18 @@ class UpdateStatistics(BaseUpdateStatistics):
         du._initial_fallback_date = init_fallback_date
         return du
 
-    def __getitem__(self, key: str) -> Any:
+    def __getitem__(self, key: Any) -> Any:
         if self.index_progress is None:
             raise KeyError(f"{key} not found (index_progress is None).")
-        return self.index_progress[key]
+        return self.index_progress[statistics_key(key)]
 
-    def __setitem__(self, key: str, value: Any) -> None:
+    def __setitem__(self, key: Any, value: Any) -> None:
         progress_stats = dict(self._progress_stats())
-        progress_stats[key] = self._normalize_nested(value)
+        progress_stats[statistics_key(key)] = self._normalize_nested(value)
         self._set_progress_stats(progress_stats)
 
-    def __delitem__(self, key: str) -> None:
+    def __delitem__(self, key: Any) -> None:
+        key = statistics_key(key)
         if not self.index_progress or key not in self.index_progress:
             raise KeyError(f"{key} not found in index_progress.")
         progress_stats = dict(self.index_progress)
@@ -4803,7 +4810,8 @@ class UpdateStatistics(BaseUpdateStatistics):
 
             nested = progress_stats
             for lvl in identity_levels:
-                key = level_vals[lvl]
+                # Stored keys are strings; a UUID or int level value must be compared as one.
+                key = statistics_key(level_vals[lvl])
                 if not isinstance(nested, dict) or key not in nested:
                     # no prior stats for this subgroup → keep row
                     nested = None
@@ -4832,7 +4840,7 @@ class UpdateStatistics(BaseUpdateStatistics):
 def _assign_nested_coordinate(root: dict[Any, Any], keys: list[Any], value: Any) -> None:
     if not keys:
         return
-    normalized_keys = [_normalize_update_stat_key(key) for key in keys]
+    normalized_keys = [statistics_key(key) for key in keys]
     sub = root
     for key in normalized_keys[:-1]:
         existing = sub.setdefault(key, {})
@@ -4845,45 +4853,11 @@ def _assign_nested_coordinate(root: dict[Any, Any], keys: list[Any], value: Any)
     sub[final_key] = value
 
 
-def _normalize_update_stat_key(key: Any) -> str:
-    if isinstance(key, str):
-        return key
-    if isinstance(key, np.generic):
-        key = key.item()
-    if isinstance(key, datetime.datetime):
-        value = serialize_to_json({"_": key})["_"]
-        return str(value)
-    if isinstance(key, datetime.date):
-        return key.isoformat()
-    if key is None:
-        return "null"
-    if isinstance(key, bool):
-        return "true" if key else "false"
-    if isinstance(key, int | float):
-        try:
-            return json.dumps(key, allow_nan=False)
-        except (TypeError, ValueError):
-            return str(key)
-
-    normalized = serialize_to_json({key: None})
-    normalized_key = next(iter(normalized.keys()))
-    if normalized_key is None:
-        return "null"
-    if isinstance(normalized_key, bool):
-        return "true" if normalized_key else "false"
-    if isinstance(normalized_key, int | float):
-        try:
-            return json.dumps(normalized_key, allow_nan=False)
-        except (TypeError, ValueError):
-            return str(normalized_key)
-    return str(normalized_key)
-
-
 def _normalize_update_stat_mapping_keys(value: Any) -> Any:
     if isinstance(value, Mapping):
         normalized: dict[str, Any] = {}
         for key, item in value.items():
-            normalized_key = _normalize_update_stat_key(key)
+            normalized_key = statistics_key(key)
             if normalized_key in normalized:
                 raise ValueError(
                     "Update statistics coordinate keys collide after JSON normalization: "

@@ -57,11 +57,16 @@ def test_runtime_bootstrap_is_explicit_and_uses_one_source(
         listener_fd=9 if local else None,
         configuration_path=configuration,
     )
-    app = create_app(config)
-    app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, is_admin=True)
-    app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
-        user, True, frozenset(), True
-    )
+    def started_api():
+        # An API reads the runtime database when it starts, as each pod does.
+        app = create_app(config)
+        app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, is_admin=True)
+        app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(
+            user, True, frozenset(), True
+        )
+        return app
+
+    app = started_api()
     if not local:
         # The deployment declares the database; the URI Secret holds the login.
         from sqlalchemy.engine import URL
@@ -109,7 +114,11 @@ def test_runtime_bootstrap_is_explicit_and_uses_one_source(
                     deploy_runtime_database(user)
             finally:
                 event.remove(DataSource, "before_insert", fail_registration)
-            status = http.get("/runtime-context/").json()["bootstrap"]
+            # A pod reports what it found when it started, so the one started before
+            # the Job still does; one starting now finds no registration (#143).
+            assert http.get("/runtime-context/").json()["bootstrap"]["status"] == "migration_required"
+            with TestClient(started_api(), **client) as restarted:
+                status = restarted.get("/runtime-context/").json()["bootstrap"]
             assert status["status"] == "registration_required" and not status["active"]
             # The retry finds the applied migrations and only registers.
             registered = deploy_runtime_database(user)
@@ -128,9 +137,7 @@ def test_runtime_bootstrap_is_explicit_and_uses_one_source(
             assert response.status_code == 200 and response.json()["active"], response.text
     if not local:
         # The API rolls out after the deployment's migration Job.
-        app = create_app(config)
-        app.dependency_overrides[admit_request] = lambda: AdmittedCaller(user_uid=user, is_admin=True)
-        app.dependency_overrides[trusted_actor_facts] = lambda: TrustedActorFacts(user, True, frozenset(), True)
+        app = started_api()
     with TestClient(app, **client) as http:
         context = http.get("/runtime-context/").json()
         assert context["bootstrap"]["active"], context

@@ -48,7 +48,6 @@ class NativeTables(RelationTables):
         return postgresql_time_index_stats.rebuild_postgresql_index_statistics(source=self.source, **command)
 
     def write_chunk(self, **command):
-        command.pop("column_types", None)
         return postgresql_time_index_write.write_postgresql_time_index_chunk(source=self.source, **command)
 
     def delete_tail(self, **command):

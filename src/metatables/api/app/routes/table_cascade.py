@@ -44,7 +44,7 @@ def cascade_deleter():
     return drop_tables
 
 def _plan(session, actor, root_uid, payload):
-    rows, blockers = ImpactPlanner(session, actor).drop_closure(root_uid, _options(payload), lock=True)
+    rows, blockers, _ = ImpactPlanner(session, actor).drop_closure(root_uid, _options(payload), lock=True)
     if blockers:
         raise HTTPException(blockers[0].status, blockers[0].message)
     return rows

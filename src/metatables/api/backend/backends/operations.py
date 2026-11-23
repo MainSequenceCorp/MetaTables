@@ -64,6 +64,7 @@ def fetch_index_statistics(
     time_index_name: str,
     identity_dimensions: tuple[str, ...],
     max_coordinates: int = 10000,
+    column_types: Mapping[str, str] | None = None,
 ):
     return backend_for(source).tables.statistics(
         physical_schema=physical_schema,
@@ -71,6 +72,7 @@ def fetch_index_statistics(
         time_index_name=time_index_name,
         identity_dimensions=identity_dimensions,
         max_coordinates=max_coordinates,
+        column_types=column_types,
     )
 
 
@@ -81,13 +83,19 @@ def rebuild_index_statistics(
     physical_table_name: str,
     time_index_name: str,
     identity_dimensions: tuple[str, ...],
+    column_types: Mapping[str, str] | None = None,
 ):
-    """A time-index table's statistics rebuilt from its rows, read as ``source``'s identity."""
+    """A time-index table's statistics rebuilt from its rows, read as ``source``'s identity.
+
+    ``column_types`` are the catalog's types, which spell each coordinate key as the
+    client does whatever the engine stores (MetaTables #140).
+    """
     return backend_for(source).tables.rebuild_statistics(
         physical_schema=physical_schema,
         physical_table_name=physical_table_name,
         time_index_name=time_index_name,
         identity_dimensions=identity_dimensions,
+        column_types=column_types,
     )
 
 
@@ -321,6 +329,7 @@ def delete_time_index_tail(
     dimension_filters: Mapping[str, Sequence[object]] | None,
     index_coordinates: Sequence[Mapping[str, object]] | None,
     dimension_range_map: Sequence[Mapping[str, object]] | None,
+    column_types: Mapping[str, str] | None = None,
 ):
     return backend_for(source).tables.delete_tail(
         physical_schema=physical_schema,
@@ -331,4 +340,5 @@ def delete_time_index_tail(
         dimension_filters=dimension_filters,
         index_coordinates=index_coordinates,
         dimension_range_map=dimension_range_map,
+        column_types=column_types,
     )

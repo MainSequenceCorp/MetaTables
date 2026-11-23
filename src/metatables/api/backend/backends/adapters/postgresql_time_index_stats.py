@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any
@@ -19,6 +19,7 @@ from metatables.api.backend.backends.contracts import (
     PhysicalIndexStatistics,
     PhysicalIndexStatisticsError,
 )
+from metatables.api.backend.domain.index_statistics import coordinate_key
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
 
 # The most index coordinates whose statistics the catalog stores for one table.
@@ -50,16 +51,19 @@ def rebuild_index_statistics(
     dimensions: Sequence[str],
     *,
     error: type[Exception],
+    column_types: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The statistics the catalog stores for a time-index table, read from all its rows.
 
     ``_GLOBAL_`` holds the table's earliest and latest time; ``index_progress`` and
-    ``index_min`` hold each coordinate's latest and earliest time, nested by dimension.
-    The chunk insert, the tail delete and compiled-SQL writes all store this value, so
-    it never keeps a coordinate whose rows are gone (MetaTables #117). ``cursor``
-    returns rows as mappings; more than ``MAX_INDEX_COORDINATES`` coordinates raise
+    ``index_min`` hold each coordinate's latest and earliest time, nested by dimension
+    and keyed by ``coordinate_key`` with the catalog's ``column_types``. The chunk
+    insert, the tail delete and compiled-SQL writes all store this value, so it never
+    keeps a coordinate whose rows are gone (MetaTables #117). ``cursor`` returns rows
+    as mappings; more than ``MAX_INDEX_COORDINATES`` coordinates raise
     ``error("too_many_index_coordinates")``. An empty table has a null ``_GLOBAL_``.
     """
+    types = column_types or {}
     cursor.execute(
         sql.SQL("SELECT MIN({time}) AS low, MAX({time}) AS high FROM {relation}").format(
             time=sql.Identifier(time_name), relation=relation
@@ -83,9 +87,9 @@ def rebuild_index_statistics(
         for row in rows:
             upper, lower = progress, minimum
             for name in dimensions[:-1]:
-                upper = upper.setdefault(str(row[name]), {})
-                lower = lower.setdefault(str(row[name]), {})
-            key = str(row[dimensions[-1]])
+                upper = upper.setdefault(coordinate_key(row[name], types.get(name)), {})
+                lower = lower.setdefault(coordinate_key(row[name], types.get(name)), {})
+            key = coordinate_key(row[dimensions[-1]], types.get(dimensions[-1]))
             upper[key] = _timestamp(row["high"], error)
             lower[key] = _timestamp(row["low"], error)
     return {"_GLOBAL_": {"min": low, "max": high}, "index_progress": progress, "index_min": minimum}
@@ -98,6 +102,7 @@ def rebuild_postgresql_index_statistics(
     physical_table_name: str,
     time_index_name: str,
     identity_dimensions: tuple[str, ...],
+    column_types: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Rebuild one table's statistics in a read-only transaction of ``source``'s identity.
 
@@ -117,7 +122,7 @@ def rebuild_postgresql_index_statistics(
             with table_cursor(connection, writable=False, timeout=45000) as cursor:
                 stats = rebuild_index_statistics(
                     cursor, sql.Identifier(schema, table_name), time_name, dimensions,
-                    error=PhysicalIndexStatisticsError,
+                    error=PhysicalIndexStatisticsError, column_types=column_types,
                 )
             connection.rollback()
         except DATABASE_ERRORS as exc:
@@ -143,8 +148,10 @@ def fetch_postgresql_index_statistics(
     time_index_name: str,
     identity_dimensions: tuple[str, ...],
     max_coordinates: int = 10_000,
+    column_types: Mapping[str, str] | None = None,
 ) -> PhysicalIndexStatistics:
     """Fetch the global and per-coordinate maximum without exposing arbitrary SQL."""
+    types = column_types or {}
     schema = _identifier(physical_schema or source.connection.default_schema)
     table_name = _identifier(physical_table_name)
     time_name = _identifier(time_index_name)
@@ -176,9 +183,10 @@ def fetch_postgresql_index_statistics(
                         raise PhysicalIndexStatisticsError("too_many_index_coordinates")
                     for row in rows:
                         branch = coordinate_max
-                        for value in row[: len(dimensions) - 1]:
-                            branch = branch.setdefault(str(value), {})
-                        branch[str(row[len(dimensions) - 1])] = _timestamp(row[-1])
+                        for name, value in zip(dimensions[:-1], row):
+                            branch = branch.setdefault(coordinate_key(value, types.get(name)), {})
+                        last = coordinate_key(row[len(dimensions) - 1], types.get(dimensions[-1]))
+                        branch[last] = _timestamp(row[-1])
             connection.rollback()
         except DATABASE_ERRORS as exc:
             try:

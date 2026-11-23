@@ -40,6 +40,7 @@ def delete_postgresql_time_index_tail(
     dimension_filters: Mapping[str, Sequence[object]] | None,
     index_coordinates: Sequence[Mapping[str, object]] | None,
     dimension_range_map: Sequence[Mapping[str, object]] | None,
+    column_types: Mapping[str, str] | None = None,
 ) -> TimeIndexDeleteSnapshot:
     """Delete the selected suffix and rebuild stats before physical commit."""
     scoped = any(dimension_filters.values()) if dimension_filters else False
@@ -78,7 +79,8 @@ def delete_postgresql_time_index_tail(
                 )
                 deleted_count = max(cursor.rowcount or 0, 0)
                 stats = rebuild_index_statistics(
-                    cursor, relation, time_name, dimensions, error=TimeIndexDeleteError
+                    cursor, relation, time_name, dimensions, error=TimeIndexDeleteError,
+                    column_types=column_types,
                 )
                 high = stats["_GLOBAL_"]["max"]
         except (*DATABASE_ERRORS, TimeIndexDeleteError, TimeIndexQueryError) as exc:

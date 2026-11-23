@@ -47,6 +47,7 @@ class TableBackend(Protocol):
         time_index_name: str,
         identity_dimensions: tuple[str, ...],
         max_coordinates: int = 10000,
+        column_types: Mapping[str, str] | None = None,
     ) -> PhysicalIndexStatistics: ...
 
     def tail(
@@ -134,6 +135,7 @@ class TableBackend(Protocol):
         dimension_filters: Mapping[str, Sequence[object]] | None,
         index_coordinates: Sequence[Mapping[str, object]] | None,
         dimension_range_map: Sequence[Mapping[str, object]] | None,
+        column_types: Mapping[str, str] | None = None,
     ) -> TimeIndexDeleteSnapshot: ...
     def validate_registration(
         self, *, schema: str | None, contract: Mapping[str, Any], create: bool

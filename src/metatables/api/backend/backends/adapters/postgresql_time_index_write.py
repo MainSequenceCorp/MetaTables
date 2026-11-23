@@ -43,6 +43,7 @@ def write_postgresql_time_index_chunk(
     allowed_columns: Sequence[str],
     records: Sequence[Mapping[str, object]],
     overwrite: bool,
+    column_types: Mapping[str, str] | None = None,
 ) -> TimeIndexWriteSnapshot:
     """Delete overlapping coordinate intervals then insert, in one physical transaction.
 
@@ -126,7 +127,8 @@ def write_postgresql_time_index_chunk(
                 for start in range(0, len(values), 1000):
                     insert_rows(cursor, statement, values[start:start + 1000])
                 stats = rebuild_index_statistics(
-                    cursor, relation, time_name, dimensions, error=TimeIndexWriteError
+                    cursor, relation, time_name, dimensions, error=TimeIndexWriteError,
+                    column_types=column_types,
                 )
         except (*DATABASE_ERRORS, TimeIndexWriteError) as exc:
             try:

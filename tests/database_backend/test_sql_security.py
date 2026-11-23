@@ -716,12 +716,19 @@ class CountingRelay:
                     pass
 
     def close(self):
+        # Shut each socket down first: a close alone leaves one a relay thread is still
+        # reading open, so its database session outlives the test and blocks the
+        # fixture's DROP DATABASE (MetaTables #145).
         for end in (self.listener, *self.sockets):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             end.close()
 
 
 def test_postgresql_warm_statement_round_trips(engine, source, secured):
-    """A warm statement costs eight round trips to the database (MetaTables #115).
+    """A warm read costs eight round trips to the database and a write nine (MetaTables #115).
 
     The catalog pool, the admission and the caller's session are the hosted API's own;
     the statement runs as ``POST /meta-tables/execute-operation/`` runs it. Set
@@ -773,8 +780,9 @@ def test_postgresql_warm_statement_round_trips(engine, source, secured):
             statement("UPDATE allowed SET value = 0", user=secured.reader, write=False)
         assert secured.execute("SELECT value FROM allowed WHERE id = 1")["rows"] == [{"value": 10}]
         # The catalog's ping, BEGIN, guarded admission and COMMIT; the caller session's
-        # start, statement, COMMIT and reset.
-        assert {name: count for name, (count, _) in measured.items()} == {"read": 8, "write": 8}, measured
+        # start, statement, COMMIT and reset. A write also asks pg_locks what it changed,
+        # for the statistics rebuild (MetaTables #117, ADR 0026; #145).
+        assert {name: count for name, (count, _) in measured.items()} == {"read": 8, "write": 9}, measured
     finally:
         catalog.dispose()
         connection_pool.close_all()
