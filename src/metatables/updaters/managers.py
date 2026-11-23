@@ -444,6 +444,8 @@ class BaseTimeIndexTableUpdateManager:
         self._table_update_future: Future | None = None
         self._table_update_cached: Any | None = None
         self._table_update_lock = threading.Lock()
+        # Statistics the last insert answered, read once by the run (MetaTables #154).
+        self.last_write_statistics: Any | None = None
         self.output_table: type[PlatformTimeIndexMetaTable] = self._validate_output_table(
             output_table
         )
@@ -637,7 +639,10 @@ class BaseTimeIndexTableUpdateManager:
         local_configuration: dict,
     ) -> None:
         validate_canonical_configuration(local_configuration)
-        if self._should_refresh_update_when_remote_exists():
+        # A lookup this manager started and nobody has read yet is already fresh, so a
+        # run right after construction reads its update once (MetaTables #154).
+        unread_lookup = self._table_update_cached is None and self._table_update_future is not None
+        if self._should_refresh_update_when_remote_exists() and not unread_lookup:
             self.set_table_update_lazy(force_registry=True, include_relations_detail=True)
 
         self._ensure_table_update_exists(
@@ -742,7 +747,8 @@ class BaseTimeIndexTableUpdateManager:
             if overwrite is True:
                 self.logger.warning("Values will be overwritten")
 
-            self._table_update_cached = self.table_update.upsert_data_into_table(
+            # The insert answers the table's statistics after the write (MetaTables #154).
+            self.last_write_statistics = self.table_update.upsert_data_into_table(
                 data=temp_df,
                 data_source=self.data_source,
                 overwrite=overwrite,

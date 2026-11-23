@@ -40,9 +40,18 @@ def updater_label(update):
     return label if isinstance(label, str) else update.update_hash
 
 
-def _require(condition, message):
+class RunPlanDiffers(CatalogInvariantError):
+    """The run's plan names other dependencies than the registered ones (MetaTables #154).
+
+    A runner that skipped reading its registered dependencies rebuilds them and retries.
+    """
+
+    code = "run_plan_differs"
+
+
+def _require(condition, message, error=CatalogInvariantError):
     if not condition:
-        raise CatalogInvariantError(message)
+        raise error(message)
 
 
 def _ordered_nodes(nodes, edges):
@@ -86,7 +95,8 @@ def build_snapshot(session, actor, root_uid, plan):
         _require(context_updates.keys() == upstream[str(root_uid)], "Run input producer is unavailable")
     for uid, node in declared.items():
         _require(set(node["upstream_update_uids"]) == upstream[uid] and
-                 set(node["input_table_uids"]) == inputs[uid], "Run plan differs from registered dependencies")
+                 set(node["input_table_uids"]) == inputs[uid], "Run plan differs from registered dependencies",
+                 RunPlanDiffers)
         _require(node["update_hash"] == updates[uid].update_hash, "Run plan updater hash differs")
         if plan["update_tree"]:
             _require(upstream[uid] <= declared.keys(), "Run plan omits an executable dependency")

@@ -70,11 +70,16 @@ class StartExecutionRequest(BaseModel):
     admission_uid: UUID | None = None
     root_run_uid: UUID | None = None
     graph_plan: GraphPlan | None = None
+    # A root with nothing to run first records its calculation as running here,
+    # instead of in a separate node-state request (MetaTables #154).
+    start_calculation: bool = False
 
     @model_validator(mode="after")
     def graph_admission(self):
         if self.graph_plan is not None and self.root_run_uid is not None:
             raise ValueError("A dependency admission cannot create a root graph")
+        if self.start_calculation and self.graph_plan is None:
+            raise ValueError("Only a root admission can start its calculation")
         if (self.graph_plan is not None or self.root_run_uid is not None) and self.admission_uid is None:
             raise ValueError("Graph admission requires admission_uid")
         return self
@@ -179,6 +184,9 @@ def start_execution(
             run.log_capture = capture_for_run(request.app.state.runtime, payload.job_run_uid)
             if snapshot is not None:
                 run_graphs.create_graph(session, run, snapshot)
+                if payload.start_calculation:
+                    session.flush()
+                    run_graphs.node_progress(session, run, "running")
             elif graph is not None:
                 run_graphs.link_dependency(graph, run)
         session.commit()
@@ -188,6 +196,9 @@ def start_execution(
         raise HTTPException(status_code=409, detail={
             "code": exc.code, "message": str(exc),
             "execution_run_uid": str(exc.run_uid) if exc.run_uid else None}) from exc
+    except run_graphs.RunPlanDiffers as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
     except CatalogInvariantError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc

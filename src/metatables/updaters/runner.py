@@ -31,7 +31,13 @@ from metatables.dtype_codec import (
 from metatables.instrumentation import tracer
 
 # Client and ORM Models
-from metatables.models import BaseUpdateStatistics, TableUpdateRun, UpdateExecutionActiveError
+from metatables.models import (
+    BaseUpdateStatistics,
+    RunPlanDiffersError,
+    TableUpdateRun,
+    TimeIndexTableUpdateDetails,
+    UpdateExecutionActiveError,
+)
 from metatables.run_logging import configure_run_logging, platform_job_reference, run_log_context
 
 if TYPE_CHECKING:
@@ -297,6 +303,10 @@ class UpdateRunner:
         self.root_run_uid = root_run_uid
         self.graph_plan = None
         self._planned_dependencies = None
+        # Set when the run did not read its registered dependencies because it declares
+        # none; the start then checks the plan against them (MetaTables #154).
+        self._skipped_dependency_lookup = False
+        self._calculation_started = False
 
     def _prepare_run_graph(self):
         """Freeze the validated source plan before admitting the root run."""
@@ -318,100 +328,61 @@ class UpdateRunner:
                           "upstream_update_uids": sorted(upstream), "input_table_uids": sorted(inputs)})
         self.graph_plan = {"update_tree": self.update_tree, "update_only_tree": self.update_only_tree, "nodes": nodes}
 
-    def _pre_update_routines(self, table_update: dict | None = None) -> tuple[dict[str, Any], Any]:
-        """
-        Synchronize the head updater, ensure the dependency graph is registered,
-        and fetch the latest typed update objects for the full dependency tree.
+    def _pre_update_routines(self, table_update: dict | None = None) -> None:
+        """Synchronize the head updater and load its registered dependency structure.
 
-        This method:
-
-        - synchronizes the head updater through its update manager,
-        - ensures dependency relations and dependency dataframes are loaded,
-        - fetches the latest backend update objects using
-          ``self.updater.TABLE_UPDATE_CLASS.get_table_updates_and_set_updates(...)``.
+        The run reads its update once, when it verifies its remote objects. A node that
+        declares no update dependencies does not read its registered ones: the start
+        checks the run's plan against them and refuses a plan that differs, and the run
+        then rebuilds them (MetaTables #154).
 
         Args:
-            table_update: Optional already-fetched backend payload for the
-                head updater, used to synchronize local state before loading the
-                full tree.
-
-        Returns:
-            A tuple containing:
-
-            - a mapping of updater uid -> typed update object for the full tree
-            - the backend ``state_data`` payload returned by the update class
+            table_update: Optional already-fetched backend payload for the head updater.
         """
-        # 1. Synchronize the root updater and load its dependency structure.
-        self.updater.update_manager.synchronize_table_update(table_update=table_update)
+        if table_update is not None:
+            self.updater.update_manager.synchronize_table_update(table_update=table_update)
         self.updater.set_relation_tree()
 
-        # The `load_dependencies` logic is now integrated here.
         if self.updater.dependencies_df is None:
-            self.updater.set_dependencies_df()
+            if self._declares_no_update_dependencies() and self.updater.table_update.ogm_dependencies_linked:
+                self.updater.depth_df = pd.DataFrame()
+                self.updater.dependencies_df = pd.DataFrame()
+                self._skipped_dependency_lookup = True
+            else:
+                self.updater.set_dependencies_df()
 
         if self.update_tree:
             self._ensure_dependency_tree_matches_current_declarations()
 
-        # 2. Collect all UIDs in the dependency graph to fetch their metadata.
-        # This correctly initializes the list, fixing the original bug.
-        if not self.updater.depth_df.empty:
-            dependency_columns = ["update_node_uid", "node_type", "update_hash"]
-            if "physical_table_name" in self.updater.depth_df.columns:
-                dependency_columns.append("physical_table_name")
-            update_nodes_in_tree = self.updater.depth_df[dependency_columns].to_dict("records")
-            for update_node in update_nodes_in_tree:
-                update_node["uid"] = str(update_node.pop("update_node_uid"))
-        else:
-            update_nodes_in_tree = []
-
-        # Always include the root updater itself.
-        update_nodes_in_tree.append(
-            {
-                "uid": _require_uid(self.updater.table_update, "TimeIndexTableUpdate"),
-                "update_hash": self.updater.table_update.update_hash,
-                "physical_table_name": _physical_table_name(
-                    self.updater.update_manager.output_metadata
-                ),
-                "node_type": self.updater.table_update.NODE_TYPE,
-            }
+    def _declares_no_update_dependencies(self) -> bool:
+        return not any(
+            getattr(dependency, "dependency_kind", None) == "table_update"
+            for dependency in (self.updater.dependencies() or {}).values()
         )
 
-        # 3. Fetch the latest metadata for the entire tree from the backend.
-        update_details_batch = dict(
-            error_on_last_update=False,
-            active_update_status="Q",  # Assuming queue status is always set here
-        )
-
-        update_class = self.updater.TABLE_UPDATE_CLASS
-        batch_response = update_class.get_table_updates_and_set_updates(
-            update_nodes=update_nodes_in_tree,
-            update_details_kwargs=update_details_batch,
-            update_priority_dict=None,
-        )
-
-        # 4. Process and return the results.
-        state_data = batch_response.state_data
-        table_updates_list = batch_response.table_updates
-        table_updates_map = {_require_uid(m, m.__class__.__name__): m for m in table_updates_list}
-
-        return table_updates_map, state_data
-
-    def _setup_execution_environment(self) -> dict[str, Any]:
-        table_updates, state_data = self._pre_update_routines()
-        return table_updates
+    def _setup_execution_environment(self) -> None:
+        self._pre_update_routines()
 
     def _start_update(
         self,
         override_update_stats: BaseUpdateStatistics | None = None,
     ) -> tuple[bool, LocalUpdateResult]:
         """Execute one TimeIndexTableUpdater update, including pre/post routines."""
+        # A root with nothing to run before its calculation records it as running in
+        # its start, not in a separate node-state request (MetaTables #154).
+        start_calculation = (
+            self.graph_plan is not None and len(self.graph_plan["nodes"]) == 1
+            and not self.update_only_tree
+        )
         table_update_run = self.updater.update_manager.table_update.set_start_of_execution(
             trace_id=self.execution_trace_id,
             job_run_uid=platform_job_reference(),
             admission_uid=str(uuid4()),
             root_run_uid=self.root_run_uid,
             graph_plan=self.graph_plan,
+            **({"start_calculation": True} if start_calculation else {}),
         )
+        self._calculation_started = start_calculation
         if getattr(table_update_run, "root_run_uid", None):
             self.root_run_uid = table_update_run.root_run_uid
 
@@ -436,18 +407,22 @@ class UpdateRunner:
                 )
                 # Dependency completion must be durable before admitting its consumers.
                 if hasattr(completion, "result"):
-                    completion.result()
-                self.updater.update_manager.set_table_update_lazy(include_relations_detail=True)
+                    completion = completion.result()
+                self._record_completion(completion)
                 self.updater.run_post_update_routines(error_on_last_update=error_on_last_update)
             except Exception:
                 if not original_error:
                     raise
                 self.logger.exception("Failed to record completion or run cleanup; preserving updater failure.")
 
-    def _execute_started_update(self, table_update_run, override_update_stats):
-        # Ensure metadata is fully loaded with relationship details before proceeding.
-        self.updater.update_manager.set_table_update_lazy(include_relations_detail=True)
+    def _record_completion(self, response) -> None:
+        """Keep the update's details as the end answered them, instead of reading it again."""
+        details = response.json().get("metadata", {}).get("update_details")
+        table_update = self.updater.update_manager.table_update
+        if details is not None and table_update is not None:
+            table_update.update_details = TimeIndexTableUpdateDetails(**details)
 
+    def _execute_started_update(self, table_update_run, override_update_stats):
         if override_update_stats is not None:
             self.updater.update_statistics = override_update_stats
         else:
@@ -574,7 +549,7 @@ class UpdateRunner:
                 return None
 
         # 2. Execute the core data calculation
-        if getattr(table_update_run, "root_run_uid", None):
+        if getattr(table_update_run, "root_run_uid", None) and not self._calculation_started:
             table_update_run.set_node_state("running")
         with tracer.start_as_current_span("Update Calculation") as update_span:
             try:
@@ -589,9 +564,14 @@ class UpdateRunner:
                 update_span.set_status(Status(StatusCode.ERROR, description=str(e)))
                 raise e
             finally:
-                self.updater.update_manager.synchronize_table_update(None)
-                us = self.updater.update_manager.get_update_statistics_for_table()
-                self.updater.update_statistics = us
+                # The insert answered the table's statistics; without a write they are
+                # the ones the start gave (MetaTables #154).
+                manager = self.updater.update_manager
+                written = getattr(manager, "last_write_statistics", None)
+                manager.last_write_statistics = None
+                if written is None and getattr(table_update_run, "update_statistics", None) is None:
+                    written = manager.get_update_statistics_for_table()
+                self.updater.update_statistics = written or table_update_run.update_statistics
 
     @tracer.start_as_current_span("UpdateRunner._verify_tree_is_updated")
     def _verify_tree_is_updated(self) -> None:
@@ -955,12 +935,24 @@ class UpdateRunner:
                 if physical_table_name is not None:
                     span.set_attribute("physical_table_name", physical_table_name)
                 # 1. Prepare the execution environment and dependency metadata.
-                _ = self._setup_execution_environment()
+                self._setup_execution_environment()
                 self._prepare_run_graph()
                 self.logger.debug("Execution environment and dependency metadata are set.")
 
                 # 2. Trigger the core update process
-                error_on_last_update, update_result = self._start_head()
+                try:
+                    error_on_last_update, update_result = self._start_head()
+                except RunPlanDiffersError:
+                    if not self._skipped_dependency_lookup:
+                        raise
+                    # Registered dependencies the node no longer declares (MetaTables #154).
+                    self._skipped_dependency_lookup = False
+                    self._rebuild_dependency_tree_from_current_declarations(
+                        force_rebuild=True,
+                        reason="Registered dependencies differ from the declared ones; rebuilding them.",
+                    )
+                    self._prepare_run_graph()
+                    error_on_last_update, update_result = self._start_head()
 
                 return error_on_last_update, update_result
 

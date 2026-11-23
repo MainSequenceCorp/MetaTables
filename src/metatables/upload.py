@@ -27,7 +27,8 @@ def upload_frame(resource, frame, *, deadline_seconds=60, **kwargs):
 
 
 def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
-                 prepare=None, operation_id=None, retry_failed=False):
+                 prepare=None, operation_id=None, retry_failed=False,
+                 update_statistics=None, on_statistics=None):
     limits = effective_transfer_limits(resource)
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
@@ -39,7 +40,7 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
     session = resource.build_session()
     completed = 0
 
-    def send(rows, start):
+    def send(rows, start, last=False):
         nonlocal completed
         from .transfer import remaining_seconds
         remaining_seconds()
@@ -48,6 +49,8 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
         data = base64.b64encode(compressed).decode("ascii")
         key = uuid5(operation_id, f"rows-v1:{start}")
         body = dict(data=data, overwrite=overwrite, chunk_index=0, total_chunks=1)
+        if last and update_statistics is not None:
+            body["update_statistics"] = update_statistics
         if limits.chunk_receipts:
             body.update(operation_id=str(operation_id), chunk_key=str(key), retry_failed=retry_failed)
         fits = (len(decoded) <= limits.max_decoded_bytes
@@ -64,7 +67,7 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
                     raise TransferLimitError("A single upload row exceeds the server transfer limits.")
                 midpoint = len(rows) // 2
                 send(rows[:midpoint], start)
-                send(rows[midpoint:], start + midpoint)
+                send(rows[midpoint:], start + midpoint, last)
                 return
             if response.status_code == 409 and limits.chunk_receipts:
                 raise TransferConflictError(
@@ -78,6 +81,8 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
             if response.status_code not in (200, 204):
                 raise_for_response(response)
             completed += 1
+            if last and on_statistics is not None and response.status_code == 200:
+                on_statistics(response.json())
         except Exception as exc:
             # Preserve recovery information even for a later validation error.
             exc.operation_id = str(operation_id)
@@ -104,5 +109,5 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
             rows.append(row)
             size += row_size + 1
     if rows:
-        send(rows, start)
+        send(rows, start, last=True)
     return str(operation_id)

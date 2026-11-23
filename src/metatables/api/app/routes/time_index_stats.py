@@ -36,7 +36,12 @@ def get_time_index_stats(
     specialization = session.get(TimeIndexTable, table_uid) if table is not None else None
     if specialization is None:
         raise HTTPException(status_code=404, detail="TimeIndexMetaTable not found.")
-    stored = specialization.index_stats if isinstance(specialization.index_stats, dict) else {}
+    return TimeIndexStatsResponse(**stats_payload(specialization.index_stats))
+
+
+def stats_payload(index_stats: Any) -> dict[str, Any]:
+    """Stored statistics as ``get-stats`` and a chunk insert answer them."""
+    stored = index_stats if isinstance(index_stats, dict) else {}
     multi_index = stored.get("multi_index_stats")
     if "multi_index_stats" not in stored:
         # Physical writers store progress directly; enveloped values are also
@@ -45,7 +50,7 @@ def get_time_index_stats(
             name: value for name, value in stored.items()
             if name != "multi_index_column_stats"
         } or None
-    return TimeIndexStatsResponse(
-        multi_index_stats=multi_index,
-        multi_index_column_stats=stored.get("multi_index_column_stats"),
-    )
+    return {
+        "multi_index_stats": multi_index,
+        "multi_index_column_stats": stored.get("multi_index_column_stats"),
+    }

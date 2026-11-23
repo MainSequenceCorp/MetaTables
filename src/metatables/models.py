@@ -635,6 +635,14 @@ class MetaTableCompiledSQLTransaction(BasePydanticModel):
         return {} if value is None else value
 
 
+class RunPlanDiffersError(ConflictError):
+    """The run's plan names other dependencies than the API has registered: HTTP 409
+    ``run_plan_differs``. A run that skipped reading them rebuilds them (MetaTables #154).
+    """
+
+    code = "run_plan_differs"
+
+
 class UpdateExecutionActiveError(ConflictError):
     """Another process is running this update: HTTP 409 ``update_execution_active``.
 
@@ -1353,6 +1361,8 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
         index_names: list,
         grouped_dates: dict,
         column_dtypes_map: Mapping[str, Any] | None = None,
+        update_statistics: str | None = None,
+        on_statistics: Callable[[dict], Any] | None = None,
     ):
         TimeIndexTableUpdate.post_data_frame_in_chunks(
             serialized_data_frame=serialized_data_frame,
@@ -1362,6 +1372,8 @@ class DataSource(BasePydanticModel, _MetaTablesBaseObjectOrm):
             time_index_name=time_index_name,
             overwrite=overwrite,
             column_dtypes_map=column_dtypes_map,
+            update_statistics=update_statistics,
+            on_statistics=on_statistics,
         )
 
 
@@ -3054,6 +3066,9 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
                 raise UpdateExecutionActiveError(
                     str(detail.get("message") or UpdateExecutionActiveError.code),
                     run_uid=detail.get("execution_run_uid"), response=r, payload=body)
+            if isinstance(detail, Mapping) and detail.get("code") == RunPlanDiffersError.code:
+                raise RunPlanDiffersError(
+                    str(detail.get("message") or RunPlanDiffersError.code), response=r, payload=body)
         if r.status_code != 201:
             raise Exception(f"Error in request {r.text}")
 
@@ -3167,16 +3182,13 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             + f"/{self._public_uid()}/set-last-update-index-time-from-update-stats/"
         )
 
-        data_to_comp = build_last_update_index_time_payload(
+        compressed_b64 = compressed_update_statistics(
             global_index_progress=global_index_progress,
             index_progress=index_progress,
             index_min=index_min,
             multi_index_stats=multi_index_stats,
             multi_index_column_stats=multi_index_column_stats,
         )
-        chunk_json_str = json.dumps(serialize_to_json(data_to_comp))
-        compressed = gzip.compress(chunk_json_str.encode("utf-8"))
-        compressed_b64 = base64.b64encode(compressed).decode("utf-8")
         payload = dict(
             json={
                 "data": compressed_b64, # compres
@@ -3260,11 +3272,16 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         operation_id: str | None = None,
         retry_failed: bool = False,
         deadline_seconds: float = 60,
+        update_statistics: str | None = None,
+        on_statistics: Callable[[dict], Any] | None = None,
     ):
         """Upload sequential bounded chunks. Retain operation_id for restart recovery.
 
         Each chunk commits independently. Errors carry operation_id, chunk_key,
         and completed_chunks; inspect upload_receipt before replaying uncertainty.
+        ``update_statistics`` (``compressed_update_statistics``) rides with the last
+        chunk, which merges it; ``on_statistics`` receives that chunk's answer, the
+        table's statistics after the upload (MetaTables #154).
         """
         from .encryption import encrypt_frame
         from .upload import upload_frame
@@ -3277,7 +3294,8 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         return upload_frame(cls, serialized_data_frame,
             update_uid=_require_public_uid(table_update, "TimeIndexTableUpdate"),
             chunk_size=chunk_size, overwrite=overwrite, prepare=prepare,
-            operation_id=operation_id, retry_failed=retry_failed, deadline_seconds=deadline_seconds)
+            operation_id=operation_id, retry_failed=retry_failed, deadline_seconds=deadline_seconds,
+            update_statistics=update_statistics, on_statistics=on_statistics)
 
     @pin_api_endpoint
     def upload_receipt(self, chunk_key: str) -> dict:
@@ -3504,6 +3522,7 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
         column_names = [c for c in data.columns if c not in index_names]
         for c in column_names:
             multi_index_column_stats[c] = index_min_max_stats
+        answered = []
         data_source.insert_data_into_table(
             serialized_data_frame=data,
             table_update=self,
@@ -3512,15 +3531,17 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
             index_names=index_names,
             grouped_dates=grouped_dates,
             column_dtypes_map=column_dtypes_map,
+            update_statistics=compressed_update_statistics(
+                global_index_progress=index_stats["_GLOBAL_"],
+                index_progress=index_stats["index_progress"],
+                index_min=index_stats["index_min"],
+                multi_index_column_stats=multi_index_column_stats,
+            ),
+            on_statistics=answered.append,
         )
-
-        table_update = self.set_last_update_index_time_from_update_stats(
-            global_index_progress=index_stats["_GLOBAL_"],
-            index_progress=index_stats["index_progress"],
-            index_min=index_stats["index_min"],
-            multi_index_column_stats=multi_index_column_stats,
-        )
-        return table_update
+        # The last chunk merged this progress and answered the table's statistics
+        # (MetaTables #154); a replayed receipt answers none.
+        return update_statistics_from_payload(answered[-1]) if answered else None
 
 
 class BaseUpdateDetails:
@@ -3902,20 +3923,7 @@ class TimeIndexMetaTable(MetaTable):
             time_out=timeout,
         )
         raise_for_response(response)
-        payload = response.json()
-        if "update_statistics" in payload and isinstance(payload["update_statistics"], Mapping):
-            payload = payload["update_statistics"]
-        multi_index_stats = payload.get("multi_index_stats") or {}
-        return UpdateStatistics(
-            global_index_progress=(
-                payload.get("global_index_progress")
-                or multi_index_stats.get("_GLOBAL_")
-                or multi_index_stats.get("global_index_progress")
-            ),
-            index_progress=payload.get("index_progress") or multi_index_stats.get("index_progress"),
-            index_min=payload.get("index_min") or multi_index_stats.get("index_min"),
-            multi_index_column_stats=payload.get("multi_index_column_stats"),
-        )
+        return update_statistics_from_payload(response.json())
 
     @pin_api_endpoint
     def delete_after_date(
@@ -5012,6 +5020,30 @@ class LastUpdateIndexTimePayload(BaseModel):
             "multi_index_stats": multi_index_stats,
             "multi_index_column_stats": self.multi_index_column_stats or {},
         }
+
+
+def update_statistics_from_payload(payload: Mapping[str, Any]) -> UpdateStatistics:
+    """``UpdateStatistics`` from a ``get-stats`` answer, as a chunk insert also gives it."""
+    if "update_statistics" in payload and isinstance(payload["update_statistics"], Mapping):
+        payload = payload["update_statistics"]
+    multi_index_stats = payload.get("multi_index_stats") or {}
+    return UpdateStatistics(
+        global_index_progress=(
+            payload.get("global_index_progress")
+            or multi_index_stats.get("_GLOBAL_")
+            or multi_index_stats.get("global_index_progress")
+        ),
+        index_progress=payload.get("index_progress") or multi_index_stats.get("index_progress"),
+        index_min=payload.get("index_min") or multi_index_stats.get("index_min"),
+        multi_index_column_stats=payload.get("multi_index_column_stats"),
+    )
+
+
+def compressed_update_statistics(**statistics: Any) -> str:
+    """Statistics as set-last-update-index-time-from-update-stats and a chunk insert take them."""
+    data_to_comp = build_last_update_index_time_payload(**statistics)
+    chunk_json_str = json.dumps(serialize_to_json(data_to_comp))
+    return base64.b64encode(gzip.compress(chunk_json_str.encode("utf-8"))).decode("utf-8")
 
 
 def build_last_update_index_time_payload(

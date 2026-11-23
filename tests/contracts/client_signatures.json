@@ -13,7 +13,7 @@
       "returns": "pd.DataFrame"
     },
     "DataSource.insert_data_into_table": {
-      "parameters": "self, serialized_data_frame: pd.DataFrame, table_update: Any, overwrite: bool, time_index_name: str, index_names: list, grouped_dates: dict, column_dtypes_map: Mapping[str, Any] | None=None",
+      "parameters": "self, serialized_data_frame: pd.DataFrame, table_update: Any, overwrite: bool, time_index_name: str, index_names: list, grouped_dates: dict, column_dtypes_map: Mapping[str, Any] | None=None, update_statistics: str | None=None, on_statistics: Callable[[dict], Any] | None=None",
       "returns": null
     },
     "LastUpdateIndexTimePayload.to_nested_payload": {
@@ -217,7 +217,7 @@
       "returns": null
     },
     "TimeIndexTableUpdate.post_data_frame_in_chunks": {
-      "parameters": "cls, serialized_data_frame: pd.DataFrame, chunk_size: int=10000, table_update: TimeIndexTableUpdate=None, data_source: str=None, index_names: list=None, time_index_name: str='timestamp', overwrite: bool=False, column_dtypes_map: Mapping[str, Any] | None=None, *, operation_id: str | None=None, retry_failed: bool=False, deadline_seconds: float=60",
+      "parameters": "cls, serialized_data_frame: pd.DataFrame, chunk_size: int=10000, table_update: TimeIndexTableUpdate=None, data_source: str=None, index_names: list=None, time_index_name: str='timestamp', overwrite: bool=False, column_dtypes_map: Mapping[str, Any] | None=None, *, operation_id: str | None=None, retry_failed: bool=False, deadline_seconds: float=60, update_statistics: str | None=None, on_statistics: Callable[[dict], Any] | None=None",
       "returns": null
     },
     "TimeIndexTableUpdate.reconcile_upload_receipt": {
