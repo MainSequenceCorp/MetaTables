@@ -159,6 +159,83 @@ def test_transport_disables_nested_write_retries_and_preserves_local_headers(mon
     assert len(attempts) == 4
 
 
+def test_a_client_timeout_is_reported_as_one_and_chained(monkeypatch):
+    # A read that runs out of its budget waiting for the server once said
+    # "Retry-After exceeds the remaining transfer deadline" with no cause (MetaTables #147).
+    import time
+
+    from metatables.transfer_contract import operation_deadline
+    from metatables.transport import data_request
+
+    def timeout(self, *args, **kwargs):
+        raise requests.ReadTimeout("read timed out")
+    monkeypatch.setattr(requests.Session, "request", timeout)
+    token = operation_deadline.set(time.monotonic() + 0.2)
+    try:
+        with pytest.raises(TransferDeadlineError) as raised:
+            data_request(s=requests.Session(), loaders=None, r_type="POST",
+                         url="http://127.0.0.1:18500/time-index-meta-tables/x/get-data-between-dates-from-remote/",
+                         payload={"json": {"limit": 500, "offset": 6000}}, retry_safe=True)
+    finally:
+        operation_deadline.reset(token)
+    message = str(raised.value)
+    assert "Retry-After" not in message
+    assert "get-data-between-dates-from-remote/ at offset 6000 timed out on the client" in message
+    assert "transfer deadline used" in message
+    assert isinstance(raised.value.__cause__, requests.ReadTimeout)
+
+
+def test_a_late_page_reports_its_whole_reads_deadline(monkeypatch):
+    # A late page's own share of the read's budget is a few seconds and says nothing
+    # about how long the read ran; the message reports the read's (MetaTables #147).
+    import re
+    import time
+
+    from metatables.transport import data_request
+
+    def timeout(self, *args, **kwargs):
+        raise requests.ReadTimeout("read timed out")
+    monkeypatch.setattr(requests.Session, "request", timeout)
+    budget = CollectionBudget(deadline_seconds=30)
+    budget.started, budget.deadline = time.monotonic() - 29.8, time.monotonic() + 0.2
+    with budget.window(), pytest.raises(TransferDeadlineError) as raised:
+        data_request(s=requests.Session(), loaders=None, r_type="POST",
+                     url="http://127.0.0.1:18500/time-index-meta-tables/x/get-data-between-dates-from-remote/",
+                     payload={"json": {"limit": 500, "offset": 6000}}, retry_safe=True)
+    assert re.search(r"at offset 6000 timed out on the client \(ReadTimeout\); (29|30)\.\d s of the 30 s "
+                     r"transfer deadline used\.$", str(raised.value)), str(raised.value)
+
+
+def test_a_request_bounded_by_its_own_limit_reports_that_limit(monkeypatch):
+    # A collection longer than one request's limit is not what ran out.
+    from metatables.transport import data_request
+
+    def timeout(self, *args, **kwargs):
+        raise requests.ReadTimeout("read timed out")
+    monkeypatch.setattr(requests.Session, "request", timeout)
+    with CollectionBudget(deadline_seconds=600).window(), pytest.raises(TransferDeadlineError) as raised:
+        data_request(s=requests.Session(), loaders=None, r_type="POST", url="http://127.0.0.1:18500/read/",
+                     time_out=0.2, retry_safe=True)
+    assert "of the 0.2 s transfer deadline used" in str(raised.value)
+
+
+def test_a_retry_after_beyond_the_deadline_names_the_response(monkeypatch):
+    from metatables.transport import data_request
+
+    def busy(self, *args, **kwargs):
+        response = requests.Response()
+        response.status_code, response.raw = 503, None
+        response.headers["Retry-After"] = "3600"
+        response._content, response._content_consumed = b"", True
+        response.iter_content = lambda chunk_size: iter(())
+        return response
+    monkeypatch.setattr(requests.Session, "request", busy)
+    with pytest.raises(TransferDeadlineError, match=r"HTTP 503 from /read/ asked to retry after 3600") as raised:
+        data_request(s=requests.Session(), loaders=None, r_type="POST", url="http://127.0.0.1:18500/read/",
+                     retry_safe=True)
+    assert raised.value.__cause__ is None
+
+
 def test_upload_sizing_stable_keys_and_partial_outcome(monkeypatch):
     from metatables import upload
     limits = DEFAULT_LIMITS.model_copy(update={"max_chunk_rows": 2, "max_row_bytes": 100,

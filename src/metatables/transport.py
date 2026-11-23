@@ -110,14 +110,22 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
         TransferLimitError,
         TransferOutcomeUnknown,
         TransferRetryExhausted,
+        operation_deadline,
+        operation_started,
         remaining_seconds,
     )
 
     limit = DEFAULT_LIMITS.deadline_seconds
     if time_out is not None:
         limit = min(limit, sum(time_out) if isinstance(time_out, tuple) else time_out)
-    deadline = time.monotonic() + remaining_seconds(limit)
+    started = time.monotonic()
+    deadline = started + remaining_seconds(limit)
+    # The deadline a failure reports: a paged read's whole collection when that is what bounds
+    # this request (MetaTables #147), else the request's own.
+    began = operation_started.get() if deadline < started + limit else None
+    window = (started, deadline) if began is None else (began, operation_deadline.get())
     refreshed = False
+    failure = None  # the last attempt's client-side error, chained into a deadline error
     # Do not copy SDK adapters: they may retry POST, PUT and DELETE internally.
     with requests.Session() as session:
         session.headers.update(s.headers)
@@ -129,6 +137,8 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if failure is not None:
+                    raise TransferDeadlineError(_client_failure_message(failure, url, payload, window)) from failure
                 raise TransferDeadlineError("transfer_deadline_exceeded")
             if loaders is not None:
                 session.headers.update(loaders.refresh_headers(session=session))
@@ -160,8 +170,9 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
                     ) from exc
                 if attempts >= 3:
                     raise TransferRetryExhausted("Read retry attempts exhausted.") from exc
-                response = None
+                response, failure = None, exc
             if response is not None:
+                failure = None
                 note_runtime_signal(response)
                 if response.status_code == 401 and not refreshed and loaders is not None:
                     session.headers.update(loaders.refresh_headers(force=True, session=session))
@@ -180,18 +191,44 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
                 if attempts >= 3:
                     raise TransferRetryExhausted(f"Read retry attempts exhausted (HTTP {response.status_code}).")
             delay = 0.25 * 2 ** (attempts - 1)
-            if response is not None and response.headers.get("Retry-After"):
-                value = response.headers["Retry-After"]
+            retry_after = response.headers.get("Retry-After") if response is not None else None
+            if retry_after:
                 try:
-                    delay = max(delay, float(value))
+                    delay = max(delay, float(retry_after))
                 except ValueError:
                     try:
-                        delay = max(delay, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
+                        delay = max(delay, (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds())
                     except (TypeError, ValueError, OverflowError):
                         pass
             if delay >= deadline - time.monotonic():
-                raise TransferDeadlineError("Retry-After exceeds the remaining transfer deadline.")
+                if failure is not None:
+                    raise TransferDeadlineError(_client_failure_message(failure, url, payload, window)) from failure
+                if retry_after:
+                    raise TransferDeadlineError(
+                        f"HTTP {response.status_code} from {_request_label(url, payload)} asked to retry after "
+                        f"{retry_after}, which exceeds the remaining transfer deadline.")
+                raise TransferDeadlineError(
+                    f"HTTP {response.status_code} from {_request_label(url, payload)}; no time left to retry "
+                    f"within the {round(window[1] - window[0], 1):g} s transfer deadline.")
             time.sleep(delay)
+
+
+def _request_label(url, payload):
+    """The route and, for a paged read, the page's offset."""
+    label = urlsplit(url).path or url
+    body = (payload or {}).get("json")
+    if isinstance(body, dict) and body.get("offset") is not None:
+        label += f" at offset {body['offset']}"
+    return label
+
+
+def _client_failure_message(failure, url, payload, window):
+    """What ran out when a request failed on the client and its deadline left no time to retry."""
+    what = "timed out" if isinstance(failure, requests.Timeout) else "failed"
+    began, deadline = window
+    return (f"Request to {_request_label(url, payload)} {what} on the client "
+            f"({type(failure).__name__}); {time.monotonic() - began:.1f} s of the "
+            f"{round(deadline - began, 1):g} s transfer deadline used.")
 
 
 def effective_transfer_limits(resource=None):

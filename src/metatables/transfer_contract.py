@@ -37,6 +37,8 @@ class TransferLimits(BaseModel):
 
 DEFAULT_LIMITS = TransferLimits()
 operation_deadline: ContextVar[float | None] = ContextVar("transfer_deadline", default=None)
+# When the collection that set operation_deadline began, so a failure reports the whole read.
+operation_started: ContextVar[float | None] = ContextVar("transfer_started", default=None)
 operation_cancellation: ContextVar[object | None] = ContextVar("transfer_cancellation", default=None)
 
 
