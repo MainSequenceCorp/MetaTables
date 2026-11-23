@@ -43,7 +43,11 @@ class DependencyUpdateError(Exception):
     pass
 
 
-# How long a run waits for a dependency that another process is updating (MetaTables #148).
+class UpdateHeldError(Exception):
+    """This run's own update was held by another run that failed or outlasted the wait."""
+
+
+# How long a run waits for an update that another process is updating (MetaTables #148, #153).
 DEPENDENCY_WAIT_SECONDS = 30 * 60
 
 
@@ -59,6 +63,32 @@ def _ended_run(run_uid: str, deadline: float) -> TableUpdateRun | None:
             return None
         time.sleep(min(delay, remaining))
         delay = min(delay * 2, 15.0)
+
+
+def _start_when_free(start, subject: str, logger, error_class: type[Exception]):
+    """``start()``, waiting while another run holds the update (MetaTables #148, #153).
+
+    When the holding run succeeds the update is started again; when it failed, or is
+    still running after ``DEPENDENCY_WAIT_SECONDS``, ``error_class`` names it.
+    """
+    deadline = time.monotonic() + DEPENDENCY_WAIT_SECONDS
+    while True:
+        try:
+            return start()
+        except UpdateExecutionActiveError as active:
+            if active.run_uid is None:
+                raise
+            logger.info(f"{subject} is being updated by run {active.run_uid}; waiting for it.")
+            holder = _ended_run(active.run_uid, deadline)
+            if holder is None:
+                raise error_class(
+                    f"{subject} was still being updated by run {active.run_uid} "
+                    f"after waiting {DEPENDENCY_WAIT_SECONDS} s."
+                ) from active
+            if holder.error_on_update:
+                raise error_class(
+                    f"{subject} failed in run {active.run_uid}, which another process ran."
+                ) from active
 
 
 LocalUpdateResult = None | pd.DataFrame | Sequence[Any]
@@ -823,27 +853,20 @@ class UpdateRunner:
         the dependency, this run waits for that run to end and then starts the
         dependency again: its data is then current, and this run's graph records it.
         """
-        deadline = time.monotonic() + DEPENDENCY_WAIT_SECONDS
-        while True:
-            try:
-                return dep_runner._start_update()
-            except UpdateExecutionActiveError as active:
-                if active.run_uid is None:
-                    raise
-                self.logger.info(
-                    f"Dependency {update_node_uid} is being updated by run {active.run_uid}; waiting for it."
-                )
-                holder = _ended_run(active.run_uid, deadline)
-                if holder is None:
-                    raise DependencyUpdateError(
-                        f"Dependency {update_node_uid} was still being updated by run {active.run_uid} "
-                        f"after waiting {DEPENDENCY_WAIT_SECONDS} s."
-                    ) from active
-                if holder.error_on_update:
-                    raise DependencyUpdateError(
-                        f"Dependency {update_node_uid} failed in run {active.run_uid}, which another "
-                        "process ran."
-                    ) from active
+        return _start_when_free(
+            dep_runner._start_update, f"Dependency {update_node_uid}", self.logger, DependencyUpdateError
+        )
+
+    def _start_head(self) -> tuple[bool, LocalUpdateResult]:
+        """Start this run's own update, waiting while another process updates it (MetaTables #153).
+
+        A head run started directly with ``run()`` reacts as a dependency start does: it
+        starts again once the holder succeeded, so a frame it was given is still written.
+        """
+        return _start_when_free(
+            lambda: self._start_update(override_update_stats=self.override_update_stats),
+            f"Update {self.updater.update_hash}", self.logger, UpdateHeldError,
+        )
 
     def _execute_dependencies_sequentially(
         self,
@@ -937,9 +960,7 @@ class UpdateRunner:
                 self.logger.debug("Execution environment and dependency metadata are set.")
 
                 # 2. Trigger the core update process
-                error_on_last_update, update_result = self._start_update(
-                    override_update_stats=self.override_update_stats,
-                )
+                error_on_last_update, update_result = self._start_head()
 
                 return error_on_last_update, update_result
 
