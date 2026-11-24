@@ -70,6 +70,7 @@ nav:
           - "0011: Local CLI workflow with reusable Admin": adr/client/0011-cli-local-development-with-managed-admin.md
           - "0025: Application-encrypted columns": adr/client/0025-application-encrypted-columns.md
           - "0030: Package layout and one public import path": adr/client/0030-package-layout-and-public-imports.md
+          - "0032: Updater nodes run in parallel as Job runs": adr/client/0032-updater-nodes-run-as-job-runs.md
       - API:
           - "0001: Unified API storage": adr/api/0001-unified-api-storage-and-local-sqlite.md
           - "0002: Administration and table ownership": adr/api/0002-application-administration-and-table-ownership.md
