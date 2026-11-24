@@ -92,6 +92,7 @@
     "TimeIndexedProfileDoesNotExist",
     "TracerInstrumentator",
     "TransferConflictError",
+    "TransferConstraintError",
     "TransferDeadlineError",
     "TransferLimitError",
     "TransferOutcomeUnknown",

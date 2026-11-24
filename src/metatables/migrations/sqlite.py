@@ -25,6 +25,8 @@ from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import UUID
 
+from metatables.contracts.constraint_names import postgresql_constraint_name
+
 from .table_definition import TableDefinition
 
 AUTO_BATCH_OPTION = "metatables_sqlite_auto_batch"
@@ -73,18 +75,6 @@ def preserve_columns(impl) -> None:
 _PARKED = "__metatables_parked_"
 # All of a check, and no more: the form a Boolean or Enum type gives its own.
 _IN_LIST = re.compile(r"""(?:"([^"]+)"|(\w+))\s+IN\s*\(((?:'[^']*'|[^()'])*)\)""", re.I)
-
-
-def postgresql_constraint_name(table, columns, suffix):
-    """The name PostgreSQL gives an unnamed constraint, truncated as it truncates."""
-    table, columns = str(table), "_".join(map(str, columns))
-    first, second = len(table), len(columns)
-    while first + second > 63 - len(suffix) - 2:
-        if first > second:
-            first -= 1
-        else:
-            second -= 1
-    return f"{table[:first]}_{columns[:second]}_{suffix}"
 
 
 def unnamed_constraint_name(constraint, table=None):

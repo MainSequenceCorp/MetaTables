@@ -7,6 +7,7 @@ from metatables.contracts.transfer import (
     DEFAULT_LIMITS,
     PageBudget,
     TransferConflictError,
+    TransferConstraintError,
     TransferDeadlineError,
     TransferError,
     TransferLimitError,

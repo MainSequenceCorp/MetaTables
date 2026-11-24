@@ -106,6 +106,21 @@ under an existing key raises `TransferConflictError`. Changed server limits may
 change chunk boundaries and cause a conflict; investigate instead of assigning
 new keys to already applied rows.
 
+A chunk with a row that a constraint of the table refuses writes nothing and raises
+`TransferConstraintError`, a `TransferConflictError` that says which constraint and
+which value: `kind` (`foreign_key`, `unique`, `not_null`, `check` or `exclusion`),
+`constraint`, `columns` and the refused `value`, each when the database tells it.
+A foreign key's missing value is found on every engine; SQLite does not name a
+unique key's duplicate value. The API answers 409 with
+`{"detail": {"code": "time_index_constraint_violation", "kind": ..., "constraint": ...,
+"columns": [...], "value": ..., "message": ...}}`. Fix the data or register the
+referenced row, then upload again.
+
+```text
+TransferConstraintError: Upload …, chunk …: currency = 'USD' has no row in the table
+that foreign key ledger_currency_fkey references. Nothing of the chunk was written.
+```
+
 Each chunk commits independently. An interrupted upload can leave earlier chunks
 applied; this is not an atomic replacement of an entire DataFrame. A receipt does
 not provide exactly-once execution across separate physical/catalog commits.
@@ -140,8 +155,8 @@ Retry any request after `Retry-After`, including SQL and writes; the client does
 so automatically only for safe reads.
 
 Import the exceptions from `metatables`: `TransferLimitError`,
-`TransferDeadlineError`, `TransferRetryExhausted`, `TransferConflictError`, and
-`TransferOutcomeUnknown`. Deterministic authorization/validation errors retain
+`TransferDeadlineError`, `TransferRetryExhausted`, `TransferConflictError`,
+`TransferConstraintError`, and `TransferOutcomeUnknown`. Deterministic authorization/validation errors retain
 the existing SDK error translation. An unknown outcome requires investigation,
 not a fresh operation ID.
 

@@ -95,6 +95,19 @@ class TransferConflictError(TransferError):
     pass
 
 
+class TransferConstraintError(TransferConflictError):
+    """A constraint of the table refused a row of the chunk, and nothing of it was written.
+
+    ``kind`` is foreign_key, unique, not_null, check or exclusion. ``constraint``,
+    ``columns`` and ``value`` are what the database told: the value is the caller's own.
+    """
+
+    def __init__(self, message, *, kind, constraint=None, columns=(), value=None):
+        super().__init__(message)
+        self.kind, self.constraint = kind, constraint
+        self.columns, self.value = tuple(columns), value
+
+
 class TransferOutcomeUnknown(TransferError):
     def __init__(self, message, *, operation_id=None, chunk_key=None, completed_chunks=0):
         super().__init__(message)

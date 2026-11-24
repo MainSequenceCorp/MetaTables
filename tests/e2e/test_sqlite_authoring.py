@@ -763,7 +763,7 @@ def test_a_constraint_written_unnamed_is_named_when_sqlite_applies_it(applicatio
     ],
 )
 def test_the_default_name_is_truncated_as_hosted(table, columns, suffix, expected):
-    from metatables.migrations.sqlite import postgresql_constraint_name
+    from metatables.contracts.constraint_names import postgresql_constraint_name
 
     assert len(expected) == 63 or len(table) < 63
     assert postgresql_constraint_name(table, columns, suffix) == expected

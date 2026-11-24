@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from metatables.api.backend.backends.contracts import TimeIndexWriteError
+from metatables.api.backend.backends.contracts import TimeIndexConstraintError, TimeIndexWriteError
 
 
 def arguments(source, physical_table):
@@ -51,8 +51,9 @@ def test_chunk_replace_read_statistics_delete(backend, source, physical_table):
     )
     assert deleted.deleted_count == 1 and not deleted.table_empty
     before = backend.tables.query(**command)["results"]
-    with pytest.raises(TimeIndexWriteError):
+    with pytest.raises(TimeIndexConstraintError) as refused:
         backend.tables.write_chunk(**command, records=[record(4, 1), record(4, 2)], overwrite=False)
+    assert refused.value.kind == "unique"  # Every engine names a refused row (#157).
     assert backend.tables.query(**command)["results"] == before
 
 

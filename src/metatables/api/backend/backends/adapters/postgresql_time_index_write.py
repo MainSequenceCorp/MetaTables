@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import Json
 
@@ -19,6 +21,11 @@ from metatables.api.backend.backends.adapters.postgresql_time_index_stats import
 )
 from metatables.api.backend.backends.adapters.sqlite_connection import insert_rows, lock_relation
 from metatables.api.backend.backends.adapters.table_cursor import table_cursor
+from metatables.api.backend.backends.constraint_violations import (
+    postgresql_violation,
+    sqlite_reference_violation,
+    sqlite_violation,
+)
 from metatables.api.backend.backends.contracts import (
     TimeIndexWriteError,
     TimeIndexWriteOutcomeUnknown,
@@ -31,6 +38,21 @@ def _adapt(value: object) -> object:
     if isinstance(value, (dict, list)):
         return Json(value)
     return value
+
+
+def _constraint_violation(exc, cursor, table, records):
+    """The constraint that refused the insert, or None for any other failure (#157)."""
+    if isinstance(exc, sqlite3.IntegrityError):
+        violation = sqlite_violation(exc)
+        if violation is not None and violation.kind == "foreign_key":
+            try:
+                violation = sqlite_reference_violation(cursor.connection.raw, table, records, violation)
+            except sqlite3.Error:
+                pass  # The kind is still known; the value stays unknown.
+        return violation
+    if isinstance(exc, psycopg2.IntegrityError):
+        return postgresql_violation(exc)
+    return None
 
 
 def write_postgresql_time_index_chunk(
@@ -48,7 +70,9 @@ def write_postgresql_time_index_chunk(
     """Delete overlapping coordinate intervals then insert, in one physical transaction.
 
     Only catalog-derived identifiers are interpolated. A DB error never exposes
-    a relation name, row value, SQL text, or connection material to the caller.
+    a relation name, SQL text, or connection material to the caller. A row a
+    constraint refuses answers the constraint, its columns and the caller's own
+    value that broke it (``TimeIndexConstraintError``).
     """
     if type(overwrite) is not bool or not 1 <= len(records) <= 10_000:
         raise TimeIndexWriteError("invalid_time_index_chunk")
@@ -124,8 +148,14 @@ def write_postgresql_time_index_chunk(
                 statement = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
                     relation, sql.SQL(", ").join(sql.Identifier(name) for name in columns)
                 )
-                for start in range(0, len(values), 1000):
-                    insert_rows(cursor, statement, values[start:start + 1000])
+                try:
+                    for start in range(0, len(values), 1000):
+                        insert_rows(cursor, statement, values[start:start + 1000])
+                except DATABASE_ERRORS as exc:
+                    violation = _constraint_violation(exc, cursor, physical_table_name, records)
+                    if violation is None:
+                        raise
+                    raise violation from exc
                 stats = rebuild_index_statistics(
                     cursor, relation, time_name, dimensions, error=TimeIndexWriteError,
                     column_types=column_types,

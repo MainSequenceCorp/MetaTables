@@ -9,10 +9,22 @@ from mainsequence.client.exceptions import raise_for_response
 
 from metatables.client.transfer import (
     TransferConflictError,
+    TransferConstraintError,
     TransferLimitError,
     TransferOutcomeUnknown,
 )
 from metatables.client.transport import data_request, effective_transfer_limits
+
+
+def _constraint_violation(response):
+    """The refusal a 409 carries when a constraint refused a row, else None (#157)."""
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(detail, dict) and detail.get("code") == "time_index_constraint_violation":
+        return detail
+    return None
 
 
 def upload_frame(resource, frame, *, deadline_seconds=60, **kwargs):
@@ -69,6 +81,14 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
                 send(rows[:midpoint], start)
                 send(rows[midpoint:], start + midpoint, last)
                 return
+            refused = _constraint_violation(response) if response.status_code == 409 else None
+            if refused is not None:
+                raise TransferConstraintError(
+                    f"Upload {operation_id}, chunk {key}: {refused['message']} "
+                    f"Nothing of the chunk was written.",
+                    kind=refused["kind"], constraint=refused.get("constraint"),
+                    columns=refused.get("columns") or (), value=refused.get("value"),
+                )
             if response.status_code == 409 and limits.chunk_receipts:
                 raise TransferConflictError(
                     f"Upload {operation_id}, chunk {key}: {response.text}. Inspect upload_receipt()."
