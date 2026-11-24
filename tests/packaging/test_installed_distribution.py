@@ -98,16 +98,13 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     if source_checkout_root() is None:
         assert payload["source"] == "metatables/_client_skills"
     installed = tmp_path / ".agents/skills/metatables"
-    local = installed / "metatables-local-development"
-    assert (local / "SKILL.md").is_file()
-    assert (local / "references/docs/operations/local-runtime.md").is_file()
-    assert (local / "references/src/metatables/examples/local_app/README.md").is_file()
-    assert (installed / "metatables-meta-tables/SKILL.md").is_file()
-    assert (installed / "metatables-meta-tables/references/src/metatables/examples/tables.py").is_file()
-    assert (installed / "metatables-migrations/SKILL.md").is_file()
-    assert (installed / "metatables-migrations/references/docs/client/define-and-migrate-tables.md").is_file()
-    assert (installed / "metatables-table-discovery/SKILL.md").is_file()
-    assert (installed / "metatables-table-discovery/references/docs/adr/api/0018-table-search.md").is_file()
+    for name in ("metatables-local-development", "metatables-meta-tables", "metatables-migrations",
+                 "metatables-table-discovery", "metatables-time-index-table-updates"):
+        assert (installed / name / "SKILL.md").read_bytes() == bundle.joinpath(name, "SKILL.md").read_bytes()
+    assert not list(installed.rglob("references"))
+    # Skills name installed examples; the package must ship each one.
+    assert files("metatables").joinpath("examples/local_app/README.md").is_file()
+    assert files("metatables").joinpath("examples/tables.py").is_file()
     assert (installed / "metatables-time-index-table-updates/SKILL.md").is_file()
 
 

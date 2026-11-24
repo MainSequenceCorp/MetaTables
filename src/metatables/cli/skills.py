@@ -1,4 +1,4 @@
-"""Copy the installed client's skill bundle through the Main Sequence SDK."""
+"""Copy the installed client's packaged skills through the Main Sequence SDK."""
 
 from __future__ import annotations
 
@@ -7,17 +7,12 @@ from contextlib import contextmanager
 from importlib.metadata import version
 from importlib.resources import as_file, files
 from pathlib import Path
-from tempfile import TemporaryDirectory
-
-from metatables._skill_bundle import (
-    BUNDLED_SKILLS_PATH,
-    SOURCE_SKILLS_PATH,
-    build_client_skill_bundle,
-)
 
 LIBRARY_NAME = "mainsequence-metatable"
 SKILL_NAMESPACE = "metatables"
 COPY_COMMAND = "metatables copy-metatables-skills"
+# Package data, like the SDK's `agent_scaffold/skills`; copied as-is.
+SKILLS_RESOURCE = "_client_skills"
 
 
 def _is_source_checkout(path: Path) -> bool:
@@ -42,26 +37,19 @@ def _target_block_reason(path: Path) -> str | None:
 
 
 @contextmanager
-def _client_skill_bundle():
-    root = source_checkout_root()
-    if root is not None:
-        with TemporaryDirectory(prefix="metatables-client-skills-") as temporary:
-            bundle = Path(temporary)
-            build_client_skill_bundle(root, bundle)
-            yield bundle, SOURCE_SKILLS_PATH.as_posix()
-    else:
-        resource = files("metatables").joinpath(BUNDLED_SKILLS_PATH)
-        if not resource.is_dir():
-            raise FileNotFoundError("The installed MetaTables client skill bundle is missing. Reinstall the package.")
-        with as_file(resource) as bundle:
-            yield bundle, f"metatables/{BUNDLED_SKILLS_PATH}"
+def _packaged_client_skills():
+    resource = files("metatables").joinpath(SKILLS_RESOURCE)
+    if not resource.is_dir():
+        raise FileNotFoundError("The installed MetaTables client skills are missing. Reinstall the package.")
+    with as_file(resource) as bundle:
+        yield bundle, f"metatables/{SKILLS_RESOURCE}"
 
 
 def copy_client_skills(path: Path, *, dry_run: bool = False) -> dict:
     """Copy only client skills; no API transport, authentication or import side effects."""
     from mainsequence.scaffold_skills import copy_scaffold_skills
 
-    with _client_skill_bundle() as (bundle, source_label):
+    with _packaged_client_skills() as (bundle, source_label):
         result = copy_scaffold_skills(
             code_repository_dir=path,
             library_name=LIBRARY_NAME,

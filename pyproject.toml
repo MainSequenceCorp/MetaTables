@@ -73,12 +73,12 @@ include = ["metatables*"]
 build_py = "metatables._build.BuildPy"
 
 [tool.setuptools.package-data]
-"metatables" = ["_admin_source.json"]
+"metatables" = ["_admin_source.json", "_client_skills/**/*.md"]
 "metatables.migrations.templates" = ["*.mako"]
 "metatables.api.backend.migrations" = ["script.py.mako", "versions/*.py"]
 "metatables.api.metatables" = ["configuration.yaml"]
 "metatables.examples" = ["data_sources/*.json"]
-"metatables.examples.local_app" = ["migrations/*.mako"]
+"metatables.examples.local_app" = ["README.md", "migrations/*.mako"]
 "metatables.examples.tutorial" = ["data/*.csv", "migrations/*.mako"]
 
 [tool.pytest.ini_options]

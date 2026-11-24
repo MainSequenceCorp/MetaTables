@@ -47,31 +47,31 @@ block alone does not establish that its network prerequisites exist.
 
 ## Client usage skills
 
-The skills under `.agents/skills/client/` guide applications consuming the installed
+The skills under `src/metatables/_client_skills/` guide applications consuming the installed
 MetaTables Python client. Their scope is application authoring and client usage.
 Client-library development, this repository's tooling, and API/server implementation
 belong to their component documentation and project instructions.
 
 | Skill path | Client workflow |
 | --- | --- |
-| `.agents/skills/client/metatables-local-development/SKILL.md` | Local-first application development, runtime/DataSource checks, isolated verification and explicit return to the environment. |
-| `.agents/skills/client/metatables-meta-tables/SKILL.md` | SQLAlchemy contracts, external registration, governed queries and client access operations. |
-| `.agents/skills/client/metatables-migrations/SKILL.md` | Application-owned Alembic providers, offline revisions, shared migration execution, timing diagnostics and recovery for managed application tables. |
-| `.agents/skills/client/metatables-table-discovery/SKILL.md` | Table search, and the authoritative rules for table descriptions, labels and column metadata (ADR 0018). |
-| `.agents/skills/client/metatables-time-index-table-updates/SKILL.md` | Producers, dependencies, incremental frames and existing-table readers. |
+| `src/metatables/_client_skills/metatables-local-development/SKILL.md` | Local-first application development, runtime/DataSource checks, isolated verification and explicit return to the environment. |
+| `src/metatables/_client_skills/metatables-meta-tables/SKILL.md` | SQLAlchemy contracts, external registration, governed queries and client access operations. |
+| `src/metatables/_client_skills/metatables-migrations/SKILL.md` | Application-owned Alembic providers, offline revisions, shared migration execution, timing diagnostics and recovery for managed application tables. |
+| `src/metatables/_client_skills/metatables-table-discovery/SKILL.md` | Table search, and the authoritative rules for table descriptions, labels and column metadata (ADR 0018). |
+| `src/metatables/_client_skills/metatables-time-index-table-updates/SKILL.md` | Producers, dependencies, incremental frames and existing-table readers. |
 
 Keep invocation names stable and folder names aligned with their skill names.
-Preserve the distinct workflows and update sibling/documentation references when
-moving files. Guides and examples referenced by these skills belong to the
-MetaTables source distribution; a consuming application's working directory may
-not contain them. Use the matching client version's supported-capability inventory
-when deciding whether an operation can be promised.
+Preserve the distinct workflows and update sibling references when moving files.
+Use the matching client version's supported-capability inventory when deciding
+whether an operation can be promised.
 
-`metatables copy-metatables-skills` uses the SDK scaffold-copy helper to deliver
-only these client skills into a consuming project's `.agents/skills/metatables/`
-namespace. The package build and editable CLI use the same resource builder.
-It snapshots the referenced guides/examples and their linked local documents
-under each skill's `references/` directory; edit the original files above rather
-than generated bundle contents. Include supporting files in the skill folder
-when they are maintained specifically for that skill. The installed-wheel test
-and distribution checker verify delivery outside this checkout.
+The skills are package data, like the SDK's own scaffold skills, and
+`metatables copy-metatables-skills` copies them unchanged with the SDK's
+`copy_scaffold_skills` into a consuming project's `.agents/skills/metatables/`
+namespace. A consuming project has none of this checkout's files, so a skill cites
+guides by their documentation-site URL (`[Project] Documentation` in
+`pyproject.toml`) and examples by their installed path, `metatables/examples/...`;
+it never names a `docs/`, `src/metatables/` or `scripts/` path. Keep anything
+maintained specifically for one skill inside that skill's folder.
+`scripts/check_docs.py` checks these rules, and the installed-wheel test and
+distribution checker verify delivery outside this checkout.

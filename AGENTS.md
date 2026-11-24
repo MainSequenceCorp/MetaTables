@@ -30,9 +30,10 @@ Its runtime instructions are `.tau/SYSTEM.md`. The deployed Agent reads only `.t
   only in a local `ms-tau` session. Keep logic in `metatables.analysis` and the adapters thin.
 - Skills: `discover-tables` and `analyze-with-sql` in `.tau/skills/`, declared in
   `.agents/agent_card.json`, beside the vendored pg-aiguide skills (see
-  `PG_AIGUIDE_SOURCE`). The Agent does not read `.agents/skills/`: `client/` is the bundle
-  `metatables copy-metatables-skills` ships to other repositories, and `ms_tau_sdk/` is
-  managed by `uv run ms-tau skills sync --path .`.
+  `PG_AIGUIDE_SOURCE`). The Agent does not read `.agents/skills/`: `ms_tau_sdk/` there is
+  managed by `uv run ms-tau skills sync --path .`. The client skills that
+  `metatables copy-metatables-skills` ships to other repositories are package data in
+  `src/metatables/_client_skills/`.
 - Deployment: the `metatables-analyst-agent` resource of `.mainsequence/workflows/metatables-api.yaml`,
   deployed after the API, with coding tools and Main Sequence MCP excluded. The agent reads only as the person each turn serves ([ADR 0020](docs/adr/agent/0020-analyst-reads-as-its-requester.md))
   and never writes.

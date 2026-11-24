@@ -216,7 +216,7 @@ This inventory records the support status of public resource methods and CLI com
 
 | Command | Status | Visibility | Limitation |
 | --- | --- | --- | --- |
-| `copy-metatables-skills` | tested | visible | Offline client skill copying delegated to the SDK scaffold helper; bundles matching guide/example resources, supports dry-run and global JSON output, and records the installed version. |
+| `copy-metatables-skills` | tested | visible | Offline client skill copying delegated to the SDK scaffold helper; copies the packaged skills unchanged, supports dry-run and global JSON output, and records the installed version. |
 | `code-repository time-index-table-updates list` | implemented | visible | Lists updates in the active API scope; repository UID overrides are rejected. |
 | `meta-table column-search` | implemented | hidden | Uses the client/runtime workflow described in the CLI reference. |
 | `meta-table search` | implemented | visible | Table search by default; --mode column keeps column search. |

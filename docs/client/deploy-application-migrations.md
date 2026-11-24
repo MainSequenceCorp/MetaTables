@@ -54,7 +54,7 @@ Applications and libraries continue to use `from metatables import upgrade_appli
 batching is automatic in this shared path, with no new import or opt-in flag.
 After updating the installed package, refresh its agent guidance with
 `metatables copy-metatables-skills --path /path/to/application`. This copies the
-matching migration skill and its guide snapshots; importing Python code does not
+matching migration skill; importing Python code does not
 update a project's copied skills.
 
 ## Declare the migration Job

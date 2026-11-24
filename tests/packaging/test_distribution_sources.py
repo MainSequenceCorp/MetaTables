@@ -19,7 +19,7 @@ def _distributions(project, *, metadata_name="mainsequence-metatable", metadata_
         "src/metatables/migrations/templates/env.py.mako": "template",
         "src/metatables/migrations/templates/script.py.mako": "template",
         "docs/example.md": "example",
-        ".agents/skills/client/metatables-test/SKILL.md": "Read `docs/example.md`.",
+        "src/metatables/_client_skills/metatables-test/SKILL.md": "Example skill.",
         ".mainsequence/workflows/metatables-api.yaml": "resources: []\n",
         "src/metatables/api/metatables/configuration.yaml": "local_mode_available: false\n",
         "uv.lock": "version = 1",
@@ -40,8 +40,6 @@ def _distributions(project, *, metadata_name="mainsequence-metatable", metadata_
                 archive.writestr(name.removeprefix("src/"), text)
         for name, source in {
             "metatables/_api_workflow.yaml": ".mainsequence/workflows/metatables-api.yaml",
-            "metatables/_client_skills/metatables-test/SKILL.md": ".agents/skills/client/metatables-test/SKILL.md",
-            "metatables/_client_skills/metatables-test/references/docs/example.md": "docs/example.md",
         }.items():
             if name != omit:
                 archive.writestr(name, sources[source])
@@ -108,13 +106,11 @@ def test_top_level_metadata_cannot_claim_consumer_packages(tmp_path):
     assert "wheel must declare only the metatables top-level package" in check(tmp_path)
 
 
-@pytest.mark.parametrize("resource", [
-    "metatables/_client_skills/metatables-test/SKILL.md",
-    "metatables/_client_skills/metatables-test/references/docs/example.md",
-])
-def test_missing_client_skill_resources_are_refused(tmp_path, resource):
-    _distributions(tmp_path, omit=resource)
-    assert f"wheel omits client skill resource: {resource}" in check(tmp_path)
+def test_missing_client_skill_resources_are_refused(tmp_path):
+    _distributions(tmp_path, omit="src/metatables/_client_skills/metatables-test/SKILL.md")
+    errors = check(tmp_path)
+    assert "wheel omits client skill resource: metatables/_client_skills/metatables-test/SKILL.md" in errors
+    assert "sdist omits verification/documentation source: src/metatables/_client_skills/metatables-test/SKILL.md" in errors
 
 
 def test_missing_license_text_is_refused_in_both_distributions(tmp_path):

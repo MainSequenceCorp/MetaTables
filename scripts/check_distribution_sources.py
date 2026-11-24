@@ -8,13 +8,10 @@ import tarfile
 import tomllib
 from email.parser import BytesParser
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
 from packaging.version import Version
-
-from metatables._skill_bundle import build_client_skill_bundle
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -78,12 +75,11 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
         bundled_workflow = "metatables/_api_workflow.yaml"
         if bundled_workflow not in wheel_files or archive.read(bundled_workflow) != workflow_source:
             errors.append("wheel must bundle the exact automatic API deployment workflow")
-        with TemporaryDirectory(prefix="metatables-skill-check-") as temporary:
-            bundle = Path(temporary)
-            expected_skills = {
-                "metatables/_client_skills/" + path.relative_to(bundle).as_posix(): path.read_bytes()
-                for path in build_client_skill_bundle(project, bundle)
-            }
+        # Client skills are package data: the wheel ships the source files unchanged.
+        expected_skills = {
+            path.relative_to(project / "src").as_posix(): path.read_bytes()
+            for path in (project / "src/metatables/_client_skills").rglob("*.md")
+        }
         for name, payload in expected_skills.items():
             if name not in wheel_files:
                 errors.append(f"wheel omits client skill resource: {name}")
@@ -148,7 +144,7 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
     ):
         if resource not in wheel_files:
             errors.append(f"wheel omits migration resource: {resource}")
-    for root in ("docs", "src/metatables/examples", "scripts", "tests", ".agents/skills"):
+    for root in ("docs", "src/metatables/examples", "src/metatables/_client_skills", "scripts", "tests", ".agents/skills"):
         for path in (project / root).rglob("*"):
             if path.is_file() and path.suffix in {".md", ".json", ".py", ".csv", ".mako"}:
                 name = path.relative_to(project).as_posix()

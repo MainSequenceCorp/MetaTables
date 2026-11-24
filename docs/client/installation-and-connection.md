@@ -89,9 +89,10 @@ metatables --json copy-metatables-skills --path /path/to/application
 
 The destination is `<application>/.agents/skills/metatables/`. It contains the
 local development, table, application migration, table discovery and time-index
-updater skills, with matching
-guide/example snapshots in each skill's `references/` folder. The installed client
-version is recorded in `PINNED_FROM.txt`. Skills for API implementation or
+updater skills, copied unchanged from the installed package. They link guides on
+the documentation site and name examples by their installed path,
+`metatables/examples/...`. The installed client version is recorded in
+`PINNED_FROM.txt`. Skills for API implementation or
 MetaTables project development are outside this bundle.
 
 After upgrading the installed package, run the copy command again to refresh the

@@ -12,27 +12,25 @@ client. It covers application-facing models and workflows. Client-library
 implementation, this repository's development/release tooling, and API internals
 have separate ownership.
 
-In a copied skill, resolve the `docs/` and `src/metatables/examples/` paths below relative to
-this skill's `references/` directory. The client CLI bundles the matching version's
-guides and examples there, including their linked documents. In the MetaTables
-source checkout, read the same paths from the repository root.
+The `metatables/examples/` files named in this skill ship inside the installed package;
+`python -c "import metatables.examples as e; print(e.__path__[0])"` prints their folder.
 
 For application development and mutation tests, use the
 [local development skill](../metatables-local-development/SKILL.md) to select and
 verify local SQLite before writing, then return to the intended environment after
 verification within the requested scope.
 
-Read `docs/client/build-an-updater.md`,
-`docs/concepts/time-index-tables-and-updates.md`, and the tested
-`src/metatables/examples/updater.py`. Use `docs/client/read-existing-time-index-tables.md` and
-`src/metatables/examples/reader.py` for consumers that only need existing output.
+Read [Build an updater](https://potential-doodle-wn39mnm.pages.github.io/client/build-an-updater/),
+[Time-index tables and updates](https://potential-doodle-wn39mnm.pages.github.io/concepts/time-index-tables-and-updates/), and the tested
+`metatables/examples/updater.py`. Use [Read existing time-index tables](https://potential-doodle-wn39mnm.pages.github.io/client/read-existing-time-index-tables/) and
+`metatables/examples/reader.py` for consumers that only need existing output.
 
 The storage contract is a `PlatformTimeIndexMetaTable` SQLAlchemy class. The
 producer is a `TimeIndexTableUpdater`; the API record is `TimeIndexTableUpdate`.
 Use the [table skill](../metatables-meta-tables/SKILL.md) for storage design and the
 [migrations skill](../metatables-migrations/SKILL.md) for table evolution. API
-route behavior is documented in `docs/api/time-index-and-updates.md` and supported
-capabilities in `docs/reference/capabilities.md`.
+route behavior is documented in [Time-index data and update operations](https://potential-doodle-wn39mnm.pages.github.io/api/time-index-and-updates/) and supported
+capabilities in [Supported capabilities](https://potential-doodle-wn39mnm.pages.github.io/reference/capabilities/).
 
 ## Establish the contract
 
@@ -43,7 +41,7 @@ published contract. Keep storage description, namespace, identifier, cadence,
 columns, and FK/index metadata on the authoring model, not the updater config.
 Write table and column descriptions by the rules in the
 [table discovery skill](../metatables-table-discovery/SKILL.md); see
-`src/metatables/examples/tables.py`.
+`metatables/examples/tables.py`.
 
 Migrate and bind the output class before constructing the producer. Pass explicit
 `config` and `output_table`; do not create/register tables inside `update()`.
@@ -120,7 +118,7 @@ cutoff must fail. Do not replace this workflow with direct connections, SQL,
 truncation, or private endpoints.
 
 The API route is `/time-index-meta-tables/{uid}/delete-after-date/`; deployment
-prefixes belong in `METATABLES_API_URL`. See `docs/client/query-and-mutate.md`.
+prefixes belong in `METATABLES_API_URL`. See [Query and mutate](https://potential-doodle-wn39mnm.pages.github.io/client/query-and-mutate/).
 
 ## Review and verification
 
@@ -134,7 +132,7 @@ independent authorized work.
 
 ## Bounded transfers and recovery
 
-Read `docs/client/bounded-transfers.md` for transfer contract v1. Prefer
+Read [Bounded reads, uploads, and recovery](https://potential-doodle-wn39mnm.pages.github.io/client/bounded-transfers/) for transfer contract v1. Prefer
 `MetaTable.iter_rows()` for structured relation batches and
 `TimeIndexTableRef.iter_batches()` for typed time-index frames. Existing complete
 DataFrame readers have row, serialized-byte, and elapsed-time budgets; increase

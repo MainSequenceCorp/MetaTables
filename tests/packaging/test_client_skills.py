@@ -6,6 +6,7 @@ import importlib
 import json
 import re
 from importlib.metadata import version
+from importlib.resources import files
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -70,11 +71,17 @@ def test_copy_and_refresh_replace_only_the_metatables_namespace_with_portable_re
     assert f"pinned_version={version('mainsequence-metatable')}" in pin
     assert "library_name=mainsequence-metatable" in pin
     assert "command=metatables copy-metatables-skills" in pin
+    # Skills are package data copied as-is: no generated references, no checkout paths.
+    packaged = Path(str(files("metatables").joinpath("_client_skills")))
+    copied = {path.relative_to(bundle) for path in bundle.rglob("*") if path.is_file()} - {Path("PINNED_FROM.txt")}
+    assert copied == {path.relative_to(packaged) for path in packaged.rglob("*.md")}
     for name in SKILLS:
         skill = bundle / name
         instructions = (skill / "SKILL.md").read_text()
-        for reference in re.findall(r"`((?:docs|src/metatables/examples|scripts)/[^`\n]+)`", instructions):
-            assert (skill / "references" / reference).is_file(), reference
+        assert instructions == (packaged / name / "SKILL.md").read_text()
+        assert not re.findall(r"`((?:docs|src/metatables|scripts)/[^`\n]+)`", instructions)
+        for example in re.findall(r"`(metatables/examples/[^`\n]+)`", instructions):
+            assert files("metatables").joinpath(example.removeprefix("metatables/")).is_file(), example
         for path in skill.rglob("*.md"):
             for reference in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", path.read_text()):
                 url = urlsplit(reference.strip("<>"))
@@ -109,16 +116,3 @@ def test_sdk_helper_performs_the_copy(tmp_path, monkeypatch):
     assert calls[0]["namespace"] == "metatables"
     assert calls[0]["library_name"] == "mainsequence-metatable"
 
-
-def test_missing_reference_blocks_the_entire_bundle_before_consumer_writes(tmp_path, monkeypatch):
-    from metatables.cli import skills
-    source = tmp_path / "source"
-    skill = source / ".agents/skills/client/broken"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("Read `docs/missing.md`.")
-    monkeypatch.setattr(skills, "source_checkout_root", lambda: source)
-    target = tmp_path / "consumer"
-    result = CliRunner().invoke(app, ["copy-metatables-skills", "--path", str(target)])
-    assert result.exit_code == 2
-    assert "Missing or external client skill reference" in result.output
-    assert not target.exists()

@@ -84,6 +84,25 @@ def test_documentation_and_boundary_guards_cover_the_analyst_skills_in_tau(tmp_p
     assert sorted(check_boundaries(tmp_path)) == sorted(f'{name}: retired project reference' for name in names)
 
 
+def test_client_skills_cite_the_documentation_site_and_installed_examples(tmp_path):
+    site = 'https://docs.example.test'
+    (tmp_path / 'pyproject.toml').write_text(f'[project]\nname = "x"\n[project.urls]\nDocumentation = "{site}/"\n')
+    (tmp_path / 'docs/client').mkdir(parents=True)
+    (tmp_path / 'docs/client/guide.md').write_text('# Guide\n')
+    (tmp_path / 'src/metatables/examples').mkdir(parents=True)
+    (tmp_path / 'src/metatables/examples/tables.py').write_text('')
+    name = 'src/metatables/_client_skills/example/SKILL.md'
+    (tmp_path / name).parent.mkdir(parents=True)
+    (tmp_path / name).write_text(
+        f'[Guide]({site}/client/guide/) and `metatables/examples/tables.py`.\n'
+        f'[Gone]({site}/client/gone/), `metatables/examples/gone.py`, `docs/client/guide.md`.\n'
+    )
+    assert sorted(check_docs(tmp_path)) == sorted([
+        f'{name}: client skill cites repository path docs/client/guide.md',
+        f'{name}: documentation link has no page /client/gone',
+        f'{name}: missing installed example metatables/examples/gone.py',
+    ])
+
 def test_boundary_guard_rejects_client_database_and_registered_branch_dependency(tmp_path):
     source = tmp_path / 'src/metatables'
     source.mkdir(parents=True)
