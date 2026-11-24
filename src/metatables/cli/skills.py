@@ -15,25 +15,14 @@ COPY_COMMAND = "metatables copy-metatables-skills"
 SKILLS_RESOURCE = "_client_skills"
 
 
-def _is_source_checkout(path: Path) -> bool:
-    configuration = path / "pyproject.toml"
-    if not configuration.is_file() or not (path / "src/metatables").is_dir():
-        return False
-    try:
-        return tomllib.loads(configuration.read_text()).get("project", {}).get("name") == LIBRARY_NAME
-    except (OSError, ValueError):
-        return False
-
-
 def source_checkout_root() -> Path | None:
+    """The MetaTables checkout this code runs from, or None for an installed wheel."""
     root = Path(__file__).resolve().parents[3]
-    return root if _is_source_checkout(root) else None
-
-
-def _target_block_reason(path: Path) -> str | None:
-    if any(_is_source_checkout(parent) for parent in (path, *path.parents)):
-        return "Blocked: copy client skills into a consuming project, outside the MetaTables source checkout."
-    return None
+    try:
+        name = tomllib.loads((root / "pyproject.toml").read_text()).get("project", {}).get("name")
+    except (OSError, ValueError):
+        return None
+    return root if name == LIBRARY_NAME else None
 
 
 @contextmanager
@@ -58,7 +47,7 @@ def copy_client_skills(path: Path, *, dry_run: bool = False) -> dict:
             pinned_version=version(LIBRARY_NAME),
             command=COPY_COMMAND,
             dry_run=dry_run,
-            code_repository_guard=_target_block_reason,
+            protected_code_repository_roots=tuple(filter(None, [source_checkout_root()])),
         )
         updated = [
             {"name": item.name, "source": f"{source_label}/{item.name}", "destination": str(item.destination)}

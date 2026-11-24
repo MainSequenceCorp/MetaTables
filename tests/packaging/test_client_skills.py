@@ -96,7 +96,7 @@ def test_copy_refuses_source_checkout_even_when_target_is_nested(dry_run):
         command.append("--dry-run")
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 2
-    assert "outside the MetaTables source checkout" in json.loads(result.output)["error"]
+    assert "inside a protected library source checkout" in json.loads(result.output)["error"]
     assert not (PROJECT / "consumer").exists()
 
 
