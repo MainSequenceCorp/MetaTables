@@ -24,7 +24,7 @@ from opentelemetry.trace import Status, StatusCode
 # Client and ORM Models
 from metatables.client.endpoint import api_endpoint_scope
 from metatables.client.runtime_context import get_runtime_context
-from metatables.models.base import RunPlanDiffersError, UpdateExecutionActiveError
+from metatables.models.base import UpdateExecutionActiveError
 from metatables.models.dtype_codec import (
     DATE,
     LOCAL_DATETIME_NAIVE,
@@ -427,31 +427,32 @@ class UpdateRunner:
                 parents.difference_update(ready)
         return ordered + sorted(self._heads)
 
-    def _pre_update_routines(self, updater: TimeIndexTableUpdater) -> None:
-        """Register the updater's declared dependencies when they are not registered yet.
+    def _register_updates(self) -> None:
+        """Find or register every update the plan names, with one request each (MetaTables #162).
 
-        Nothing is read to compare the registered tree with the declarations: the API
-        compares every node of the plan when it admits it, and the run then rebuilds the
-        registered edges and retries (``_rebuild_registered_dependencies``).
+        The updaters passed and, with ``update_tree``, every update they depend on run, so
+        each is registered with ``get-or-create``. Without it a dependency is only an
+        input: it is read, and registered only if it never was. An update reached through
+        two instances is asked for once. Its dependencies are not registered here: the
+        plan carries them and the API registers them when it admits it.
         """
-        with _namespace_of(updater):
-            updater.set_relation_tree()
-            if self.update_tree and self._has_uninitialized_update_dependencies(updater.dependencies() or {}):
-                self.logger.info("Dependency declarations include uninitialized update nodes.")
-                updater.update_manager.set_ogm_dependencies_unlinked()
-                updater.set_relation_tree(force_rebuild=True)
-
-    def _setup_execution_environment(self) -> None:
-        for updater in self.updaters:
-            self._pre_update_routines(updater)
-
-    def _rebuild_registered_dependencies(self) -> None:
-        """Replace the registered edges of every updater passed with the declared ones."""
-        self.logger.info("Registered dependencies differ from the declared ones; rebuilding them.")
-        visited: set[str] = set()
-        for updater in self.updaters:
+        known: dict[tuple[str, str], Any] = {}
+        pending = [(updater, True) for updater in self.updaters]
+        while pending:
+            updater, runs = pending.pop(0)
+            key = (str(updater.output_table.get_meta_table_uid()), updater.update_hash)
+            if key in known:
+                updater.update_manager.set_table_update(known[key])
+                continue
             with _namespace_of(updater):
-                updater.set_relation_tree(force_rebuild=True, _visited_update_uids=visited)
+                if runs or updater.table_update is None:
+                    updater.verify_and_build_remote_objects()
+                known[key] = updater.table_update
+                declared = (updater.dependencies() or {}) if runs else {}
+            pending.extend(
+                (dependency, self.update_tree) for dependency in declared.values()
+                if dependency.dependency_kind == "table_update"
+            )
 
     def _start_update(
         self,
@@ -682,8 +683,6 @@ class UpdateRunner:
         if dependency_map is None:
             dependency_map = {}
 
-        # Get the explicitly declared dependencies, just like set_relation_tree
-
         for name, dependency in declared_dependencies.items():
             dependency_kind = getattr(dependency, "dependency_kind", None)
             if dependency_kind == "time_index_table_ref":
@@ -728,12 +727,24 @@ class UpdateRunner:
             )
         return _start_when_free(node._start_update, f"Dependency {uid}", self.logger, DependencyUpdateError)
 
-    @staticmethod
-    def _refresh_dependency_statistics(updater: TimeIndexTableUpdater) -> None:
+    def _refresh_dependency_statistics(self, updater: TimeIndexTableUpdater, ran: set[str]) -> None:
+        """Give each dependency its table's current statistics before ``updater`` runs.
+
+        A dependency that ran in this invocation takes the ones its own start or insert
+        answered, even when ``dependencies()`` returned another instance of it; only a
+        dependency this process did not run is read (MetaTables #162).
+        """
         for dependency in (updater.dependencies() or {}).values():
             if dependency.dependency_kind == "time_index_table_ref":
                 continue
-            dependency.update_statistics = dependency.update_manager.get_update_statistics_for_table()
+            uid = _require_uid(dependency.table_update, "TimeIndexTableUpdate")
+            producer = self._producers.get(uid) if uid in ran else None
+            if producer is not None and producer.update_statistics is not None:
+                statistics = producer.update_statistics
+                dependency.update_statistics = (
+                    statistics if dependency is producer else statistics.model_copy(deep=True))
+            else:
+                dependency.update_statistics = dependency.update_manager.get_update_statistics_for_table()
 
     def _runs(self, uid: str, lost: set[str]) -> bool:
         """A node runs while a head that can still succeed needs it.
@@ -769,11 +780,9 @@ class UpdateRunner:
             node._closes = closes if self.owns_invocation else None
             try:
                 with _namespace_of(updater):
-                    self._refresh_dependency_statistics(updater)
+                    self._refresh_dependency_statistics(updater, succeeded)
                     _, results[uid] = self._start_node(node, uid)
                 succeeded.add(uid)
-            except RunPlanDiffersError:
-                raise
             except Exception as error:
                 self.logger.exception(f"Failed to update {updater.update_hash} ({uid}).")
                 errors[uid] = error
@@ -841,9 +850,8 @@ class UpdateRunner:
                 from . import job_mode
 
                 job_mode.require_job_mode(self)
-            for updater in self.updaters:
-                with _namespace_of(updater):
-                    updater.verify_and_build_remote_objects()
+            # 1. Register the updates and join the graphs into one plan.
+            self._register_updates()
             hashes = ",".join(updater.update_hash for updater in self.updaters)
             cvars.bind_contextvars(
                 table_update_trace_id=self.execution_trace_id,
@@ -857,19 +865,11 @@ class UpdateRunner:
                     physical_table_name = _physical_table_name(self.updater.update_manager.output_metadata)
                     if physical_table_name is not None:
                         span.set_attribute("physical_table_name", physical_table_name)
-                # 1. Register missing dependencies and join the graphs into one plan.
-                self._setup_execution_environment()
                 self._prepare_run_graph()
-                self.logger.debug("Execution environment and run plan are set.")
+                self.logger.debug("Run plan is set.")
 
-                # 2. Run every node of the plan.
-                try:
-                    return self._execute()
-                except RunPlanDiffersError:
-                    # The API compared the plan with the registered edges and refused it.
-                    self._rebuild_registered_dependencies()
-                    self._prepare_run_graph()
-                    return self._execute()
+                # 2. Run every node of the plan. Admitting the plan registers its edges.
+                return self._execute()
 
         except TimeoutError as te:
             self.logger.error("The update process timed out.", error=te, exc_info=True)

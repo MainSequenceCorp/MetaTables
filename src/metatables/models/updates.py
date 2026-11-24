@@ -20,7 +20,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from metatables.client.endpoint import pin_api_endpoint
 from metatables.models import base
 from metatables.models.base import (
-    RunPlanDiffersError,
     TimeIndexedProfileDoesNotExist,
     UpdateExecutionActiveError,
     _MetaTablesBaseObjectOrm,
@@ -227,9 +226,6 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
                 raise UpdateExecutionActiveError(
                     str(detail.get("message") or UpdateExecutionActiveError.code),
                     run_uid=detail.get("execution_run_uid"), response=r, payload=body)
-            if isinstance(detail, Mapping) and detail.get("code") == RunPlanDiffersError.code:
-                raise RunPlanDiffersError(
-                    str(detail.get("message") or RunPlanDiffersError.code), response=r, payload=body)
         if r.status_code != 201:
             raise Exception(f"Error in request {r.text}")
 
@@ -855,14 +851,6 @@ class TableUpdateRun(_TableUpdateRunFields, BasePydanticModel, _MetaTablesBaseOb
             payload={"json": {"invocation_uid": str(invocation_uid), "graph_plan": graph_plan,
                               "trace_id": trace_id, "job_run_uid": job_run_uid,
                               "node_runner_user_uid": node_runner_user_uid}})
-        if response.status_code == 409:
-            try:
-                detail = response.json().get("detail")
-            except ValueError:
-                detail = None
-            if isinstance(detail, Mapping) and detail.get("code") == RunPlanDiffersError.code:
-                raise RunPlanDiffersError(
-                    str(detail.get("message") or RunPlanDiffersError.code), response=response, payload=detail)
         if response.status_code != 201:
             raise_for_response(response)
         return response.json()

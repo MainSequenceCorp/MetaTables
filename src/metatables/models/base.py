@@ -128,14 +128,6 @@ def _payload_json_sequence(
     return [_payload_json(payload) for payload in payloads]
 
 
-class RunPlanDiffersError(ConflictError):
-    """The run's plan names other dependencies than the API has registered: HTTP 409
-    ``run_plan_differs``. A run that skipped reading them rebuilds them (MetaTables #154).
-    """
-
-    code = "run_plan_differs"
-
-
 class UpdateExecutionActiveError(ConflictError):
     """Another process is running this update: HTTP 409 ``update_execution_active``.
 

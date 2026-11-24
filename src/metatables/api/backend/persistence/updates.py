@@ -46,19 +46,23 @@ class UpdateRepository:
         source_code_git_hash: str | None = None,
         source_code_ref: str | None = None,
     ) -> tuple[UpdateNode, bool]:
-        """Find by updater identity while serializing creation."""
+        """Find by updater identity; only a creation takes the catalog lock.
+
+        Every run asks for its updates here, and most find them, so finding one
+        never waits for the catalog (MetaTables #162).
+        """
         table = self.session.get(MetaTable, output_table_uid)
         if table is None or self.session.get(TimeIndexTable, output_table_uid) is None:
             raise CatalogInvariantError("Output must be a registered time-index table")
-        lock_catalog(self.session)
-        existing = self.session.scalar(
-            select(UpdateNode)
-            .where(
-                UpdateNode.output_table_uid == output_table_uid,
-                UpdateNode.update_hash == update_hash,
-            )
-            .with_for_update()
+        identity = select(UpdateNode).where(
+            UpdateNode.output_table_uid == output_table_uid,
+            UpdateNode.update_hash == update_hash,
         )
+        existing = self.session.scalar(identity)
+        if existing is not None:
+            return existing, False
+        lock_catalog(self.session)
+        existing = self.session.scalar(identity.with_for_update())
         if existing is not None:
             return existing, False
         return self.register_update(

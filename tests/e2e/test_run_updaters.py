@@ -72,6 +72,15 @@ def test_updaters_that_share_dependencies_run_them_once_in_one_invocation(api_ru
     assert len(TableUpdateRun.filter(table_update_uid=str(returns.prices.table_update.uid))) == 1
     assert sent.count("PATCH set-start-of-execution") == sent.count("PATCH set-end-of-execution") == 4
     assert not [line for line in sent if line.endswith(("close", "node-state", "dependencies-update-priority"))], sent
+    # A first run registers each update with one request, even the prices both returns
+    # hold an instance of; the plan registers the edges, and no node reads statistics
+    # a dependency's own start or insert answered (MetaTables #162).
+    assert sent.count("POST get-or-create") == 4, sent
+    assert not [line for line in sent if line.endswith(("update-dependencies", "get-stats"))
+                or line.startswith(("GET time-index-table-updates", "PATCH ")) and "execution" not in line], sent
+    # The volatility's registered tree is the declared one: its returns and their prices.
+    assert sorted(volatility.table_update.get_all_dependencies_update_priority()["update_hash"]) == sorted(
+        [returns.update_hash, returns.prices.update_hash])
 
 
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
@@ -175,7 +184,7 @@ def _fake(uid, **dependencies):
 def _planned(monkeypatch, heads, failing=(), **options):
     """Plan ``heads`` and run the loop with every start replaced; returns what started."""
     monkeypatch.setattr(runner, "configure_run_logging", lambda: None)
-    monkeypatch.setattr(runner.UpdateRunner, "_refresh_dependency_statistics", staticmethod(lambda updater: None))
+    monkeypatch.setattr(runner.UpdateRunner, "_refresh_dependency_statistics", lambda self, updater, ran: None)
     started = []
 
     def start(self, node, uid):
@@ -234,7 +243,7 @@ def test_a_run_that_stops_with_nodes_left_closes_its_invocation(monkeypatch):
     prices = _fake("p")
     a, b = _fake("a", prices=prices), _fake("b", prices=prices)
     monkeypatch.setattr(runner, "configure_run_logging", lambda: None)
-    monkeypatch.setattr(runner.UpdateRunner, "_refresh_dependency_statistics", staticmethod(lambda updater: None))
+    monkeypatch.setattr(runner.UpdateRunner, "_refresh_dependency_statistics", lambda self, updater, ran: None)
     closed = []
     monkeypatch.setattr(runner.TableUpdateRun, "close_invocation", classmethod(lambda cls, uid: closed.append(uid)))
 

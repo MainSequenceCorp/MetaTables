@@ -2,7 +2,7 @@
 
 In the hosted Production Environment each request costs one to seven seconds, so a
 one-shot write is as slow as its request count. A registered updater with no
-dependencies reads its update, starts (which also records its node as running),
+dependencies finds its update (MetaTables #162), starts (which also records its node as running),
 inserts its rows (which also advances the table's statistics and returns them) and
 ends. Nothing else is sent.
 """
@@ -65,7 +65,7 @@ def test_a_run_with_no_dependencies_makes_four_requests(api_runtime, application
     failed, written = updater.run()
     assert not failed and len(written) == 1
     assert [line.split(" ", 1)[0] + " " + line.rsplit("/", 2)[-2] for line in sent] == [
-        "GET time-index-table-updates",
+        "POST get-or-create",
         "PATCH set-start-of-execution",
         "POST insert-data-into-table",
         "PATCH set-end-of-execution",
