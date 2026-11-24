@@ -2788,7 +2788,7 @@
       "hidden": false,
       "note": "Offline client skill copying delegated to the SDK scaffold helper; copies the packaged skills unchanged, supports dry-run and global JSON output, and records the installed version.",
       "tests": [
-        "tests/packaging/test_client_skills.py::test_copy_and_refresh_replace_only_the_metatables_namespace_with_portable_references",
+        "tests/packaging/test_client_skills.py::test_copy_delivers_the_packaged_skills_unchanged",
         "tests/packaging/test_client_skills.py::test_dry_run_reports_version_and_destinations_without_creating_project",
         "tests/packaging/test_installed_distribution.py::test_client_skills_copy_from_installed_bundle_outside_checkout"
       ]

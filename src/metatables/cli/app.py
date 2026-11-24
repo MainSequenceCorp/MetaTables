@@ -6,6 +6,7 @@ authentication, identity, platform Secrets, and Git source context.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from contextlib import contextmanager
@@ -134,7 +135,7 @@ def copy_metatables_skills(
     from .skills import copy_client_skills
 
     try:
-        payload = copy_client_skills(path, dry_run=dry_run)
+        result = copy_client_skills(path, dry_run=dry_run)
     except (OSError, RuntimeError, ValueError, ImportError) as exc:
         if _json_output:
             typer.echo(json.dumps({"error": str(exc), "dry_run": dry_run}))
@@ -142,12 +143,12 @@ def copy_metatables_skills(
             typer.echo(f"MetaTables: {exc}", err=True)
         raise typer.Exit(2) from exc
     if _json_output:
-        _print(payload)
+        _print(dataclasses.asdict(result))
     else:
         action = "Would update" if dry_run else "Updated"
-        typer.echo(f"{action} {payload['updated_count']} client skills in {payload['destination_root']} (MetaTables {payload['pinned_version']}).")
-        for skill in payload["updated"]:
-            typer.echo(f"  {skill['name']}")
+        typer.echo(f"{action} {len(result.copied)} client skills in {result.destination_root} (MetaTables {result.pinned_version}).")
+        for skill in result.copied:
+            typer.echo(f"  {skill.name}")
 
 
 @app.command("init")

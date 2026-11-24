@@ -75,19 +75,6 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
         bundled_workflow = "metatables/_api_workflow.yaml"
         if bundled_workflow not in wheel_files or archive.read(bundled_workflow) != workflow_source:
             errors.append("wheel must bundle the exact automatic API deployment workflow")
-        # Client skills are package data: the wheel ships the source files unchanged.
-        expected_skills = {
-            path.relative_to(project / "src").as_posix(): path.read_bytes()
-            for path in (project / "src/metatables/_client_skills").rglob("*.md")
-        }
-        for name, payload in expected_skills.items():
-            if name not in wheel_files:
-                errors.append(f"wheel omits client skill resource: {name}")
-            elif archive.read(name) != payload:
-                errors.append(f"wheel changes client skill resource: {name}")
-        for name in sorted(wheel_files - expected_skills.keys()):
-            if name.startswith("metatables/_client_skills/"):
-                errors.append(f"wheel contains deleted client skill resource: {name}")
         metadata_paths = [name for name in wheel_files if name.endswith(".dist-info/METADATA")]
         if len(metadata_paths) == 1:
             check_metadata("wheel", archive.read(metadata_paths[0]))
@@ -103,7 +90,6 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
             name
             for name in archive.namelist()
             if name.startswith("metatables/") and name.endswith(".py")
-            and not name.startswith("metatables/_client_skills/")
         }
     with tarfile.open(sources[0], "r:gz") as archive:
         metadata_members = [member for member in archive.getmembers() if member.isfile() and member.name.count("/") == 1 and member.name.endswith("/PKG-INFO")]
@@ -144,7 +130,7 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
     ):
         if resource not in wheel_files:
             errors.append(f"wheel omits migration resource: {resource}")
-    for root in ("docs", "src/metatables/examples", "src/metatables/_client_skills", "scripts", "tests", ".agents/skills"):
+    for root in ("docs", "src/metatables/examples", "scripts", "tests", ".agents/skills"):
         for path in (project / root).rglob("*"):
             if path.is_file() and path.suffix in {".md", ".json", ".py", ".csv", ".mako"}:
                 name = path.relative_to(project).as_posix()

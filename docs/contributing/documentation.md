@@ -73,5 +73,5 @@ guides by their documentation-site URL (`[Project] Documentation` in
 `pyproject.toml`) and examples by their installed path, `metatables/examples/...`;
 it never names a `docs/`, `src/metatables/` or `scripts/` path. Keep anything
 maintained specifically for one skill inside that skill's folder.
-`scripts/check_docs.py` checks these rules, and the installed-wheel test and
-distribution checker verify delivery outside this checkout.
+`scripts/check_docs.py` checks these rules, and the installed-wheel test verifies
+delivery outside this checkout.

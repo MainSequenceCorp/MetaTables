@@ -45,9 +45,6 @@ build_py = "metatables._build.BuildPy"
             stale = tmp_path / "build/lib" / name
             stale.mkdir(parents=True)
             (stale / "__init__.py").write_text("OLD_PACKAGE = True\n")
-        generated = tmp_path / "build/lib/metatables/_client_skills/example/references/docs/example.md"
-        generated.parent.mkdir(parents=True)
-        generated.write_text("Earlier generated reference.\n")
     result = subprocess.run(
         [sys.executable, "-c",
          f"import os; from setuptools.build_meta import build_{kind}; os.chdir({tmp_path.name!r}); build_{kind}('dist')"],
@@ -59,8 +56,6 @@ build_py = "metatables._build.BuildPy"
             assert not any(name.startswith(("api/", "examples/")) for name in wheel.namelist())
             assert wheel.read("metatables/_api_workflow.yaml") == b"resources: []\n"
             assert wheel.read("metatables/_client_skills/example/SKILL.md") == b"Example skill.\n"
-            assert not any("/references/" in name for name in wheel.namelist())
         else:
             assert any(name.endswith(".pth") for name in wheel.namelist())
     assert not (tmp_path / "src/metatables/_api_workflow.yaml").exists()
-    assert not (tmp_path / "src/metatables/_client_skills/example/references").exists()

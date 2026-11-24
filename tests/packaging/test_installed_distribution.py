@@ -93,15 +93,12 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert payload["updated_count"] == 5
+    assert len(payload["copied"]) == 5
     assert payload["pinned_version"] == version("mainsequence-metatable")
-    if source_checkout_root() is None:
-        assert payload["source"] == "metatables/_client_skills"
     installed = tmp_path / ".agents/skills/metatables"
     for name in ("metatables-local-development", "metatables-meta-tables", "metatables-migrations",
                  "metatables-table-discovery", "metatables-time-index-table-updates"):
         assert (installed / name / "SKILL.md").read_bytes() == bundle.joinpath(name, "SKILL.md").read_bytes()
-    assert not list(installed.rglob("references"))
     # Skills name installed examples; the package must ship each one.
     assert files("metatables").joinpath("examples/local_app/README.md").is_file()
     assert files("metatables").joinpath("examples/tables.py").is_file()

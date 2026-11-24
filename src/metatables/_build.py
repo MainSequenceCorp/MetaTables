@@ -9,10 +9,9 @@ from setuptools.command.build_py import build_py
 class BuildPy(build_py):
     def run(self):
         if not self.editable_mode:
-            # Earlier releases staged generic packages and generated skill
-            # references here. A build reusing that directory must not copy
-            # them into the namespaced wheel.
-            for name in ("api", "examples", "metatables/_client_skills"):
+            # Earlier releases staged generic packages here. A build reusing
+            # that directory must not copy them into the namespaced wheel.
+            for name in ("api", "examples"):
                 stale = Path(self.build_lib) / name
                 if stale.is_dir():
                     shutil.rmtree(stale)
