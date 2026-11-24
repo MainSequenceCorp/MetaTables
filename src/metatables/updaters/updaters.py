@@ -24,6 +24,7 @@ from metatables.updaters.time_index_table_refs import (
 
 from . import configuration, runner
 from .configuration import BaseConfiguration
+from .job_mode import NodeResources
 from .managers import (
     TimeIndexTableUpdateManager,
     ensure_registered_output_table,
@@ -635,6 +636,8 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
         update_tree: bool = True,
         update_only_tree: bool = False,
         override_update_stats: BaseUpdateStatistics | None = None,
+        node_job: str | None = None,
+        max_parallel_nodes: int = -1,
     ):
         """
         Run one update cycle for this updater.
@@ -656,6 +659,14 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
             If ``True``, update dependencies only (skip this updater).
         override_update_stats : BaseUpdateStatistics | None, optional
             Optional explicit update-state object (useful in tests or controlled runs).
+        node_job : str | None, default=None
+            The name of the repository's node Job. When given, this updater and every
+            dependency run each in its own run of that Job, and independent nodes run
+            at the same time (ADR 0032); the returned ``result`` is then ``None``.
+            Without it everything runs in this process. It needs a hosted runtime and
+            cannot be combined with ``override_update_stats``.
+        max_parallel_nodes : int, default=-1
+            With ``node_job``, the most node Job runs at one time; ``-1`` is no limit.
 
         Returns
         -------
@@ -675,6 +686,8 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
                 update_tree=update_tree,
                 update_only_tree=update_only_tree,
                 override_update_stats=override_update_stats,
+                node_job=node_job,
+                max_parallel_nodes=max_parallel_nodes,
             ).run()[0]
             if outcome.error is not None:
                 raise outcome.error
@@ -692,6 +705,16 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
     # --- Optional Hooks for Customization ---
     def run_after_post_init_routines(self) -> None:
         pass
+
+    def node_resources(self) -> NodeResources:
+        """The size of this updater's Job run when a run names a ``node_job`` (ADR 0032).
+
+        Return ``NodeResources(cpu_request=..., memory_request=...)`` for a node that
+        needs more than the node Job declares; a field left out takes the node Job's
+        own value. The size is outside the configuration hash, so changing it never
+        changes the update. Ignored when the run executes in one process.
+        """
+        return NodeResources()
 
     def get_minimum_required_depth_for_update(self) -> int:
         """

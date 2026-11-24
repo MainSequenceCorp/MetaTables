@@ -485,3 +485,70 @@ def test_a_node_fails_naming_a_holder_that_failed_or_outlasted_the_wait(monkeypa
     monkeypatch.setattr(runner, "DEPENDENCY_WAIT_SECONDS", 0)
     with pytest.raises(error, match=f"still being updated by run {holder}"):
         runner.UpdateRunner._start_node(me, node, "shared")
+
+
+def test_an_opened_invocation_admits_its_starter_and_the_user_it_names(graph_app):
+    """A run whose nodes execute in Job runs opens its invocation before any node starts (ADR 0032)."""
+    f = graph_app
+    node_user = TrustedActorFacts(uuid4(), True, frozenset())
+    body = {"invocation_uid": str(uuid4()), "graph_plan": f.plan, "trace_id": str(uuid4()),
+            "job_run_uid": str(uuid4()), "node_runner_user_uid": str(node_user.user_uid)}
+    opened = f.http.post("/update-invocations/", json=body)
+    assert opened.status_code == 201, opened.text
+    assert opened.json()["uid"] == body["invocation_uid"] and opened.json()["outcome"] == "unfinished"
+    assert opened.json()["job_run_uid"] == body["job_run_uid"]
+    # A repeated request opens nothing twice; another request cannot reuse the uid.
+    assert f.http.post("/update-invocations/", json=body).json() == opened.json()
+    assert f.http.post("/update-invocations/", json={**body, "trace_id": "another"}).status_code == 409
+    with Session(f.engine) as session:
+        saved = session.scalars(select(UpdateInvocation)).one()
+        assert saved.node_runner_user_uid == node_user.user_uid and saved.started_by_user_uid == f.actor.user_uid
+        # Opening starts no node.
+        assert not session.scalars(select(UpdateRun)).all()
+    whole = f.http.get(f"/update-invocations/{body['invocation_uid']}/graph/").json()
+    assert set(states(whole).values()) == {"pending"}
+
+    def start_as(client, name, **changes):
+        return client.patch(f"/time-index-table-updates/{f.updates[name]}/set-start-of-execution/", json={
+            "admission_uid": str(uuid4()), "invocation_uid": body["invocation_uid"],
+            "trace_id": body["trace_id"], **changes})
+
+    # Both other users hold the table roles; only the invocation tells them apart.
+    other_user = TrustedActorFacts(uuid4(), True, frozenset())
+    with Session(f.engine) as session:
+        for table_uid in f.tables.values():
+            for user in (node_user, other_user):
+                GrantRepository(session).set_table_grant(
+                    table_uid=table_uid, principal_kind="user", principal_uid=user.user_uid, role="owner")
+        session.commit()
+    node, stranger = f.make(), f.make()
+    node.app.dependency_overrides[trusted_actor_facts] = lambda: node_user
+    stranger.app.dependency_overrides[trusted_actor_facts] = lambda: other_user
+    with node, stranger:
+        # Neither the starter nor the named user; the right user with another execution UUID.
+        assert start_as(stranger, "shared").status_code == 409
+        assert start_as(node, "shared", trace_id="another").status_code == 409
+        # A node whose dependencies have not succeeded is refused, whoever starts it.
+        assert start_as(node, "root").status_code == 409
+        shared = start_as(node, "shared")
+        assert shared.status_code == 201, shared.text
+        run = shared.json()["table_update_run"]
+        assert run["invocation_uid"] == body["invocation_uid"]
+        ended = node.patch(f"/time-index-table-updates/{f.updates['shared']}/set-end-of-execution/",
+                           json={"table_update_run_uid": run["uid"], "error_on_update": False})
+        assert ended.status_code == 200, ended.text
+        # The starter still runs nodes itself, and only the starter closes.
+        first, _ = start(f, "first", {"invocation_uid": body["invocation_uid"], "trace_id": body["trace_id"]})
+        finish(f, "first", first)
+        assert node.patch(f"/update-invocations/{body['invocation_uid']}/close/").status_code == 404
+    closed = f.http.patch(f"/update-invocations/{body['invocation_uid']}/close/")
+    assert closed.status_code == 200 and closed.json()["outcome"] == "failed"
+    assert states(f.http.get(f"/update-invocations/{body['invocation_uid']}/graph/").json()) == {
+        "root": "not_run", "first": "succeeded", "second": "not_run", "shared": "succeeded"}
+
+
+def test_an_in_process_invocation_names_no_other_user(graph_app):
+    f = graph_app
+    shared, _ = start(f, "shared")
+    with Session(f.engine) as session:
+        assert session.get(UpdateInvocation, UUID(shared["invocation_uid"])).node_runner_user_uid is None

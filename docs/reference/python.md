@@ -69,6 +69,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `MetaTableValidateContractRequest` | `metatables.models.payloads` | class |
 | `MetaTableWriteOperation` | `typing` | constant |
 | `Namespace` | `metatables.models.namespace` | class |
+| `NodeResources` | `metatables.updaters.job_mode` | class |
 | `POSTGRES_IDENTIFIER_MAX_LENGTH` | `metatables` | constant |
 | `PlatformManagedMetaTable` | `metatables.models.sqlalchemy_contracts` | class |
 | `PlatformTimeIndexMetaTable` | `metatables.models.sqlalchemy_contracts` | class |
@@ -142,6 +143,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `resolve_alembic_revision_metadata` | `metatables.migrations` | function |
 | `resolve_api_endpoint` | `metatables.client.endpoint` | function |
 | `resolve_metatable_identifier` | `metatables.models.sqlalchemy_contracts` | function |
+| `run_updater_node` | `metatables.updaters.job_mode` | function |
 | `run_updaters` | `metatables.updaters.runner` | function |
 | `running_server` | `metatables.local.connection` | function |
 | `schema_check_constraint_name` | `metatables.models.schema_names` | function |

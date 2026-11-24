@@ -238,6 +238,33 @@ In **Runs**, turn on **Invocations**. The row is named by its heads,
 tables they write, with both heads marked. See
 [Runs and execution graphs](../concepts/runs-and-execution-graphs.md) for the rules.
 
+### The same graph in parallel Job runs
+
+On a hosted runtime, the same call runs each of the four producers in its own run of
+one Main Sequence Job. `DailyReturns` and `MovingAverage` only need the prices, so they
+run at the same time:
+
+```python
+outcomes = run_updaters(updaters, node_job="Updater node")
+```
+
+```bash
+python -m metatables.examples.tutorial update --root together --node-job "Updater node"
+```
+
+| | Without `node_job` | With `node_job` |
+| --- | --- | --- |
+| Where the producers run | In the calling process, one at a time | Each in its own Job run |
+| `DailyReturns` and `MovingAverage` | One after the other | At the same time |
+| Invocation and graph | One invocation, two heads | The same |
+| Runtime | Local or hosted | Hosted only |
+
+The repository declares the node Job and the Job that makes the call in its workflow
+file. The two scripts are in the example's `jobs/` folder, and the workflow file is in
+[the tutorial files](../examples/tutorial/README.md#the-same-graph-in-parallel-job-runs).
+[Run a graph in parallel](run-updaters-in-parallel.md) explains the Jobs, what an
+updater needs to run this way, and how one declares its own size.
+
 The four VS Code example launches choose Local API or Hosted deployment and one
 of these roots. Each uses `read --prepare-data --root ...`: migrate, seed, invoke
 the chosen root once, then read its output on success. The Debug Console opens

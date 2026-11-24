@@ -71,7 +71,7 @@ def test_prepare_update_invokes_only_one_root(monkeypatch, root):
     monkeypatch.setattr(setup_metatables, 'setup_metatables', lambda: events.append('migrate'))
     monkeypatch.setattr(operations, 'seed_assets', lambda: events.append('seed'))
 
-    def run(selected):
+    def run(selected, node_job=None):
         events.append(('update', selected))
         return {'completed': True}
 

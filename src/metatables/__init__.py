@@ -59,6 +59,8 @@ _LAZY_IMPORTS = {
     "run_updaters": (".updaters.runner", "run_updaters"),
     "UpdaterOutcome": (".updaters.runner", "UpdaterOutcome"),
     "UpdatersFailedError": (".updaters.runner", "UpdatersFailedError"),
+    "NodeResources": (".updaters.job_mode", "NodeResources"),
+    "run_updater_node": (".updaters.job_mode", "run_updater_node"),
     "TimeIndexTableUpdateConfig": (
         ".updaters",
         "TimeIndexTableUpdateConfig",

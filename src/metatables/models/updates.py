@@ -841,6 +841,34 @@ class TableUpdateRun(_TableUpdateRunFields, BasePydanticModel, _MetaTablesBaseOb
 
     @classmethod
     @pin_api_endpoint
+    def open_invocation(cls, *, invocation_uid: str, graph_plan: dict, trace_id: str,
+                        job_run_uid: str | None = None, node_runner_user_uid: str | None = None) -> dict:
+        """Open an invocation from a plan and start no node (ADR 0032).
+
+        For a run whose nodes are started by other processes: ``node_runner_user_uid``
+        names the one other user that may start them. The caller chooses
+        ``invocation_uid``, so a repeated request opens nothing twice.
+        """
+        response = base.make_request(
+            s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
+            url=f"{cls.get_object_url('UpdateInvocation')}/",
+            payload={"json": {"invocation_uid": str(invocation_uid), "graph_plan": graph_plan,
+                              "trace_id": trace_id, "job_run_uid": job_run_uid,
+                              "node_runner_user_uid": node_runner_user_uid}})
+        if response.status_code == 409:
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            if isinstance(detail, Mapping) and detail.get("code") == RunPlanDiffersError.code:
+                raise RunPlanDiffersError(
+                    str(detail.get("message") or RunPlanDiffersError.code), response=response, payload=detail)
+        if response.status_code != 201:
+            raise_for_response(response)
+        return response.json()
+
+    @classmethod
+    @pin_api_endpoint
     def close_invocation(cls, invocation_uid: str) -> dict:
         """End an invocation whose runner stopped with nodes left that will not run."""
         url = f"{cls.get_object_url('UpdateInvocation')}/{UUID(str(invocation_uid))}/close/"

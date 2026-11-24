@@ -74,6 +74,29 @@ carries them all, after everything that could run has run. Calling `run()` on ea
 updater in turn runs every shared dependency once per call. The tutorial runs this
 with three producers that share two dependencies:
 [several producers as one invocation](tutorial.md#several-producers-as-one-invocation).
+
+On a hosted runtime, `run(node_job="...")` and `run_updaters([...], node_job="...")`
+execute every updater in its own run of one Main Sequence Job, so independent updaters
+run at the same time and each can have its own size. Two things apply when the updater
+is written, before anyone runs it that way:
+
+- **It must rebuild from its saved configuration.** Keep typed values such as dates and
+  Enums inside the pydantic config, define the updater and its table class at the top
+  level of a module, and read another updater's result only from its table.
+- **It declares its own size in code**, outside the configuration hash:
+
+```python
+from metatables import NodeResources
+
+
+class RiskModel(TimeIndexTableUpdater):
+    def node_resources(self) -> NodeResources:
+        return NodeResources(cpu_request="16", memory_request="64")
+```
+
+See [Run a graph in parallel](run-updaters-in-parallel.md) for the Jobs a repository
+declares and the size rules.
+
 Scheduling remains with Main Sequence Jobs. See
 [Runs and execution graphs](../concepts/runs-and-execution-graphs.md) for the
 concepts and [Run history and graphs](../operations/run-history.md) for API examples.

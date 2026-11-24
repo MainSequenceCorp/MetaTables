@@ -2150,6 +2150,57 @@
         "title": "NamespaceRecord",
         "type": "object"
       },
+      "OpenInvocationRequest": {
+        "additionalProperties": false,
+        "description": "A plan whose nodes will be started by other processes (ADR 0032).",
+        "properties": {
+          "graph_plan": {
+            "$ref": "#/components/schemas/GraphPlan"
+          },
+          "invocation_uid": {
+            "format": "uuid",
+            "title": "Invocation Uid",
+            "type": "string"
+          },
+          "job_run_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Run Uid"
+          },
+          "node_runner_user_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Runner User Uid"
+          },
+          "trace_id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invocation_uid",
+          "graph_plan",
+          "trace_id"
+        ],
+        "title": "OpenInvocationRequest",
+        "type": "object"
+      },
       "PlanNode": {
         "additionalProperties": false,
         "properties": {
@@ -11606,6 +11657,44 @@
           }
         },
         "summary": "List Invocations",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      },
+      "post": {
+        "description": "Open an invocation from a plan and start no node (ADR 0032).\n\nAn in-process run opens its invocation with its first node's start. A run whose\nnodes execute in Job runs opens it here, because no node start comes from the\nprocess that holds the plan, and names the user that may start the nodes.",
+        "operationId": "open_invocation_update_invocations__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenInvocationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Invocation",
         "tags": [
           "TimeIndexTableUpdates"
         ]

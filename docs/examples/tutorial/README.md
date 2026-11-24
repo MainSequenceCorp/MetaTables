@@ -111,6 +111,92 @@ A `DailyReturns` failure blocks the volatility only. The moving average does not
 need the returns and still succeeds; `run_updaters` then raises `UpdatersFailedError`
 with both outcomes, and the command prints them.
 
+### The same graph in parallel Job runs
+
+On a hosted runtime the four updaters can each run in their own run of one Main
+Sequence Job, the repository's **node Job**. The returns and the moving average only
+need the prices, so they run at the same time:
+
+```text
+Prices ──┬──> Returns ──> Volatility
+         └──> Average
+```
+
+The call is the one above with the node Job's name
+([updaters.py](updaters.py), `run_together`):
+
+```python
+outcomes = run_updaters(
+    [build_pipeline("volatility"), build_pipeline("average")],
+    node_job="Updater node",
+)
+```
+
+A repository declares two Jobs in its workflow file, the node Job and the Job that
+makes the call, which is the orchestrator:
+
+```yaml
+resources:
+  - key: updater-node              # the node Job: one run executes one updater
+    kind: job
+    spec:
+      name: Updater node
+      execution_path: jobs/run_updater_node.py
+      cpu_request: "1"             # the size of every updater that declares none
+      memory_request: "2"
+      max_runtime_seconds: 3600
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+
+  - key: update-market             # the orchestrator: builds the plan and waits
+    kind: job
+    spec:
+      name: Market update
+      execution_path: jobs/update_together.py
+      cpu_request: "1"
+      memory_request: "2"
+      max_runtime_seconds: 7200
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+    access:
+      resources:
+        - key: updater-node
+          policy: sized_runner     # runner is enough when no updater declares a size
+```
+
+Both scripts are in [jobs/](jobs/run_updater_node.py). The node Job's script,
+[run_updater_node.py](jobs/run_updater_node.py), is the same in every repository and
+only calls `run_updater_node()`. The orchestrator's script,
+[update_together.py](jobs/update_together.py), calls `run_together(node_job="Updater
+node")`.
+
+From a session against a hosted API, the tutorial command does the same once the node
+Job is deployed:
+
+```bash
+python -m metatables.examples.tutorial update --root together --node-job "Updater node"
+```
+
+The run is still one invocation with two heads, and its graph is the one the in-process
+run saves. What changes is where each updater runs: every node's execution carries the
+uid of its own Job run, and no frame comes back to the caller. A `DailyReturns` failure
+still blocks the volatility only.
+
+An updater that needs more than the node Job declares says so in code, and gets a
+larger run of the same Job:
+
+```python
+class RollingVolatility(TimeIndexTableUpdater):
+    def node_resources(self) -> NodeResources:
+        return NodeResources(cpu_request="4", memory_request="16")
+```
+
+`--node-job` is refused on a local runtime: a Job run cannot reach an API on this
+machine. Without it, every command on this page runs in one process, as before. See
+[Run a graph in parallel](../../client/run-updaters-in-parallel.md).
+
 Read any output independently after a successful run:
 
 ```bash

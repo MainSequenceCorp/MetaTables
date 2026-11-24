@@ -238,17 +238,21 @@ def build_pipeline(root: Literal["returns", "volatility", "average"] = "returns"
     raise ValueError(f"Unknown tutorial root: {root!r}")
 
 
-def run_together():
+def run_together(node_job: str | None = None):
     """Run the volatility and the moving average as one invocation.
 
     Their graphs are Prices → Returns → Volatility and Prices → Average. The library
     joins them into one graph of four updaters in which the prices update once.
     Calling ``run()`` on each would update the prices twice, in two invocations.
+
+    With ``node_job``, the name of the repository's node Job, each of the four updaters
+    runs in its own run of that Job: the returns and the moving average, which only
+    need the prices, run at the same time. It needs a hosted runtime.
     """
     updaters = [build_pipeline("volatility"), build_pipeline("average")]
     print(f"Tutorial roots: {' + '.join(type(updater).__name__ for updater in updaters)}", flush=True)
     try:
-        outcomes = run_updaters(updaters)
+        outcomes = run_updaters(updaters, node_job=node_job)
     except UpdatersFailedError as failure:
         # Raised after everything that could run has run. A failed DailyReturns blocks
         # the volatility only: the moving average does not need it and still succeeds.
@@ -261,13 +265,16 @@ def _states(outcomes):
     return {type(outcome.updater).__name__: outcome.state for outcome in outcomes}
 
 
-def run_pipeline(root: Literal["returns", "volatility", "average", "together"] = "returns"):
+def run_pipeline(
+    root: Literal["returns", "volatility", "average", "together"] = "returns",
+    node_job: str | None = None,
+):
     if root == "together":
-        return run_together()
+        return run_together(node_job)
     updater = build_pipeline(root)
     print(f"Tutorial root: {type(updater).__name__}", flush=True)
     # Invoke only the selected root. The library executes its declared dependencies.
-    failed, _ = updater.run()
+    failed, _ = updater.run(node_job=node_job)
     if failed:
         raise RuntimeError(
             "The update cycle reported a failure; inspect the updater logs before retrying."

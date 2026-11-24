@@ -64,6 +64,7 @@
     "MetaTableValidateContractRequest",
     "MetaTableWriteOperation",
     "Namespace",
+    "NodeResources",
     "POSTGRES_IDENTIFIER_MAX_LENGTH",
     "PlatformManagedMetaTable",
     "PlatformTimeIndexMetaTable",
@@ -137,6 +138,7 @@
     "resolve_alembic_revision_metadata",
     "resolve_api_endpoint",
     "resolve_metatable_identifier",
+    "run_updater_node",
     "run_updaters",
     "running_server",
     "schema_check_constraint_name",
@@ -1300,6 +1302,23 @@
       ],
       "tests": [
         "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_in_client_and_reuses_the_selected_runtime"
+      ],
+      "defined_by": "TableUpdateRun"
+    },
+    {
+      "model": "TableUpdateRun",
+      "method": "open_invocation",
+      "status": "tested",
+      "note": "Opens an invocation from a plan and starts no node, for a run whose nodes execute in Job runs; names the user that may start them (ADR 0032).",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/update-invocations/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_job_mode.py::test_every_node_of_a_joined_graph_runs_in_its_own_job_run",
+        "tests/e2e/test_run_graphs.py::test_an_opened_invocation_admits_its_starter_and_the_user_it_names"
       ],
       "defined_by": "TableUpdateRun"
     },

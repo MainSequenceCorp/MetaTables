@@ -30,6 +30,7 @@ nav:
       - External tables: client/register-existing-tables.md
       - Queries and mutations: client/query-and-mutate.md
       - Updaters: client/build-an-updater.md
+      - Run a graph in parallel: client/run-updaters-in-parallel.md
       - Readers: client/read-existing-time-index-tables.md
       - Bounded transfers: client/bounded-transfers.md
       - Local storage: client/local-storage.md

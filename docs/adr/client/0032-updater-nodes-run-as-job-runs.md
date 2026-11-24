@@ -2,14 +2,22 @@
 
 Status: Accepted on 2026-11-24.
 
-Implementation status: not started. Nothing in this record has been run. The design was
-read against `development` at 94af27e in the MetaTables code, the platform's
-`pod_manager` (tdag-django `development` at c59597ff9, which has the per-run size
-change and its ADR-089) and the `mainsequence` SDK 9.0.41, the first release with the
-sized `run_job`. This repository's lock file still names 9.0.33.
+Implementation status: implemented on development on 2026-11-24, in the API, the Python
+client, the client skill, the guides and the tutorial example. System migration
+`0019_invocation_node_runner` adds the user an invocation names. Non-container tests
+pass on SQLite, through the real client and API with a stand-in for the platform: the
+node Job's runs execute the node entry point in the test process. No Job run has been
+started on the platform, so two nodes running at the same time and a sized container
+are not shown. Nothing has been run on PostgreSQL, TimescaleDB, MySQL or SQL Server.
+Hosted deployment is pending. "Verification" says which checks ran.
+
+The design was read against `development` at 94af27e in the MetaTables code, the
+platform's `pod_manager` (the platform repository, `development` at c59597ff9, which
+has the per-run size change and its ADR-089) and the `mainsequence` SDK 9.0.41, the
+first release with the sized `run_job`, which the package now requires.
 
 Amended on 2026-11-24 for two things that changed after the first draft: the platform
-gained per-run sizes (tdag-django #1297, section 6), and ADR 0031 was implemented, so a
+gained per-run sizes (platform issue 1297, section 6), and ADR 0031 was implemented, so a
 run is now an invocation whose heads are ordinary nodes (sections 2, 4, 7 and 8).
 
 Owner: MetaTables client, which owns the runner. The API gains one request and one
@@ -134,7 +142,8 @@ flowchart TB
    `max_parallel_nodes` defaults to `-1`, which is no limit: every ready node starts at
    once. A positive number is the most node Job runs at one time.
 5. **Wait.** The orchestrator reads the run graph for node states and the node Job's
-   runs for container states.
+   runs for container states. It reads the graph every 5 seconds, and the Job run of a
+   node that has not ended at most every 30 seconds.
 6. **Close.** When no node is left to run, the orchestrator closes the invocation
    through the existing close request. In-process, the last node's end closes it; in
    Job mode no node knows it is the last.
@@ -266,6 +275,7 @@ what the orchestrator passes:
 | `--invocation-uid` | The invocation it belongs to |
 | `--trace-id` | The invocation's execution UUID, so its logs and spans join the run's |
 | `--output-table` | Import path of the node's table class (section 4) |
+| `--argument-table` | Only for a node whose constructor takes another updater: that updater's table uid and the import path of its table class. Repeated per such updater |
 
 This is the call the orchestrator makes for one node, with `Job.run_job` as it is in
 `mainsequence` 9.0.41. The size arguments are described in section 6:
@@ -315,6 +325,20 @@ Three things are missing for steps 2 and 3 today:
 
 An updater built the documented way, with one pydantic config and its dependencies
 created inside the class, already rebuilds unchanged.
+
+Two things follow from rebuilding in another process:
+
+- **The classes must be importable.** The node Job run imports the updater and its
+  table class by path. A class defined in the script that is run, or inside a function,
+  is refused by the orchestrator's check.
+- **The saved configuration must be the live one.** An update keeps the configuration
+  it was first registered with, and a field outside the hash can differ since then. The
+  orchestrator writes the live configuration to the update before it opens the
+  invocation, so a node rebuilds what the orchestrator holds. Code wins, as it does for
+  the graph.
+
+The code is `metatables.updaters.job_mode`: `node_arguments` is the orchestrator's
+check, `rebuild_updater` the node's rebuild and `run_updater_node` the entry point.
 
 ### 5. Memory that nodes share today
 
@@ -421,13 +445,13 @@ same branch, so the grant needs no person's authority.
 
 **What the platform provides.** The first draft of this record found that a manual Job
 run could not have its own size, and asked for three changes in
-[tdag-django #1297](https://github.com/Main-Sequence-Server-Side/tdag-django/issues/1297).
+platform issue 1297.
 The issue was closed as completed on 2026-11-24, as the platform's ADR-089:
 
 | Piece | State on 2026-11-24 |
 | --- | --- |
-| The run action accepts the four fields for one run and checks the resulting set | On tdag-django `development` (26338b1fd), read. Tested by the platform with the Kubernetes API mocked |
-| The pod is built from the run's fields, not the Job's, for every kind of run | On tdag-django `development` (f81fb00be), read. Tested the same way |
+| The run action accepts the four fields for one run and checks the resulting set | On the platform's `development` (26338b1fd), read. Tested by the platform with the Kubernetes API mocked |
+| The pod is built from the run's fields, not the Job's, for every kind of run | On the platform's `development` (f81fb00be), read. Tested the same way |
 | `Job.run_job` takes the four fields | Released in `mainsequence` 9.0.41, read |
 
 Two things differ from what the first draft asked for: `spot` is not accepted, and a
@@ -443,15 +467,17 @@ the nodes.
 
 - **The orchestrator opens the invocation.** Today the first node's start carries the
   plan and opens the invocation. A node Job run has no plan, and a plan does not fit in
-  its arguments. A new request opens an invocation from a plan and starts no node. It
-  takes what the first start sends today: the plan, the execution UUID and the caller's
-  Job run uid. In-process runs keep opening theirs with the first start.
+  its arguments. A new request, `POST /update-invocations/`, opens an invocation from a
+  plan and starts no node. It takes what the first start sends today: the plan, the
+  execution UUID and the caller's Job run uid. It also takes the invocation's uid,
+  which the caller chooses, so a repeated request opens nothing twice. In-process runs
+  keep opening theirs with the first start.
 - **The invocation names the user that may run its nodes.** A node's start is admitted
   today only when its caller is the user who started the invocation. The orchestrator
   and the node Job are different workloads, so they are different users. The opening
   request names one more user: the node Job's workload User, which the platform exposes
-  as `Job.workload_user_uid`. It is saved on the invocation, in a column added by a new
-  system migration. A node's start is admitted when its caller is the invocation's
+  as `Job.workload_user_uid`. It is saved on the invocation as `node_runner_user_uid`,
+  a column added by system migration `0019_invocation_node_runner`. A node's start is admitted when its caller is the invocation's
   starter or that named user, and the execution UUID matches.
 
 Closing needs no change. The orchestrator started the invocation, and the existing
@@ -476,6 +502,9 @@ hold the roles that branch's migrations declare (ADR 0029).
   policy and where to declare it.
 - **A Job run cannot start**, for example because the node Job's image is not ready.
   The orchestrator checks the image before opening the invocation.
+- **The orchestrator stops** before the run ends. The Job runs already started finish
+  their nodes, nothing more is started, and the invocation stays unfinished. Its
+  starter closes it with the existing close request once no node is running.
 - **Another process holds a node's update.** The entry point waits for it, as a
   dependency does today (#148).
 
@@ -572,13 +601,15 @@ head is an ordinary node of one loop. This record builds on it:
   failed node stops only the heads that need it.
 - The named user of section 7 is stored on the invocation.
 - ADR 0031 added no request. Job mode adds one, to open an invocation without starting
-  a node (decision 8). This amends ADR 0031 when it is implemented: in-process runs
-  still add none, and that record's text changes with the code, not before.
+  a node (decision 8). ADR 0031 is amended with this implementation: in-process runs
+  still add none.
 
 ## Consequences
 
 - The orchestrator still instantiates every updater to build the plan, because uids
   come from code. Only the calculations leave its memory.
+- A Job-mode call returns no frame: `run()` returns `(False, None)` and an outcome has
+  no `result`. What a node wrote stays in its Job run and its table.
 - The package requires `mainsequence` 9.0.41 or later.
 - A size the platform refuses is found when that node is started, not before the run.
 - The platform limits neither the runs of one Job at once nor what a `sized_runner` may
@@ -605,7 +636,7 @@ head is an ordinary node of one loop. This record builds on it:
   of many small nodes is faster in Job mode or in-process.
 - A sized run on a real cluster. The platform's code and ADR-089 were read, and its
   tests mock the Kubernetes API. ADR-089 lists as not run: two sized runs on a real
-  cluster, and a GPU run on GKE under the sandbox its Job pods use (tdag-django #1298).
+  cluster, and a GPU run on GKE under the sandbox its Job pods use (platform issue 1298).
 - That the change is deployed on the hosted platform. ADR-089 records its migrations
   only on the development database.
 - A workflow file with `policy: sized_runner` applied by a push. The validation that
@@ -631,6 +662,29 @@ Nothing is open. Settled on 2026-11-24:
 - A run is whole: every node in a Job run, or every node in one process (decision 11).
 
 ## Verification
+
+Run on 2026-11-24 on SQLite, without containers:
+`tests/e2e/test_job_mode.py` (the client and the API are real, the platform is a
+stand-in whose Job runs execute the node entry point in the test process) and
+`tests/e2e/test_run_graphs.py` (the API alone, with three different users).
+
+| Check below | State |
+| --- | --- |
+| The tutorial's two heads in Job mode: four Job runs, the prices first, the volatility after the returns, the same saved graph, and the same graph in-process afterwards | Ran |
+| A failing node only one head needs | Ran |
+| A node's size reaches `run_job`, and a node with none sends none | Ran, up to the call. What the Job run reports was not read: no Job run was started |
+| A size the platform refuses, and an orchestrator with only `runner` | Ran with the SDK's errors raised by the stand-in |
+| Memory alone, 4 GiB and 16 GiB on a node Job of 1 vCPU | Not run: it is the platform's rule |
+| A date outside the config, `override_update_stats`, a local runtime | Ran |
+| An updater passed as a constructor argument is rebuilt in the node from `--argument-table` | Ran |
+| The saved configuration is rewritten only when it differs from the live one | Ran |
+| A Job run that ends before its node started, and one killed during the calculation | Ran |
+| A node start from a user that is neither the starter nor the named one | Ran on the API |
+| Two executions that overlap in time | Not run: the stand-in's Job runs end before the next one starts |
+| Every node's execution carries the uid of a node Job run | Not run: a local API records no Job run uid |
+| A repository or a library that follows only the skill and the guide | Not run |
+
+The checks:
 
 - A graph with two independent dependencies in Job mode: both have executions that
   overlap in time, the head runs after both in its own Job run, and the saved graph is

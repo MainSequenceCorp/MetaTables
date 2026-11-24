@@ -171,6 +171,15 @@ never started its final state. A runner that stops with nodes left sends
 `PATCH /update-invocations/{invocation_uid}/close/`; only the user who started the
 invocation may.
 
+A run whose nodes execute in Job runs opens its invocation itself, because no node
+start comes from the process that holds the plan. `POST /update-invocations/` takes the
+`graph_plan`, the `trace_id`, an `invocation_uid` the caller chose, so a repeated
+request opens nothing twice, the caller's `job_run_uid` and a `node_runner_user_uid`.
+It validates the plan as a first start does and starts no node. A node's start is then
+admitted from the invocation's starter or from the user it named, with the matching
+`trace_id`; from anyone else it answers HTTP 409. No node of such a run closes the
+invocation: its starter sends the close request when nothing is left to run.
+
 A run sends one start and one end per node and nothing else for the graph. A run of
 an updater with no dependencies makes four requests: it reads its update, starts,
 inserts and ends. No run reads its registered dependencies to compare them: the start
@@ -187,8 +196,17 @@ Oversized plans fail before calculation rather than returning truncated history.
 Snapshot and state metadata use the selected catalog; log bodies remain in the
 stores defined by the logging contract.
 
-Existing stores require system revision `0018_update_invocations`, which turns every
-saved graph into an invocation with one head under the same UID. A hosted
+An invocation whose nodes ran in Job runs
+([Run a graph in parallel](../client/run-updaters-in-parallel.md)) has the same graph.
+Its `job_run_uid` is the orchestrator's Job run, and each attempt's `log_capture`
+names the Job run that executed that node, whose logs are that node's logs. A node
+whose Job run ended before it reported its end is `failed`; a node whose Job run never
+started it is `not_run`.
+
+Existing stores require system revisions `0018_update_invocations`, which turns every
+saved graph into an invocation with one head under the same UID, and
+`0019_invocation_node_runner`, which adds the user an invocation names to run its
+nodes. A hosted
 deployment applies it before the API rolls out. Locally, restart the API with the
 updated code, then apply pending migrations explicitly in Settings. Local and hosted
 runtimes use the same migrations and run lifecycle.

@@ -11,6 +11,8 @@ _LAZY_IMPORTS = {
     "run_updaters": (".runner", "run_updaters"),
     "UpdaterOutcome": (".runner", "UpdaterOutcome"),
     "UpdatersFailedError": (".runner", "UpdatersFailedError"),
+    "NodeResources": (".job_mode", "NodeResources"),
+    "run_updater_node": (".job_mode", "run_updater_node"),
 }
 
 __all__ = list(_LAZY_IMPORTS.keys())

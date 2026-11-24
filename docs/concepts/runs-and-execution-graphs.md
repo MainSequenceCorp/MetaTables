@@ -85,6 +85,27 @@ A node that fails blocks only what needs it. After a failure a node still runs
 when a head that can still succeed needs it, so the other heads finish. With one
 head any failure stops the run at once.
 
+## Where the nodes run
+
+The process that calls `run()` or `run_updaters()` builds the plan from code. Where the
+nodes then execute is chosen once, for the whole invocation:
+
+| | In-process | Job mode |
+| --- | --- | --- |
+| Chosen with | No `node_job` | `node_job="<name of the node Job>"` |
+| Each node runs | In the calling process, one at a time | In its own run of one Main Sequence Job |
+| Independent nodes | Wait for each other | Run at the same time |
+| The invocation is opened by | The first node's start | The calling process, the orchestrator, before any node starts |
+| The invocation is closed by | The last node's end | The orchestrator |
+
+In Job mode the orchestrator and a node never talk to each other. Each node reports its
+start and its end to the API, as every update does, and the orchestrator reads the
+invocation's graph. A node's state comes from that report, not from its Job run: a Job
+run that ends cleanly does not prove the rows were written. The saved graph is the same
+in both modes; in Job mode each attempt carries the uid of its own Job run. Job mode
+needs a hosted runtime. See
+[Run a graph in parallel](../client/run-updaters-in-parallel.md).
+
 ## What a run captures
 
 Before calculation starts, the client submits the invocation's dependency plan

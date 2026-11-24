@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_response import project_table_response
-from metatables.api.app.routes.update_runs import _run_payload
+from metatables.api.app.routes.update_runs import GraphPlan, _run_payload
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence import run_graphs
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -292,6 +292,50 @@ def list_invocations(request: Request, actor: TrustedActorFacts = Depends(truste
         return result
     return page_records(request, session,
                         statement.order_by(UpdateInvocation.started_at.desc(), UpdateInvocation.uid.desc()), serialize)
+
+
+class OpenInvocationRequest(BaseModel):
+    """A plan whose nodes will be started by other processes (ADR 0032)."""
+    model_config = ConfigDict(extra='forbid')
+    # Chosen by the caller, so a repeated request opens nothing twice.
+    invocation_uid: UUID
+    graph_plan: GraphPlan
+    trace_id: str = Field(min_length=1, max_length=255)
+    job_run_uid: UUID | None = None
+    node_runner_user_uid: UUID | None = None
+
+
+@router.post('/update-invocations/', status_code=201)
+def open_invocation(payload: OpenInvocationRequest, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                    session: Session = Depends(catalog_session)):
+    """Open an invocation from a plan and start no node (ADR 0032).
+
+    An in-process run opens its invocation with its first node's start. A run whose
+    nodes execute in Job runs opens it here, because no node start comes from the
+    process that holds the plan, and names the user that may start the nodes.
+    """
+    from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
+    from metatables.api.backend.persistence.locking import lock_catalog
+    lock_catalog(session)
+    try:
+        invocation = session.get(UpdateInvocation, payload.invocation_uid)
+        if invocation is not None:
+            if (invocation.started_by_user_uid != actor.user_uid or invocation.trace_id != payload.trace_id
+                    or invocation.node_runner_user_uid != payload.node_runner_user_uid):
+                raise CatalogInvariantError('Invocation identity was already used for a different request')
+        else:
+            snapshot = run_graphs.build_snapshot(session, actor, payload.graph_plan.model_dump(mode='json'))
+            invocation = run_graphs.create_invocation(
+                session, actor, snapshot, trace_id=payload.trace_id, job_run_uid=payload.job_run_uid,
+                uid=payload.invocation_uid, node_runner_user_uid=payload.node_runner_user_uid)
+        session.commit()
+    except run_graphs.RunPlanDiffers as exc:
+        session.rollback()
+        raise HTTPException(409, {'code': exc.code, 'message': str(exc)}) from exc
+    except CatalogInvariantError as exc:
+        session.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    return {'uid': str(invocation.uid), **run_graphs.invocation_summary(invocation)}
 
 
 @router.get('/update-invocations/{invocation_uid}/graph/')

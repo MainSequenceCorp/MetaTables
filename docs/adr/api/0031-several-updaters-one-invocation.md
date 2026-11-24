@@ -295,8 +295,12 @@ with the plan, inserts, and ends with `close_invocation`.
 4. **After a failure, a node runs only if a head that can still succeed needs it.**
    Issue #156 asks for every node not downstream of the failure to run. That would make
    a run of one head keep updating dependencies its blocked head can no longer use.
-5. **No request is added.** The first start carries the plan and the last end closes the
-   invocation. A separate open and close would add two requests to every run.
+5. **No request is added for an in-process run.** The first start carries the plan and
+   the last end closes the invocation. A separate open and close would add two requests
+   to every run. Amended on 2026-11-24 by
+   [ADR 0032](../client/0032-updater-nodes-run-as-job-runs.md): a run whose nodes
+   execute in Job runs opens its invocation with `POST /update-invocations/`, because
+   none of its node starts comes from the process that holds the plan.
 6. **`run_updaters()` raises when an updater it was passed did not succeed.** Returning
    the outcomes without raising was rejected: a Job that forgets to read them would end
    successfully with a failed head.

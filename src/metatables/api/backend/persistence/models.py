@@ -708,6 +708,9 @@ class UpdateInvocation(Base):
     trace_id: Mapped[str | None] = mapped_column(String(255))
     started_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     job_run_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    # The one other user that may start this invocation's nodes: the workload User of
+    # the Job whose runs execute them (ADR 0032). None for an in-process run.
+    node_runner_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
     node_states: Mapped[dict] = mapped_column(JSON, nullable=False)
 

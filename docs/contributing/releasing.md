@@ -66,7 +66,10 @@ The minimum and lockfile now select published SDK `9.0.19`. SDK 9.0.14 is the fi
 caller and to name workloads
 ([ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md)).
 SDK 9.0.10 is the first whose `User` reads workload User rows.
-The repository requires SDK 9.0.31, the first whose `Agent` parses platform Agent reads
+The repository requires SDK 9.0.41, the first whose `Job.run_job` gives one run its own
+CPU, memory and GPUs, which a graph run in Job runs needs
+([ADR 0032](../adr/client/0032-updater-nodes-run-as-job-runs.md)). SDK 9.0.31 is the
+first whose `Agent` parses platform Agent reads
 without the retired `runtime_update`; with earlier SDKs the hosted API cannot name its
 Analyst (ADR 0019). SDK 9.0.26 is the first whose request identity asks Team membership on
 demand with `in_teams()` (SDK #225); caller assertions stop carrying Team UIDs.

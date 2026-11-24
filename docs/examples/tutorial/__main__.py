@@ -16,6 +16,13 @@ def main():
             "together runs volatility and average as one invocation"
         ),
     )
+    parser.add_argument(
+        "--node-job", metavar="NAME",
+        help=(
+            "Run every updater of the update in its own run of the Job with this name, "
+            "independent ones at the same time. Needs a hosted runtime and a deployed node Job"
+        ),
+    )
     parser.add_argument("--development-client", type=Path, help="Private connection file from the running API/Admin launcher")
     parser.add_argument("--prepare-data", action="store_true", help="Seed instruments and run sample producers after migrations (example debugger launches)")
     args = parser.parse_args()
@@ -72,7 +79,7 @@ def run_step(args):
     elif args.step == "update":
         from .updaters import run_pipeline
 
-        print(json.dumps(run_pipeline(args.root), indent=2))
+        print(json.dumps(run_pipeline(args.root, node_job=args.node_job), indent=2))
     else:
         from . import operations
 

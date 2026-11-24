@@ -133,5 +133,6 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | GET | `/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/` | Upload Receipt Status | 200 |
 | POST | `/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/reconcile/` | Reconcile Upload Receipt | 200 |
 | GET | `/update-invocations/` | List Invocations | 200 |
+| POST | `/update-invocations/` | Open Invocation | 201 |
 | PATCH | `/update-invocations/{invocation_uid}/close/` | Close Invocation | 200 |
 | GET | `/update-invocations/{invocation_uid}/graph/` | Get Invocation Graph | 200 |

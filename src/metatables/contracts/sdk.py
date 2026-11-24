@@ -14,6 +14,11 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             raise ImportError("Independent SDK Git source context is unavailable")
         if not callable(getattr(Secret, "get_by_uid", None)):
             raise ImportError("Platform Secret retrieval is unavailable")
+        import inspect
+
+        from mainsequence.client.models_helpers import Job
+        if "cpu_request" not in inspect.signature(Job.run_job).parameters:
+            raise ImportError("SDK Job.run_job cannot give one run its own CPU and memory")
         if server:
             from mainsequence.client.models_user import User
             if not {"is_organization_admin", "active_team_uids"} <= set(User.model_fields):
@@ -36,7 +41,6 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             if not (callable(install_request_identity) and issubclass(RequestIdentityError, Exception)
                     and callable(getattr(User, "get_logged_user", None))):
                 raise ImportError("SDK FastAPI request identity is unavailable")
-            import inspect
             if ("is_organization_admin" not in RequestUserIdentity.model_fields
                     or not callable(getattr(RequestUserIdentity, "in_teams", None))
                     or "team_membership_cache_seconds" not in inspect.signature(install_request_identity).parameters):

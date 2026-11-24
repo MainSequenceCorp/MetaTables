@@ -337,6 +337,9 @@ class UpdateRunner:
         override_update_stats: BaseUpdateStatistics | None = None,
         execution_trace_id: str | None = None,
         invocation_uid: str | None = None,
+        owns_invocation: bool = True,
+        node_job: str | None = None,
+        max_parallel_nodes: int = -1,
     ):
         configure_run_logging()
         self.updaters = list(table_updaters)
@@ -353,6 +356,12 @@ class UpdateRunner:
         self.override_update_stats = override_update_stats
         self.execution_trace_id = execution_trace_id or str(uuid4())
         self.invocation_uid = invocation_uid
+        # False in a node Job run: the invocation belongs to its orchestrator, which
+        # closes it (ADR 0032).
+        self.owns_invocation = owns_invocation
+        # The name of the Job whose runs execute the nodes; none runs them in this process.
+        self.node_job = node_job
+        self.max_parallel_nodes = max_parallel_nodes
         self.graph_plan = None
         # Asked at a node's end, with its error flag: is it the last node that will run?
         self._closes: Callable[[bool], bool] | None = None
@@ -757,7 +766,7 @@ class UpdateRunner:
                 invocation_uid=self.invocation_uid,
             )
             node.graph_plan = None if self.invocation_uid else self.graph_plan
-            node._closes = closes
+            node._closes = closes if self.owns_invocation else None
             try:
                 with _namespace_of(updater):
                     self._refresh_dependency_statistics(updater)
@@ -798,13 +807,21 @@ class UpdateRunner:
 
     def _close_invocation_if_open(self) -> None:
         """End the invocation when the run stops with nodes left that will not run."""
-        if not (self.invocation_uid and self._invocation_open):
+        if not (self.owns_invocation and self.invocation_uid and self._invocation_open):
             return
         self._invocation_open = False
         try:
             TableUpdateRun.close_invocation(self.invocation_uid)
         except Exception:
             self.logger.exception(f"Failed to close invocation {self.invocation_uid}.")
+
+    def _execute(self) -> list[UpdaterOutcome]:
+        """Run the plan whole: every node in a run of the node Job, or every node here."""
+        if self.node_job:
+            from . import job_mode
+
+            return job_mode.execute_in_jobs(self)
+        return self._execute_nodes()
 
     def run(self) -> list[UpdaterOutcome]:
         """
@@ -820,6 +837,10 @@ class UpdateRunner:
         previous_context = cvars.get_contextvars()
 
         try:
+            if self.node_job:
+                from . import job_mode
+
+                job_mode.require_job_mode(self)
             for updater in self.updaters:
                 with _namespace_of(updater):
                     updater.verify_and_build_remote_objects()
@@ -843,12 +864,12 @@ class UpdateRunner:
 
                 # 2. Run every node of the plan.
                 try:
-                    return self._execute_nodes()
+                    return self._execute()
                 except RunPlanDiffersError:
                     # The API compared the plan with the registered edges and refused it.
                     self._rebuild_registered_dependencies()
                     self._prepare_run_graph()
-                    return self._execute_nodes()
+                    return self._execute()
 
         except TimeoutError as te:
             self.logger.error("The update process timed out.", error=te, exc_info=True)
@@ -876,6 +897,8 @@ def run_updaters(
     *,
     update_tree: bool = True,
     update_only_tree: bool = False,
+    node_job: str | None = None,
+    max_parallel_nodes: int = -1,
 ) -> list[UpdaterOutcome]:
     """
     Run several updaters as one invocation (ADR 0031).
@@ -899,11 +922,18 @@ def run_updaters(
         passed run.
     update_only_tree : bool, default=False
         If ``True``, update dependencies only: the heads of the joined graph are skipped.
+    node_job : str | None, default=None
+        The name of the repository's node Job. When given, every node runs in its own
+        run of that Job and independent nodes run at the same time (ADR 0032); an
+        outcome then carries no ``result``. Without it every node runs in this process.
+    max_parallel_nodes : int, default=-1
+        With ``node_job``, the most node Job runs at one time; ``-1`` is no limit.
     """
     with api_endpoint_scope():
         get_runtime_context()
         outcomes = UpdateRunner(
             list(updaters), update_tree=update_tree, update_only_tree=update_only_tree,
+            node_job=node_job, max_parallel_nodes=max_parallel_nodes,
         ).run()
     if any(outcome.state not in ("succeeded", "skipped") for outcome in outcomes):
         raise UpdatersFailedError(outcomes)
