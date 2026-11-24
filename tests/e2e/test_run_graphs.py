@@ -18,7 +18,14 @@ from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeI
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.models import UpdateDetails, UpdateInvocation, UpdateRun
+from metatables.api.backend.persistence.models import (
+    UpdateDependency,
+    UpdateDetails,
+    UpdateInvocation,
+    UpdateNode,
+    UpdateRun,
+    UpdateTableDependency,
+)
 from metatables.api.backend.persistence.updates import UpdateRepository
 from tests.catalog.test_migration import catalog, empty_catalog  # noqa: F401
 
@@ -222,6 +229,51 @@ def test_an_updater_passed_with_its_consumer_is_one_inner_node(graph_app):
     shared, _ = start(f, "shared", plan=saved_plan)
     assert graph(f, shared)["head_update_uids"] == [str(f.updates["first"])]
     assert len(saved_plan["nodes"]) == 2
+
+
+def _registered(f, name):
+    with Session(f.engine) as session:
+        upstream = set(session.scalars(select(UpdateDependency.upstream_update_uid).where(
+            UpdateDependency.update_uid == f.updates[name])))
+        inputs = set(session.scalars(select(UpdateTableDependency.upstream_table_uid).where(
+            UpdateTableDependency.update_uid == f.updates[name])))
+        return upstream, inputs, session.get(UpdateNode, f.updates[name]).ogm_dependencies_linked
+
+
+def test_admitting_a_plan_registers_its_edges(graph_app):
+    # The plan is what the code declares: admitting it makes the registered edges match,
+    # so a run sends no request per edge (MetaTables #162).
+    f = graph_app
+    plan = deepcopy(f.plan)
+    root = next(node for node in plan["nodes"] if node["update_uid"] == str(f.updates["root"]))
+    root.update(upstream_update_uids=[str(f.updates["first"])], input_table_uids=[])
+    plan["nodes"] = [node for node in plan["nodes"] if node["update_uid"] != str(f.updates["second"])]
+    shared, _ = start(f, "shared", plan=plan)
+    assert _registered(f, "root") == ({f.updates["first"]}, set(), True)
+    assert _registered(f, "first") == ({f.updates["shared"]}, set(), True)
+    finish(f, "shared", shared, close=True)
+    # A plan that would close a cycle is refused and changes nothing.
+    cyclic = deepcopy(plan)
+    node = next(node for node in cyclic["nodes"] if node["update_uid"] == str(f.updates["shared"]))
+    node["upstream_update_uids"] = [str(f.updates["root"])]
+    response = f.http.patch(f"/time-index-table-updates/{f.updates['root']}/set-start-of-execution/",
+                            json={"admission_uid": str(uuid4()), "graph_plan": cyclic})
+    assert response.status_code == 409, response.text
+    assert _registered(f, "shared") == (set(), set(), True)
+    assert _registered(f, "root") == ({f.updates["first"]}, set(), True)
+
+
+def test_get_or_create_finds_an_update_without_the_catalog_lock(graph_app, monkeypatch):
+    # Every run asks for its updates; finding one never waits for the catalog (MetaTables #162).
+    from metatables.api.backend.persistence import updates as persistence
+
+    f = graph_app
+    monkeypatch.setattr(persistence, "lock_catalog", lambda session: pytest.fail("locked to find an update"))
+    with Session(f.engine) as session:
+        update, created = UpdateRepository(session).get_or_create_update(
+            output_table_uid=f.tables["first"], update_hash="first", build_configuration={},
+            code_repository_branch_uid=None)
+    assert update.uid == f.updates["first"] and not created
 
 
 def test_invalid_admissions_roll_back_and_do_not_borrow_previous_states(graph_app):

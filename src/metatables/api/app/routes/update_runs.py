@@ -149,23 +149,17 @@ def start_execution(
         update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")
     ):
         raise HTTPException(status_code=404, detail="TimeIndexTableUpdate not found.")
-    inputs = set(session.scalars(select(UpdateTableDependency.upstream_table_uid).where(UpdateTableDependency.update_uid == update_uid)))
-    upstream = list(session.scalars(select(UpdateNode).join(UpdateDependency, UpdateDependency.upstream_update_uid == UpdateNode.uid).where(UpdateDependency.update_uid == update_uid)))
-    inputs.update(node.output_table_uid for node in upstream)
-    if payload.invocation_uid is None and any(not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.get_data") for uid in inputs):
-        raise HTTPException(404, "An update input is unavailable.")
+    # A plan or an open invocation checks the inputs itself, against the plan's edges.
+    if payload.invocation_uid is None and payload.graph_plan is None:
+        inputs = set(session.scalars(select(UpdateTableDependency.upstream_table_uid).where(UpdateTableDependency.update_uid == update_uid)))
+        upstream = list(session.scalars(select(UpdateNode).join(UpdateDependency, UpdateDependency.upstream_update_uid == UpdateNode.uid).where(UpdateDependency.update_uid == update_uid)))
+        inputs.update(node.output_table_uid for node in upstream)
+        if any(not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.get_data") for uid in inputs):
+            raise HTTPException(404, "An update input is unavailable.")
     table = session.get(TimeIndexTable, update.output_table_uid)
     if table is None:
         raise HTTPException(status_code=409, detail="Output time-index table is missing.")
     stats = table.index_stats if isinstance(table.index_stats, dict) else {}
-    upstream_uids = [
-        str(uid)
-        for uid in session.scalars(
-            select(UpdateDependency.upstream_update_uid)
-            .where(UpdateDependency.update_uid == update_uid)
-            .order_by(UpdateDependency.upstream_update_uid)
-        )
-    ]
     try:
         signature = run_graphs.fingerprint(update_uid, actor, payload.model_dump(mode="json"))
         run = session.scalar(select(UpdateRun).where(UpdateRun.admission_uid == payload.admission_uid)) if payload.admission_uid else None
@@ -190,6 +184,15 @@ def start_execution(
                 run_graphs.admit_node(session, actor, invocation, update_uid, run.trace_id)
             if invocation is not None:
                 run_graphs.link_run(invocation, run)
+        # Read after admission: a plan registers its edges (MetaTables #162).
+        upstream_uids = [
+            str(uid)
+            for uid in session.scalars(
+                select(UpdateDependency.upstream_update_uid)
+                .where(UpdateDependency.update_uid == update_uid)
+                .order_by(UpdateDependency.upstream_update_uid)
+            )
+        ]
         session.commit()
     except UpdateExecutionActive as exc:
         # The dependent run waits for the holding run instead of failing (MetaTables #148).
@@ -197,9 +200,6 @@ def start_execution(
         raise HTTPException(status_code=409, detail={
             "code": exc.code, "message": str(exc),
             "execution_run_uid": str(exc.run_uid) if exc.run_uid else None}) from exc
-    except run_graphs.RunPlanDiffers as exc:
-        session.rollback()
-        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
     except CatalogInvariantError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc

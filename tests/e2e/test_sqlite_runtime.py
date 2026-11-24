@@ -418,7 +418,8 @@ def test_real_tutorial(api_runtime):
     if api_runtime.kind == "sqlite":
         original_source = context.data_source["uid"]
         api_runtime.restart(branch="another-unregistered-branch")
-        current = get_runtime_context()
+        # The kept descriptor stays valid for the unchanged DataSource; asking shows the branch.
+        current = get_runtime_context(refresh=True)
         assert current.git_source != context.git_source
         assert current.data_source["uid"] == original_source
         assert len(MetaTable.filter(identifier=Asset.__metatable_identifier__)) == 1

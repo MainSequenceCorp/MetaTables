@@ -439,7 +439,8 @@ class BaseTimeIndexTableUpdateManager:
 
         self._table_update_future: Future | None = None
         self._table_update_cached: Any | None = None
-        self._table_update_lock = threading.Lock()
+        # Re-entrant: the first read of the update starts its lookup under this lock.
+        self._table_update_lock = threading.RLock()
         # Statistics the last insert answered, read once by the run (MetaTables #154).
         self.last_write_statistics: Any | None = None
         self.output_table: type[PlatformTimeIndexMetaTable] = self._validate_output_table(
@@ -502,9 +503,6 @@ class BaseTimeIndexTableUpdateManager:
         kwargs[self.UPDATE_CREATE_OUTPUT_LOOKUP] = self.output_table.get_meta_table_uid()
         return kwargs
 
-    def _should_refresh_update_when_remote_exists(self) -> bool:
-        return True
-
     @property
     def metadata(self) -> Any | None:
         return self.output_metadata
@@ -519,10 +517,17 @@ class BaseTimeIndexTableUpdateManager:
         return getattr(table_update, "build_configuration", None)
 
     def synchronize_table_update(self, table_update: Any | None) -> None:
+        """Use ``table_update``, or forget the update so its first use reads it.
+
+        Nothing is read here: a run registers its updates with one request each, and
+        an updater that only reads its table never needs its update (MetaTables #162).
+        """
         if table_update is not None:
             self.set_table_update(table_update)
         else:
-            self.set_table_update_lazy(force_registry=True, include_relations_detail=True)
+            with self._table_update_lock:
+                self._table_update_cached = None
+                self._table_update_future = None
 
     def set_table_update(self, table_update: Any) -> None:
         self._table_update_cached = table_update
@@ -588,32 +593,8 @@ class BaseTimeIndexTableUpdateManager:
         )
         thread.start()
 
-    def connect_update_dependency(self, dependency: Any) -> None:
-        dependency_uid = getattr(dependency.table_update, "uid", None)
-        if dependency_uid in (None, ""):
-            raise ValueError("Upstream TimeIndexTableUpdate must have a uid.")
-        self.table_update.connect_update_dependency(
-            upstream_update_uid=str(dependency_uid),
-        )
-
-    def connect_table_dependency(self, dependency: Any) -> None:
-        self.table_update.connect_table_dependency(
-            time_index_meta_table_uid=dependency.output_table_uid,
-        )
-
     def get_all_dependencies_update_priority(self) -> pd.DataFrame:
         return self.table_update.get_all_dependencies_update_priority()
-
-    def clear_dependencies(self) -> Any:
-        result = self.table_update.clear_dependencies()
-        self.set_table_update_lazy(force_registry=True, include_relations_detail=True)
-        return result
-
-    def set_ogm_dependencies_unlinked(self) -> None:
-        self.set_table_update(self.table_update.patch(ogm_dependencies_linked=False))
-
-    def set_ogm_dependencies_linked(self) -> None:
-        self.set_table_update(self.table_update.patch(ogm_dependencies_linked=True))
 
     @property
     def update_details(self) -> Any | None:
@@ -634,39 +615,21 @@ class BaseTimeIndexTableUpdateManager:
         self,
         local_configuration: dict,
     ) -> None:
+        """Find or register this update with one request (MetaTables #162).
+
+        ``get-or-create`` answers the update whether it exists or not. A lookup already
+        sent and not yet read is used instead when it found the update.
+        """
         validate_canonical_configuration(local_configuration)
-        # A lookup this manager started and nobody has read yet is already fresh, so a
-        # run right after construction reads its update once (MetaTables #154).
-        unread_lookup = self._table_update_cached is None and self._table_update_future is not None
-        if self._should_refresh_update_when_remote_exists() and not unread_lookup:
-            self.set_table_update_lazy(force_registry=True, include_relations_detail=True)
-
-        self._ensure_table_update_exists(
-            local_configuration=local_configuration,
-        )
-
-    def _ensure_table_update_exists(
-        self,
-        local_configuration: dict,
-    ) -> None:
-        local_build_configuration = None
-        if self.table_update is not None:
-            local_build_configuration = self.local_build_configuration
-        if local_build_configuration is None:
-            logger.debug(f"table_update {self.update_hash} does not exist creating")
-            local_update = self.UPDATE_CLASS.get_or_none(
-                **self._build_update_get_or_none_kwargs(include_relations_detail=False)
+        with self._table_update_lock:
+            unread_lookup = self._table_update_cached is None and self._table_update_future is not None
+        if unread_lookup and self.table_update is not None:
+            return
+        self.set_table_update(
+            self.UPDATE_CLASS.get_or_create(
+                **self._build_update_get_or_create_kwargs(local_configuration=local_configuration)
             )
-            if local_update is None:
-                table_update = self.UPDATE_CLASS.get_or_create(
-                    **self._build_update_get_or_create_kwargs(
-                        local_configuration=local_configuration,
-                    ),
-                )
-            else:
-                table_update = local_update
-
-            self.set_table_update(table_update=table_update)
+        )
 
     def build_update_details(self, source_class_name: str) -> None:
         if self.UPDATE_DETAILS_CLASS is None:
@@ -755,9 +718,6 @@ class BaseTimeIndexTableUpdateManager:
 
     def get_update_statistics_for_table(self) -> UpdateStatistics:
         return self.output_metadata.get_data_updates()
-
-    def is_local_relation_tree_set(self) -> bool:
-        return self.table_update.ogm_dependencies_linked
 
 
 class TimeIndexTableUpdateManager(BaseTimeIndexTableUpdateManager):

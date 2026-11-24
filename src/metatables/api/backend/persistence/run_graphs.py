@@ -22,6 +22,7 @@ from metatables.api.backend.persistence.models import (
     UpdateTableDependency,
     utc_now,
 )
+from metatables.api.backend.persistence.updates import UpdateRepository
 
 MAX_NODES = 500
 MAX_EDGES = 2000
@@ -39,15 +40,6 @@ def updater_label(update):
     path = update.build_configuration.get("table_updater_class_import_path", {})
     label = path.get("qualname") if isinstance(path, dict) else None
     return label if isinstance(label, str) else update.update_hash
-
-
-class RunPlanDiffers(CatalogInvariantError):
-    """The run's plan names other dependencies than the registered ones (MetaTables #154).
-
-    A runner that skipped reading its registered dependencies rebuilds them and retries.
-    """
-
-    code = "run_plan_differs"
 
 
 def _require(condition, message, error=CatalogInvariantError):
@@ -72,8 +64,45 @@ def _ordered_nodes(nodes, edges):
     return ordered
 
 
+def _register_edges(session, actor, updates, upstream, inputs):
+    """Make each plan node's registered dependencies the ones the plan declares (MetaTables #162).
+
+    The plan is what the updaters' code declares, so admitting it registers its edges:
+    a run sends no request per edge. Only a node whose edges differ is rewritten. A new
+    edge to another updater needs the right to operate that updater too, as connecting
+    one by itself does, and the result must stay acyclic.
+    """
+    rows = {uid: (set(), set()) for uid in updates}
+    keys = [UUID(uid) for uid in updates]
+    for row in session.scalars(select(UpdateDependency).where(UpdateDependency.update_uid.in_(keys))):
+        rows[str(row.update_uid)][0].add(str(row.upstream_update_uid))
+    for row in session.scalars(select(UpdateTableDependency).where(UpdateTableDependency.update_uid.in_(keys))):
+        rows[str(row.update_uid)][1].add(str(row.upstream_table_uid))
+    changed = [uid for uid in sorted(updates) if rows[uid] != (upstream[uid], inputs[uid])]
+    grants = GrantRepository(session)
+    for uid in changed:
+        for parent in upstream[uid] - rows[uid][0]:
+            producer = session.get(UpdateNode, UUID(parent))
+            _require(producer is not None and grants.may_access_table(
+                table_uid=producer.output_table_uid, actor=actor, action="tables.operate_updaters"),
+                "Run input producer is unavailable")
+    repository = UpdateRepository(session)
+    # Every changed node loses its old edges before any new one is added, so an edge
+    # being removed never makes a new one look like a cycle.
+    for uid in changed:
+        repository.clear_dependencies(update_uid=UUID(uid))
+    for uid in changed:
+        for parent in sorted(upstream[uid]):
+            repository.add_upstream_update(update_uid=UUID(uid), upstream_uid=UUID(parent))
+        for table_uid in sorted(inputs[uid]):
+            repository.add_upstream_table(update_uid=UUID(uid), table_uid=UUID(table_uid))
+    for update in updates.values():
+        update.ogm_dependencies_linked = True
+    session.flush()
+
+
 def build_snapshot(session, actor, plan):
-    """Validate a run plan against the catalog and return the graph to save.
+    """Register a run plan's dependencies and return the graph to save.
 
     The plan is the union of the graphs of the updaters the caller passed. Its heads are
     the nodes no other node of the plan depends on.
@@ -83,21 +112,16 @@ def build_snapshot(session, actor, plan):
     uids = [UUID(uid) for uid in declared]
     updates = {str(row.uid): row for row in session.scalars(select(UpdateNode).where(UpdateNode.uid.in_(uids)))}
     _require(len(updates) == len(declared), "Run plan contains unavailable updates")
-    dependency_rows = list(session.scalars(select(UpdateDependency).where(UpdateDependency.update_uid.in_(uids))))
-    input_rows = list(session.scalars(select(UpdateTableDependency).where(UpdateTableDependency.update_uid.in_(uids))))
-    upstream = {uid: set() for uid in declared}
-    inputs = {uid: set() for uid in declared}
-    for row in dependency_rows:
-        upstream[str(row.update_uid)].add(str(row.upstream_update_uid))
-    for row in input_rows:
-        inputs[str(row.update_uid)].add(str(row.upstream_table_uid))
+    grants = GrantRepository(session)
+    upstream = {uid: set(node["upstream_update_uids"]) for uid, node in declared.items()}
+    inputs = {uid: set(node["input_table_uids"]) for uid, node in declared.items()}
     for uid, node in declared.items():
-        _require(set(node["upstream_update_uids"]) == upstream[uid] and
-                 set(node["input_table_uids"]) == inputs[uid], "Run plan differs from registered dependencies",
-                 RunPlanDiffers)
         _require(node["update_hash"] == updates[uid].update_hash, "Run plan updater hash differs")
+        _require(grants.may_access_table(table_uid=updates[uid].output_table_uid, actor=actor,
+                                         action="tables.operate_updaters"), "Run updater is unavailable")
         if plan["update_tree"]:
             _require(upstream[uid] <= declared.keys(), "Run plan omits an executable dependency")
+    _register_edges(session, actor, updates, upstream, inputs)
     # With dependencies disabled only the updaters passed run. A producer that was not
     # passed is shown as the table it writes, not as a node.
     outside = {parent for parents in upstream.values() for parent in parents} - declared.keys()
@@ -110,7 +134,6 @@ def build_snapshot(session, actor, plan):
     tables = {str(row.uid): (row, namespaces[row.uid])
               for row in session.scalars(select(MetaTable).where(MetaTable.uid.in_(table_uids)))}
     _require(len(tables) == len(table_uids), "Run plan contains unavailable tables")
-    grants = GrantRepository(session)
     for uid in table_uids:
         _require(grants.may_access_table(table_uid=uid, actor=actor, action="tables.get_data"), "Run input is unavailable")
     nodes, edges = [], []
@@ -119,8 +142,6 @@ def build_snapshot(session, actor, plan):
                       "kind": "time_index_table" if table.kind == "time_index" else "table",
                       "label": table.physical_table_name or table.identifier or uid, "namespaces": table_namespaces})
     for uid, update in sorted(updates.items()):
-        _require(grants.may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters"),
-                 "Run updater is unavailable")
         nodes.append({"id": f"update:{uid}", "uid": uid, "kind": "update", "label": updater_label(update),
                       "update_hash": update.update_hash, "output_table_uid": str(update.output_table_uid),
                       "namespaces": tables[str(update.output_table_uid)][1]})

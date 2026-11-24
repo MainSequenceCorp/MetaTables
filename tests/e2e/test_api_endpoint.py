@@ -612,15 +612,21 @@ def test_any_answer_that_can_mean_a_runtime_change_drops_the_descriptor(platform
     assert sent.count('GET /api/runtime-context/') == 2
 
 
-def test_a_loopback_development_api_is_asked_every_time(monkeypatch):
+def test_a_loopback_development_api_is_kept_until_it_refuses(monkeypatch):
+    # Settings, a branch switch or a local reset change the runtime at the same
+    # address; the API refuses the stale descriptor and the next operation asks.
     from metatables.client.runtime_context import get_runtime_context
 
     monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18473')
     monkeypatch.setenv('METATABLES_LOCAL_TOKEN', 't' * 48)
-    sent = _api_answers(monkeypatch, lambda method, path: (200, DESCRIPTOR))
+    sent = _api_answers(monkeypatch, lambda method, path: (
+        (200, DESCRIPTOR) if path == '/runtime-context/' else (409, {"detail": "changed"})))
     get_runtime_context()
     get_runtime_context()
-    assert sent == ['GET /runtime-context/'] * 2
+    assert sent == ['GET /runtime-context/']
+    MetaTable.build_session().get(MetaTable.get_object_url() + '/')
+    get_runtime_context()
+    assert sent.count('GET /runtime-context/') == 2
 
 
 def test_compiler_discovers_the_environment_api_and_its_source_without_configuration(platform, monkeypatch):

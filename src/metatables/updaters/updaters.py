@@ -550,52 +550,6 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
             local_configuration=self.local_initial_configuration,
         )
 
-    def set_relation_tree(
-        self,
-        *,
-        force_rebuild: bool = False,
-        _visited_update_uids: set[str] | None = None,
-    ):
-        """Persist declared updater and table dependency relationships."""
-
-        if self.update_manager.table_update is None:
-            self.verify_and_build_remote_objects()  #
-        table_update_uid = str(getattr(self.update_manager.table_update, "uid", ""))
-        if _visited_update_uids is None:
-            _visited_update_uids = set()
-        if table_update_uid:
-            if table_update_uid in _visited_update_uids:
-                return
-            _visited_update_uids.add(table_update_uid)
-
-        if force_rebuild:
-            self.update_manager.clear_dependencies()
-            self.depth_df = pd.DataFrame()
-            self.dependencies_df = None
-        elif self.update_manager.is_local_relation_tree_set():
-            return
-        declared_dependencies = self.dependencies() or {}
-
-        for name, dependency in declared_dependencies.items():
-            self.logger.debug(f"Connecting dependency '{name}'...")
-
-            if isinstance(dependency, TimeIndexTableUpdater):
-                dependency.verify_and_build_remote_objects()
-                self.update_manager.connect_update_dependency(dependency)
-                dependency.set_relation_tree(
-                    force_rebuild=force_rebuild,
-                    _visited_update_uids=_visited_update_uids,
-                )
-            elif isinstance(dependency, TimeIndexTableRef):
-                self.update_manager.connect_table_dependency(dependency)
-            else:
-                raise TypeError(
-                    f"Dependency {name!r} must be TimeIndexTableUpdater or "
-                    f"TimeIndexTableRef; got {type(dependency).__name__}."
-                )
-
-        self.update_manager.set_ogm_dependencies_linked()
-
     def set_dependencies_df(self):
         depth_df = self.update_manager.get_all_dependencies_update_priority()
         self.depth_df = depth_df

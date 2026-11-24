@@ -181,12 +181,15 @@ admitted from the invocation's starter or from the user it named, with the match
 invocation: its starter sends the close request when nothing is left to run.
 
 A run sends one start and one end per node and nothing else for the graph. A run of
-an updater with no dependencies makes four requests: it reads its update, starts,
-inserts and ends. No run reads its registered dependencies to compare them: the start
-refuses a plan that differs from them with HTTP 409
-`{"code": "run_plan_differs", ...}`, and the run rebuilds them and starts again. The
-last chunk of an insert carries the writer's progress (`update_statistics`), merges it
-into the table's statistics and answers them, so the run reads no statistics of its own. Dependency completion is awaited before
+an updater with no dependencies makes four requests: it finds its update with
+`get-or-create`, starts, inserts and ends. A run finds or registers each update with
+one `get-or-create`, which takes the catalog lock only to create one. Admitting the
+plan registers its edges where they differ from the registered ones, so a run sends no
+request per edge; a new edge to another updater needs the right to operate it, and the
+graph must stay acyclic. The last chunk of an insert carries the writer's progress
+(`update_statistics`), merges it into the table's statistics and answers them, so the
+run reads no statistics of its own, and a node reads none of a dependency that ran in
+the same invocation. Dependency completion is awaited before
 starting its consumers. Low-level start calls without a plan preserve their
 existing individual-run behavior and have no captured graph.
 

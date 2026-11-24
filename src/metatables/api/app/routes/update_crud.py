@@ -329,9 +329,6 @@ def open_invocation(payload: OpenInvocationRequest, actor: TrustedActorFacts = D
                 session, actor, snapshot, trace_id=payload.trace_id, job_run_uid=payload.job_run_uid,
                 uid=payload.invocation_uid, node_runner_user_uid=payload.node_runner_user_uid)
         session.commit()
-    except run_graphs.RunPlanDiffers as exc:
-        session.rollback()
-        raise HTTPException(409, {'code': exc.code, 'message': str(exc)}) from exc
     except CatalogInvariantError as exc:
         session.rollback()
         raise HTTPException(409, str(exc)) from exc

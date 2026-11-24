@@ -159,6 +159,15 @@ Three details follow from the union:
   and answers `run_plan_differs`. The runner then rebuilds the registered edges and
   retries once, which is what a node with no dependencies has done since #154. The
   per-head read goes away.
+
+  Amended 2026-11-24 (MetaTables #162): admitting the plan registers its edges instead
+  of comparing them, so `run_plan_differs` and the rebuild are gone. The plan is what
+  the code declares, and the runner rebuilt the edges from it on every mismatch anyway.
+  A run therefore sends no request per edge or per node to link them: it finds or
+  registers each update with one `get-or-create`, which takes the catalog lock only to
+  create one. A node gives each dependency that ran in the same invocation the
+  statistics that dependency's start or insert answered, and reads `get-stats` only for
+  a dependency it did not run.
 - **Namespaces.** `run()` activates the head's `hash_namespace` for the whole run. Each
   updater carries its own, so the runner activates a node's namespace around that node's
   `dependencies()` calls.
@@ -180,7 +189,9 @@ The run keeps its two requests per node and adds none.
 
 - **Admission.** `build_snapshot` keeps its checks on every node: registered edges,
   updater hash, a closed and acyclic plan, the limits, and the caller's access to every
-  table. It derives the heads from the plan. The checks "the plan contains its root" and
+  table. Since #162 it registers the plan's edges where they differ instead of refusing
+  them: a new edge to another updater needs the right to operate it, as connecting one
+  alone does, and the result must stay acyclic. It derives the heads from the plan. The checks "the plan contains its root" and
   "no unrelated updates" go: every node of a closed acyclic plan leads to a head.
 - **Later starts.** `admit_dependency` becomes the admission of any node, with the same
   conditions: the invocation is open, the actor and execution UUID are the invocation's,
