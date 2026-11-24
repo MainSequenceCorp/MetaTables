@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from metatables.client.endpoint import (
     ApiEndpoint,
@@ -34,7 +36,30 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_after_fork)
 
 
-@pin_api_endpoint
+# The runtimes `use_runtime_context` set, innermost last; every thread sees them (#160).
+_used: list[RuntimeContext] = []
+
+
+@contextmanager
+def use_runtime_context(context: RuntimeContext) -> Iterator[RuntimeContext]:
+    """Make every client lookup of the runtime answer ``context`` while the block runs.
+
+    For tests that give the client a runtime of their own, such as an offline API.
+    Inside the block no lookup asks an API, and every thread of the process sees
+    ``context``, as a patched module would. Blocks nest: the innermost one answers.
+    """
+    if not isinstance(context, RuntimeContext):
+        raise TypeError("use_runtime_context() takes a RuntimeContext.")
+    with _lock:
+        _used.append(context)
+    try:
+        yield context
+    finally:
+        with _lock:
+            # By identity: two blocks may use equal runtimes.
+            del _used[max(i for i, used in enumerate(_used) if used is context)]
+
+
 def get_runtime_context(*, refresh: bool = False) -> RuntimeContext:
     """The selected API's runtime descriptor: its DataSource, SQL dialect and transfer limits.
 
@@ -46,8 +71,16 @@ def get_runtime_context(*, refresh: bool = False) -> RuntimeContext:
     asks again. ``refresh`` asks now. A loopback development API is asked every
     time: Settings, a branch switch or a local reset change its runtime without
     changing its URL. A new endpoint, an endpoint reset and a forked process start
-    empty.
+    empty. Inside ``use_runtime_context`` it answers that block's runtime.
     """
+    with _lock:
+        if _used:
+            return _used[-1]
+    return _selected_runtime_context(refresh=refresh)
+
+
+@pin_api_endpoint
+def _selected_runtime_context(*, refresh: bool) -> RuntimeContext:
     endpoint = resolve_api_endpoint()
     kept = endpoint.release_uid is not None
     if kept and not refresh:
