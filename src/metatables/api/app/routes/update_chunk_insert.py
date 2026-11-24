@@ -23,6 +23,7 @@ from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_introspection import data_source_provider
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
+    TimeIndexConstraintError,
     TimeIndexWriteError,
     TimeIndexWriteOutcomeUnknown,
     TimeIndexWriteSnapshot,
@@ -203,6 +204,11 @@ def insert_data_into_table(
         finish(session, payload.chunk_key, "reconciliation_required")
         session.commit()
         raise HTTPException(status_code=503, detail=exc.code) from exc
+    except TimeIndexConstraintError as exc:
+        session.rollback()
+        finish(session, payload.chunk_key, "failed")
+        session.commit()
+        raise HTTPException(status_code=409, detail=exc.detail()) from exc
     except TimeIndexWriteError as exc:
         session.rollback()
         finish(session, payload.chunk_key, "failed")

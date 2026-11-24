@@ -9,7 +9,7 @@ from alembic import command
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 from sqlalchemy import create_engine, inspect
 
-from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.backends.contracts import SQLExecutionError, TimeIndexConstraintError
 
 
 def execute_fixture_sql(*, source, sql_text, operation="select", **kwargs):
@@ -81,11 +81,26 @@ def test_serialized_writers_and_failed_replacement_preserve_existing_rows(sqlite
     before = execute_fixture_sql(source=source, sql_text=query)["rows"]
     assert len(before) == 1 and before[0]["time_index"].endswith("123456+00:00")
     # NOT NULL fails after overlap deletion; the physical transaction restores it.
-    with pytest.raises(TimeIndexWriteError):
+    with pytest.raises(TimeIndexConstraintError) as refused:
         write(None)
+    assert (refused.value.kind, refused.value.columns) == ("not_null", ("adjusted_close",))
     assert execute_fixture_sql(source=source, sql_text=query)["rows"] == before
-    with pytest.raises(TimeIndexWriteError):
+    # SQLite names no foreign key or value; the write finds both (#157).
+    (key,) = inspect(engine).get_foreign_keys(DailyClose.__tablename__)
+    with pytest.raises(TimeIndexConstraintError) as refused:
         write(10, "UNKNOWN")
+    assert refused.value.detail() == {
+        "code": "time_index_constraint_violation",
+        "kind": "foreign_key",
+        "constraint": key["name"],
+        "columns": ["symbol"],
+        "value": "UNKNOWN",
+        "message": (
+            "symbol = 'UNKNOWN' has no row in the table that foreign key "
+            f"{key['name']} references."
+        ),
+    }
+    assert execute_fixture_sql(source=source, sql_text=query)["rows"] == before
     with pytest.raises(TimeIndexWriteError):
         write_postgresql_time_index_chunk(
             source=source,

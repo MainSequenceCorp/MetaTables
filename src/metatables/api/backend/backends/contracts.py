@@ -261,6 +261,41 @@ class TimeIndexWriteOutcomeUnknown(TimeIndexWriteError):
         super().__init__("time_index_write_outcome_unknown")
 
 
+class TimeIndexConstraintError(TimeIndexWriteError):
+    """A constraint of the written table refused a row; nothing of the chunk was written.
+
+    ``kind`` is foreign_key, unique, not_null, check or exclusion. The constraint's
+    name, its columns and the refused value are set when the database tells them.
+    """
+
+    MESSAGES = {
+        "foreign_key": "has no row in the table that foreign key {constraint} references",
+        "unique": "is already a row of the table, or twice in the chunk ({constraint})",
+        "not_null": "cannot be null",
+        "check": "breaks check constraint {constraint}",
+        "exclusion": "conflicts with a row under exclusion constraint {constraint}",
+    }
+
+    def __init__(self, kind, constraint=None, columns=(), value=None):
+        self.kind, self.constraint = kind, constraint
+        self.columns, self.value = tuple(columns), value
+        super().__init__("time_index_constraint_violation")
+
+    @property
+    def message(self) -> str:
+        subject = ", ".join(self.columns) or "A row"
+        if self.value is not None:
+            subject += f" = {self.value!r}" if not isinstance(self.value, list) else f" = {tuple(self.value)!r}"
+        reason = self.MESSAGES[self.kind].format(constraint=self.constraint or "(unnamed)")
+        return f"{subject} {reason}."
+
+    def detail(self) -> dict:
+        return {
+            "code": self.code, "kind": self.kind, "constraint": self.constraint,
+            "columns": list(self.columns), "value": self.value, "message": self.message,
+        }
+
+
 @dataclass(frozen=True)
 class TimeIndexWriteSnapshot:
     inserted_count: int

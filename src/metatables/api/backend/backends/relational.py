@@ -722,6 +722,23 @@ class RelationalTables(RelationTables):
             )
         return stats or {"_GLOBAL_": {"min": None, "max": None}, "index_progress": {}, "index_min": {}}
 
+    @staticmethod
+    def constraint_violation(connection, table, records, exc):
+        """The constraint that refused an insert, from the driver's message (#157)."""
+        from metatables.api.backend.backends.constraint_violations import (
+            message_violation,
+            sqlalchemy_reference_violation,
+        )
+
+        violation = message_violation(str(exc.orig))
+        if violation is not None and violation.kind == "foreign_key":
+            # MySQL and SQL Server keep the transaction after a refused statement.
+            try:
+                violation = sqlalchemy_reference_violation(connection, table, records, violation)
+            except SQLAlchemyError:
+                pass  # The kind is still known; the value stays unknown.
+        return violation
+
     def write_chunk(
         self,
         *,
@@ -795,7 +812,13 @@ class RelationalTables(RelationTables):
                             table.c[time_index_name] <= high,
                         )
                     )
-            connection.execute(sa.insert(table), adapted)
+            try:
+                connection.execute(sa.insert(table), adapted)
+            except sa.exc.IntegrityError as exc:
+                violation = self.constraint_violation(connection, table, adapted, exc)
+                if violation is None:
+                    raise
+                raise violation from exc
             stats = self.extrema(
                 connection, table, time_index_name, identity_dimensions,
                 column_types=column_types,

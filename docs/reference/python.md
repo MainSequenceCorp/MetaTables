@@ -97,6 +97,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `TimeIndexedProfileDoesNotExist` | `metatables.models.base` | class |
 | `TracerInstrumentator` | `mainsequence.instrumentation.utils` | class |
 | `TransferConflictError` | `metatables.contracts.transfer` | class |
+| `TransferConstraintError` | `metatables.contracts.transfer` | class |
 | `TransferDeadlineError` | `metatables.contracts.transfer` | class |
 | `TransferLimitError` | `metatables.contracts.transfer` | class |
 | `TransferOutcomeUnknown` | `metatables.contracts.transfer` | class |

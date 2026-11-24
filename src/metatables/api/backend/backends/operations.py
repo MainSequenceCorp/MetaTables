@@ -16,6 +16,7 @@ from metatables.api.backend.backends.contracts import (
     PhysicalTableError,
     PhysicalTableOutcomeUnknown,
     SQLExecutionError,
+    TimeIndexConstraintError,
     TimeIndexDeleteError,
     TimeIndexDeleteOutcomeUnknown,
     TimeIndexDeleteSnapshot,
