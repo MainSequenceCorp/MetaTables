@@ -91,6 +91,15 @@ A module with no importer when it is reached is deleted, not moved.
   `publish_development_client`, `clear_development_client`, `server_file`,
   `local_storage_root`, `process_lock`.
 
+Applications showed later that they need these too (issue 160, from ms-markets):
+
+- dtype tokens: `DATE`, `TIMESTAMP_TZ`, `LOCAL_DATETIME_NAIVE`, `STRING`, `UUID_TOKEN`,
+  `JSON`, `JSONB`, `BOOL`, `INT16`, `INT32`, `INT64`, `FLOAT32`, `FLOAT64`, `NUMERIC`,
+  and `sqlalchemy_type_to_token`, which maps a column type to its token;
+- tests: `use_runtime_context(context)`, a context manager that every lookup of the
+  runtime answers with `context`, so a test sets the client's runtime without
+  patching a package module.
+
 Names that start with an underscore are not exported. Two applications import one each
 in a test (`_payload_json`, `_resolve_namespaces`); those tests change. Any other
 internal name an application imports today is exported only if that application shows

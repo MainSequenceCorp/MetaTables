@@ -855,7 +855,7 @@ mcp = [
 
 [[package]]
 name = "mainsequence-metatable"
-version = "0.1.81"
+version = "0.1.82"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

@@ -119,6 +119,11 @@ if not (
 local_source_uid = source["uid"]
 ```
 
+A test that serves its own runtime, such as an offline API over a temporary database,
+sets it with `use_runtime_context(context)` from `metatables`: inside the block every
+client lookup answers that `RuntimeContext` and asks no API. Do not patch
+`get_runtime_context` in a MetaTables module; the client looks it up in several.
+
 Resolve each test output in that runtime and check its DataSource UID against
 `local_source_uid`. Keep fixtures, migration providers and writable dependencies
 there too. Local mode does not isolate unrelated HTTP calls, external connections,
