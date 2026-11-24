@@ -39,7 +39,7 @@ def reused_connections_stay_in_their_test():
 
 @pytest.fixture(autouse=True)
 def kept_runtime_descriptors_stay_in_their_test():
-    """A hosted API's runtime descriptor never reaches the next test (MetaTables #106)."""
+    """A kept runtime descriptor never reaches the next test (MetaTables #106)."""
     yield
     module = sys.modules.get("metatables.client.runtime_context")
     forget = getattr(module, "forget_runtime_context", None)

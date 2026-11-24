@@ -230,8 +230,13 @@ endpoint reset and a fork start empty. A hosted runtime changes only when the AP
 is redeployed, and the API checks every operation's DataSource and dialect, so a
 kept descriptor that went stale is refused, never used. Any 409, 413, 422 or 503
 answer drops it, and the next operation asks again; application migrations always
-ask. A loopback development API is still asked every time, because Settings, branch
-switches and local resets change its runtime at the same address.
+ask.
+
+Amended 2026-11-24: a loopback development API's descriptor is kept the same way.
+Settings, branch switches and local resets can change its runtime at the same
+address, but the local API checks every operation's DataSource and dialect too, so
+the first operation after such a change is refused and the next one asks again.
+Asking before every operation doubled a local run's requests.
 
 ## Ownership and consequences
 

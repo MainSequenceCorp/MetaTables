@@ -55,9 +55,7 @@ def test_a_run_with_no_dependencies_makes_four_requests(api_runtime, application
 
     def record(session, method, url, *args, **kwargs):
         path = urlsplit(url).path
-        # A loopback API's runtime context is read for every operation by design; a
-        # hosted API's is kept for the process (runtime_context.get_runtime_context).
-        if url.startswith(api_runtime.url) and path != "/runtime-context/":
+        if url.startswith(api_runtime.url):
             sent.append(f"{method} {path}")
         return send(session, method, url, *args, **kwargs)
 

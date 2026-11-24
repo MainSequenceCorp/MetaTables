@@ -15,7 +15,12 @@ from mainsequence.client.exceptions import ConflictError
 from mainsequence.client.utils import make_request, serialize_to_json
 
 from metatables.client.endpoint import get_api_url, pin_api_endpoint, resolve_api_endpoint
-from metatables.client.transport import api_loaders, data_request, release_session
+from metatables.client.transport import (
+    api_loaders,
+    data_request,
+    note_runtime_signal,
+    release_session,
+)
 
 if TYPE_CHECKING:
     from metatables.models.data_source import DataSource
@@ -59,6 +64,10 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
                 # Keep the local secret out of the SDK's shared platform session.
                 local_session = requests.Session()
                 local_session.headers["X-MetaTables-Local-Token"] = token
+                # A refusal drops the kept runtime here too: a local runtime changes at
+                # the same address (Settings, a branch switch, a reset).
+                local_session.hooks["response"].append(
+                    lambda response, *args, **kwargs: note_runtime_signal(response))
                 return local_session
         if resolve_api_endpoint().release_uid is not None:
             return release_session()
