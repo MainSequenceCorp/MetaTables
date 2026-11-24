@@ -97,6 +97,8 @@
     "TransferRetryExhausted",
     "UpdateBatchResponse",
     "UpdateStatistics",
+    "UpdaterOutcome",
+    "UpdatersFailedError",
     "alembic_config_for_provider",
     "api_endpoint_scope",
     "apply_mainsequence_migration_role",
@@ -135,6 +137,7 @@
     "resolve_alembic_revision_metadata",
     "resolve_api_endpoint",
     "resolve_metatable_identifier",
+    "run_updaters",
     "running_server",
     "schema_check_constraint_name",
     "schema_foreign_key_name",
@@ -1093,6 +1096,23 @@
     },
     {
       "model": "TableUpdateRun",
+      "method": "close_invocation",
+      "status": "tested",
+      "note": "Ends an invocation whose runner stopped with nodes left that will not run; only its starter may (ADR 0031).",
+      "routes": [
+        {
+          "method": "PATCH",
+          "path": "/update-invocations/{invocation_uid}/close/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_run_updaters.py::test_a_run_that_stops_with_nodes_left_closes_its_invocation",
+        "tests/e2e/test_run_graphs.py::test_the_starter_closes_an_invocation_its_runner_left_open"
+      ],
+      "defined_by": "TableUpdateRun"
+    },
+    {
+      "model": "TableUpdateRun",
       "method": "create",
       "defined_by": "BaseObjectOrm",
       "status": "implemented",
@@ -1201,6 +1221,22 @@
     },
     {
       "model": "TableUpdateRun",
+      "method": "get_invocation_graph",
+      "status": "tested",
+      "note": "Reads an invocation's whole saved graph and node states by the invocation's uid, with no run selected (ADR 0031).",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/update-invocations/{invocation_uid}/graph/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_in_client_and_reuses_the_selected_runtime"
+      ],
+      "defined_by": "TableUpdateRun"
+    },
+    {
+      "model": "TableUpdateRun",
       "method": "get_logs",
       "status": "tested",
       "note": "Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate.",
@@ -1253,6 +1289,22 @@
     },
     {
       "model": "TableUpdateRun",
+      "method": "list_invocations",
+      "status": "tested",
+      "note": "Lists invocations newest first, each with its heads; filters by head updater, outcome and start time (ADR 0031).",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/update-invocations/"
+        }
+      ],
+      "tests": [
+        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_in_client_and_reuses_the_selected_runtime"
+      ],
+      "defined_by": "TableUpdateRun"
+    },
+    {
+      "model": "TableUpdateRun",
       "method": "patch",
       "defined_by": "BaseObjectOrm",
       "status": "unsupported",
@@ -1286,22 +1338,6 @@
       "note": "Transport, serialization, or model lifecycle helper; not a separate API operation.",
       "routes": [],
       "tests": []
-    },
-    {
-      "model": "TableUpdateRun",
-      "method": "set_node_state",
-      "status": "tested",
-      "note": "Reports calculation start or an explicit skipped outcome for an admitted run node.",
-      "routes": [
-        {
-          "method": "PATCH",
-          "path": "/table-update-runs/{run_uid}/node-state/"
-        }
-      ],
-      "tests": [
-        "tests/e2e/test_sqlite_runtime.py::test_example_setup_migrates_in_client_and_reuses_the_selected_runtime"
-      ],
-      "defined_by": "TableUpdateRun"
     },
     {
       "model": "TimeIndexMetaTable",

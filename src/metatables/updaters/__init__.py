@@ -8,6 +8,9 @@ _LAZY_IMPORTS = {
     "TimeIndexTableUpdater": (".updaters", "TimeIndexTableUpdater"),
     "TimeIndexTableUpdateConfig": (".configuration", "TimeIndexTableUpdateConfig"),
     "hash_namespace": (".namespacing", "hash_namespace"),
+    "run_updaters": (".runner", "run_updaters"),
+    "UpdaterOutcome": (".runner", "UpdaterOutcome"),
+    "UpdatersFailedError": (".runner", "UpdatersFailedError"),
 }
 
 __all__ = list(_LAZY_IMPORTS.keys())

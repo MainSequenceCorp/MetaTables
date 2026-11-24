@@ -87,6 +87,32 @@ other updater instances; read-only dependencies are `TimeIndexTableRef` objects.
 References contribute lineage and reads without executing a producer. Do not
 construct a changing dependency graph inside `update()`.
 
+## Running several producers together
+
+`updater.run()` runs one producer after its dependencies. When a Job runs several
+producers that share dependencies, do not call `run()` on each in turn: every call
+runs the shared dependencies again. Pass them together:
+
+```python
+from metatables import UpdatersFailedError, run_updaters
+
+try:
+    outcomes = run_updaters([producer_a, producer_b, producer_c])
+except UpdatersFailedError as failure:
+    for outcome in failure.outcomes:
+        print(outcome.updater.update_hash, outcome.state, outcome.error)
+    raise
+```
+
+- Their dependency graphs are joined into one run, so a shared dependency runs once.
+- A producer that is passed and is also another's dependency runs once, in order.
+- A failure stops only the producers that need the failed node; the others finish.
+- `run_updaters` raises `UpdatersFailedError` after everything that could run has
+  run. Let it fail the Job, and read `outcomes` for each producer's `state`:
+  `succeeded`, `failed`, `blocked`, `skipped` or `not_run`.
+- One run holds at most 500 graph nodes, counting producers and tables. Split a
+  larger set into several calls.
+
 ## Incremental output
 
 Use `UpdateStatistics` to determine the next interval, including a first-run

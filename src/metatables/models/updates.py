@@ -776,7 +776,8 @@ def _resource_logs(resource, query):
 
 
 class _TableUpdateRunFields:
-    root_run_uid: str | None = None
+    # The invocation this execution is a node of (ADR 0031); none for imported history.
+    invocation_uid: str | None = None
     graph_availability: str = "unavailable"
     outcome: str | None = None
     log_capture: dict | None = None
@@ -812,12 +813,38 @@ class TableUpdateRun(_TableUpdateRunFields, BasePydanticModel, _MetaTablesBaseOb
             raise_for_response(response)
         return response.json()
 
+    @classmethod
     @pin_api_endpoint
-    def set_node_state(self, state: str, reason: str | None = None) -> dict:
-        """Report calculation start or an explicit skip for an admitted graph node."""
-        url = f"{self.get_object_url()}/{UUID(str(self.uid))}/node-state/"
-        response = base.make_request(s=self.build_session(), loaders=self.LOADERS, r_type="PATCH", url=url,
-                                payload={"json": {"state": state, "reason": reason}})
+    def list_invocations(cls, **filters) -> dict:
+        """One page of invocations, newest first, each with its heads (ADR 0031).
+
+        Filters: ``head_update_uid``, ``outcome``, ``start_time``, ``end_time``,
+        ``limit`` and ``offset``.
+        """
+        response = base.make_request(
+            s=cls.build_session(), loaders=cls.LOADERS, r_type="GET",
+            url=f"{cls.get_object_url('UpdateInvocation')}/",
+            payload={"params": {key: value for key, value in filters.items() if value is not None}})
+        if response.status_code != 200:
+            raise_for_response(response)
+        return response.json()
+
+    @classmethod
+    @pin_api_endpoint
+    def get_invocation_graph(cls, invocation_uid: str) -> dict:
+        """Read an invocation's whole saved graph, with no run selected."""
+        url = f"{cls.get_object_url('UpdateInvocation')}/{UUID(str(invocation_uid))}/graph/"
+        response = base.make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="GET", url=url)
+        if response.status_code != 200:
+            raise_for_response(response)
+        return response.json()
+
+    @classmethod
+    @pin_api_endpoint
+    def close_invocation(cls, invocation_uid: str) -> dict:
+        """End an invocation whose runner stopped with nodes left that will not run."""
+        url = f"{cls.get_object_url('UpdateInvocation')}/{UUID(str(invocation_uid))}/close/"
+        response = base.make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="PATCH", url=url)
         if response.status_code != 200:
             raise_for_response(response)
         return response.json()

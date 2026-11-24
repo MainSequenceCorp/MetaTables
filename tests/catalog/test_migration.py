@@ -26,7 +26,7 @@ from metatables.api.backend.persistence.models import (
 )
 
 INITIAL_REVISION = "0001_initial"
-HEAD_REVISION = "0017_branch_principals"
+HEAD_REVISION = "0018_update_invocations"
 VERSION_TABLE = "metatables_catalog_version"
 
 
@@ -67,7 +67,7 @@ def catalog(empty_catalog):
 def test_catalog_history_has_one_initial_revision():
     script = ScriptDirectory.from_config(migration_config())
     revisions = list(script.walk_revisions())
-    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0016_table_namespaces", "0015_namespace_creator", "0014_access_roles", "0013_security_check", "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
+    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0017_branch_principals", "0016_table_namespaces", "0015_namespace_creator", "0014_access_roles", "0013_security_check", "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
     for current, previous in zip(revisions, revisions[1:]):
         assert current.down_revision == previous.revision
     assert revisions[-1].down_revision is None
@@ -402,3 +402,84 @@ def test_namespace_creator_upgrade_leaves_existing_namespaces_to_their_owners(em
         config.attributes["connection"] = connection
         command.downgrade(config, "0014_access_roles")
     assert "created_by_workload_uid" not in {c["name"] for c in sa.inspect(engine).get_columns("namespace")}
+
+
+def test_update_invocations_upgrade_converts_saved_graphs_and_downgrade_restores_them(empty_catalog):
+    """Each saved graph becomes one invocation with one head, under its root run's uid (ADR 0031)."""
+    from datetime import datetime, timezone
+
+    from metatables.api.backend.persistence.models import (
+        TimeIndexTable,
+        UpdateInvocation,
+        UpdateInvocationHead,
+        UpdateNode,
+        UpdateRun,
+    )
+
+    engine = empty_catalog
+    config = migration_config()
+    with catalog_migration_connection(engine) as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0017_branch_principals")
+    # Core tables that name only the columns of the revision under test.
+    old_run = sa.table(
+        "update_run", sa.column("uid", sa.Uuid()), sa.column("update_uid", sa.Uuid()),
+        sa.column("started_at", sa.DateTime(timezone=True)), sa.column("ended_at", sa.DateTime(timezone=True)),
+        sa.column("error_on_update", sa.Boolean()), sa.column("trace_id", sa.String()),
+        sa.column("updated_by_user_uid", sa.Uuid()), sa.column("log_capture", sa.JSON()),
+        sa.column("root_run_uid", sa.Uuid()))
+    old_graph = sa.table(
+        "update_run_graph", sa.column("root_run_uid", sa.Uuid()), sa.column("snapshot", sa.JSON()),
+        sa.column("node_states", sa.JSON()))
+    source, table, job = uuid4(), uuid4(), uuid4()
+    updates = {"root": uuid4(), "dependency": uuid4()}
+    root, dependency, orphan = uuid4(), uuid4(), uuid4()
+    started = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    snapshot = {"version": 1, "root_id": f"update:{updates['root']}", "nodes": [], "edges": [],
+                "options": {"update_tree": True, "update_only_tree": False}}
+    states = {f"update:{updates['root']}": {"state": "succeeded", "run_uid": str(root)}}
+    with engine.begin() as connection:
+        connection.execute(sa.insert(DataSource).values(
+            uid=source, created_by_user_uid=uuid4(), display_name="Source", class_type="postgresql",
+            configuration={}))
+        connection.execute(sa.insert(MetaTable).values(
+            uid=table, data_source_uid=source, kind="time_index", physical_table_name="t",
+            management_mode="external_registered", schema_management_mode="external_registered",
+            provisioning_status="active"))
+        connection.execute(sa.insert(TimeIndexTable).values(
+            meta_table_uid=table, time_index_name="time", index_names=["time"], storage_layout={}))
+        for name, uid in updates.items():
+            connection.execute(sa.insert(UpdateNode).values(
+                uid=uid, output_table_uid=table, update_hash=name, build_configuration={}))
+        blank = {"ended_at": None, "trace_id": None, "updated_by_user_uid": None, "log_capture": None,
+                 "started_at": started, "error_on_update": False}
+        connection.execute(sa.insert(old_run), [
+            {**blank, "uid": root, "update_uid": updates["root"], "ended_at": started,
+             "error_on_update": True, "trace_id": "trace", "updated_by_user_uid": source,
+             "log_capture": {"job_run_uid": str(job)}, "root_run_uid": root},
+            {**blank, "uid": dependency, "update_uid": updates["dependency"], "root_run_uid": root},
+            # Its root run and graph were deleted: nothing is left for it to point at.
+            {**blank, "uid": orphan, "update_uid": updates["dependency"], "root_run_uid": uuid4()},
+        ])
+        connection.execute(sa.insert(old_graph).values(root_run_uid=root, snapshot=snapshot, node_states=states))
+    upgrade_catalog(engine)
+    with engine.connect() as connection:
+        saved = connection.execute(sa.select(UpdateInvocation)).one()
+        assert (saved.uid, saved.failed, saved.trace_id, saved.started_by_user_uid, saved.job_run_uid) == (
+            root, True, "trace", source, job)
+        assert saved.ended_at is not None and saved.node_states == states
+        assert saved.snapshot == {**{k: v for k, v in snapshot.items() if k != "root_id"},
+                                  "version": 2, "head_ids": [f"update:{updates['root']}"]}
+        assert connection.execute(sa.select(UpdateInvocationHead)).all() == [(root, updates["root"])]
+        assert dict(connection.execute(sa.select(UpdateRun.uid, UpdateRun.invocation_uid)).all()) == {
+            root: root, dependency: root, orphan: None}
+    assert "update_run_graph" not in sa.inspect(engine).get_table_names()
+    with catalog_migration_connection(engine) as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0017_branch_principals")
+    with engine.connect() as connection:
+        graph = connection.execute(sa.select(old_graph)).one()
+        assert (graph.root_run_uid, graph.snapshot, graph.node_states) == (root, snapshot, states)
+        assert dict(connection.execute(sa.select(old_run.c.uid, old_run.c.root_run_uid)).all()) == {
+            root: root, dependency: root, orphan: None}
+    assert "update_invocation" not in sa.inspect(engine).get_table_names()

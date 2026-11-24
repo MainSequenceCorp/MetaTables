@@ -6,7 +6,9 @@ import gc
 import json
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -20,6 +22,8 @@ from mainsequence.instrumentation import TracerInstrumentator
 from opentelemetry.trace import Status, StatusCode
 
 # Client and ORM Models
+from metatables.client.endpoint import api_endpoint_scope
+from metatables.client.runtime_context import get_runtime_context
 from metatables.models.base import RunPlanDiffersError, UpdateExecutionActiveError
 from metatables.models.dtype_codec import (
     DATE,
@@ -33,6 +37,7 @@ from metatables.models.dtype_codec import (
 from metatables.models.statistics import BaseUpdateStatistics
 from metatables.models.updates import TableUpdateRun, TimeIndexTableUpdateDetails
 from metatables.updaters.instrumentation import tracer
+from metatables.updaters.namespacing import hash_namespace
 from metatables.updaters.run_logging import (
     configure_run_logging,
     platform_job_reference,
@@ -50,6 +55,46 @@ class DependencyUpdateError(Exception):
 
 class UpdateHeldError(Exception):
     """This run's own update was held by another run that failed or outlasted the wait."""
+
+
+class UpdatersFailedError(Exception):
+    """One or more updaters passed to ``run_updaters`` did not succeed.
+
+    Raised after everything that could still run has run. ``outcomes`` holds the
+    outcome of every updater passed, in the order passed.
+    """
+
+    def __init__(self, outcomes: Sequence[UpdaterOutcome]):
+        self.outcomes = list(outcomes)
+        failed = [f"{outcome.updater.update_hash} ({outcome.state})"
+                  for outcome in self.outcomes if outcome.state not in ("succeeded", "skipped")]
+        super().__init__("Updaters did not succeed: " + ", ".join(failed))
+
+
+@dataclass
+class UpdaterOutcome:
+    """What happened to one updater in a run (ADR 0031).
+
+    ``state`` is ``succeeded``, ``failed`` (its own calculation), ``blocked`` (a
+    dependency failed), ``skipped`` (a head of a dependencies-only run) or ``not_run``.
+    ``error`` is the updater's own error, or the one that stopped it.
+    """
+
+    updater: TimeIndexTableUpdater
+    state: str
+    result: LocalUpdateResult = None
+    error: BaseException | None = None
+
+
+@contextmanager
+def _namespace_of(updater):
+    """Activate the updater's own hash namespace, so ``dependencies()`` built here share it."""
+    namespace = getattr(updater, "hash_namespace", "")
+    if namespace:
+        with hash_namespace(namespace):
+            yield
+    else:
+        yield
 
 
 # How long a run waits for an update that another process is updating (MetaTables #148, #153).
@@ -276,114 +321,146 @@ def _require_uid(obj: Any, object_name: str) -> str:
 
 class UpdateRunner:
     """
-    Executes the update lifecycle for a TimeIndexTableUpdater instance.
+    Runs one graph of updaters in the current process (ADR 0031).
 
-    It handles dependency resolution, execution, and error reporting in the
-    current process.
+    The graph is the union of the dependency graphs of the updaters passed, keyed by
+    update uid, so a node several of them share runs once. A run of one updater is the
+    same path with one updater passed. Every node, the heads included, is executed the
+    same way: started, calculated and ended, in dependency order.
     """
 
     def __init__(
         self,
-        table_updater: TimeIndexTableUpdater,
+        table_updaters: Sequence[TimeIndexTableUpdater],
         update_tree: bool = True,
         update_only_tree: bool = False,
         override_update_stats: BaseUpdateStatistics | None = None,
         execution_trace_id: str | None = None,
-        root_run_uid: str | None = None,
+        invocation_uid: str | None = None,
     ):
         configure_run_logging()
-        self.updater = table_updater
+        self.updaters = list(table_updaters)
+        if not self.updaters:
+            raise ValueError("At least one updater is required.")
+        if override_update_stats is not None and len(self.updaters) != 1:
+            raise ValueError("override_update_stats applies to a run of one updater.")
+        # The node this runner executes when it is used for one node (``_start_update``).
+        self.updater = self.updaters[0]
         self.logger = self.updater.logger
         self.update_tree = update_tree or update_only_tree
         self.update_only_tree = update_only_tree
 
         self.override_update_stats = override_update_stats
         self.execution_trace_id = execution_trace_id or str(uuid4())
-        self.root_run_uid = root_run_uid
+        self.invocation_uid = invocation_uid
         self.graph_plan = None
-        self._planned_dependencies = None
-        # Set when the run did not read its registered dependencies because it declares
-        # none; the start then checks the plan against them (MetaTables #154).
-        self._skipped_dependency_lookup = False
-        self._calculation_started = False
+        # Asked at a node's end, with its error flag: is it the last node that will run?
+        self._closes: Callable[[bool], bool] | None = None
+        self._closed_invocation = False
+        self._invocation_open = False
+        self._producers: dict[str, TimeIndexTableUpdater] = {}
+        self._upstream: dict[str, set[str]] = {}
+        self._heads: set[str] = set()
+        self._order: list[str] = []
+        self._needed_by: dict[str, set[str]] = {}
 
     def _prepare_run_graph(self):
-        """Freeze the validated source plan before admitting the root run."""
-        update_map = {}
+        """Join the graphs of the updaters passed and freeze the plan before anything starts."""
+        producers: dict[str, TimeIndexTableUpdater] = {}
+        for updater in self.updaters:
+            # The instance the caller passed is the one that runs.
+            producers.setdefault(_require_uid(updater.table_update, "TimeIndexTableUpdate"), updater)
         if self.update_tree:
-            _, frame, update_map = self._ensure_dependency_tree_matches_current_declarations()
-            self._planned_dependencies = (frame.copy(deep=True), dict(update_map))
-        producers = {uid: item["updater"] for uid, item in update_map.items()}
-        producers[_require_uid(self.updater.table_update, "TimeIndexTableUpdate")] = self.updater
-        nodes = []
+            update_map = {uid: {"updater": updater} for uid, updater in producers.items()}
+            for updater in self.updaters:
+                with _namespace_of(updater):
+                    self._get_update_map(updater.dependencies() or {}, logger=self.logger, dependency_map=update_map)
+            producers = {uid: item["updater"] for uid, item in update_map.items()}
+        nodes, upstream_of = [], {}
         for uid, producer in sorted(producers.items()):
             upstream, inputs = set(), set()
-            for dependency in (producer.dependencies() or {}).values():
+            with _namespace_of(producer):
+                declared = producer.dependencies() or {}
+            for dependency in declared.values():
                 if dependency.dependency_kind == "table_update":
                     upstream.add(_require_uid(dependency.table_update, "TimeIndexTableUpdate"))
                 else:
                     inputs.add(str(dependency.output_table_uid))
             nodes.append({"update_uid": uid, "update_hash": producer.update_hash,
                           "upstream_update_uids": sorted(upstream), "input_table_uids": sorted(inputs)})
+            upstream_of[uid] = upstream & producers.keys()
         self.graph_plan = {"update_tree": self.update_tree, "update_only_tree": self.update_only_tree, "nodes": nodes}
+        self._producers, self._upstream = producers, upstream_of
+        depended_on = {parent for parents in upstream_of.values() for parent in parents}
+        self._heads = producers.keys() - depended_on
+        self._order = self._dependency_order()
+        self._needed_by = {uid: set() for uid in producers}
+        for head in self._heads:
+            pending = [head]
+            while pending:
+                uid = pending.pop()
+                if head not in self._needed_by[uid]:
+                    self._needed_by[uid].add(head)
+                    pending.extend(upstream_of[uid])
 
-    def _pre_update_routines(self, table_update: dict | None = None) -> None:
-        """Synchronize the head updater and load its registered dependency structure.
+    def _dependency_order(self) -> list[str]:
+        """Every node after its dependencies; the heads, which nothing depends on, last."""
+        remaining = {uid: set(parents) for uid, parents in self._upstream.items() if uid not in self._heads}
+        ordered = []
+        while remaining:
+            ready = sorted(uid for uid, parents in remaining.items() if not parents)
+            if not ready:
+                raise DependencyUpdateError("The declared dependencies contain a cycle.")
+            ordered.extend(ready)
+            for uid in ready:
+                del remaining[uid]
+            for parents in remaining.values():
+                parents.difference_update(ready)
+        return ordered + sorted(self._heads)
 
-        The run reads its update once, when it verifies its remote objects. A node that
-        declares no update dependencies does not read its registered ones: the start
-        checks the run's plan against them and refuses a plan that differs, and the run
-        then rebuilds them (MetaTables #154).
+    def _pre_update_routines(self, updater: TimeIndexTableUpdater) -> None:
+        """Register the updater's declared dependencies when they are not registered yet.
 
-        Args:
-            table_update: Optional already-fetched backend payload for the head updater.
+        Nothing is read to compare the registered tree with the declarations: the API
+        compares every node of the plan when it admits it, and the run then rebuilds the
+        registered edges and retries (``_rebuild_registered_dependencies``).
         """
-        if table_update is not None:
-            self.updater.update_manager.synchronize_table_update(table_update=table_update)
-        self.updater.set_relation_tree()
-
-        if self.updater.dependencies_df is None:
-            if self._declares_no_update_dependencies() and self.updater.table_update.ogm_dependencies_linked:
-                self.updater.depth_df = pd.DataFrame()
-                self.updater.dependencies_df = pd.DataFrame()
-                self._skipped_dependency_lookup = True
-            else:
-                self.updater.set_dependencies_df()
-
-        if self.update_tree:
-            self._ensure_dependency_tree_matches_current_declarations()
-
-    def _declares_no_update_dependencies(self) -> bool:
-        return not any(
-            getattr(dependency, "dependency_kind", None) == "table_update"
-            for dependency in (self.updater.dependencies() or {}).values()
-        )
+        with _namespace_of(updater):
+            updater.set_relation_tree()
+            if self.update_tree and self._has_uninitialized_update_dependencies(updater.dependencies() or {}):
+                self.logger.info("Dependency declarations include uninitialized update nodes.")
+                updater.update_manager.set_ogm_dependencies_unlinked()
+                updater.set_relation_tree(force_rebuild=True)
 
     def _setup_execution_environment(self) -> None:
-        self._pre_update_routines()
+        for updater in self.updaters:
+            self._pre_update_routines(updater)
+
+    def _rebuild_registered_dependencies(self) -> None:
+        """Replace the registered edges of every updater passed with the declared ones."""
+        self.logger.info("Registered dependencies differ from the declared ones; rebuilding them.")
+        visited: set[str] = set()
+        for updater in self.updaters:
+            with _namespace_of(updater):
+                updater.set_relation_tree(force_rebuild=True, _visited_update_uids=visited)
 
     def _start_update(
         self,
         override_update_stats: BaseUpdateStatistics | None = None,
     ) -> tuple[bool, LocalUpdateResult]:
-        """Execute one TimeIndexTableUpdater update, including pre/post routines."""
-        # A root with nothing to run before its calculation records it as running in
-        # its start, not in a separate node-state request (MetaTables #154).
-        start_calculation = (
-            self.graph_plan is not None and len(self.graph_plan["nodes"]) == 1
-            and not self.update_only_tree
-        )
+        """Execute one TimeIndexTableUpdater update, including pre/post routines.
+
+        The first start of an invocation carries its plan and opens it; every later
+        start names the invocation. A node's calculation starts with its start.
+        """
         table_update_run = self.updater.update_manager.table_update.set_start_of_execution(
             trace_id=self.execution_trace_id,
             job_run_uid=platform_job_reference(),
             admission_uid=str(uuid4()),
-            root_run_uid=self.root_run_uid,
-            graph_plan=self.graph_plan,
-            **({"start_calculation": True} if start_calculation else {}),
+            **({"invocation_uid": self.invocation_uid} if self.invocation_uid else {"graph_plan": self.graph_plan}),
         )
-        self._calculation_started = start_calculation
-        if getattr(table_update_run, "root_run_uid", None):
-            self.root_run_uid = table_update_run.root_run_uid
+        if getattr(table_update_run, "invocation_uid", None):
+            self.invocation_uid = table_update_run.invocation_uid
 
         error_on_last_update = True
         capture_state = {"status": "unavailable"}
@@ -399,14 +476,18 @@ class UpdateRunner:
         finally:
             original_error = sys.exc_info()[0] is not None
             try:
+                # The end of the last node that will run also ends the invocation.
+                close = bool(self._closes is not None and self._closes(error_on_last_update))
                 completion = self.updater.update_manager.table_update.set_end_of_execution(
                     table_update_run_uid=table_update_run.uid,
                     error_on_update=error_on_last_update,
                     log_capture_status=capture_state["status"],
+                    **({"close_invocation": True} if close else {}),
                 )
-                # Dependency completion must be durable before admitting its consumers.
+                # A node's completion must be durable before admitting its consumers.
                 if hasattr(completion, "result"):
                     completion = completion.result()
+                self._closed_invocation = close
                 self._record_completion(completion)
                 self.updater.run_post_update_routines(error_on_last_update=error_on_last_update)
             except Exception:
@@ -534,22 +615,7 @@ class UpdateRunner:
                 ``set_start_of_execution()`` for this run. The updater-specific
                 ``_execute_local_update(...)`` implementation is responsible for
                 interpreting any fields on this object.
-            Dependencies are executed from the source-declared in-memory graph.
         """
-        # 1. Handle dependency tree update first
-        if self.update_tree:
-            self._verify_tree_is_updated()
-            if self.update_only_tree:
-                if getattr(table_update_run, "root_run_uid", None):
-                    table_update_run.set_node_state("skipped", reason="dependencies_only")
-                self.logger.info(
-                    f"Dependency tree for {self.updater} updated. Halting run as requested."
-                )
-                return None
-
-        # 2. Execute the core data calculation
-        if getattr(table_update_run, "root_run_uid", None) and not self._calculation_started:
-            table_update_run.set_node_state("running")
         with tracer.start_as_current_span("Update Calculation") as update_span:
             try:
                 update_result = self.updater._execute_local_update(
@@ -572,85 +638,6 @@ class UpdateRunner:
                     written = manager.get_update_statistics_for_table()
                 self.updater.update_statistics = written or table_update_run.update_statistics
 
-    @tracer.start_as_current_span("UpdateRunner._verify_tree_is_updated")
-    def _verify_tree_is_updated(self) -> None:
-        """
-        Ensures all executable dependencies are updated before the root updater.
-
-        This method checks if the dependency graph is defined in the backend and
-        then executes dependencies sequentially in priority order.
-
-        Dependencies are executed from the currently declared TimeIndexTableUpdater graph.
-        Backend dependency metadata is ordering/state only; it is not used to
-        cold-rebuild executable TimeIndexTableUpdater instances.
-        """
-        if self._planned_dependencies is not None:
-            dependencies_df, update_map = self._planned_dependencies
-        else:
-            _, dependencies_df, update_map = self._ensure_dependency_tree_matches_current_declarations()
-
-        if dependencies_df.empty:
-            self.logger.debug("No dependencies to update.")
-            return
-
-        self.logger.debug(f"Starting update for {len(dependencies_df)} dependencies...")
-        self._execute_dependencies_sequentially(
-            dependencies_df,
-            update_map,
-        )
-
-        self.logger.debug(f"Dependency tree evaluation complete for {self.updater}.")
-
-    def _ensure_dependency_tree_matches_current_declarations(
-        self,
-    ) -> tuple[dict[str, TimeIndexTableUpdater], pd.DataFrame, dict[str, dict[str, Any]]]:
-        declared_dependencies = self.updater.dependencies() or {}
-
-        if self._has_uninitialized_update_dependencies(declared_dependencies):
-            self.updater.update_manager.set_ogm_dependencies_unlinked()
-            dependencies_df = self._rebuild_dependency_tree_from_current_declarations(
-                force_rebuild=True,
-                reason="Dependency declarations include uninitialized update nodes.",
-            )
-            declared_dependencies = self.updater.dependencies() or {}
-        elif not self.updater.update_manager.table_update.ogm_dependencies_linked:
-            dependencies_df = self._rebuild_dependency_tree_from_current_declarations(
-                force_rebuild=False,
-                reason="Dependency tree not set. Building now.",
-            )
-            declared_dependencies = self.updater.dependencies() or {}
-        else:
-            dependencies_df = self._dependencies_df_or_empty(self.updater.dependencies_df)
-
-        update_map = self._get_update_map(declared_dependencies, logger=self.logger)
-        mismatch = self._dependency_tree_mismatch(
-            dependencies_df=dependencies_df,
-            update_map=update_map,
-        )
-        if self._mismatch_is_empty(mismatch):
-            return declared_dependencies, dependencies_df, update_map
-
-        self._log_dependency_tree_rebuild(mismatch)
-        dependencies_df = self._rebuild_dependency_tree_from_current_declarations(
-            force_rebuild=True,
-            reason="Backend dependency tree drift detected.",
-        )
-        declared_dependencies = self.updater.dependencies() or {}
-        update_map = self._get_update_map(declared_dependencies, logger=self.logger)
-        mismatch = self._dependency_tree_mismatch(
-            dependencies_df=dependencies_df,
-            update_map=update_map,
-        )
-        if not self._mismatch_is_empty(mismatch):
-            raise DependencyUpdateError(
-                self._dependency_tree_mismatch_message(
-                    mismatch,
-                    after_automatic_refresh=True,
-                )
-            )
-
-        return declared_dependencies, dependencies_df, update_map
-
     @staticmethod
     def _has_uninitialized_update_dependencies(
         declared_dependencies: dict[str, Any],
@@ -659,114 +646,6 @@ class UpdateRunner:
             getattr(dependency, "dependency_kind", None) == "table_update"
             and getattr(dependency, "table_update", None) is None
             for dependency in declared_dependencies.values()
-        )
-
-    def _rebuild_dependency_tree_from_current_declarations(
-        self,
-        *,
-        force_rebuild: bool,
-        reason: str,
-    ) -> pd.DataFrame:
-        self.logger.info(reason)
-        start_time = time.time()
-        self.updater.set_relation_tree(force_rebuild=force_rebuild)
-        self.logger.debug(f"Tree build took {time.time() - start_time:.2f}s.")
-        self.updater.set_dependencies_df()
-        return self._dependencies_df_or_empty(self.updater.dependencies_df)
-
-    @staticmethod
-    def _dependencies_df_or_empty(dependencies_df: pd.DataFrame | None) -> pd.DataFrame:
-        if dependencies_df is None:
-            return pd.DataFrame()
-        if not dependencies_df.empty and "update_node_uid" not in dependencies_df.columns:
-            raise ValueError("Dependency dataframe must include 'update_node_uid'.")
-        return dependencies_df
-
-    @staticmethod
-    def _dependency_tree_mismatch(
-        *,
-        dependencies_df: pd.DataFrame,
-        update_map: dict[str, dict[str, Any]],
-    ) -> dict[str, list[str]]:
-        if not dependencies_df.empty and "update_node_uid" not in dependencies_df.columns:
-            raise ValueError("Dependency dataframe must include 'update_node_uid'.")
-        backend_uids = (
-            set(dependencies_df["update_node_uid"].astype(str).to_list())
-            if not dependencies_df.empty
-            else set()
-        )
-        declared_uids = set(update_map)
-        return {
-            "stale_backend_uids": sorted(backend_uids - declared_uids),
-            "missing_backend_uids": sorted(declared_uids - backend_uids),
-        }
-
-    @staticmethod
-    def _mismatch_is_empty(mismatch: dict[str, list[str]]) -> bool:
-        return not mismatch["stale_backend_uids"] and not mismatch["missing_backend_uids"]
-
-    def _log_dependency_tree_rebuild(self, mismatch: dict[str, list[str]]) -> None:
-        message = self._dependency_tree_mismatch_message(
-            mismatch,
-            after_automatic_refresh=False,
-        )
-        warning = getattr(self.logger, "warning", None)
-        if callable(warning):
-            warning(message)
-        else:
-            self.logger.info(message)
-
-    @staticmethod
-    def _dependency_tree_mismatch_message(
-        mismatch: dict[str, list[str]],
-        *,
-        after_automatic_refresh: bool,
-    ) -> str:
-        stale_backend_uids = mismatch["stale_backend_uids"]
-        missing_backend_uids = mismatch["missing_backend_uids"]
-        message_parts = [
-            "Backend dependency tree is out of sync with the current "
-            "TimeIndexTableUpdater.dependencies() graph."
-        ]
-        if stale_backend_uids:
-            message_parts.append(
-                "Backend contains stale dependency update UIDs that current Python "
-                f"code does not declare: {stale_backend_uids!r}."
-            )
-        if missing_backend_uids:
-            message_parts.append(
-                "Backend is missing dependency update UIDs declared by current "
-                f"Python code: {missing_backend_uids!r}."
-            )
-        if after_automatic_refresh:
-            message_parts.append(
-                "The MetaTables client already cleared and rebuilt the dependency tree once, but "
-                "the backend response still does not match the current graph."
-            )
-        else:
-            message_parts.append(
-                "The MetaTables client will clear and rebuild backend dependency edges from the "
-                "current declarations before executing dependency updates."
-            )
-        return " ".join(message_parts)
-
-    @staticmethod
-    def _validate_dependency_tree_matches_update_map(
-        *,
-        dependencies_df: pd.DataFrame,
-        update_map: dict[str, dict[str, Any]],
-    ) -> None:
-        mismatch = UpdateRunner._dependency_tree_mismatch(
-            dependencies_df=dependencies_df,
-            update_map=update_map,
-        )
-        if UpdateRunner._mismatch_is_empty(mismatch):
-            return
-        raise DependencyUpdateError(
-            UpdateRunner._dependency_tree_mismatch_message(
-                mismatch,
-                after_automatic_refresh=True,
-            )
         )
 
     def _get_update_map(
@@ -825,90 +704,114 @@ class UpdateRunner:
 
         return dependency_map
 
-    def _start_dependency(self, dep_runner: UpdateRunner, update_node_uid: str):
-        """Update a dependency, waiting while another process updates it (MetaTables #148).
+    def _start_node(self, node: UpdateRunner, uid: str) -> tuple[bool, LocalUpdateResult]:
+        """Start one node, waiting while another process updates it (MetaTables #148, #153).
 
         The API never lets two runs of one update overlap. When another process holds
-        the dependency, this run waits for that run to end and then starts the
-        dependency again: its data is then current, and this run's graph records it.
+        the node, this run waits for that run to end and then starts the node again:
+        its data is then current, this run's graph records it, and a frame a head was
+        given is still written.
         """
-        return _start_when_free(
-            dep_runner._start_update, f"Dependency {update_node_uid}", self.logger, DependencyUpdateError
-        )
+        if uid in self._heads:
+            return _start_when_free(
+                lambda: node._start_update(override_update_stats=self.override_update_stats),
+                f"Update {node.updater.update_hash}", self.logger, UpdateHeldError,
+            )
+        return _start_when_free(node._start_update, f"Dependency {uid}", self.logger, DependencyUpdateError)
 
-    def _start_head(self) -> tuple[bool, LocalUpdateResult]:
-        """Start this run's own update, waiting while another process updates it (MetaTables #153).
+    @staticmethod
+    def _refresh_dependency_statistics(updater: TimeIndexTableUpdater) -> None:
+        for dependency in (updater.dependencies() or {}).values():
+            if dependency.dependency_kind == "time_index_table_ref":
+                continue
+            dependency.update_statistics = dependency.update_manager.get_update_statistics_for_table()
 
-        A head run started directly with ``run()`` reacts as a dependency start does: it
-        starts again once the holder succeeded, so a frame it was given is still written.
+    def _runs(self, uid: str, lost: set[str]) -> bool:
+        """A node runs while a head that can still succeed needs it.
+
+        ``lost`` holds the heads a failure already stopped. With one head, the first
+        failure loses it and nothing else starts. A dependencies-only run skips heads.
         """
-        return _start_when_free(
-            lambda: self._start_update(override_update_stats=self.override_update_stats),
-            f"Update {self.updater.update_hash}", self.logger, UpdateHeldError,
-        )
+        if self.update_only_tree and uid in self._heads:
+            return False
+        return bool(self._needed_by[uid] - lost)
 
-    def _execute_dependencies_sequentially(
-        self,
-        dependencies_df: pd.DataFrame,
-        update_map: dict[str, dict],
-    ) -> None:
-        """Run executable dependencies sequentially in the current process."""
-        self.logger.info("Executing dependency updates sequentially.")
-        # Sort by priority to respect the DAG execution order
-        sorted_priorities = sorted(dependencies_df["update_priority"].unique())
+    def _execute_nodes(self) -> list[UpdaterOutcome]:
+        """Run every node of the plan in dependency order and return each passed updater's outcome."""
+        results: dict[str, LocalUpdateResult] = {}
+        errors: dict[str, BaseException] = {}
+        succeeded: set[str] = set()
+        lost: set[str] = set()
+        for position, uid in enumerate(self._order):
+            if not self._runs(uid, lost):
+                continue
+            updater = self._producers[uid]
+            later = self._order[position + 1:]
 
-        def refresh_update_statistics_of_deps(updater):
-            for _, dependency in updater.dependencies().items():
-                if dependency.dependency_kind == "time_index_table_ref":
-                    continue
-                dependency.update_statistics = (
-                    dependency.update_manager.get_update_statistics_for_table()
-                )
+            def closes(error: bool, uid=uid, later=later) -> bool:
+                after = lost | self._needed_by[uid] if error else lost
+                return not any(self._runs(other, after) for other in later)
 
-        for priority in sorted_priorities:
-            priority_df = dependencies_df[dependencies_df["update_priority"] == priority]
-            # Sort by number of upstreams to potentially optimize within a priority level
-            sorted_deps = priority_df.sort_values("number_of_upstreams", ascending=False)
+            node = UpdateRunner(
+                [updater], update_tree=False, execution_trace_id=self.execution_trace_id,
+                invocation_uid=self.invocation_uid,
+            )
+            node.graph_plan = None if self.invocation_uid else self.graph_plan
+            node._closes = closes
+            try:
+                with _namespace_of(updater):
+                    self._refresh_dependency_statistics(updater)
+                    _, results[uid] = self._start_node(node, uid)
+                succeeded.add(uid)
+            except RunPlanDiffersError:
+                raise
+            except Exception as error:
+                self.logger.exception(f"Failed to update {updater.update_hash} ({uid}).")
+                errors[uid] = error
+                lost |= self._needed_by[uid]
+            finally:
+                if node.invocation_uid:
+                    self.invocation_uid = node.invocation_uid
+                    self._invocation_open = not node._closed_invocation
+        self._close_invocation_if_open()
+        return [self._outcome(updater, succeeded, results, errors, lost) for updater in self.updaters]
 
-            for _, dependency_row in sorted_deps.iterrows():
-                update_node_uid = str(dependency_row["update_node_uid"])
-                try:
-                    if update_node_uid not in update_map:
-                        raise DependencyUpdateError(
-                            "Backend dependency metadata includes an update node that "
-                            "is not declared by the current TimeIndexTableUpdater.dependencies() graph: "
-                            f"update_node_uid={update_node_uid!r}."
-                        )
+    def _outcome(self, updater, succeeded, results, errors, lost) -> UpdaterOutcome:
+        uid = _require_uid(updater.table_update, "TimeIndexTableUpdate")
+        if uid in succeeded:
+            return UpdaterOutcome(updater, "succeeded", result=results[uid])
+        if uid in errors:
+            return UpdaterOutcome(updater, "failed", error=errors[uid])
+        ancestors, pending = set(), list(self._upstream[uid])
+        while pending:
+            parent = pending.pop()
+            if parent not in ancestors:
+                ancestors.add(parent)
+                pending.extend(self._upstream[parent])
+        cause = next((errors[parent] for parent in self._order if parent in ancestors and parent in errors), None)
+        if cause is not None:
+            return UpdaterOutcome(updater, "blocked", error=cause)
+        if self.update_only_tree and uid in self._heads and ancestors <= succeeded:
+            return UpdaterOutcome(updater, "skipped")
+        # Not needed by any head that could still succeed: the error that lost them explains it.
+        return UpdaterOutcome(updater, "not_run", error=next(iter(errors.values()), None))
 
-                    updater_to_update = update_map[update_node_uid]["updater"]
-                    refresh_update_statistics_of_deps(updater_to_update)
+    def _close_invocation_if_open(self) -> None:
+        """End the invocation when the run stops with nodes left that will not run."""
+        if not (self.invocation_uid and self._invocation_open):
+            return
+        self._invocation_open = False
+        try:
+            TableUpdateRun.close_invocation(self.invocation_uid)
+        except Exception:
+            self.logger.exception(f"Failed to close invocation {self.invocation_uid}.")
 
-                    self.logger.debug(
-                        f"Running debug update for dependency: {updater_to_update.update_hash}"
-                    )
-                    # Each dependency gets its own clean runner.
-                    dep_runner = UpdateRunner(
-                        table_updater=updater_to_update,
-                        update_tree=False,
-                        execution_trace_id=self.execution_trace_id,
-                        root_run_uid=self.root_run_uid,
-                    )
-                    self._start_dependency(dep_runner, update_node_uid)
-                except Exception as e:
-                    self.logger.exception(f"Failed to update dependency {update_node_uid}")
-                    raise e  # Re-raise to halt the entire process on failure
-
-        # refresh update statistics of direct dependencies
-
-        refresh_update_statistics_of_deps(self.updater)
-
-    def run(self) -> tuple[bool, LocalUpdateResult]:
+    def run(self) -> list[UpdaterOutcome]:
         """
-        Executes the full time-index table update lifecycle.
+        Runs the graph of the updaters passed and returns the outcome of each of them.
 
-        This is the main entry point for the runner. It prepares the execution
-        environment, triggers the core update process, and handles error reporting
-        and cleanup.
+        A node that fails does not raise here: its error is in its outcome, and in the
+        outcome of every updater it stopped. Errors raised before anything started do.
         """
         # Initialize tracing and set initial flags
         tracer_instrumentator = TracerInstrumentator()
@@ -917,47 +820,36 @@ class UpdateRunner:
         previous_context = cvars.get_contextvars()
 
         try:
-            self.updater.verify_and_build_remote_objects()
+            for updater in self.updaters:
+                with _namespace_of(updater):
+                    updater.verify_and_build_remote_objects()
+            hashes = ",".join(updater.update_hash for updater in self.updaters)
             cvars.bind_contextvars(
                 table_update_trace_id=self.execution_trace_id,
-                head_table_update_hash=self.updater.update_hash,
+                head_table_update_hash=hashes,
             )
 
-            with tracer.start_as_current_span(
-                f"TimeIndexTableUpdater Run: {self.updater.update_hash}"
-            ) as span:
-                span.set_attribute("table_update_hash", self.updater.update_hash)
+            with tracer.start_as_current_span(f"TimeIndexTableUpdater Run: {hashes}") as span:
+                span.set_attribute("table_update_hash", hashes)
                 span.set_attribute("table_update_trace_id", self.execution_trace_id)
-                physical_table_name = _physical_table_name(
-                    self.updater.update_manager.output_metadata
-                )
-                if physical_table_name is not None:
-                    span.set_attribute("physical_table_name", physical_table_name)
-                # 1. Prepare the execution environment and dependency metadata.
+                if len(self.updaters) == 1:
+                    physical_table_name = _physical_table_name(self.updater.update_manager.output_metadata)
+                    if physical_table_name is not None:
+                        span.set_attribute("physical_table_name", physical_table_name)
+                # 1. Register missing dependencies and join the graphs into one plan.
                 self._setup_execution_environment()
                 self._prepare_run_graph()
-                self.logger.debug("Execution environment and dependency metadata are set.")
+                self.logger.debug("Execution environment and run plan are set.")
 
-                # 2. Trigger the core update process
+                # 2. Run every node of the plan.
                 try:
-                    error_on_last_update, update_result = self._start_head()
+                    return self._execute_nodes()
                 except RunPlanDiffersError:
-                    if not self._skipped_dependency_lookup:
-                        raise
-                    # Registered dependencies the node no longer declares (MetaTables #154).
-                    self._skipped_dependency_lookup = False
-                    self._rebuild_dependency_tree_from_current_declarations(
-                        force_rebuild=True,
-                        reason="Registered dependencies differ from the declared ones; rebuilding them.",
-                    )
+                    # The API compared the plan with the registered edges and refused it.
+                    self._rebuild_registered_dependencies()
                     self._prepare_run_graph()
-                    error_on_last_update, update_result = self._start_head()
+                    return self._execute_nodes()
 
-                return error_on_last_update, update_result
-
-        except DependencyUpdateError as de:
-            self.logger.error("A dependency failed to update, halting the run.", error=de, exc_info=True)
-            error_to_raise = de
         except TimeoutError as te:
             self.logger.error("The update process timed out.", error=te, exc_info=True)
             error_to_raise = te
@@ -965,14 +857,54 @@ class UpdateRunner:
             self.logger.exception("An unexpected error occurred during the update run.")
             error_to_raise = e
         finally:
+            self._close_invocation_if_open()
             cvars.clear_contextvars()
             cvars.bind_contextvars(**previous_context)
-            # Clean up temporary attributes on the TimeIndexTableUpdater instance
-            if hasattr(self.updater, "update_tracker"):
-                del self.updater.update_tracker
+            # Clean up temporary attributes on the TimeIndexTableUpdater instances
+            for updater in {*self.updaters, *self._producers.values()}:
+                if hasattr(updater, "update_tracker"):
+                    del updater.update_tracker
 
             gc.collect()
 
         # Re-raise any captured exception after cleanup
-        if error_to_raise:
-            raise error_to_raise
+        raise error_to_raise
+
+
+def run_updaters(
+    updaters: Sequence[TimeIndexTableUpdater],
+    *,
+    update_tree: bool = True,
+    update_only_tree: bool = False,
+) -> list[UpdaterOutcome]:
+    """
+    Run several updaters as one invocation (ADR 0031).
+
+    Their dependency graphs are joined into one graph keyed by update uid, so a
+    dependency several of them share runs once and every node runs after its
+    dependencies. An updater that is passed and is also another's dependency runs once,
+    in order.
+
+    A node that fails stops only the updaters that need it; the others still run.
+    Returns the outcome of every updater passed, in the order passed. When any of them
+    did not succeed, raises ``UpdatersFailedError`` after everything that could run has
+    run; its ``outcomes`` holds them all.
+
+    Parameters
+    ----------
+    updaters : Sequence[TimeIndexTableUpdater]
+        The updaters to run.
+    update_tree : bool, default=True
+        If ``True``, update their dependencies first. If ``False``, only the updaters
+        passed run.
+    update_only_tree : bool, default=False
+        If ``True``, update dependencies only: the heads of the joined graph are skipped.
+    """
+    with api_endpoint_scope():
+        get_runtime_context()
+        outcomes = UpdateRunner(
+            list(updaters), update_tree=update_tree, update_only_tree=update_only_tree,
+        ).run()
+    if any(outcome.state not in ("succeeded", "skipped") for outcome in outcomes):
+        raise UpdatersFailedError(outcomes)
+    return outcomes

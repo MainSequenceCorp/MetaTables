@@ -659,20 +659,26 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
 
         Returns
         -------
-        Any
-            Result returned by ``UpdateRunner.run()``.
+        tuple[bool, Any]
+            ``(False, result)``, where ``result`` is what the update wrote. A failure
+            raises the error that stopped this updater: its own, or a dependency's.
+
+        This is a run of one updater through the path ``run_updaters`` uses for several
+        (ADR 0031): the updater is the head of its dependency graph and runs last.
         """
 
         get_runtime_context()
 
         def _do_run():
-            update_runner = runner.UpdateRunner(
-                table_updater=self,
+            outcome = runner.UpdateRunner(
+                [self],
                 update_tree=update_tree,
                 update_only_tree=update_only_tree,
                 override_update_stats=override_update_stats,
-            )
-            return update_runner.run()
+            ).run()[0]
+            if outcome.error is not None:
+                raise outcome.error
+            return False, outcome.result
 
         # IMPORTANT:
         # If this updater is namespaced, make that namespace active for the full run.

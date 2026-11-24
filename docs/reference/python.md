@@ -102,6 +102,8 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `TransferRetryExhausted` | `metatables.contracts.transfer` | class |
 | `UpdateBatchResponse` | `metatables.models.updates` | class |
 | `UpdateStatistics` | `metatables.models.statistics` | class |
+| `UpdaterOutcome` | `metatables.updaters.runner` | class |
+| `UpdatersFailedError` | `metatables.updaters.runner` | class |
 | `alembic_config_for_provider` | `metatables.migrations` | function |
 | `api_endpoint_scope` | `metatables.client.endpoint` | function |
 | `apply_mainsequence_migration_role` | `metatables.migrations` | function |
@@ -140,6 +142,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `resolve_alembic_revision_metadata` | `metatables.migrations` | function |
 | `resolve_api_endpoint` | `metatables.client.endpoint` | function |
 | `resolve_metatable_identifier` | `metatables.models.sqlalchemy_contracts` | function |
+| `run_updaters` | `metatables.updaters.runner` | function |
 | `running_server` | `metatables.local.connection` | function |
 | `schema_check_constraint_name` | `metatables.models.schema_names` | function |
 | `schema_foreign_key_name` | `metatables.models.schema_names` | function |

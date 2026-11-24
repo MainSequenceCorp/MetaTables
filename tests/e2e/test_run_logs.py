@@ -125,7 +125,7 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
         ),
         run_post_update_routines=lambda **kw: None,
     )
-    runner = UpdateRunner(updater)
+    runner = UpdateRunner([updater])
 
     def produce(run, stats):
         for index in range(4):
@@ -211,11 +211,14 @@ def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app, 
         assert response.status_code == 201, response.text
         return SimpleNamespace(**response.json()["table_update_run"])
 
-    root = admit(f.update_uid, graph_plan={"update_tree": True, "update_only_tree": False, "nodes": [
+    # The first start carries the plan; the head starts in that invocation after its dependency.
+    dependency = admit(upstream_uid, graph_plan={"update_tree": True, "update_only_tree": False, "nodes": [
         {"update_uid": str(f.update_uid), "update_hash": "logs", "upstream_update_uids": [str(upstream_uid)]},
         {"update_uid": str(upstream_uid), "update_hash": "upstream"}]})
-    dependency = admit(upstream_uid, root_run_uid=root.uid)
     emit(f, dependency, "upstream.produced", update_uid=upstream_uid, table_uid=upstream_table)
+    assert f.http.patch(f"/time-index-table-updates/{upstream_uid}/set-end-of-execution/", json={
+        "table_update_run_uid": dependency.uid, "error_on_update": False}).status_code == 200
+    root = admit(f.update_uid, invocation_uid=dependency.invocation_uid)
     emit(f, root, "root.produced")
     url = f"/table-update-runs/{dependency.uid}/invocation-logs/"
     page = f.http.get(url).json()
@@ -260,7 +263,7 @@ def test_runner_preserves_original_exception_if_completion_reporting_fails(monke
     updater = SimpleNamespace(logger=logger, output_table_uid=str(uuid4()), update_hash="failure",
         update_manager=SimpleNamespace(table_update=SimpleNamespace(uid=str(uuid4()),
             set_start_of_execution=lambda **kw: run, set_end_of_execution=fail_completion)))
-    runner = UpdateRunner(updater)
+    runner = UpdateRunner([updater])
 
     def fail_calculation(*args):
         raise ValueError("original calculation failure")

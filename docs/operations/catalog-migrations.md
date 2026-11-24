@@ -82,8 +82,9 @@ the Job resolve the declaration and its Secret.
 The system schema starts at `0001_initial`, followed by `0002_security_model`
 for roles on tables and namespaces, live namespace inheritance, and audit history, then
 `0003_run_log_capture` for nullable run capture references and
-`0004_historical_run_graphs` for root membership, idempotent admission and saved
-execution graphs. Log bodies remain in
+`0004_historical_run_graphs` for idempotent admission and saved execution graphs.
+`0018_update_invocations` gives each run of a graph its own row and heads
+(ADR 0031), converting every saved graph. Log bodies remain in
 local files or the platform log store. Existing current-chain databases upgrade
 through the hosted deployment's migration Job, or **Run MetaTables migrations** in
 Local Settings; this does not recreate their data.

@@ -931,6 +931,11 @@
       },
       "FinishExecutionRequest": {
         "properties": {
+          "close_invocation": {
+            "default": false,
+            "title": "Close Invocation",
+            "type": "boolean"
+          },
           "error_on_update": {
             "title": "Error On Update",
             "type": "boolean"
@@ -2143,39 +2148,6 @@
           "time_index_table_count"
         ],
         "title": "NamespaceRecord",
-        "type": "object"
-      },
-      "NodeProgressRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "reason": {
-            "anyOf": [
-              {
-                "enum": [
-                  "up_to_date",
-                  "dependencies_only"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "state": {
-            "enum": [
-              "running",
-              "skipped"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "state"
-        ],
-        "title": "NodeProgressRequest",
         "type": "object"
       },
       "PlanNode": {
@@ -3873,6 +3845,18 @@
               }
             ]
           },
+          "invocation_uid": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invocation Uid"
+          },
           "job_run_uid": {
             "anyOf": [
               {
@@ -3884,23 +3868,6 @@
               }
             ],
             "title": "Job Run Uid"
-          },
-          "root_run_uid": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Root Run Uid"
-          },
-          "start_calculation": {
-            "default": false,
-            "title": "Start Calculation",
-            "type": "boolean"
           },
           "trace_id": {
             "anyOf": [
@@ -8492,16 +8459,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "root_only",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Root Only",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
             "name": "outcome",
             "required": false,
             "schema": {
@@ -9027,57 +8984,6 @@
           }
         },
         "summary": "Run Logs",
-        "tags": [
-          "TimeIndexTableUpdates"
-        ]
-      }
-    },
-    "/table-update-runs/{run_uid}/node-state/": {
-      "patch": {
-        "operationId": "report_node_progress_table_update_runs__run_uid__node_state__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "run_uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NodeProgressRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Report Node Progress",
         "tags": [
           "TimeIndexTableUpdates"
         ]
@@ -11596,6 +11502,194 @@
           }
         },
         "summary": "Reconcile Upload Receipt",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/update-invocations/": {
+      "get": {
+        "description": "Runs, newest first: one row per invocation with its heads (ADR 0031).\n\nA caller sees an invocation when they can read the table of at least one head.",
+        "operationId": "list_invocations_update_invocations__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "head_update_uid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Head Update Uid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unfinished",
+                    "succeeded",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Invocations",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/update-invocations/{invocation_uid}/close/": {
+      "patch": {
+        "description": "End an invocation whose runner stopped with nodes left; only its starter may.",
+        "operationId": "close_invocation_update_invocations__invocation_uid__close__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invocation_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invocation Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Invocation",
+        "tags": [
+          "TimeIndexTableUpdates"
+        ]
+      }
+    },
+    "/update-invocations/{invocation_uid}/graph/": {
+      "get": {
+        "description": "The whole graph of an invocation, with no run selected.",
+        "operationId": "get_invocation_graph_update_invocations__invocation_uid__graph__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invocation_uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invocation Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Invocation Graph",
         "tags": [
           "TimeIndexTableUpdates"
         ]

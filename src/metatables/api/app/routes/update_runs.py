@@ -23,6 +23,7 @@ from metatables.api.backend.persistence.models import (
     TimeIndexTable,
     UpdateDependency,
     UpdateDetails,
+    UpdateInvocation,
     UpdateNode,
     UpdateRun,
     UpdateTableDependency,
@@ -68,19 +69,16 @@ class StartExecutionRequest(BaseModel):
     job_run_uid: UUID | None = None
     trace_id: str | None = Field(default=None, max_length=255)
     admission_uid: UUID | None = None
-    root_run_uid: UUID | None = None
+    # The first start of an invocation carries its plan and opens it; every later
+    # start names the invocation it belongs to (ADR 0031).
+    invocation_uid: UUID | None = None
     graph_plan: GraphPlan | None = None
-    # A root with nothing to run first records its calculation as running here,
-    # instead of in a separate node-state request (MetaTables #154).
-    start_calculation: bool = False
 
     @model_validator(mode="after")
     def graph_admission(self):
-        if self.graph_plan is not None and self.root_run_uid is not None:
-            raise ValueError("A dependency admission cannot create a root graph")
-        if self.start_calculation and self.graph_plan is None:
-            raise ValueError("Only a root admission can start its calculation")
-        if (self.graph_plan is not None or self.root_run_uid is not None) and self.admission_uid is None:
+        if self.graph_plan is not None and self.invocation_uid is not None:
+            raise ValueError("A start in an open invocation cannot carry another plan")
+        if (self.graph_plan is not None or self.invocation_uid is not None) and self.admission_uid is None:
             raise ValueError("Graph admission requires admission_uid")
         return self
 
@@ -89,6 +87,8 @@ class FinishExecutionRequest(BaseModel):
     log_capture_status: Literal["available", "unavailable"] | None = None
     table_update_run_uid: UUID
     error_on_update: bool
+    # Set on the end of the last node that will run: it also ends the invocation.
+    close_invocation: bool = False
 
 
 def _run_payload(run: UpdateRun) -> dict:
@@ -152,7 +152,7 @@ def start_execution(
     inputs = set(session.scalars(select(UpdateTableDependency.upstream_table_uid).where(UpdateTableDependency.update_uid == update_uid)))
     upstream = list(session.scalars(select(UpdateNode).join(UpdateDependency, UpdateDependency.upstream_update_uid == UpdateNode.uid).where(UpdateDependency.update_uid == update_uid)))
     inputs.update(node.output_table_uid for node in upstream)
-    if payload.root_run_uid is None and any(not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.get_data") for uid in inputs):
+    if payload.invocation_uid is None and any(not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.get_data") for uid in inputs):
         raise HTTPException(404, "An update input is unavailable.")
     table = session.get(TimeIndexTable, update.output_table_uid)
     if table is None:
@@ -173,8 +173,10 @@ def start_execution(
             if run.admission_fingerprint != signature:
                 raise CatalogInvariantError("Admission identity was already used for a different request")
         else:
-            snapshot = run_graphs.build_snapshot(session, actor, update_uid, payload.graph_plan.model_dump(mode="json")) if payload.graph_plan else None
-            graph = run_graphs.admit_dependency(session, actor, payload.root_run_uid, update_uid, payload.trace_id) if payload.root_run_uid else None
+            snapshot = run_graphs.build_snapshot(session, actor, payload.graph_plan.model_dump(mode="json")) if payload.graph_plan else None
+            invocation = session.get(UpdateInvocation, payload.invocation_uid) if payload.invocation_uid else None
+            if payload.invocation_uid:
+                run_graphs.admit_node(session, actor, invocation, update_uid, payload.trace_id)
             run = UpdateRepository(session).start_execution(
                 update_uid=update_uid, trace_id=payload.trace_id, actor_user_uid=actor.user_uid,
             )
@@ -183,12 +185,11 @@ def start_execution(
             from metatables.api.backend.integrations.run_logs import capture_for_run
             run.log_capture = capture_for_run(request.app.state.runtime, payload.job_run_uid)
             if snapshot is not None:
-                run_graphs.create_graph(session, run, snapshot)
-                if payload.start_calculation:
-                    session.flush()
-                    run_graphs.node_progress(session, run, "running")
-            elif graph is not None:
-                run_graphs.link_dependency(graph, run)
+                invocation = run_graphs.create_invocation(
+                    session, actor, snapshot, trace_id=run.trace_id, job_run_uid=payload.job_run_uid)
+                run_graphs.admit_node(session, actor, invocation, update_uid, run.trace_id)
+            if invocation is not None:
+                run_graphs.link_run(invocation, run)
         session.commit()
     except UpdateExecutionActive as exc:
         # The dependent run waits for the holding run instead of failing (MetaTables #148).
@@ -233,6 +234,7 @@ def finish_execution(
             update_uid=update_uid,
             run_uid=payload.table_update_run_uid,
             error_on_update=payload.error_on_update,
+            close_invocation=payload.close_invocation,
         )
         if payload.log_capture_status is not None and run.log_capture:
             run.log_capture = {**run.log_capture, "status": payload.log_capture_status}
@@ -279,42 +281,13 @@ def finish_execution(
     return response
 
 
-class NodeProgressRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    state: Literal["running", "skipped"]
-    reason: Literal["up_to_date", "dependencies_only"] | None = None
-
-    @model_validator(mode="after")
-    def valid_reason(self):
-        if (self.state == "skipped") != (self.reason is not None):
-            raise ValueError("Skipped nodes require a reason; running nodes have none")
-        return self
-
-
-@router.patch("/{run_uid}/node-state/")
-def report_node_progress(run_uid: UUID, payload: NodeProgressRequest,
-                         actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
-    lock_catalog(session)
-    run = session.get(UpdateRun, run_uid)
-    update = session.get(UpdateNode, run.update_uid) if run else None
-    if update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters"):
-        raise HTTPException(404, "Run not found.")
-    try:
-        run_graphs.node_progress(session, run, payload.state, payload.reason)
-        session.commit()
-    except CatalogInvariantError as exc:
-        session.rollback()
-        raise HTTPException(409, str(exc)) from exc
-    return _run_payload(run)
-
-
 @router.get("/{run_uid}/graph/")
 def get_run_graph(run_uid: UUID, actor=Depends(trusted_actor_facts), session: Session = Depends(catalog_session)):
     run = session.get(UpdateRun, run_uid)
     update = session.get(UpdateNode, run.update_uid) if run else None
     if update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor):
         raise HTTPException(404, "Run not found.")
-    result = run_graphs.read_graph(session, actor, run)
+    result = run_graphs.read_graph(session, actor, run.invocation_uid, run)
     if result is None:
         raise HTTPException(404, "Run not found.")
     return result

@@ -56,6 +56,9 @@ _LAZY_IMPORTS = {
     "TableDependency": (".updaters", "TableDependency"),
     "TimeIndexTableRef": (".updaters.time_index_table_refs", "TimeIndexTableRef"),
     "TimeIndexTableUpdater": (".updaters", "TimeIndexTableUpdater"),
+    "run_updaters": (".updaters.runner", "run_updaters"),
+    "UpdaterOutcome": (".updaters.runner", "UpdaterOutcome"),
+    "UpdatersFailedError": (".updaters.runner", "UpdatersFailedError"),
     "TimeIndexTableUpdateConfig": (
         ".updaters",
         "TimeIndexTableUpdateConfig",

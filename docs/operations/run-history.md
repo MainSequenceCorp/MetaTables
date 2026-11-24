@@ -1,10 +1,11 @@
 # Run history and execution graphs
 
 Start with [Runs and execution graphs](../concepts/runs-and-execution-graphs.md)
-for the distinction between updater definitions, root runs, and dependency attempts.
+for the distinction between updater definitions, invocations, heads and dependency attempts.
 
-Each invocation of a Python updater records a root update run and a saved graph
-of its executable dependencies and table inputs. Main Sequence Jobs owns
+Each invocation, `updater.run()` or `run_updaters([...])`, records itself, one
+update run per updater it executes, and a saved graph of those updaters and their
+table inputs. Main Sequence Jobs owns
 scheduling. MetaTables records what happened when the updater ran, whether called
 from a job or a local Python process.
 
@@ -13,10 +14,11 @@ from a job or a local Python process.
 In Admin, open **Runs**. The left-hand list shows all recorded attempts by default,
 including dependency attempts and older records without a captured graph. Each
 entry shows its timestamp, outcome and duration; dependency attempts are indented
-under their invocation's root when both are on the page. Select one to inspect its
+under their invocation's heads when both are on the page. Select one to inspect its
 invocation and logs. The filters head the list: updater, outcome, a start-time
-range (last hour, 24 hours, 7 days or a custom local-time range) and **Root
-invocations only**. **Clear filters** keeps the selected run.
+range (last hour, 24 hours, 7 days or a custom local-time range) and
+**Invocations**, which lists one row per invocation named by its heads
+("Rebalance A + 2 more"). **Clear filters** keeps the selected run.
 The URL keeps these filters and the selected run. On narrow screens, the list
 appears above the run.
 Use **Hide history** to give the run the full width; **Show history** restores
@@ -24,14 +26,15 @@ the same list, page, and selection.
 
 A table's **Updates** tab and an updater's **Historical Updates** tab use the same
 view, scoped to that resource. Table history includes dependency attempts; opening
-one shows its original root invocation and selects the corresponding updater.
+one shows its whole invocation and selects the corresponding updater.
 
 The run header names the selected record's updater, outcome, duration, start time
-and UID, and says whether it is the root attempt or a dependency attempt of its
-invocation. Only a root record's duration includes the entire dependency
-execution. Updater and output actions refer to the selected attempt; **Parent
-execution** opens its root separately. Records without a graph still show their
-own details and logs when available.
+and UID, and says whether it is a head or a dependency of its invocation. An
+attempt's duration is its own work; the invocation's duration covers every node.
+Updater and output actions refer to the selected attempt; **Invocation** opens the
+invocation by its own UID, with no attempt selected. A head that never ran, because
+it was blocked or the run was dependencies-only, is reached that way. Records
+without a graph still show their own details and logs when available.
 
 **Invocation** draws the saved graph as a timeline: one row per updater attempt on
 the invocation's clock, dependencies first. The pale bar is the attempt record,
@@ -42,7 +45,8 @@ preparation-failed nodes show a marker when the invocation resolved them. Each r
 names the table it writes; its name opens that attempt. Log events appear as ticks
 on their attempt's row, colored by level. The selected record's row is
 highlighted. **Lineage graph** opens the saved table and updater topology on
-demand.
+demand. It is always the whole graph of the invocation, whichever attempt was
+opened, and every head is marked.
 
 **Logs** reads the whole invocation by default, in time order, with times counted
 from the invocation start and each line's attempt named. **This attempt** narrows
@@ -66,15 +70,20 @@ No heartbeat, automatic failure detector or scheduler is introduced. Failures
 before admission do not have an execution graph. An empty successful update is
 still success; it does not automatically mean the executor reported a skip.
 
-The root update run starts before its dependencies. Its graph node's calculation
-starts only after those dependencies complete. A failed dependency can therefore
-leave a failed invocation with a blocked root node and no root calculation time.
-Independent pending nodes left behind by fail-fast execution appear as not run.
+Every node starts only after its dependencies complete, the heads last. A failed
+node blocks everything downstream of it at once, so a blocked head has no attempt.
+After a failure a node still runs when a head that can still succeed needs it. A
+node no remaining head needs appears as not run. With one head, the first failure
+therefore stops the run.
 
-Table nodes are input/output context, not successful updater attempts. Dependency
-execution disabled through `update_tree=False` captures only the root updater's
-attempt and its input context. `update_only_tree=True` executes dependencies and
-records the root calculation as skipped with reason `dependencies_only`.
+Invocations recorded before this model are kept as they were: their head's attempt
+opened first and spans its dependencies.
+
+Table nodes are input/output context, not successful updater attempts. With
+`update_tree=False` only the updaters passed run, and a producer that was not passed
+appears as the table it writes. `update_only_tree=True` executes dependencies and
+records every head as skipped with reason `dependencies_only`; the heads get no
+attempt and are not recorded as updated.
 
 ## History stays tied to its execution
 
@@ -85,24 +94,26 @@ definition graph remains available for exploring registered inputs and consumers
 its status indicators are explicitly labeled as latest state.
 
 Current table access applies to historical graphs and logs. Hidden or deleted
-resources are omitted and the graph is marked partial. The permitted root's
-recorded outcome is preserved even when some dependency nodes are hidden.
+resources are omitted and the graph is marked partial. A caller sees an invocation
+when they can read the table of at least one head. Its recorded outcome is
+preserved even when some nodes are hidden. An invocation is deleted with the last
+of its heads.
 
 Graph records remain available after [logs expire](run-logs.md). Missing logs do
 not change success or failure. Nodes that never started have no attempt logs.
 History created before graph capture remains visible in **Runs** and the producer's
 Historical Updates tab and displays **Historical graph unavailable**; present-day
-definitions cannot reconstruct that history reliably. Explicit root-only filtering
-excludes attempts whose root identity was never recorded.
+definitions cannot reconstruct that history reliably. Such attempts belong to no
+invocation, so the invocation list does not show them.
 
 ## Python and API access
 
 ```python
 from metatables import TableUpdateRun
 
-for run in TableUpdateRun.filter(root_only=True, limit=25):
-    graph = run.get_graph()
-    print(run.uid, graph["outcome"])
+for invocation in TableUpdateRun.list_invocations(limit=25)["results"]:
+    graph = TableUpdateRun.get_invocation_graph(invocation["uid"])
+    print(invocation["uid"], [head["label"] for head in invocation["heads"]], graph["outcome"])
     for node in graph["nodes"]:
         if node["kind"] == "update" and node["run_uid"]:
             attempt = TableUpdateRun.get(uid=node["run_uid"])
@@ -110,53 +121,67 @@ for run in TableUpdateRun.filter(root_only=True, limit=25):
             print(node["label"], node["state"], logs.availability)
 ```
 
-`GET /table-update-runs/?root_only=true` lists root invocations. The existing
-`table_update_uid` filter selects the root updater. `outcome` accepts `unfinished`,
-`succeeded` or `failed`. `start_time` is inclusive and `end_time` exclusive; both
-must include a timezone. Filters apply before pagination, ordered by descending
-start time and UID. `limit` accepts 1–500 and `offset` is nonnegative.
-Without `root_only`, `output_table_uid` selects attempts by updaters that write
-the selected table, including attempts made as dependencies of another root.
+`GET /update-invocations/` lists invocations, each with its timing, outcome and
+heads. `head_update_uid` selects the invocations an updater headed. `outcome`
+accepts `unfinished`, `succeeded` or `failed`; an invocation failed when any head
+is neither succeeded nor skipped. `start_time` is inclusive and `end_time`
+exclusive; both must include a timezone. Filters apply before pagination, ordered
+by descending start time and UID. `limit` accepts 1–500 and `offset` is nonnegative.
 
-`GET /table-update-runs/{run_uid}/graph/` accepts either a root or dependency run
-and resolves the saved root graph. It returns the root identity, selected node,
-saved topology, per-node attempt UIDs and states, and visibility/availability
-information. Graph reads query the catalog without querying a platform log store.
+`GET /table-update-runs/` lists attempts with the same outcome and time filters.
+`table_update_uid` selects an updater's attempts and `output_table_uid` the
+attempts of the updaters that write a table. Each attempt carries `invocation_uid`
+and `invocation_head`.
 
-The runner supplies `graph_plan` and `admission_uid` to the existing
-`set-start-of-execution` action. Dependencies use `root_run_uid` and their own
-admission UID. The API validates the declared plan against registered dependencies
-before execution and rejects conflicting admissions. Transport retries reuse the
-same admission identity; new invocations use new identities.
+`GET /table-update-runs/{run_uid}/graph/` and
+`GET /update-invocations/{invocation_uid}/graph/` return the same document: the
+whole saved graph of the invocation, its `head_ids`, per-node attempt UIDs and
+states, and visibility/availability information. The first also sets
+`selected_node_id` to the opened attempt. Neither returns only the part under one
+head. Graph reads query the catalog without querying a platform log store.
+
+The first start of an invocation, whichever node it is, supplies `graph_plan` and
+`admission_uid` to the existing `set-start-of-execution` action; that opens the
+invocation. Every later start names it with `invocation_uid` and its own admission
+UID. The API validates the declared plan against registered dependencies before
+execution, derives the heads from it, and rejects conflicting admissions. It admits
+a node only when its dependencies succeeded. Transport retries reuse the same
+admission identity; new invocations use new identities.
 
 Two runs of one updater never overlap. While one runs, a start of the same updater
 answers HTTP 409 with `{"code": "update_execution_active", "execution_run_uid": ...}`,
 naming the run that holds it. A run that needs that updater, as a dependency or as
-the head of its own `run()`, waits for the holding run to end, for up to 30 minutes,
+a head, waits for the holding run to end, for up to 30 minutes,
 then starts the updater again in its own graph: a dependency's data is then current,
 and a head given its frame still writes it. If the holding run failed, or is still
 running when the wait ends, the waiting run fails and names it.
 
-The runner reports calculation start or explicit skip through
-`PATCH /table-update-runs/{run_uid}/node-state/`; the existing finish action records
-completion and finalizes node outcomes. A root whose plan has no other node records its
-calculation start in its admission instead (`"start_calculation": true`).
+A start records its node as running: a node starts only when its dependencies are
+done, so its calculation starts with it. The finish action records completion, and a
+failed one blocks everything downstream. The end of the last node that will run
+carries `"close_invocation": true` and ends the invocation, giving every node that
+never started its final state. A runner that stops with nodes left sends
+`PATCH /update-invocations/{invocation_uid}/close/`; only the user who started the
+invocation may.
 
-A run of an updater with no dependencies makes four requests: it reads its update,
-starts, inserts and ends. It does not read its registered dependencies when it declares
-none: the start refuses a plan that differs from them with HTTP 409
+A run sends one start and one end per node and nothing else for the graph. A run of
+an updater with no dependencies makes four requests: it reads its update, starts,
+inserts and ends. No run reads its registered dependencies to compare them: the start
+refuses a plan that differs from them with HTTP 409
 `{"code": "run_plan_differs", ...}`, and the run rebuilds them and starts again. The
 last chunk of an insert carries the writer's progress (`update_statistics`), merges it
 into the table's statistics and answers them, so the run reads no statistics of its own. Dependency completion is awaited before
 starting its consumers. Low-level start calls without a plan preserve their
 existing individual-run behavior and have no captured graph.
 
-Plans are limited to 500 graph nodes, 2,000 edges and a 1 MiB serialized snapshot.
+One invocation is limited to 500 graph nodes (updaters and tables), 2,000 edges and a
+1 MiB serialized snapshot, however many updaters were passed.
 Oversized plans fail before calculation rather than returning truncated history.
 Snapshot and state metadata use the selected catalog; log bodies remain in the
 stores defined by the logging contract.
 
-Existing stores require system revision `0004_historical_run_graphs`. A hosted
+Existing stores require system revision `0018_update_invocations`, which turns every
+saved graph into an invocation with one head under the same UID. A hosted
 deployment applies it before the API rolls out. Locally, restart the API with the
 updated code, then apply pending migrations explicitly in Settings. Local and hosted
 runtimes use the same migrations and run lifecycle.

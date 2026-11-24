@@ -1,9 +1,14 @@
 # ADR 0031: Several updaters run as one invocation
 
-Status: Proposed.
+Status: Accepted.
 
-Implementation status: not started. Nothing in this record has been run; the design was
-read against `development` at 83b81b3.
+Implementation status: implemented on development, in the API, the Python client and
+the MetaTables Admin (its `development` branch, uncommitted). System migration
+`0018_update_invocations` converts existing catalogs. Non-container tests pass on
+SQLite: the API lifecycle, the runner through the real client and API, and the migration
+up and down from a catalog with saved graphs. Nothing has been run on PostgreSQL,
+TimescaleDB, MySQL or SQL Server. The Admin is browser-tested against mocked routes.
+Hosted deployment is pending.
 
 Owner: MetaTables API, which owns run history. The Python client's runner changes with
 it, and the MetaTables Admin reads the result.
@@ -87,7 +92,8 @@ The heads are also in the snapshot. They get a table so that "the runs this upda
 headed" is an indexed filter applied before pagination, on every engine.
 
 **`update_run`** keeps its columns. `root_run_uid` is renamed `invocation_uid` and
-becomes a foreign key to `update_invocation`.
+becomes a foreign key to `update_invocation`, set to null when the invocation is
+deleted.
 
 **`update_run_graph`** is dropped. It had one row per run, and the invocation is that
 row now.
@@ -180,8 +186,10 @@ The run keeps its two requests per node and adds none.
   conditions: the invocation is open, the actor and execution UUID are the invocation's,
   the node is pending and unstarted, and its dependencies succeeded.
 - **Running.** A start records its node as running, because a node now starts only when
-  its dependencies are done. The `start_calculation` flag and the separate node-state
-  request each dependency sends today both go.
+  its dependencies are done. The `start_calculation` flag goes, and so does the
+  node-state request each dependency sent: nothing sends it any more, so its route
+  (`PATCH /table-update-runs/{run_uid}/node-state/`) and `TableUpdateRun.set_node_state`
+  are removed.
 - **One update at a time.** Unchanged: the start of a node whose update another run
   holds is refused, and the runner waits for it (#148, #153).
 
@@ -194,7 +202,10 @@ Reads:
   return the same document. `invocation_uid`, `head_ids` and `head_update_uids` replace
   `root_run_uid`, `root_id` and `root_update_uid`. Nodes the caller cannot read are
   filtered as today.
-- A run document returns `invocation_uid` instead of `root_run_uid`.
+- A run document returns `invocation_uid` instead of `root_run_uid`, and
+  `invocation_head`: whether its node is a head of that invocation.
+- The Python client reads these through `TableUpdateRun.list_invocations()`,
+  `get_invocation_graph()` and `close_invocation()`.
 
 ### 5. Failures and results
 
@@ -238,17 +249,17 @@ What changes in the Admin is each place that assumes one root:
 
 | Place | Today | After |
 | --- | --- | --- |
-| Run history rows | Grouped by `root_run_uid`: the root's run, then its dependencies | Grouped by `invocation_uid`: a row for the invocation naming its heads, then every run in start order |
+| Run history rows | Grouped by `root_run_uid`: the root's run, then its dependencies | Grouped by `invocation_uid`: the runs of its heads, then its dependencies indented in start order |
 | Invocation title | "`<root>` invocation" | The heads' labels, shortened when there are many ("Rebalance A + 2 more") |
 | A run's role | "Root attempt" or "Dependency attempt" | "Head" when its node is in `head_ids`, otherwise "Dependency" |
-| "Parent execution" link | Opens the root's run | Opens the invocation |
+| "Parent execution" link | Opens the root's run | "Invocation" opens the invocation, from every run of it |
 | Lineage graph | One node marked as the root | Every head marked as a head; lanes follow the selected node, or are unlabelled by position when none is selected |
-| Runs list | "Root invocations only" filters runs with `root_only` | The list of invocations, from `GET /update-invocations/`, with its head filter |
+| Runs list | "Root invocations only" filters runs with `root_only` | "Invocations" lists one row per invocation named by its heads, from `GET /update-invocations/`, with its head filter |
 
-An invocation can be opened by its own uid, with no run selected. That is how a
-dependencies-only run is reached from its heads, which have no run. A link saved before
-the migration holds a uid that is both the old root run and its invocation, so it opens
-the same graph.
+An invocation can be opened by its own uid, with no run selected
+(`/runs?invocation={uid}`). That is how a head that has no run is reached: a blocked
+head, or the heads of a dependencies-only run. A link saved before the migration names
+a run that still exists, so it opens the same graph.
 
 The definition graph of an updater's registered dependencies is not a run graph and does
 not change.
@@ -312,15 +323,21 @@ with the plan, inserts, and ends with `close_invocation`.
 
 ## Not verified
 
-- No joined graph has been run, and no part of this design is implemented.
+- Nothing has run against a hosted runtime, so the time a joined run saves there is not
+  measured.
 - How many heads real callers pass in one run is not known, so the limits above are
   arithmetic.
-- The rename of `update_run.root_run_uid` and the copy out of `update_run_graph` have
-  not been tried on SQLite, PostgreSQL, TimescaleDB, MySQL or SQL Server.
-- The Admin's layout was read in its `development` branch, not rendered with a graph of
-  several heads. How readable a graph near the node limit is has not been looked at.
+- The migration has run on SQLite only. The rename of `update_run.root_run_uid`, its new
+  foreign key and the copy out of `update_run_graph` have not been tried on PostgreSQL,
+  TimescaleDB, MySQL or SQL Server.
+- The Admin was rendered in a browser against mocked routes with a graph of two heads
+  and seven nodes. How readable a graph near the node limit is has not been looked at.
 
 ## Verification
+
+Covered on SQLite by `tests/e2e/test_run_graphs.py`, `tests/e2e/test_run_updaters.py`,
+`tests/e2e/test_sqlite_runtime.py`, `tests/e2e/test_one_shot_run_requests.py` and
+`tests/catalog/test_migration.py`, and in the Admin by `tests/runExplorer.browser.mjs`:
 
 - Three heads that share one dependency: the dependency has one `update_run`, every head
   runs after it, and the invocation lists three heads.

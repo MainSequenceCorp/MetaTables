@@ -43,6 +43,7 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
         "TimeIndexTableUpdate": "time-index-table-updates",
         "TimeIndexTableUpdateDetails": "time-index-table-update-details",
         "TableUpdateRun": "table-update-runs",
+        "UpdateInvocation": "update-invocations",
     }
 
     @classmethod
