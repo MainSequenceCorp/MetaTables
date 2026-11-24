@@ -49,10 +49,55 @@ when test data must be physically isolated.
 
 The update lifecycle records execution state and run history, checks current
 output edit grants, validates bounded upload chunks, and refreshes statistics.
-Each invocation also saves its dependency graph, links dependency attempts to the
-existing root run, and reports node progress through the API. Open **Runs** in
+Each invocation also saves its dependency graph and links every attempt made in it,
+the dependencies' and the updater's own, to that invocation. Open **Runs** in
 Admin or call `TableUpdateRun.get_graph()` to inspect that invocation and its
-exact logs. Scheduling remains with Main Sequence Jobs. See
+exact logs.
+
+To run several updaters that share dependencies, pass them together:
+
+```python
+from metatables import UpdatersFailedError, run_updaters
+
+try:
+    outcomes = run_updaters([rebalance_a, rebalance_b, rebalance_c])
+except UpdatersFailedError as failure:
+    for outcome in failure.outcomes:
+        print(outcome.updater.update_hash, outcome.state, outcome.error)
+    raise
+```
+
+Their dependency graphs are joined into one invocation, so a shared dependency runs
+once. A failure stops only the updaters that need the failed node. `run_updaters`
+returns one outcome per updater passed and raises `UpdatersFailedError`, which
+carries them all, after everything that could run has run. Calling `run()` on each
+updater in turn runs every shared dependency once per call. The tutorial runs this
+with three producers that share two dependencies:
+[several producers as one invocation](tutorial.md#several-producers-as-one-invocation).
+
+On a hosted runtime, `run(node_job="...")` and `run_updaters([...], node_job="...")`
+execute every updater in its own run of one Main Sequence Job, so independent updaters
+run at the same time and each can have its own size. Two things apply when the updater
+is written, before anyone runs it that way:
+
+- **It must rebuild from its saved configuration.** Keep typed values such as dates and
+  Enums inside the pydantic config, define the updater and its table class at the top
+  level of a module, and read another updater's result only from its table.
+- **It declares its own size in code**, outside the configuration hash:
+
+```python
+from metatables import NodeResources
+
+
+class RiskModel(TimeIndexTableUpdater):
+    def node_resources(self) -> NodeResources:
+        return NodeResources(cpu_request="16", memory_request="64")
+```
+
+See [Run a graph in parallel](run-updaters-in-parallel.md) for the Jobs a repository
+declares and the size rules.
+
+Scheduling remains with Main Sequence Jobs. See
 [Runs and execution graphs](../concepts/runs-and-execution-graphs.md) for the
 concepts and [Run history and graphs](../operations/run-history.md) for API examples.
 For rollback or repair of output tails, use the scoped deletion interface described

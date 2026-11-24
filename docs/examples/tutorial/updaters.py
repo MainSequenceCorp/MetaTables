@@ -1,23 +1,37 @@
-"""Three connected producers; the library owns dependency execution and run states."""
+"""Four connected producers; the library owns dependency execution and run states.
 
+Volatility and the moving average write different tables and both need the prices.
+``run_together`` runs the two as one invocation, so the prices update once.
+"""
+
+import json
 from datetime import datetime
 from random import random
 from typing import ClassVar, Literal
 
 from pydantic import Field
 
-from metatables import PlatformTimeIndexMetaTable, TimeIndexTableUpdateConfig, TimeIndexTableUpdater
+from metatables import (
+    PlatformTimeIndexMetaTable,
+    TimeIndexTableUpdateConfig,
+    TimeIndexTableUpdater,
+    UpdatersFailedError,
+    run_updaters,
+)
 
 from .frames import (
+    AVERAGE_WINDOW,
     FIXTURE_NAME,
     START,
     SYMBOLS,
     VOLATILITY_WINDOW,
     daily_returns,
+    moving_average,
     recorded_prices,
     rolling_volatility,
 )
 from .tables import DailyClose, DailyReturn
+from .tables import MovingAverage as AverageTable
 from .tables import RollingVolatility as VolatilityTable
 
 
@@ -154,7 +168,55 @@ class RollingVolatility(TimeIndexTableUpdater):
         )
 
 
-def build_pipeline(root: Literal["returns", "volatility"] = "returns"):
+class AverageConfig(ReturnConfig):
+    window_sessions: int = Field(
+        default=AVERAGE_WINDOW,
+        ge=2,
+        description="Number of trading-session closes in each moving-average window.",
+        examples=[5],
+    )
+
+
+class MovingAverage(TimeIndexTableUpdater):
+    """Reads the prices directly: it does not need the returns."""
+
+    def __init__(
+        self,
+        config: AverageConfig,
+        output_table: type[PlatformTimeIndexMetaTable],
+        *,
+        hash_namespace: str | None = None,
+    ):
+        # The same configuration as the price producer under DailyReturns, so both
+        # declare one producer: the library identifies it by its update hash.
+        self.prices = RecordedPrices(
+            config=PriceConfig(
+                symbols=config.symbols,
+                offset_start=config.offset_start,
+                fixture=config.fixture,
+            ),
+            output_table=config.price_table,
+            hash_namespace=hash_namespace,
+        )
+        super().__init__(config=config, output_table=output_table, hash_namespace=hash_namespace)
+
+    def dependencies(self):
+        return {"prices": self.prices}
+
+    def update(self):
+        # Read the preceding sessions too so incremental results retain a full window.
+        prices = self.prices.get_df_between_dates(
+            start_date=self.config.offset_start,
+            dimension_filters={"symbol": list(self.config.symbols)},
+        )
+        return moving_average(
+            prices,
+            window_sessions=self.config.window_sessions,
+            after=own_progress(self.update_statistics, self.config.symbols),
+        )
+
+
+def build_pipeline(root: Literal["returns", "volatility", "average"] = "returns"):
     if root == "returns":
         return DailyReturns(
             config=ReturnConfig(price_table=DailyClose),
@@ -167,14 +229,52 @@ def build_pipeline(root: Literal["returns", "volatility"] = "returns"):
             output_table=VolatilityTable,
             hash_namespace="market-tutorial",
         )
+    if root == "average":
+        return MovingAverage(
+            config=AverageConfig(price_table=DailyClose),
+            output_table=AverageTable,
+            hash_namespace="market-tutorial",
+        )
     raise ValueError(f"Unknown tutorial root: {root!r}")
 
 
-def run_pipeline(root: Literal["returns", "volatility"] = "returns"):
+def run_together(node_job: str | None = None):
+    """Run the volatility and the moving average as one invocation.
+
+    Their graphs are Prices → Returns → Volatility and Prices → Average. The library
+    joins them into one graph of four updaters in which the prices update once.
+    Calling ``run()`` on each would update the prices twice, in two invocations.
+
+    With ``node_job``, the name of the repository's node Job, each of the four updaters
+    runs in its own run of that Job: the returns and the moving average, which only
+    need the prices, run at the same time. It needs a hosted runtime.
+    """
+    updaters = [build_pipeline("volatility"), build_pipeline("average")]
+    print(f"Tutorial roots: {' + '.join(type(updater).__name__ for updater in updaters)}", flush=True)
+    try:
+        outcomes = run_updaters(updaters, node_job=node_job)
+    except UpdatersFailedError as failure:
+        # Raised after everything that could run has run. A failed DailyReturns blocks
+        # the volatility only: the moving average does not need it and still succeeds.
+        print(json.dumps(_states(failure.outcomes), indent=2), flush=True)
+        raise
+    return {"root": "together", "updaters": _states(outcomes), "completed": True}
+
+
+def _states(outcomes):
+    return {type(outcome.updater).__name__: outcome.state for outcome in outcomes}
+
+
+def run_pipeline(
+    root: Literal["returns", "volatility", "average", "together"] = "returns",
+    node_job: str | None = None,
+):
+    if root == "together":
+        return run_together(node_job)
     updater = build_pipeline(root)
     print(f"Tutorial root: {type(updater).__name__}", flush=True)
     # Invoke only the selected root. The library executes its declared dependencies.
-    failed, _ = updater.run()
+    failed, _ = updater.run(node_job=node_job)
     if failed:
         raise RuntimeError(
             "The update cycle reported a failure; inspect the updater logs before retrying."

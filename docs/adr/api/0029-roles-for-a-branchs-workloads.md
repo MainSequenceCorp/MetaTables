@@ -234,9 +234,9 @@ and redeployments need nothing.
 
 | Source | Change |
 | --- | --- |
-| `.agents/skills/client/metatables-migrations/SKILL.md` | Step 4 ("Grant the other workloads") declares `branch_access` in the provider. Keep hand grants for people, for other repositories and for an application that wants different roles per workload. Add the rename failure: the symptom, how to check it with `explain`, and the fix. |
-| `.agents/skills/client/metatables-time-index-table-updates/SKILL.md` | A producer Job gets `editor` on its output namespace through its branch. It no longer waits for a grant. |
-| `.agents/skills/client/metatables-meta-tables/SKILL.md` | The access section lists `branch` as a principal kind, and `grant_role` to another repository's branch by UID. |
+| `src/metatables/_client_skills/metatables-migrations/SKILL.md` | Step 4 ("Grant the other workloads") declares `branch_access` in the provider. Keep hand grants for people, for other repositories and for an application that wants different roles per workload. Add the rename failure: the symptom, how to check it with `explain`, and the fix. |
+| `src/metatables/_client_skills/metatables-time-index-table-updates/SKILL.md` | A producer Job gets `editor` on its output namespace through its branch. It no longer waits for a grant. |
+| `src/metatables/_client_skills/metatables-meta-tables/SKILL.md` | The access section lists `branch` as a principal kind, and `grant_role` to another repository's branch by UID. |
 | `docs/client/deploy-application-migrations.md` | The deployment steps use `branch_access`. Add the example above with both versions. |
 | `docs/security/ownership-and-sharing.md` | Principals include branches. "Workload Users" explains branch bindings, `declared` against `explicit`, and why a rename keeps access. |
 | `docs/security/permissions.md` | Principals: every role except `owner` can be granted to a branch. Workloads change only their own branch's `declared` bindings. |

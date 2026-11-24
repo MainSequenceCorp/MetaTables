@@ -46,7 +46,7 @@ def _contract():
 
 
 def test_public_client_validates_contract_through_asgi(monkeypatch, asgi_client):
-    from metatables import models
+    from metatables.models import base
 
     requests = []
 
@@ -65,7 +65,7 @@ def test_public_client_validates_contract_through_asgi(monkeypatch, asgi_client)
     sentinel_session = object()
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: sentinel_session))
-    monkeypatch.setattr(models, "make_request", in_process_request)
+    monkeypatch.setattr(base, "make_request", in_process_request)
 
     result = MetaTable.validate_contract(
         table_contract=_contract(), management_mode="external_registered"

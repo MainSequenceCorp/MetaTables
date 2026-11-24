@@ -1,6 +1,6 @@
 """The MetaTables read tools over MCP at ``/mcp`` on the hosted API (ADR 0021).
 
-The tools are the Analyst's (``metatables.analysis``). A tool's API calls run against
+The tools are the Analyst's (``metatables.analyst.analysis``). A tool's API calls run against
 this application's own routes, in process, carrying the caller assertion of the MCP
 request: the SDK verifies the same caller, or the person it works for, and each route
 authorizes exactly as it does over REST. Nothing leaves the process.
@@ -19,7 +19,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-from metatables.analysis import TOOLS
+from metatables.analyst.analysis import TOOLS
 
 INSTRUCTIONS = (
     "Find, explain and query the MetaTables you can read. Start with deep_search, describe "

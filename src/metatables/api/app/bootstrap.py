@@ -46,8 +46,8 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     PhysicalOperation,
 )
-from metatables.log_contract import redact
-from metatables.runtime_contract import RuntimeBootstrapDescriptor
+from metatables.contracts.log import redact
+from metatables.contracts.runtime import RuntimeBootstrapDescriptor
 
 VERSION_TABLE = "metatables_catalog_version"
 logger = logging.getLogger("metatables.bootstrap")
@@ -554,7 +554,7 @@ class RuntimeBootstrap:
                 self.status = "migration_required"
                 request.app.state.runtime = replace(request.app.state.runtime,
                     data_sources=None, binding=RuntimeStorageBinding())
-                from metatables.local_run_logs import destroy_store
+                from metatables.local.run_logs import destroy_store
                 destroy_store(target, str(self.workspace.uid))
                 for file in files:
                     file.unlink(missing_ok=True)

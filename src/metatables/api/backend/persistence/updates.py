@@ -227,7 +227,7 @@ class UpdateRepository:
         return run
 
     def finish_execution(
-        self, *, update_uid: UUID, run_uid: UUID, error_on_update: bool
+        self, *, update_uid: UUID, run_uid: UUID, error_on_update: bool, close_invocation: bool = False
     ) -> UpdateRun:
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
@@ -249,8 +249,8 @@ class UpdateRepository:
             raise CatalogInvariantError("Run is not the execution of this update")
         if not details.active_update:
             raise CatalogInvariantError("Run is not the active execution of this update")
-        from metatables.api.backend.persistence.run_graphs import finish_graph
-        finish_graph(self.session, run, error_on_update)
+        from metatables.api.backend.persistence.run_graphs import finish_node
+        finish_node(self.session, run, error_on_update, close_invocation)
         ended_at = utc_now()
         run.ended_at = ended_at
         run.error_on_update = error_on_update

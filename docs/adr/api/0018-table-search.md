@@ -189,7 +189,7 @@ PostgreSQL; the route does not change.
   `refresh_table_search_index` are removed.
 - `meta-table search` and `time-index-table search` use the route by default;
   `--mode column` keeps column search. The trigram and embedding flags are removed.
-- The `.agents/skills/client/metatables-table-discovery/SKILL.md` client skill
+- The `src/metatables/_client_skills/metatables-table-discovery/SKILL.md` client skill
   has two parts. The first tells agents how to search: query
   phrasing, variants, reading `matched_columns`, and never creating a duplicate
   when nothing matches. The second is the authoritative rule set for table

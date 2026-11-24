@@ -21,7 +21,7 @@ from metatables.compiled_sql.v1 import (
     compile_sqlalchemy_statement,
     compile_sqlalchemy_statements,
 )
-from metatables.models import MAX_META_TABLE_TRANSACTION_STATEMENTS
+from metatables.models.payloads import MAX_META_TABLE_TRANSACTION_STATEMENTS
 
 UID = "00000000-0000-0000-0000-000000000001"
 metadata = MetaData()

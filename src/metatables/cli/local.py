@@ -208,8 +208,8 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
     credentials = "exported tokens" if "MAINSEQUENCE_ACCESS_TOKEN" in sdk_session else "saved session"
     print(f"SDK session source: {args.sdk_session_source}; platform: {sdk_session['MAINSEQUENCE_ENDPOINT']}; "
           f"credentials: {credentials}", flush=True)
-    from metatables.local_connection import running_server
-    from metatables.local_files import local_storage_root, process_lock
+    from metatables.local.connection import running_server
+    from metatables.local.files import local_storage_root, process_lock
     running = running_server()
     if running is not None:
         report_running(running, admin=admin_dir is not None, open_browser=open_browser)
@@ -222,7 +222,7 @@ def launch(*, project_dir: Path, admin_dir: Path | None = None, api_port: int = 
 
 def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration, source, open_browser):
     from metatables.api.app.development import DevelopmentSupervisor
-    from metatables.local_connection import server_file
+    from metatables.local.connection import server_file
     connection = server_file()
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -242,7 +242,7 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration, 
     failed = False
     previous_handler = signal.signal(signal.SIGTERM, _stop)
     try:
-        from metatables.local_connection import publish_development_client
+        from metatables.local.connection import publish_development_client
         client_launch = publish_development_client(connection, port=args.api_port, token=token,
                                                    admin_port=args.admin_port if admin_dir else None)
         supervisor = DevelopmentSupervisor(project_dir=project_dir, configuration=configuration,
@@ -293,7 +293,7 @@ def _run_services(args, project_dir, admin_dir, vite_entrypoint, configuration, 
                 child.wait()
         listener.close()
         if client_launch is not None:
-            from metatables.local_connection import clear_development_client
+            from metatables.local.connection import clear_development_client
             clear_development_client(connection, client_launch)
     return 1 if failed else 0
 

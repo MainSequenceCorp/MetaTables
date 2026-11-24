@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from metatables.local_connection import project_root
+from metatables.local.connection import project_root
 
 
 def init_local(configuration: Path | None) -> Path:

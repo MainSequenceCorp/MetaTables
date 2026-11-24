@@ -7,7 +7,7 @@ import pytest
 
 from metatables.api.app.platform_cache import PlatformCache
 from metatables.api.app.routes import runtime_context as route
-from metatables.runtime_contract import HostedAgent
+from metatables.contracts.runtime import HostedAgent
 
 BRANCH = "branch-uid"
 

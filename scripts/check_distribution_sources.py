@@ -8,13 +8,10 @@ import tarfile
 import tomllib
 from email.parser import BytesParser
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
 from packaging.version import Version
-
-from metatables._skill_bundle import build_client_skill_bundle
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -78,20 +75,6 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
         bundled_workflow = "metatables/_api_workflow.yaml"
         if bundled_workflow not in wheel_files or archive.read(bundled_workflow) != workflow_source:
             errors.append("wheel must bundle the exact automatic API deployment workflow")
-        with TemporaryDirectory(prefix="metatables-skill-check-") as temporary:
-            bundle = Path(temporary)
-            expected_skills = {
-                "metatables/_client_skills/" + path.relative_to(bundle).as_posix(): path.read_bytes()
-                for path in build_client_skill_bundle(project, bundle)
-            }
-        for name, payload in expected_skills.items():
-            if name not in wheel_files:
-                errors.append(f"wheel omits client skill resource: {name}")
-            elif archive.read(name) != payload:
-                errors.append(f"wheel changes client skill resource: {name}")
-        for name in sorted(wheel_files - expected_skills.keys()):
-            if name.startswith("metatables/_client_skills/"):
-                errors.append(f"wheel contains deleted client skill resource: {name}")
         metadata_paths = [name for name in wheel_files if name.endswith(".dist-info/METADATA")]
         if len(metadata_paths) == 1:
             check_metadata("wheel", archive.read(metadata_paths[0]))
@@ -107,7 +90,6 @@ def check(project: Path = PROJECT, *, dist: Path | None = None, expected_version
             name
             for name in archive.namelist()
             if name.startswith("metatables/") and name.endswith(".py")
-            and not name.startswith("metatables/_client_skills/")
         }
     with tarfile.open(sources[0], "r:gz") as archive:
         metadata_members = [member for member in archive.getmembers() if member.isfile() and member.name.count("/") == 1 and member.name.endswith("/PKG-INFO")]

@@ -12,14 +12,14 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from metatables.local_run_logs import (
+from metatables.contracts.log import MAX_ROWS, LogCapture, log_row, timestamp
+from metatables.local.run_logs import (
     _validate,
     ensure_store,
     read_local,
     segments_exist,
     store_lock,
 )
-from metatables.log_contract import MAX_ROWS, LogCapture, log_row, timestamp
 
 logger = logging.getLogger(__name__)
 

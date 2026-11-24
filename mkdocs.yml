@@ -30,6 +30,7 @@ nav:
       - External tables: client/register-existing-tables.md
       - Queries and mutations: client/query-and-mutate.md
       - Updaters: client/build-an-updater.md
+      - Run a graph in parallel: client/run-updaters-in-parallel.md
       - Readers: client/read-existing-time-index-tables.md
       - Bounded transfers: client/bounded-transfers.md
       - Local storage: client/local-storage.md
@@ -69,6 +70,8 @@ nav:
           - "0003: API endpoint resolution": adr/client/0003-api-endpoint-resolution.md
           - "0011: Local CLI workflow with reusable Admin": adr/client/0011-cli-local-development-with-managed-admin.md
           - "0025: Application-encrypted columns": adr/client/0025-application-encrypted-columns.md
+          - "0030: Package layout and one public import path": adr/client/0030-package-layout-and-public-imports.md
+          - "0032: Updater nodes run in parallel as Job runs": adr/client/0032-updater-nodes-run-as-job-runs.md
       - API:
           - "0001: Unified API storage": adr/api/0001-unified-api-storage-and-local-sqlite.md
           - "0002: Administration and table ownership": adr/api/0002-application-administration-and-table-ownership.md
@@ -93,6 +96,7 @@ nav:
           - "0027: Compiled SQL result types": adr/api/0027-compiled-sql-result-types.md
           - "0028: Tables in several namespaces": adr/api/0028-tables-in-several-namespaces.md
           - "0029: Roles for a branch's workloads": adr/api/0029-roles-for-a-branchs-workloads.md
+          - "0031: Several updaters run as one invocation": adr/api/0031-several-updaters-one-invocation.md
       - Agents:
           - "0019: MetaTables Analyst agent": adr/agent/0019-metatables-analyst-agent.md
           - "0020: The Analyst reads as its requester": adr/agent/0020-analyst-reads-as-its-requester.md

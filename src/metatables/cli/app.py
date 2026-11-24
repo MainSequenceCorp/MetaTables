@@ -6,6 +6,7 @@ authentication, identity, platform Secrets, and Git source context.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from contextlib import contextmanager
@@ -20,16 +21,16 @@ import typer
 class _ModelProxy:
     """Resolve the client models only when a command needs them."""
 
-    def __init__(self, name: str) -> None:
-        self.name = name
+    def __init__(self, module: str, name: str) -> None:
+        self.module, self.name = module, name
 
     def __getattr__(self, attribute: str) -> Any:
-        return getattr(getattr(import_module("metatables.models"), self.name), attribute)
+        return getattr(getattr(import_module(self.module), self.name), attribute)
 
 
-MetaTable = _ModelProxy("MetaTable")
-TimeIndexMetaTable = _ModelProxy("TimeIndexMetaTable")
-TimeIndexTableUpdate = _ModelProxy("TimeIndexTableUpdate")
+MetaTable = _ModelProxy("metatables.models.meta_table", "MetaTable")
+TimeIndexMetaTable = _ModelProxy("metatables.models.time_index", "TimeIndexMetaTable")
+TimeIndexTableUpdate = _ModelProxy("metatables.models.updates", "TimeIndexTableUpdate")
 
 from .encryption import encryption
 from .filters import build_cli_model_filter_rows, parse_cli_model_filters
@@ -68,7 +69,7 @@ def _credential_command(operation, database, configuration, **options):
     except Exception as error:
         import traceback
 
-        from metatables.log_contract import redact_text
+        from metatables.contracts.log import redact_text
         typer.echo(redact_text(traceback.format_exc()), err=True)
         typer.echo("Credential operation failed. Check admin admission, catalog migrations, key access and database connectivity.", err=True)
         raise typer.Exit(1) from error
@@ -108,7 +109,7 @@ def main(
     _json_output = json_output
     ctx.obj = {"json_output": json_output}
     if local:
-        from metatables.local_connection import configure_local_client
+        from metatables.local.connection import configure_local_client
         previous = {key: os.environ.get(key) for key in ("METATABLES_API_URL", "METATABLES_LOCAL_TOKEN")}
         try:
             url = configure_local_client()
@@ -121,7 +122,7 @@ def main(
                 else:
                     os.environ[key] = value
         ctx.call_on_close(restore)
-        from metatables.endpoint import ApiEndpoint, api_endpoint_scope
+        from metatables.client.endpoint import ApiEndpoint, api_endpoint_scope
         ctx.with_resource(api_endpoint_scope(ApiEndpoint(url)))
 
 
@@ -134,7 +135,7 @@ def copy_metatables_skills(
     from .skills import copy_client_skills
 
     try:
-        payload = copy_client_skills(path, dry_run=dry_run)
+        result = copy_client_skills(path, dry_run=dry_run)
     except (OSError, RuntimeError, ValueError, ImportError) as exc:
         if _json_output:
             typer.echo(json.dumps({"error": str(exc), "dry_run": dry_run}))
@@ -142,12 +143,12 @@ def copy_metatables_skills(
             typer.echo(f"MetaTables: {exc}", err=True)
         raise typer.Exit(2) from exc
     if _json_output:
-        _print(payload)
+        _print(dataclasses.asdict(result))
     else:
         action = "Would update" if dry_run else "Updated"
-        typer.echo(f"{action} {payload['updated_count']} client skills in {payload['destination_root']} (MetaTables {payload['pinned_version']}).")
-        for skill in payload["updated"]:
-            typer.echo(f"  {skill['name']}")
+        typer.echo(f"{action} {len(result.copied)} client skills in {result.destination_root} (MetaTables {result.pinned_version}).")
+        for skill in result.copied:
+            typer.echo(f"  {skill.name}")
 
 
 @app.command("init")
@@ -180,7 +181,7 @@ def serve(
     """Launch the installed API and optionally the reusable local Admin."""
     if not local:
         raise typer.BadParameter("Select --local to run the local runtime.")
-    from metatables.local_connection import running_server
+    from metatables.local.connection import running_server
 
     from .local import report_running
     running = running_server()
@@ -190,7 +191,7 @@ def serve(
     from contextlib import ExitStack
 
     from metatables.api.app.configuration import DeploymentConfiguration
-    from metatables.local_connection import project_root
+    from metatables.local.connection import project_root
 
     from .admin_install import admin_installation
     from .local import launch
@@ -201,7 +202,7 @@ def serve(
         DeploymentConfiguration.load(selected).require_development()
         from mainsequence.code_repository_context import validate_git_source_context
 
-        from metatables.sdk_compat import require_sdk_capabilities
+        from metatables.contracts.sdk import require_sdk_capabilities
 
         from .local import check_ports
         require_sdk_capabilities(server=True)
@@ -234,14 +235,14 @@ def repair_admin_command() -> None:
 @runtime.command("status")
 def runtime_status() -> None:
     """Read bootstrap state and effective runtime, including before initialization."""
-    from metatables.runtime import get_runtime_status
+    from metatables.client.runtime import get_runtime_status
     _execute(get_runtime_status)
 
 
 @runtime.command("initialize")
 def runtime_initialize() -> None:
     """Explicitly apply a Local API's system migrations; hosted deployments migrate their declared database."""
-    from metatables.runtime import initialize_runtime
+    from metatables.client.runtime import initialize_runtime
     _execute(initialize_runtime)
 
 
@@ -280,7 +281,7 @@ def _client_transport():
     """Configure only MetaTables models; do not redirect SDK platform calls."""
     from urllib.parse import urlsplit
 
-    from metatables.endpoint import api_endpoint_scope
+    from metatables.client.endpoint import api_endpoint_scope
     target = urlsplit(os.environ.get("METATABLES_API_URL", ""))
     if os.environ.get("METATABLES_LOCAL_TOKEN") and target.scheme == "http" and target.hostname == "127.0.0.1":
         with api_endpoint_scope():
@@ -294,7 +295,7 @@ def _client_transport():
     from mainsequence.cli.config import get_tokens
     from mainsequence.client.utils import loaders
 
-    from metatables.endpoint import api_endpoint_scope
+    from metatables.client.endpoint import api_endpoint_scope
 
     tokens = get_tokens()
     access = str(tokens.get("access") or os.environ.get("MAINSEQUENCE_ACCESS_TOKEN") or "")

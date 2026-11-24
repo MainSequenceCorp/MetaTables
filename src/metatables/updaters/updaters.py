@@ -12,21 +12,19 @@ import pandas as pd
 from mainsequence.logconf import logger
 
 from metatables import PlatformTimeIndexMetaTable
-from metatables.endpoint import pin_api_endpoint
-from metatables.instrumentation import tracer
-from metatables.models import (
-    BaseUpdateStatistics,
-    TimeIndexTableUpdate,
-    UpdateStatistics,
-)
-from metatables.runtime_context import get_runtime_context
-from metatables.time_index_table_refs import (
+from metatables.client.endpoint import pin_api_endpoint
+from metatables.client.runtime_context import get_runtime_context
+from metatables.models.statistics import BaseUpdateStatistics, UpdateStatistics
+from metatables.models.updates import TimeIndexTableUpdate
+from metatables.updaters.instrumentation import tracer
+from metatables.updaters.time_index_table_refs import (
     TimeIndexTableAccessMixin,
     TimeIndexTableRef,
 )
 
 from . import configuration, runner
 from .configuration import BaseConfiguration
+from .job_mode import NodeResources
 from .managers import (
     TimeIndexTableUpdateManager,
     ensure_registered_output_table,
@@ -638,6 +636,8 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
         update_tree: bool = True,
         update_only_tree: bool = False,
         override_update_stats: BaseUpdateStatistics | None = None,
+        node_job: str | None = None,
+        max_parallel_nodes: int = -1,
     ):
         """
         Run one update cycle for this updater.
@@ -659,23 +659,39 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
             If ``True``, update dependencies only (skip this updater).
         override_update_stats : BaseUpdateStatistics | None, optional
             Optional explicit update-state object (useful in tests or controlled runs).
+        node_job : str | None, default=None
+            The name of the repository's node Job. When given, this updater and every
+            dependency run each in its own run of that Job, and independent nodes run
+            at the same time (ADR 0032); the returned ``result`` is then ``None``.
+            Without it everything runs in this process. It needs a hosted runtime and
+            cannot be combined with ``override_update_stats``.
+        max_parallel_nodes : int, default=-1
+            With ``node_job``, the most node Job runs at one time; ``-1`` is no limit.
 
         Returns
         -------
-        Any
-            Result returned by ``UpdateRunner.run()``.
+        tuple[bool, Any]
+            ``(False, result)``, where ``result`` is what the update wrote. A failure
+            raises the error that stopped this updater: its own, or a dependency's.
+
+        This is a run of one updater through the path ``run_updaters`` uses for several
+        (ADR 0031): the updater is the head of its dependency graph and runs last.
         """
 
         get_runtime_context()
 
         def _do_run():
-            update_runner = runner.UpdateRunner(
-                table_updater=self,
+            outcome = runner.UpdateRunner(
+                [self],
                 update_tree=update_tree,
                 update_only_tree=update_only_tree,
                 override_update_stats=override_update_stats,
-            )
-            return update_runner.run()
+                node_job=node_job,
+                max_parallel_nodes=max_parallel_nodes,
+            ).run()[0]
+            if outcome.error is not None:
+                raise outcome.error
+            return False, outcome.result
 
         # IMPORTANT:
         # If this updater is namespaced, make that namespace active for the full run.
@@ -689,6 +705,16 @@ class TimeIndexTableUpdater(TimeIndexTableAccessMixin, ABC):
     # --- Optional Hooks for Customization ---
     def run_after_post_init_routines(self) -> None:
         pass
+
+    def node_resources(self) -> NodeResources:
+        """The size of this updater's Job run when a run names a ``node_job`` (ADR 0032).
+
+        Return ``NodeResources(cpu_request=..., memory_request=...)`` for a node that
+        needs more than the node Job declares; a field left out takes the node Job's
+        own value. The size is outside the configuration hash, so changing it never
+        changes the update. Ignored when the run executes in one process.
+        """
+        return NodeResources()
 
     def get_minimum_required_depth_for_update(self) -> int:
         """

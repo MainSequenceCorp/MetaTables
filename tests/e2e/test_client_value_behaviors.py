@@ -5,8 +5,8 @@ from uuid import UUID, uuid4
 import pandas as pd
 import pytest
 
-from metatables.models import (
-    DataSource,
+from metatables.models.data_source import DataSource
+from metatables.models.statistics import (
     LastUpdateIndexTimePayload,
     LastUpdateMultiIndexStatsPayload,
     UpdateStatistics,

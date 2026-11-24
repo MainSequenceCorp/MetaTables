@@ -1,6 +1,6 @@
 """A client parses runtime descriptors from APIs older or newer than itself."""
 
-from metatables.runtime_contract import RuntimeContext
+from metatables.contracts.runtime import RuntimeContext
 
 
 def test_runtime_context_ignores_fields_from_other_api_versions():

@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 @contextmanager
 def platform_fixture():
-    from metatables.endpoint import deployment_name
+    from metatables.client.endpoint import deployment_name
 
     name = deployment_name()
     calls = []

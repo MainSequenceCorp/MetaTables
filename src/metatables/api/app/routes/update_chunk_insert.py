@@ -72,7 +72,7 @@ def physical_chunk_writer() -> Callable[..., TimeIndexWriteSnapshot]:
 
 def _refuse_plaintext(session, *, table_uid, records) -> None:
     """An encrypted column (ADR 0025) accepts envelopes only; the API never sees a key."""
-    from metatables.envelope_contract import is_envelope
+    from metatables.contracts.envelope import is_envelope
     encrypted = [name for name, fragment in session.execute(
         select(MetaTableColumn.name, MetaTableColumn.contract_fragment)
         .where(MetaTableColumn.meta_table_uid == table_uid)
@@ -87,7 +87,7 @@ def _refuse_plaintext(session, *, table_uid, records) -> None:
 
 
 def _decode_chunk(encoded: str) -> list[dict]:
-    from metatables.transfer_contract import DEFAULT_LIMITS, remaining_seconds
+    from metatables.contracts.transfer import DEFAULT_LIMITS, remaining_seconds
     remaining_seconds()
     if len(encoded) > DEFAULT_LIMITS.max_encoded_bytes:
         raise HTTPException(status_code=413, detail="Chunk is too large.")
@@ -112,7 +112,7 @@ def _decode_chunk(encoded: str) -> list[dict]:
         raise HTTPException(status_code=422, detail="Chunk must contain records.")
     if len(records) > DEFAULT_LIMITS.max_chunk_rows:
         raise HTTPException(status_code=413, detail="Chunk has too many records.")
-    from metatables.transfer_contract import wire_bytes
+    from metatables.contracts.transfer import wire_bytes
     if any(wire_bytes(row) > DEFAULT_LIMITS.max_row_bytes for row in records):
         raise HTTPException(413, "transfer_row_too_large")
     return records

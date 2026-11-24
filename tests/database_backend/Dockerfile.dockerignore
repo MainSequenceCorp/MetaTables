@@ -8,7 +8,6 @@
 !src/**
 !examples/**
 !.mainsequence/workflows/metatables-api.yaml
-!.agents/skills/client/**
 !.local/database-tests/sdk/*.whl
 !.local/database-tests/sdk/requirements.txt
 **/__pycache__

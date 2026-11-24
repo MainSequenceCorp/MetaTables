@@ -17,7 +17,7 @@ from metatables.api.backend.integrations.run_logs import _query, read_logs
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import MetaTable, UpdateNode, UpdateRun
 from metatables.api.backend.persistence.run_graphs import MAX_NODES
-from metatables.log_contract import LogPage
+from metatables.contracts.log import LogPage
 
 router = APIRouter(tags=["TimeIndexTableUpdates"])
 
@@ -68,7 +68,7 @@ def invocation_logs(
     if run is None:
         raise HTTPException(404, "Run not found.")
     admitted_update(session, actor, run.update_uid)
-    member = UpdateRun.root_run_uid == run.root_run_uid if run.root_run_uid else UpdateRun.uid == run.uid
+    member = UpdateRun.invocation_uid == run.invocation_uid if run.invocation_uid else UpdateRun.uid == run.uid
     statement = select(UpdateRun).join(UpdateNode, UpdateNode.uid == UpdateRun.update_uid).join(
         MetaTable, MetaTable.uid == UpdateNode.output_table_uid
     ).where(member, GrantRepository.table_access_predicate(actor))
@@ -79,7 +79,7 @@ def invocation_logs(
         raise HTTPException(422, "Run filter is not a readable attempt of this invocation.")
     state = request.app.state.runtime
     return read_logs(state, state.log_snapshots, runs, request.query_params,
-                     scope=f"invocation:{run.root_run_uid or run.uid}", max_runs=MAX_NODES)
+                     scope=f"invocation:{run.invocation_uid or run.uid}", max_runs=MAX_NODES)
 
 
 @router.get("/time-index-table-updates/{update_uid}/logs/", response_model=LogPage)

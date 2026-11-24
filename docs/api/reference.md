@@ -81,7 +81,6 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | GET | `/table-update-runs/{run_uid}/graph/` | Get Run Graph | 200 |
 | GET | `/table-update-runs/{run_uid}/invocation-logs/` | Invocation Logs | 200 |
 | GET | `/table-update-runs/{run_uid}/logs/` | Run Logs | 200 |
-| PATCH | `/table-update-runs/{run_uid}/node-state/` | Report Node Progress | 200 |
 | GET | `/time-index-meta-tables/` | List Tables | 200 |
 | POST | `/time-index-meta-tables/` | Reserve Tables | 201 |
 | GET | `/time-index-meta-tables/column-search/` | Time Index Column Search | 200 |
@@ -133,3 +132,7 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/time-index-table-updates/{update_uid}/update-dependencies/` | Connect Update Dependency | 204 |
 | GET | `/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/` | Upload Receipt Status | 200 |
 | POST | `/time-index-table-updates/{update_uid}/upload-receipts/{chunk_key}/reconcile/` | Reconcile Upload Receipt | 200 |
+| GET | `/update-invocations/` | List Invocations | 200 |
+| POST | `/update-invocations/` | Open Invocation | 201 |
+| PATCH | `/update-invocations/{invocation_uid}/close/` | Close Invocation | 200 |
+| GET | `/update-invocations/{invocation_uid}/graph/` | Get Invocation Graph | 200 |

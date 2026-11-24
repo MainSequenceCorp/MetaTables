@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 
 def test_required_published_sdk_interfaces():
-    from metatables.sdk_compat import require_sdk_capabilities
+    from metatables.contracts.sdk import require_sdk_capabilities
 
     require_sdk_capabilities(server=True)
 
@@ -93,21 +93,15 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert payload["updated_count"] == 5
+    assert len(payload["copied"]) == 5
     assert payload["pinned_version"] == version("mainsequence-metatable")
-    if source_checkout_root() is None:
-        assert payload["source"] == "metatables/_client_skills"
     installed = tmp_path / ".agents/skills/metatables"
-    local = installed / "metatables-local-development"
-    assert (local / "SKILL.md").is_file()
-    assert (local / "references/docs/operations/local-runtime.md").is_file()
-    assert (local / "references/src/metatables/examples/local_app/README.md").is_file()
-    assert (installed / "metatables-meta-tables/SKILL.md").is_file()
-    assert (installed / "metatables-meta-tables/references/src/metatables/examples/tables.py").is_file()
-    assert (installed / "metatables-migrations/SKILL.md").is_file()
-    assert (installed / "metatables-migrations/references/docs/client/define-and-migrate-tables.md").is_file()
-    assert (installed / "metatables-table-discovery/SKILL.md").is_file()
-    assert (installed / "metatables-table-discovery/references/docs/adr/api/0018-table-search.md").is_file()
+    for name in ("metatables-local-development", "metatables-meta-tables", "metatables-migrations",
+                 "metatables-table-discovery", "metatables-time-index-table-updates"):
+        assert (installed / name / "SKILL.md").read_bytes() == bundle.joinpath(name, "SKILL.md").read_bytes()
+    # Skills name installed examples; the package must ship each one.
+    assert files("metatables").joinpath("examples/local_app/README.md").is_file()
+    assert files("metatables").joinpath("examples/tables.py").is_file()
     assert (installed / "metatables-time-index-table-updates/SKILL.md").is_file()
 
 
@@ -118,7 +112,7 @@ def test_migration_templates_are_installed():
 
 
 def test_api_deployment_name_is_readable_outside_the_checkout(tmp_path, monkeypatch):
-    from metatables.endpoint import deployment_name
+    from metatables.client.endpoint import deployment_name
 
     expected = deployment_name()
     monkeypatch.chdir(tmp_path)
@@ -144,7 +138,7 @@ def test_tutorial_provider_and_revision_are_installed():
 
     provider = load_alembic_metatable_migration_provider('metatables.examples.tutorial.migrations:migration')
     config = alembic_config_for_provider(provider, sqlalchemy_url='sqlite://')
-    assert ScriptDirectory.from_config(config).get_heads() == ['0002']
+    assert ScriptDirectory.from_config(config).get_heads() == ['0003']
     assert files('metatables.examples.tutorial').joinpath('data/yahoo_spy_qqq_iwm_2026-06-15_2026-07-17.csv').is_file()
 
 

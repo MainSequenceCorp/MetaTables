@@ -20,7 +20,7 @@ from metatables.api.backend.persistence.models import Base, MetaTableForeignKey
 
 
 def test_client_detail_validation_uses_platform_membership_and_revocation(tmp_path, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -94,7 +94,7 @@ def test_client_detail_validation_uses_platform_membership_and_revocation(tmp_pa
 
             monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
-            monkeypatch.setattr(models, "make_request", in_process_request)
+            monkeypatch.setattr(base, "make_request", in_process_request)
             public_table = MetaTable(
                 uid=str(table_uid),
                 management_mode="external_registered",

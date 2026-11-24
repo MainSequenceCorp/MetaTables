@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from metatables.api import request_timing
 from metatables.api.backend.backends import connection_pool
 from metatables.api.backend.backends.connection_pool import ServerPool
-from metatables.transfer_contract import operation_deadline
+from metatables.contracts.transfer import operation_deadline
 from tests.auth.test_runtime_bootstrap import bootstrap_client as bootstrap_client
 
 FIELDS = {"thread_wait_ms", "connection_wait_ms", "db_ms", "db_statements"}

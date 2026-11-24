@@ -134,7 +134,7 @@ linkify-it-py==2.2.0
     # via markdown-it-py
 loguru==0.7.3
     # via fastembed
-mainsequence==9.0.33
+mainsequence==9.0.41
     # via mainsequence-metatable
 mako==1.4.3
     # via alembic
@@ -171,7 +171,7 @@ numpy==2.5.3
     #   pandas
 onnxruntime==1.30.0
     # via fastembed
-opentelemetry-api==1.45.0
+opentelemetry-api==1.45.2
     # via
     #   fastapi
     #   mainsequence
@@ -205,14 +205,14 @@ opentelemetry-proto==1.45.0
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-sdk==1.45.0
+opentelemetry-sdk==1.45.2
     # via
     #   mainsequence
     #   mainsequence-metatable
     #   opentelemetry-exporter-otlp-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-semantic-conventions==0.66b0
+opentelemetry-semantic-conventions==0.66b2
     # via opentelemetry-sdk
 packaging==26.3
     # via

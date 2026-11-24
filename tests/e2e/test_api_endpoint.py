@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from metatables import DataSource, MetaTable, TimeIndexMetaTable, endpoint
+from metatables import DataSource, MetaTable, TimeIndexMetaTable
+from metatables.client import endpoint
 
 
 def workflow(name):
@@ -269,7 +270,7 @@ def test_operation_is_pinned_but_next_operation_observes_override(platform, monk
 def test_ready_url_does_not_cache_runtime_state_or_expired_credentials(platform):
     from mainsequence.client import Secret
 
-    from metatables.transport import api_loaders
+    from metatables.client.transport import api_loaders
 
     platform_headers = dict(Secret.build_session().headers)
     target = endpoint.resolve_api_endpoint()
@@ -285,7 +286,7 @@ def test_ready_url_does_not_cache_runtime_state_or_expired_credentials(platform)
 def test_access_cannot_retarget_existing_endpoint(platform):
     from mainsequence.client.utils import AuthError
 
-    from metatables.transport import api_loaders
+    from metatables.client.transport import api_loaders
 
     endpoint.resolve_api_endpoint()
     platform.access.access["rpc_url"] = "https://another.test/"
@@ -493,8 +494,8 @@ def test_other_operations_keep_the_short_discovery_budget(platform, monkeypatch)
 def test_credential_refresh_keeps_the_short_budget_during_a_migration(platform, monkeypatch):
     from mainsequence.client.utils import AuthError
 
+    from metatables.client.transport import api_loaders
     from metatables.migrations.runner import MIGRATION_DISCOVERY_TIMEOUT
-    from metatables.transport import api_loaders
 
     with endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
         endpoint.get_api_url()
@@ -508,7 +509,7 @@ def test_hosted_runtime_descriptor_is_kept_per_endpoint_until_refreshed(platform
     from mainsequence.client import utils
     from requests import Response
 
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.runtime_context import get_runtime_context
 
     sources = iter(['first-source', 'second-source', 'third-source'])
     urls = []
@@ -575,8 +576,8 @@ def test_a_hosted_row_operation_is_one_request_after_the_first(platform, monkeyp
     from mainsequence.client.exceptions import ConflictError
     from sqlalchemy import Integer, column, select, table
 
+    from metatables.client.transport import effective_transfer_limits
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-    from metatables.transport import effective_transfer_limits
 
     statuses = [200, 200, 409, 200]
     sent = _api_answers(monkeypatch, lambda method, path: (
@@ -600,7 +601,7 @@ def test_a_hosted_row_operation_is_one_request_after_the_first(platform, monkeyp
 
 @pytest.mark.parametrize("status", [409, 413, 422, 503])
 def test_any_answer_that_can_mean_a_runtime_change_drops_the_descriptor(platform, monkeypatch, status):
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.runtime_context import get_runtime_context
 
     answers = {'/api/meta-tables/': status}
     sent = _api_answers(monkeypatch, lambda method, path: (
@@ -612,7 +613,7 @@ def test_any_answer_that_can_mean_a_runtime_change_drops_the_descriptor(platform
 
 
 def test_a_loopback_development_api_is_asked_every_time(monkeypatch):
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.runtime_context import get_runtime_context
 
     monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18473')
     monkeypatch.setenv('METATABLES_LOCAL_TOKEN', 't' * 48)
@@ -652,8 +653,8 @@ def test_migration_cleanup_keeps_original_api_after_config_changes(monkeypatch):
 
     from requests import Response
 
-    from metatables import models
-    from metatables.models import MetaTableMigrationConnection
+    from metatables.models import base
+    from metatables.models.payloads import MetaTableMigrationConnection
 
     monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18500')
     connection = MetaTableMigrationConnection(ok=True, data_source_uid='source', dialect='postgresql',
@@ -666,7 +667,7 @@ def test_migration_cleanup_keeps_original_api_after_config_changes(monkeypatch):
         result = Response()
         result.status_code = 200
         return result
-    monkeypatch.setattr(models, 'make_request', request)
+    monkeypatch.setattr(base, 'make_request', request)
     connection.close()
     assert calls[0].startswith('http://127.0.0.1:18500/runtime-migrations/')
     assert endpoint.get_api_url() == 'http://127.0.0.1:18501'

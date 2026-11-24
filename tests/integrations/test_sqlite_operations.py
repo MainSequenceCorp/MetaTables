@@ -208,7 +208,7 @@ def test_postgresql_style_alter_revisions_run_through_sqlite_batch_mode(tmp_path
 
 def test_sub_microsecond_timestamps_fail_before_serialization():
     from metatables.api.backend.contracts.values import utc_timestamp
-    from metatables.dtype_codec import TIMESTAMP_TZ, serialize_remote_value
+    from metatables.models.dtype_codec import TIMESTAMP_TZ, serialize_remote_value
 
     for validate in (lambda v: serialize_remote_value(v, TIMESTAMP_TZ), utc_timestamp):
         with pytest.raises(ValueError):

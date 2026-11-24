@@ -19,7 +19,7 @@ from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.models import MetaTable, TimeIndexTable, UpdateDetails
 from metatables.api.backend.persistence.table_response import project_meta_tables
 from metatables.api.backend.persistence.updates import UpdateRepository
-from metatables.update_configuration_contract import validate_canonical_configuration
+from metatables.contracts.update_configuration import validate_canonical_configuration
 
 router = APIRouter(prefix="/time-index-table-updates", tags=["TimeIndexTableUpdates"])
 

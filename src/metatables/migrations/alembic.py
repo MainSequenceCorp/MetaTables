@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import MetaData
 
-from metatables.sqlalchemy_contracts import _resolve_table
+from metatables.models.sqlalchemy_contracts import _resolve_table
 
 from .registry import build_metatable_model_registry
 

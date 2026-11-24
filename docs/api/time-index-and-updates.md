@@ -113,10 +113,11 @@ To keep policies in code, run a Job at bootstrap that calls the client.
 ## Run logs
 
 The Admin **Runs** menu reads all recorded attempts through
-`GET /table-update-runs/`. Its optional **Root invocations** filter sends
-`root_only=true`. Select a root or dependency run with
-`GET /table-update-runs/{run_uid}/graph/` to inspect its saved topology and node
-states. This graph uses that invocation's attempt records, not mutable updater
+`GET /table-update-runs/`, and one row per invocation through
+`GET /update-invocations/`. Select any run with
+`GET /table-update-runs/{run_uid}/graph/`, or an invocation with
+`GET /update-invocations/{invocation_uid}/graph/`, to inspect the whole saved
+topology and node states of that invocation. This graph uses that invocation's attempt records, not mutable updater
 details. Each attempted updater node carries `attempt_started_at` and
 `attempt_ended_at` from its run record around the `started_at`/`ended_at`
 calculation window; unattempted nodes have none. Current access filters every

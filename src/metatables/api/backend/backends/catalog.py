@@ -115,7 +115,7 @@ class PostgreSQLCatalog:
             raise ValueError(f"The runtime DataSource requires the {self.default_schema} schema.")
 
     def _lock_timeout(self, session):
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         milliseconds = max(1, int(remaining_seconds() * 1000))
         session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": str(milliseconds)})
 
@@ -315,7 +315,7 @@ class SQLiteCatalog(PostgreSQLCatalog):
         return self.lock(session)
 
     def lock(self, session):
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         connection = session.connection()
         connection.exec_driver_sql(f"PRAGMA busy_timeout={max(1, int(remaining_seconds() * 1000))}")
         if not connection.connection.driver_connection.in_transaction:

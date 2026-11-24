@@ -17,9 +17,9 @@ from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import UpdateRun
 from metatables.api.backend.persistence.updates import UpdateRepository
-from metatables.local_run_logs import LocalLogWriter, ensure_store, store_path
-from metatables.log_contract import LogCapture
-from metatables.run_logging import run_log_context
+from metatables.contracts.log import LogCapture
+from metatables.local.run_logs import LocalLogWriter, ensure_store, store_path
+from metatables.updaters.run_logging import run_log_context
 from metatables.updaters.runner import UpdateRunner
 from tests.auth.test_runtime_bootstrap import bootstrap_client
 
@@ -93,13 +93,13 @@ def emit(f, run, message="example.produced", fail=False, update_uid=None, table_
 
 def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app, monkeypatch):
     f = log_app
-    from metatables import models
-    from metatables.models import TimeIndexTableUpdate
+    from metatables.models import base
+    from metatables.models.updates import TimeIndexTableUpdate
 
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18793")
     monkeypatch.setattr(TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object()))
     monkeypatch.setattr(
-        models,
+        base,
         "make_request",
         lambda *, r_type, url, payload=None, **kw: f.http.request(
             r_type,
@@ -125,7 +125,7 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
         ),
         run_post_update_routines=lambda **kw: None,
     )
-    runner = UpdateRunner(updater)
+    runner = UpdateRunner([updater])
 
     def produce(run, stats):
         for index in range(4):
@@ -141,7 +141,7 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
     assert run["update_time_end"] and not run["error_on_update"]
     assert run["log_capture"]["mode"] == "local"
     assert list(store_path(f.path).rglob("*.jsonl"))
-    from metatables.models import TableUpdateRun
+    from metatables.models.updates import TableUpdateRun
 
     monkeypatch.setattr(TableUpdateRun, "build_session", classmethod(lambda cls: object()))
     item = TableUpdateRun.model_construct(uid=run["uid"])
@@ -211,11 +211,14 @@ def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app, 
         assert response.status_code == 201, response.text
         return SimpleNamespace(**response.json()["table_update_run"])
 
-    root = admit(f.update_uid, graph_plan={"update_tree": True, "update_only_tree": False, "nodes": [
+    # The first start carries the plan; the head starts in that invocation after its dependency.
+    dependency = admit(upstream_uid, graph_plan={"update_tree": True, "update_only_tree": False, "nodes": [
         {"update_uid": str(f.update_uid), "update_hash": "logs", "upstream_update_uids": [str(upstream_uid)]},
         {"update_uid": str(upstream_uid), "update_hash": "upstream"}]})
-    dependency = admit(upstream_uid, root_run_uid=root.uid)
     emit(f, dependency, "upstream.produced", update_uid=upstream_uid, table_uid=upstream_table)
+    assert f.http.patch(f"/time-index-table-updates/{upstream_uid}/set-end-of-execution/", json={
+        "table_update_run_uid": dependency.uid, "error_on_update": False}).status_code == 200
+    root = admit(f.update_uid, invocation_uid=dependency.invocation_uid)
     emit(f, root, "root.produced")
     url = f"/table-update-runs/{dependency.uid}/invocation-logs/"
     page = f.http.get(url).json()
@@ -260,7 +263,7 @@ def test_runner_preserves_original_exception_if_completion_reporting_fails(monke
     updater = SimpleNamespace(logger=logger, output_table_uid=str(uuid4()), update_hash="failure",
         update_manager=SimpleNamespace(table_update=SimpleNamespace(uid=str(uuid4()),
             set_start_of_execution=lambda **kw: run, set_end_of_execution=fail_completion)))
-    runner = UpdateRunner(updater)
+    runner = UpdateRunner([updater])
 
     def fail_calculation(*args):
         raise ValueError("original calculation failure")
@@ -272,7 +275,7 @@ def test_runner_preserves_original_exception_if_completion_reporting_fails(monke
 
 def test_rotation_partial_records_and_expired_cursor(log_app, monkeypatch):
     f = log_app
-    monkeypatch.setattr("metatables.local_run_logs.MAX_SEGMENT_BYTES", 400)
+    monkeypatch.setattr("metatables.local.run_logs.MAX_SEGMENT_BYTES", 400)
     run = start(f)
     emit(f, run)
     root = Path(run.log_capture["directory"]) / run.uid

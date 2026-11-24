@@ -8,7 +8,7 @@ from sqlalchemy.types import TypeDecorator
 from metatables import MetaTableCompiledSQLOperation
 from metatables.api.app.routes.table_sql import CompiledOperation, CompiledTransaction
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sqlalchemy_statements
-from metatables.models import _payload_json
+from metatables.models.base import _payload_json
 
 UID = "00000000-0000-0000-0000-000000000001"
 item = Table(

@@ -8,7 +8,7 @@ from contextlib import suppress
 from starlette.responses import JSONResponse
 
 from metatables.api.request_timing import log_fields, milliseconds
-from metatables.transfer_contract import (
+from metatables.contracts.transfer import (
     DEFAULT_LIMITS,
     OperationCancellation,
     operation_cancellation,
@@ -114,7 +114,7 @@ class TransferMiddleware:
             except ResponseTooLarge:
                 await reject(413, "transfer_response_too_large")
         finally:
-            logging.getLogger("metatables.transfer").info("transfer_completed", extra={
+            logging.getLogger("metatables.client.transfer").info("transfer_completed", extra={
                 "duration_seconds": time.monotonic() - started,
                 "queue_seconds": admitted - started, "request_bytes": request_bytes,
                 "response_bytes": response_bytes,

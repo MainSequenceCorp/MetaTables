@@ -65,6 +65,36 @@ def test_boundary_guard_rejects_platform_transport_and_client_execution(tmp_path
     assert any('ownership review' in error for error in errors)
 
 
+def test_boundary_guard_lets_the_api_import_only_the_shared_client_packages(tmp_path):
+    """ADR 0030: `contracts` and `local` as packages, and the Analyst's tools module alone."""
+    source = tmp_path / 'src/metatables/api/app'
+    source.mkdir(parents=True)
+    (source / 'shared.py').write_text(
+        'from metatables.contracts.transfer import DEFAULT_LIMITS\nfrom metatables.local import files\n'
+        'from metatables.analyst.analysis import TOOLS\n'
+    )
+    assert check_boundaries(tmp_path) == []
+    (source / 'coupled.py').write_text(
+        'from metatables.client.endpoint import get_api_url\nfrom metatables.analyst.local import local_api\n'
+        'from metatables.models.meta_table import MetaTable\n'
+    )
+    assert [error.split(': ', 1)[1] for error in check_boundaries(tmp_path)] == [
+        f'API must not import client execution: {module}'
+        for module in ('metatables.client.endpoint', 'metatables.analyst.local', 'metatables.models.meta_table')]
+
+
+def test_boundary_guard_rejects_a_module_at_the_package_root(tmp_path):
+    """ADR 0030: `src/metatables/` holds packages, so the root cannot fill up again."""
+    root = tmp_path / 'src/metatables'
+    root.mkdir(parents=True)
+    for name in ('__init__.py', '_build.py'):
+        (root / name).write_text('')
+    assert check_boundaries(tmp_path) == []
+    (root / 'helpers.py').write_text('')
+    assert check_boundaries(tmp_path) == [
+        'src/metatables/helpers.py: a module belongs in a package, not at the package root']
+
+
 def test_documentation_guard_rejects_broken_links_and_invalid_examples(tmp_path):
     (tmp_path / 'README.md').write_text('[Missing](missing.md)\n```python\ndef (\n```\n')
     errors = check_docs(tmp_path)
@@ -83,6 +113,25 @@ def test_documentation_and_boundary_guards_cover_the_analyst_skills_in_tau(tmp_p
         assert f'{name}: missing skill reference docs/missing.md' in errors
     assert sorted(check_boundaries(tmp_path)) == sorted(f'{name}: retired project reference' for name in names)
 
+
+def test_client_skills_cite_the_documentation_site_and_installed_examples(tmp_path):
+    site = 'https://docs.example.test'
+    (tmp_path / 'pyproject.toml').write_text(f'[project]\nname = "x"\n[project.urls]\nDocumentation = "{site}/"\n')
+    (tmp_path / 'docs/client').mkdir(parents=True)
+    (tmp_path / 'docs/client/guide.md').write_text('# Guide\n')
+    (tmp_path / 'src/metatables/examples').mkdir(parents=True)
+    (tmp_path / 'src/metatables/examples/tables.py').write_text('')
+    name = 'src/metatables/_client_skills/example/SKILL.md'
+    (tmp_path / name).parent.mkdir(parents=True)
+    (tmp_path / name).write_text(
+        f'[Guide]({site}/client/guide/) and `metatables/examples/tables.py`.\n'
+        f'[Gone]({site}/client/gone/), `metatables/examples/gone.py`, `docs/client/guide.md`.\n'
+    )
+    assert sorted(check_docs(tmp_path)) == sorted([
+        f'{name}: client skill cites repository path docs/client/guide.md',
+        f'{name}: documentation link has no page /client/gone',
+        f'{name}: missing installed example metatables/examples/gone.py',
+    ])
 
 def test_boundary_guard_rejects_client_database_and_registered_branch_dependency(tmp_path):
     source = tmp_path / 'src/metatables'
@@ -115,7 +164,7 @@ def test_boundary_guard_rejects_platform_environment_fields_and_scope_aliases(tm
 
 
 def test_endpoint_discovery_can_read_environment_without_replicating_catalog_policy(tmp_path):
-    source = tmp_path / "src/metatables"
+    source = tmp_path / "src/metatables/client"
     source.mkdir(parents=True)
     code = (
         "from mainsequence.code_repository_context import resolve_organization_environment_uid\n"
@@ -125,5 +174,5 @@ def test_endpoint_discovery_can_read_environment_without_replicating_catalog_pol
     )
     (source / "endpoint.py").write_text(code)
     assert check_boundaries(tmp_path) == []
-    (source / "models.py").write_text(code)
+    (source / "transport.py").write_text(code)
     assert any("platform Environment" in error for error in check_boundaries(tmp_path))

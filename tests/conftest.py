@@ -41,7 +41,7 @@ def reused_connections_stay_in_their_test():
 def kept_runtime_descriptors_stay_in_their_test():
     """A hosted API's runtime descriptor never reaches the next test (MetaTables #106)."""
     yield
-    module = sys.modules.get("metatables.runtime_context")
+    module = sys.modules.get("metatables.client.runtime_context")
     forget = getattr(module, "forget_runtime_context", None)
     if forget is not None:
         forget()

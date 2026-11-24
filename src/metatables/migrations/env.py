@@ -114,7 +114,7 @@ def run_mainsequence_alembic_env(
     def render_item(type_, obj, autogen_context):
         # An encrypted column is plain text in the database (ADR 0025); the revision
         # never needs the client's type or its Secret.
-        from metatables.encryption import EncryptedString
+        from metatables.models.encryption import EncryptedString
 
         if type_ != "type":
             return False

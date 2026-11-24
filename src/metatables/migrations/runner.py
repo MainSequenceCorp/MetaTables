@@ -9,9 +9,10 @@ from alembic import command
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import inspect
 
-from metatables.endpoint import api_endpoint_scope
-from metatables.models import MetaTableMigrationConnectionRequest, operation_data_source
-from metatables.runtime_context import get_runtime_context
+from metatables.client.endpoint import api_endpoint_scope
+from metatables.client.runtime_context import get_runtime_context
+from metatables.models.data_source import operation_data_source
+from metatables.models.payloads import MetaTableMigrationConnectionRequest
 
 from .connection import migration_engine, require_default_schema_session, version_schema
 

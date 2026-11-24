@@ -7,6 +7,11 @@ Status: Accepted.
 Implementation status: Implemented. Verified with migrated SQLite/PostgreSQL
 catalogs, actual client/HTTP tutorial executions and Admin contract/build checks.
 
+Amended by [ADR 0031](0031-several-updaters-one-invocation.md): a run of a graph is an
+invocation with its own row and one or several heads. The root run is no longer its
+identity, the head's run no longer spans its dependencies, and the node-state request
+is gone.
+
 Owner: MetaTables API, which owns persisted run history and its read contract.
 The Python client reports execution progress; Admin presents the history.
 

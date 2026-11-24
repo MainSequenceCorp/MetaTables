@@ -1,4 +1,4 @@
-"""Instruments and three time-index stages: prices, returns, and volatility."""
+"""Instruments and four time-index tables: prices, returns, volatility, and moving average."""
 
 from datetime import datetime
 from uuid import UUID
@@ -18,6 +18,7 @@ ASSET_IDENTIFIER = f"{NAMESPACE}.asset"
 PRICE_IDENTIFIER = f"{NAMESPACE}.daily_close"
 RETURN_IDENTIFIER = f"{NAMESPACE}.daily_return"
 VOLATILITY_IDENTIFIER = f"{NAMESPACE}.rolling_volatility"
+AVERAGE_IDENTIFIER = f"{NAMESPACE}.moving_average"
 
 
 class Base(DeclarativeBase):
@@ -146,5 +147,37 @@ class RollingVolatility(PlatformTimeIndexMetaTable, Base):
                 "Sample standard deviation of the configured return window times sqrt(252); "
                 "0.20 means 20% annualized volatility."
             ),
+        },
+    )
+
+
+class MovingAverage(PlatformTimeIndexMetaTable, Base):
+    __tablename__ = schema_table_name(NAMESPACE, "moving_average")
+    __metatable_namespace__ = NAMESPACE
+    __metatable_identifier__ = AVERAGE_IDENTIFIER
+    __metatable_description__ = (
+        "Moving average of the adjusted close per UTC trading day and symbol."
+    )
+    __time_index_name__ = "time_index"
+    __index_names__ = ["time_index", "symbol"]
+    __cadence__ = "1d"
+
+    time_index: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        info={"label": "Trading day", "description": "Last trading day in the price window."},
+    )
+    symbol: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey(f"{Asset.__table__.fullname}.symbol", ondelete="RESTRICT"),
+        nullable=False,
+        info={"label": "Symbol", "description": "Instrument whose prices were averaged."},
+    )
+    average_close: Mapped[float] = mapped_column(
+        Float,
+        nullable=False,
+        info={
+            "label": "Average close",
+            "description": "Mean adjusted close of the configured window of trading sessions, in USD.",
         },
     )

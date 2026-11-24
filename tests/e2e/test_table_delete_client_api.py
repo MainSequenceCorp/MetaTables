@@ -25,7 +25,7 @@ from metatables.api.backend.persistence.models import MetaTable as StoredTable
 
 
 def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -84,7 +84,7 @@ def test_public_delete_requires_edit_and_journals_physical_drop(tmp_path, monkey
                 classmethod(lambda cls, operation: {}),
             )
             monkeypatch.setattr(
-                models, "make_request",
+                base, "make_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, params=(payload or {}).get("params")
                 ),

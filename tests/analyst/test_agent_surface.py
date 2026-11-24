@@ -18,13 +18,13 @@ from tau_ai.fake import FakeProvider  # noqa: E402
 from tau_coding import CodingSession, CodingSessionConfig  # noqa: E402
 from tau_coding.skills import load_skills_with_diagnostics  # noqa: E402
 
-from metatables import analysis, analyst  # noqa: E402
+from metatables.analyst import analysis, local  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL_NAMES = ["list_namespaces", "list_tables", "deep_search", "describe_table", "list_table_producers",
               "run_sql", "preview_rows"]
 # The deployed Analyst reads only `.tau` (ms-tau-sdk ADR 0025): its two skills and the ten
-# vendored pg-aiguide skills. `.agents/skills` holds the client bundle and synced SDK skills.
+# vendored pg-aiguide skills. `.agents/skills` holds synced SDK skills; client skills are package data.
 EXPECTED_SKILLS = {
     "discover-tables", "analyze-with-sql",
     "design-postgis-tables", "design-postgres-tables", "find-hypertable-candidates",
@@ -32,7 +32,7 @@ EXPECTED_SKILLS = {
     "postgres-database-migration", "postgres-hybrid-text-search", "schema-exploration",
     "setup-timescaledb-hypertables",
 }
-DEVELOPMENT_FILES = [".agents/skills/client/metatables-table-discovery/SKILL.md",
+DEVELOPMENT_FILES = ["src/metatables/_client_skills/metatables-table-discovery/SKILL.md",
                      ".agents/skills/ms_tau_sdk/tau_project_customization/SKILL.md", "AGENTS.md"]
 
 
@@ -103,7 +103,7 @@ def test_local_extension_registers_the_shared_tools_and_returns_json(monkeypatch
             return {"nodes": [], "edges": []}
         return {"uid": "t-1", "identifier": "prices", "columns": []}
 
-    monkeypatch.setattr(analyst, "local_api", local_api)
+    monkeypatch.setattr(local, "local_api", local_api)
     body, details = call(tools["describe_table"], table_uid="t-1")
     assert (body["uid"], body["identifier"], details) == ("t-1", "prices", {"is_error": False})
     body, details = call(tools["deep_search"], phrases=[])

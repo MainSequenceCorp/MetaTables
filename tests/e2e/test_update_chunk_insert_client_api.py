@@ -30,8 +30,9 @@ from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 def test_public_chunk_upload_checks_edit_grant_and_ignores_client_stats(tmp_path, monkeypatch):
-    from metatables import models, upload
-    from metatables.transfer import DEFAULT_LIMITS
+    from metatables.client import upload
+    from metatables.client.transfer import DEFAULT_LIMITS
+    from metatables.models import base
     monkeypatch.setattr(upload, "effective_transfer_limits", lambda cls: DEFAULT_LIMITS)
 
     # This test covers the client wire and catalog admission with a fake physical

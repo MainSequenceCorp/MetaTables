@@ -106,7 +106,7 @@ def test_finalization_batches_only_authorized_matching_bindings(tmp_path):
 
 
 def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_path, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -173,11 +173,11 @@ def test_public_finalize_managed_reconciles_and_activates_reserved_table(tmp_pat
             monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
             monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
             monkeypatch.setattr(
-                models, "_with_current_metatable_code_repository_context",
+                base, "_with_current_metatable_code_repository_context",
                 lambda payload: payload,
             )
             monkeypatch.setattr(
-                models, "make_request",
+                base, "make_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")
                 ),

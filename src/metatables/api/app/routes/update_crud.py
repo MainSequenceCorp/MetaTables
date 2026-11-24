@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_response import project_table_response
-from metatables.api.app.routes.update_runs import _run_payload
+from metatables.api.app.routes.update_runs import GraphPlan, _run_payload
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence import run_graphs
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -23,12 +23,13 @@ from metatables.api.backend.persistence.memberships import in_any_namespace, in_
 from metatables.api.backend.persistence.models import (
     MetaTable,
     UpdateDetails,
+    UpdateInvocation,
+    UpdateInvocationHead,
     UpdateNode,
     UpdateRun,
-    UpdateRunGraph,
 )
 from metatables.api.backend.persistence.table_queries import TableQueryRepository
-from metatables.update_configuration_contract import validate_canonical_configuration
+from metatables.contracts.update_configuration import validate_canonical_configuration
 
 router = APIRouter(tags=['TimeIndexTableUpdates'])
 
@@ -179,12 +180,12 @@ def get_details(update_uid: UUID, actor: TrustedActorFacts = Depends(trusted_act
 
 @router.get('/table-update-runs/')
 def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts), session: Session = Depends(catalog_session),
-              root_only: bool = False, outcome: Literal['unfinished', 'succeeded', 'failed'] | None = None,
+              outcome: Literal['unfinished', 'succeeded', 'failed'] | None = None,
               start_time: datetime | None = None, end_time: datetime | None = None):
     statement = select(UpdateRun).join(UpdateNode, UpdateNode.uid == UpdateRun.update_uid).join(
         MetaTable, MetaTable.uid == UpdateNode.output_table_uid).where(GrantRepository.table_access_predicate(actor))
     for key in request.query_params:
-        if key in {'limit','offset','code_repository_branch_uid','root_only','outcome','start_time','end_time'}:
+        if key in {'limit','offset','code_repository_branch_uid','outcome','start_time','end_time'}:
             continue
         column = {'uid': UpdateRun.uid, 'table_update_uid': UpdateRun.update_uid,
                   'output_table_uid': UpdateNode.output_table_uid,
@@ -196,12 +197,7 @@ def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor
         except ValueError as exc:
             raise HTTPException(422, 'Invalid run filter UID.') from exc
         statement = statement.where(column == uid)
-    if any(value is not None and value.tzinfo is None for value in (start_time, end_time)):
-        raise HTTPException(422, 'Time filters require a timezone.')
-    if start_time and end_time and start_time >= end_time:
-        raise HTTPException(422, 'end_time must follow start_time.')
-    if root_only:
-        statement = statement.where(UpdateRun.root_run_uid == UpdateRun.uid)
+    _require_interval(start_time, end_time)
     if outcome == 'unfinished':
         statement = statement.where(UpdateRun.ended_at.is_(None))
     elif outcome:
@@ -215,12 +211,11 @@ def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor
         result = []
         for row in rows:
             item = _run_payload(row)
-            graph = session.get(UpdateRunGraph, row.root_run_uid) if row.root_run_uid else None
-            saved = next((node for node in graph.snapshot['nodes'] if node['id'] == f'update:{row.update_uid}'), None) if graph else None
-            item['updater_label'] = saved['label'] if saved else run_graphs.updater_label(session.get(UpdateNode, row.update_uid))
-            item['graph_availability'] = 'available' if graph else 'unavailable'
-            if graph is None:
-                item['root_run_uid'] = None
+            label, item['invocation_head'] = _saved_node(session, row)
+            update = session.get(UpdateNode, row.update_uid)
+            item['updater_label'] = label or run_graphs.updater_label(update)
+            # A label is the updater's class: the hash tells two of one class apart.
+            item['update_hash'] = update.update_hash
             result.append(item)
         return result
     return page_records(request, session, statement.order_by(UpdateRun.started_at.desc(), UpdateRun.uid.desc()), serialize)
@@ -232,12 +227,144 @@ def get_run(run_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_fact
         raise HTTPException(404, 'Run not found.')
     update = admitted_update(session, actor, run.update_uid)
     result = _run_payload(run)
-    graph = session.get(UpdateRunGraph, run.root_run_uid) if run.root_run_uid else None
-    saved = next((node for node in graph.snapshot['nodes'] if node['id'] == f'update:{run.update_uid}'), None) if graph else None
-    result['updater_label'] = saved['label'] if saved else run_graphs.updater_label(update)
-    if graph is None:
-        result.update(root_run_uid=None, graph_availability='unavailable')
+    label, result['invocation_head'] = _saved_node(session, run)
+    result['updater_label'] = label or run_graphs.updater_label(update)
+    result['update_hash'] = update.update_hash
     return result
+
+
+def _saved_node(session, run):
+    """The updater's label as its invocation saved it, and whether it is one of its heads."""
+    invocation = session.get(UpdateInvocation, run.invocation_uid) if run.invocation_uid else None
+    if invocation is None:
+        return None, False
+    key = f'update:{run.update_uid}'
+    saved = next((node for node in invocation.snapshot['nodes'] if node['id'] == key), None)
+    return (saved['label'] if saved else None), key in invocation.snapshot['head_ids']
+
+
+def _require_interval(start_time, end_time):
+    if any(value is not None and value.tzinfo is None for value in (start_time, end_time)):
+        raise HTTPException(422, 'Time filters require a timezone.')
+    if start_time and end_time and start_time >= end_time:
+        raise HTTPException(422, 'end_time must follow start_time.')
+
+
+@router.get('/update-invocations/')
+def list_invocations(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                     session: Session = Depends(catalog_session), head_update_uid: UUID | None = None,
+                     outcome: Literal['unfinished', 'succeeded', 'failed'] | None = None,
+                     start_time: datetime | None = None, end_time: datetime | None = None):
+    """Runs, newest first: one row per invocation with its heads (ADR 0031).
+
+    A caller sees an invocation when they can read the table of at least one head.
+    """
+    if set(request.query_params) - {'limit', 'offset', 'head_update_uid', 'outcome', 'start_time', 'end_time'}:
+        raise HTTPException(422, 'Unknown invocation filter.')
+    _require_interval(start_time, end_time)
+    statement = select(UpdateInvocation).where(run_graphs.head_predicate(actor))
+    if head_update_uid is not None:
+        statement = statement.where(select(UpdateInvocationHead.invocation_uid).where(
+            UpdateInvocationHead.invocation_uid == UpdateInvocation.uid,
+            UpdateInvocationHead.update_uid == head_update_uid).exists())
+    if outcome == 'unfinished':
+        statement = statement.where(UpdateInvocation.ended_at.is_(None))
+    elif outcome:
+        statement = statement.where(UpdateInvocation.ended_at.is_not(None),
+                                    UpdateInvocation.failed == (outcome == 'failed'))
+    if start_time:
+        statement = statement.where(UpdateInvocation.started_at >= start_time)
+    if end_time:
+        statement = statement.where(UpdateInvocation.started_at < end_time)
+
+    def serialize(rows):
+        grants = GrantRepository(session)
+        result = []
+        for row in rows:
+            saved = {node['id']: node for node in row.snapshot['nodes']}
+            heads = [{'update_uid': saved[head]['uid'], 'label': saved[head]['label'],
+                      'update_hash': saved[head]['update_hash'],
+                      'state': row.node_states[head]['state'], 'run_uid': row.node_states[head]['run_uid']}
+                     for head in row.snapshot['head_ids']
+                     if grants.may_access_table(table_uid=UUID(saved[head]['output_table_uid']), actor=actor)]
+            result.append({'uid': str(row.uid), **run_graphs.invocation_summary(row), 'heads': heads,
+                           'head_count': len(row.snapshot['head_ids']), 'node_count': len(row.node_states)})
+        return result
+    return page_records(request, session,
+                        statement.order_by(UpdateInvocation.started_at.desc(), UpdateInvocation.uid.desc()), serialize)
+
+
+class OpenInvocationRequest(BaseModel):
+    """A plan whose nodes will be started by other processes (ADR 0032)."""
+    model_config = ConfigDict(extra='forbid')
+    # Chosen by the caller, so a repeated request opens nothing twice.
+    invocation_uid: UUID
+    graph_plan: GraphPlan
+    trace_id: str = Field(min_length=1, max_length=255)
+    job_run_uid: UUID | None = None
+    node_runner_user_uid: UUID | None = None
+
+
+@router.post('/update-invocations/', status_code=201)
+def open_invocation(payload: OpenInvocationRequest, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                    session: Session = Depends(catalog_session)):
+    """Open an invocation from a plan and start no node (ADR 0032).
+
+    An in-process run opens its invocation with its first node's start. A run whose
+    nodes execute in Job runs opens it here, because no node start comes from the
+    process that holds the plan, and names the user that may start the nodes.
+    """
+    from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
+    from metatables.api.backend.persistence.locking import lock_catalog
+    lock_catalog(session)
+    try:
+        invocation = session.get(UpdateInvocation, payload.invocation_uid)
+        if invocation is not None:
+            if (invocation.started_by_user_uid != actor.user_uid or invocation.trace_id != payload.trace_id
+                    or invocation.node_runner_user_uid != payload.node_runner_user_uid):
+                raise CatalogInvariantError('Invocation identity was already used for a different request')
+        else:
+            snapshot = run_graphs.build_snapshot(session, actor, payload.graph_plan.model_dump(mode='json'))
+            invocation = run_graphs.create_invocation(
+                session, actor, snapshot, trace_id=payload.trace_id, job_run_uid=payload.job_run_uid,
+                uid=payload.invocation_uid, node_runner_user_uid=payload.node_runner_user_uid)
+        session.commit()
+    except run_graphs.RunPlanDiffers as exc:
+        session.rollback()
+        raise HTTPException(409, {'code': exc.code, 'message': str(exc)}) from exc
+    except CatalogInvariantError as exc:
+        session.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    return {'uid': str(invocation.uid), **run_graphs.invocation_summary(invocation)}
+
+
+@router.get('/update-invocations/{invocation_uid}/graph/')
+def get_invocation_graph(invocation_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                         session: Session = Depends(catalog_session)):
+    """The whole graph of an invocation, with no run selected."""
+    result = run_graphs.read_graph(session, actor, invocation_uid) if session.get(UpdateInvocation, invocation_uid) else None
+    if result is None:
+        raise HTTPException(404, 'Invocation not found.')
+    return result
+
+
+@router.patch('/update-invocations/{invocation_uid}/close/')
+def close_invocation(invocation_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_facts),
+                     session: Session = Depends(catalog_session)):
+    """End an invocation whose runner stopped with nodes left; only its starter may."""
+    from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
+    from metatables.api.backend.persistence.locking import lock_catalog
+    lock_catalog(session)
+    invocation = session.get(UpdateInvocation, invocation_uid)
+    if invocation is None or invocation.started_by_user_uid != actor.user_uid:
+        raise HTTPException(404, 'Invocation not found.')
+    try:
+        run_graphs.close_invocation(session, invocation)
+        session.commit()
+    except CatalogInvariantError as exc:
+        session.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    return {'uid': str(invocation.uid), **run_graphs.invocation_summary(invocation)}
 
 
 @router.delete('/time-index-table-updates/{update_uid}/', status_code=204)

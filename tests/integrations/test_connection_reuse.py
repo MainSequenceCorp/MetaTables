@@ -18,7 +18,7 @@ from metatables.api.backend.backends.connection_pool import (
 )
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.integrations.runtime_data_sources import ConnectionSettings
-from metatables.transfer_contract import (
+from metatables.contracts.transfer import (
     OperationCancellation,
     operation_cancellation,
     operation_deadline,
@@ -560,7 +560,7 @@ def test_data_requests_share_t_and_wait_for_a_slot():
     import asyncio
 
     from metatables.api.app.transfer import TransferMiddleware
-    from metatables.transfer_contract import DEFAULT_LIMITS
+    from metatables.contracts.transfer import DEFAULT_LIMITS
 
     assert DEFAULT_LIMITS.queue_seconds == DEFAULT_LIMITS.deadline_seconds
     connection_pool.configure(2)

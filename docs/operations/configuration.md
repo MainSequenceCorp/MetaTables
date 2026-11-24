@@ -60,7 +60,7 @@ the environment operator configures the login's DDL privileges. Remove the retir
 
 ## Transfer capacity
 
-Transfer contract v1 uses API-owned defaults from `metatables.transfer_contract.DEFAULT_LIMITS`: `serving.concurrency` (T) concurrent data requests per process, each waiting for a slot within its 60 second request deadline, and an 8 MiB serialized response limit. Ingress must admit the documented 12,100,000-byte body limit or clients will encounter the lower proxy limit. More workers multiply admitted concurrency and memory usage. Client budgets can be smaller; they do not enlarge server limits. See [all units and defaults](../client/bounded-transfers.md#discover-limits).
+Transfer contract v1 uses API-owned defaults from `metatables.contracts.transfer.DEFAULT_LIMITS`: `serving.concurrency` (T) concurrent data requests per process, each waiting for a slot within its 60 second request deadline, and an 8 MiB serialized response limit. Ingress must admit the documented 12,100,000-byte body limit or clients will encounter the lower proxy limit. More workers multiply admitted concurrency and memory usage. Client budgets can be smaller; they do not enlarge server limits. See [all units and defaults](../client/bounded-transfers.md#discover-limits).
 
 Admitted data requests also share the process's `serving.concurrency` route threads
 and database connections with every other request. A request that finds every

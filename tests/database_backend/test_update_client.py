@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import pandas as pd
 
-from metatables import TimeIndexTableUpdate, models
+from metatables import TimeIndexTableUpdate
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
@@ -13,13 +13,14 @@ from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import TimeIndexTable
 from metatables.api.backend.persistence.updates import UpdateRepository
+from metatables.models import base
 
 
 def test_client_chunk_read_grants_and_authoritative_statistics(
     api_client, source, physical_table, monkeypatch
 ):
-    from metatables import transport, upload
-    from metatables.transfer import DEFAULT_LIMITS
+    from metatables.client import transport, upload
+    from metatables.client.transfer import DEFAULT_LIMITS
 
     # Since #106 an upload asks the API's runtime context for its transfer limits, through
     # a request this test does not route to its API (MetaTables #142).
@@ -72,8 +73,8 @@ def test_client_chunk_read_grants_and_authoritative_statistics(
             r_type, urlsplit(url).path, json=(payload or {}).get("json"),
             params=(payload or {}).get("params"),
         )
-    monkeypatch.setattr(models, "make_request", request)
-    monkeypatch.setattr(models, "data_request", request)
+    monkeypatch.setattr(base, "make_request", request)
+    monkeypatch.setattr(base, "data_request", request)
     monkeypatch.setattr(transport, "data_request", request)
     monkeypatch.setattr(upload, "data_request", request)
     TimeIndexTableUpdate.post_data_frame_in_chunks(

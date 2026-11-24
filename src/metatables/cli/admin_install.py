@@ -15,7 +15,7 @@ from pathlib import Path
 
 from platformdirs import user_data_path
 
-from metatables.local_files import process_lock, write_private_json
+from metatables.local.files import process_lock, write_private_json
 
 
 def source_spec() -> dict:

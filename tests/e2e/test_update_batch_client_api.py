@@ -21,7 +21,7 @@ from metatables.api.backend.persistence.updates import UpdateRepository
 
 
 def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -86,7 +86,7 @@ def test_public_update_batch_is_atomic_and_rechecks_grants(tmp_path, monkeypatch
                 TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object())
             )
             monkeypatch.setattr(
-                models,
+                base,
                 "make_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")

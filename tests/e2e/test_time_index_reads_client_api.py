@@ -28,7 +28,7 @@ def test_public_time_index_reads_use_visible_table_and_update(tmp_path, monkeypa
     # This wire-contract test stubs physical I/O; real identity enforcement is
     # exercised by the required database_backend matrix.
     monkeypatch.setattr('metatables.api.backend.backends.operations.caller_table_source', lambda source, session, actor, **kwargs: source)
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -107,7 +107,7 @@ def test_public_time_index_reads_use_visible_table_and_update(tmp_path, monkeypa
                 TimeIndexMetaTable, "build_session", classmethod(lambda cls: object())
             )
             monkeypatch.setattr(
-                models,
+                base,
                 "data_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json"),

@@ -37,6 +37,8 @@ SYSTEM_TABLES = frozenset(
         "update_table_dependency",
         "grant_audit",
         "update_run_graph",
+        "update_invocation",
+        "update_invocation_head",
     }
 )
 

@@ -417,7 +417,7 @@ requires inspection. Statistics refresh after an operator-confirmed applied outc
 remains an explicit recovery step.
 
 Authored guides, consuming skills, generated references, and the executable bounded
-reader accompany the implementation. `metatables.transfer` logging records queue,
+reader accompany the implementation. `metatables.client.transfer` logging records queue,
 elapsed time and wire bytes without datasets or SQL. Database wait/fetch timings
 and RSS still require targeted operational measurement; this record does not claim
 a completed production benchmark or universal memory bound.

@@ -16,14 +16,12 @@ STATUSES = {"tested", "implemented", "unsupported", "internal", "sdk"}
 
 
 def discover_client_methods():
-    from metatables import models
+    import metatables
     result = {}
     for name in RESOURCE_NAMES:
-        cls = getattr(models, name)
+        cls = getattr(metatables, name)
         for parent in reversed(cls.__mro__):
-            if parent.__module__ not in {
-                "metatables.models", "mainsequence.client.base"
-            }:
+            if not parent.__module__.startswith(("metatables.models.", "mainsequence.client.base")):
                 continue
             for method, value in vars(parent).items():
                 if not method.startswith("_") and (

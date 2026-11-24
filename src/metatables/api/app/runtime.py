@@ -42,7 +42,7 @@ from metatables.api.backend.integrations.runtime_binding import (
     RuntimeBindingError,
     RuntimeStorageBinding,
 )
-from metatables.runtime_contract import HostedAgent, HostedEnvironment
+from metatables.contracts.runtime import HostedAgent, HostedEnvironment
 
 logger = logging.getLogger(__name__)
 

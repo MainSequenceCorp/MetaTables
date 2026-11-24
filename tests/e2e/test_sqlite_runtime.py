@@ -131,7 +131,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
     monkeypatch.delenv("LOCAL_DATA_SOURCES_FILE", raising=False)
     monkeypatch.delenv("METATABLES_DATA_SOURCE_UID", raising=False)
-    from metatables.models import _MetaTablesBaseObjectOrm
+    from metatables.models.base import _MetaTablesBaseObjectOrm
 
     monkeypatch.setattr(_MetaTablesBaseObjectOrm, "LOADERS", None)
     user = uuid4()
@@ -187,7 +187,7 @@ def api_runtime(request, tmp_path, monkeypatch):
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
         # The branch's Harness Agent is a platform lookup; a hosted API makes it, so it
         # stands in here instead of failing the test (MetaTables #133).
-        from metatables.runtime_contract import HostedAgent
+        from metatables.contracts.runtime import HostedAgent
         monkeypatch.setattr("metatables.api.app.routes.runtime_context.branch_agent",
                             lambda: HostedAgent(uid=None, status="not_found"))
         # So is whether the caller is a workload User (ADR 0029): this caller is a person.
@@ -331,12 +331,12 @@ def test_real_tutorial(api_runtime):
     from alembic import command
 
     from metatables import MetaTable
+    from metatables.client.runtime_context import get_runtime_context
     from metatables.examples.tutorial.migrations import migration
     from metatables.examples.tutorial.operations import read_returns, seed_assets
     from metatables.examples.tutorial.tables import Asset, DailyClose, DailyReturn
     from metatables.examples.tutorial.updaters import run_pipeline
     from metatables.migrations import alembic_config_for_provider
-    from metatables.runtime_context import get_runtime_context
 
     context = get_runtime_context()
     if context.dialect == "sqlite":
@@ -441,8 +441,8 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     assert MetaTable.filter() == []
     first = setup_metatables()
     assert first['migrated'] is True
-    assert first['revision'] == '0002'
-    assert len(first['tables']) == 5
+    assert first['revision'] == '0003'
+    assert len(first['tables']) == 6
     assert all(table['provisioning_status'] == 'active' for table in first['tables'])
     # The migration script creates no sample rows or producers.
     asset = MetaTable.get(identifier='metatables_market_tutorial.asset')
@@ -450,17 +450,23 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     assert len(seed_assets()) == 3
     assert run_pipeline()['completed']
     from metatables import TableUpdateRun
-    roots = TableUpdateRun.filter(root_only=True)
-    assert len(roots) == 1
-    saved_graph = roots[0].get_graph()
+    invocations = TableUpdateRun.list_invocations()['results']
+    assert len(invocations) == 1 and [head['label'] for head in invocations[0]['heads']] == ['DailyReturns']
+    first_uid = invocations[0]['uid']
+    saved_graph = TableUpdateRun.get_invocation_graph(first_uid)
     assert saved_graph['outcome'] == 'succeeded'
+    # Opened from the head's own run, the graph is the same with that node selected.
+    head_run = TableUpdateRun.get(uid=invocations[0]['heads'][0]['run_uid'])
+    assert head_run.invocation_uid == first_uid
+    opened = head_run.get_graph()
+    assert opened['nodes'] == saved_graph['nodes'] and opened['selected_node_id'] == saved_graph['head_ids'][0]
     attempts = [node for node in saved_graph['nodes'] if node['kind'] == 'update']
     assert len(attempts) == 2
     assert all(node['state'] == 'succeeded' and node['run_uid'] for node in attempts)
     assert len({node['run_uid'] for node in attempts}) == 2
     assert len(read_returns('SPY')) == 22
     api_runtime.restart()
-    assert roots[0].get_graph() == saved_graph
+    assert TableUpdateRun.get_invocation_graph(first_uid) == saved_graph
     from metatables.examples.tutorial.updaters import RecordedPrices
     with monkeypatch.context() as failure:
         def fail_prices(self):
@@ -468,15 +474,17 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
         failure.setattr(RecordedPrices, 'update', fail_prices)
         with pytest.raises(RuntimeError, match='intentional price failure'):
             run_pipeline()
-    failed_roots = TableUpdateRun.filter(root_only=True, outcome='failed')
-    assert len(failed_roots) == 1
-    failed_graph = failed_roots[0].get_graph()
+    failed = TableUpdateRun.list_invocations(outcome='failed')['results']
+    assert len(failed) == 1
+    failed_graph = TableUpdateRun.get_invocation_graph(failed[0]['uid'])
     assert {node['label']: node['state'] for node in failed_graph['nodes'] if node['kind'] == 'update'} == {
         'DailyReturns': 'blocked', 'RecordedPrices': 'failed'}
-    assert roots[0].get_graph() == saved_graph
+    # The blocked head was never executed.
+    assert failed[0]['heads'][0]['state'] == 'blocked' and failed[0]['heads'][0]['run_uid'] is None
+    assert TableUpdateRun.get_invocation_graph(first_uid) == saved_graph
     if api_runtime.kind.startswith('sqlite'):
         for node in failed_graph['nodes']:
-            if node['kind'] == 'update':
+            if node['kind'] == 'update' and node['run_uid']:
                 logs = TableUpdateRun.get(uid=node['run_uid']).get_logs()
                 assert any(row.event == 'metatables.update.failed' for row in logs.rows)
                 assert all(row.run_uid == node['run_uid'] for row in logs.rows)
@@ -508,17 +516,17 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
     api_runtime, monkeypatch
 ):
     from metatables import MetaTable, TableUpdateRun
+    from metatables.client.runtime_context import get_runtime_context
     from metatables.examples.scripts.setup_metatables import setup_metatables
     from metatables.examples.tutorial import updaters
     from metatables.examples.tutorial.operations import read_returns, read_volatility, seed_assets
     from metatables.examples.tutorial.tables import DailyClose, DailyReturn, RollingVolatility
-    from metatables.runtime_context import get_runtime_context
 
     context = get_runtime_context()
     assert context.local_mode and context.dialect == "sqlite"
     source_uid = context.data_source["uid"]
     first = setup_metatables()
-    assert first['revision'] == '0002' and first['data_source_uid'] == source_uid
+    assert first['revision'] == '0003' and first['data_source_uid'] == source_uid
     for model in (DailyClose, DailyReturn, RollingVolatility):
         assert str(MetaTable.get(identifier=model.__metatable_identifier__).data_source_uid) == source_uid
     seed_assets()
@@ -528,7 +536,7 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
 
     for root, root_label in (("returns", "DailyReturns"), ("volatility", "RollingVolatility")):
         for fails in (False, True):
-            before = {run.uid for run in TableUpdateRun.filter(root_only=True)}
+            before = {item['uid'] for item in TableUpdateRun.list_invocations()['results']}
             calculated_volatility = []
 
             def calculate_volatility(self):
@@ -545,29 +553,32 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
                     result = updaters.run_pipeline(root)
                     assert result['completed'] and result['root'] == root_label
 
-            roots = [run for run in TableUpdateRun.filter(root_only=True) if run.uid not in before]
+            roots = [item for item in TableUpdateRun.list_invocations()['results'] if item['uid'] not in before]
             assert len(roots) == 1
-            graph = roots[0].get_graph()
+            graph = TableUpdateRun.get_invocation_graph(roots[0]['uid'])
             assert graph['outcome'] == ('failed' if fails else 'succeeded')
             nodes = {node['label']: node for node in graph['nodes'] if node['kind'] == 'update'}
             expected = {'RecordedPrices': 'succeeded', 'DailyReturns': 'failed' if fails else 'succeeded'}
             if root == 'volatility':
                 expected['RollingVolatility'] = 'blocked' if fails else 'succeeded'
             assert {label: node['state'] for label, node in nodes.items()} == expected
-            assert nodes[root_label]['run_uid'] == str(roots[0].uid)
+            # The head is the invocation's one head; it has an execution unless it was blocked.
+            assert graph['head_ids'] == [nodes[root_label]['id']]
+            assert roots[0]['heads'][0]['run_uid'] == nodes[root_label]['run_uid']
+            assert (nodes[root_label]['run_uid'] is None) == (nodes[root_label]['state'] == 'blocked')
             return_update_uids.add(nodes['DailyReturns']['uid'])
             assert len(calculated_volatility) == (1 if root == 'volatility' and not fails else 0)
-            snapshots[str(roots[0].uid)] = graph
+            snapshots[roots[0]['uid']] = graph
 
     assert len(return_update_uids) == 1  # Same producer: root in one invocation, dependency in another.
     assert len(read_returns('SPY')) == 22
     assert len(read_volatility('SPY')) == 18
     for uid, snapshot in snapshots.items():
-        assert TableUpdateRun.get(uid=uid).get_graph() == snapshot
+        assert TableUpdateRun.get_invocation_graph(uid) == snapshot
     second = setup_metatables()
     assert not second['migrated']
     assert {table['meta_table_uid'] for table in first['tables']} == {table['meta_table_uid'] for table in second['tables']}
-    assert len(TableUpdateRun.filter(root_only=True)) == 4
+    assert TableUpdateRun.list_invocations()['count'] == 4
     assert len(read_returns('SPY')) == 22 and len(read_volatility('SPY')) == 18
 
 

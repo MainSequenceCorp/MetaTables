@@ -12,8 +12,8 @@ from metatables.migrations import (
     _validate_alembic_registry_catalog_state,
     build_alembic_version_metatable,
 )
-from metatables.models import MetaTableNamespaceRef
-from metatables.sqlalchemy_contracts import (
+from metatables.models.namespace import MetaTableNamespaceRef
+from metatables.models.sqlalchemy_contracts import (
     _resolve_namespaces,
     external_registered_registration_request_from_sqlalchemy_model,
 )

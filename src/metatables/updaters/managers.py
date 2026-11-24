@@ -11,18 +11,14 @@ import pandas as pd
 from mainsequence.logconf import logger
 
 from metatables import PlatformTimeIndexMetaTable, compute_metatable_contract_hash
-from metatables.dtype_codec import sqlalchemy_type_to_token
-from metatables.instrumentation import tracer
-from metatables.models import (
-    DataSource,
-    TimeIndexMetaTable,
-    TimeIndexTableUpdate,
-    TimeIndexTableUpdateDetails,
-    UpdateStatistics,
-    get_session_data_source,
-)
+from metatables.models.data_source import DataSource, get_session_data_source
+from metatables.models.dtype_codec import sqlalchemy_type_to_token
+from metatables.models.statistics import UpdateStatistics
+from metatables.models.time_index import TimeIndexMetaTable
+from metatables.models.updates import TimeIndexTableUpdate, TimeIndexTableUpdateDetails
+from metatables.updaters import future_registry
+from metatables.updaters.instrumentation import tracer
 
-from .. import future_registry
 from .configuration import validate_canonical_configuration
 
 _OUTPUT_TABLE_LOOKUP_LIMIT = 20

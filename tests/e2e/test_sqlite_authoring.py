@@ -18,9 +18,9 @@ from alembic import command
 from alembic.operations import ops
 from sqlalchemy.dialects import postgresql
 
-from metatables.encryption import EncryptedString
 from metatables.migrations import alembic_config_for_provider
 from metatables.migrations.scaffold import scaffold_migration_package
+from metatables.models.encryption import EncryptedString
 
 PACKAGE = "sqlite_authoring"
 JSONB = postgresql.JSONB

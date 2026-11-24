@@ -6,7 +6,6 @@ from dataclasses import fields, replace
 import pytest
 
 import metatables.migrations as migrations_module
-from metatables import models
 from metatables.api.backend.operations.branch_access import DECLARABLE_ROLES
 from metatables.migrations import (
     AlembicMetaTableMigration,
@@ -19,6 +18,7 @@ from metatables.migrations.branch_access import (
     normalize_branch_access,
     parse_branch_access_options,
 )
+from metatables.models.namespace import Namespace
 from tests.database_backend.provider import Base, Measurement, Version, migration
 
 # Options the builder derives instead of taking: both come from ``version_location_prefix``.
@@ -41,7 +41,7 @@ def built(namespace="contract_provider", **options):
 
 def answering(monkeypatch, sent, answer=None):
     answer = answer or {"applied": True, "namespaces": [], "removed": []}
-    monkeypatch.setattr(models.Namespace, "declare_branch_access", classmethod(
+    monkeypatch.setattr(Namespace, "declare_branch_access", classmethod(
         lambda cls, roles, timeout=None: sent.append(dict(roles)) or answer))
 
 
@@ -84,7 +84,7 @@ def test_the_builder_takes_every_option_of_the_provider():
 
 def test_the_declaration_is_sent_and_a_refusal_fails_the_migration(monkeypatch):
     sent, answers = [], []
-    monkeypatch.setattr(models.Namespace, "declare_branch_access",
+    monkeypatch.setattr(Namespace, "declare_branch_access",
                         classmethod(lambda cls, roles, timeout=None: sent.append(roles) or answers.pop(0)))
     provider = replace(migration, branch_access={"orders": "editor", "orders-reporting": "editor"})
     answers.append({"applied": True, "namespaces": [

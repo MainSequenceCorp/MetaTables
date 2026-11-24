@@ -212,7 +212,7 @@ class MySQLCatalog(HostedCatalog):
     def _lock_timeout(self, session):
         import math
 
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         session.execute(sa.text(f"SET SESSION innodb_lock_wait_timeout = {max(1, math.ceil(remaining_seconds()))}"))
 
     def lock(self, session):
@@ -266,7 +266,7 @@ class MySQLCatalog(HostedCatalog):
             raise PhysicalTableError("physical_schema_outside_runtime")
 
     def configure_operation(self, connection, *, write, timeout=15000):
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         timeout = min(timeout, max(1, int(remaining_seconds() * 1000)))
         connection.exec_driver_sql(f"SET SESSION MAX_EXECUTION_TIME = {int(timeout)}")
 
@@ -409,7 +409,7 @@ class MSSQLCatalog(HostedCatalog):
         )
 
     def _lock_timeout(self, session):
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         session.execute(sa.text(f"SET LOCK_TIMEOUT {max(1, int(remaining_seconds() * 1000))}"))
 
     def lock(self, session):
@@ -447,7 +447,7 @@ class MSSQLCatalog(HostedCatalog):
             connection.execute(CreateSchema(schema))
 
     def configure_operation(self, connection, *, write, timeout=15000):
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         timeout = min(timeout, max(1, int(remaining_seconds() * 1000)))
         connection.exec_driver_sql(f"SET LOCK_TIMEOUT {int(timeout)}")
         connection.connection.driver_connection.timeout = max(1, (timeout + 999) // 1000)

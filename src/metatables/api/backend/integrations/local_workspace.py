@@ -17,7 +17,7 @@ from metatables.api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
     SQLiteConnectionSettings,
 )
-from metatables.local_files import local_storage_root
+from metatables.local.files import local_storage_root
 
 
 @dataclass(frozen=True)

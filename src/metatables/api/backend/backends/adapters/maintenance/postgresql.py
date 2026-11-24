@@ -25,7 +25,7 @@ from psycopg2 import errorcodes, sql
 from psycopg2.extras import Json, RealDictCursor, execute_values
 from tqdm import tqdm
 
-from metatables.statistics_keys import statistics_key
+from metatables.contracts.statistics_keys import statistics_key
 
 from .temporal import (
     normalize_temporal_dataframe_columns,

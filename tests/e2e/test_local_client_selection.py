@@ -8,7 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from metatables.cli.app import app
-from metatables.local_connection import publish_development_client, server_file
+from metatables.local.connection import publish_development_client, server_file
 
 
 @pytest.fixture
@@ -24,8 +24,8 @@ def project(tmp_path, monkeypatch):
 def test_global_local_scope_restores_original_target_and_sdk_session(project, monkeypatch):
     from mainsequence.cli import config
 
-    from metatables import runtime
-    from metatables.endpoint import get_api_url
+    from metatables.client import runtime
+    from metatables.client.endpoint import get_api_url
 
     publish_development_client(server_file(), port=18479, token='x' * 48)
     monkeypatch.setattr(config, 'get_tokens', lambda: pytest.fail('Local client must not load SDK credentials'))
@@ -43,7 +43,7 @@ def test_global_local_scope_restores_original_target_and_sdk_session(project, mo
 
 @pytest.mark.parametrize('problem', ['missing', 'pid_reused'])
 def test_invalid_local_connection_never_runs_client_operation(project, monkeypatch, problem):
-    from metatables import runtime
+    from metatables.client import runtime
     monkeypatch.setattr(runtime, 'get_runtime_status', lambda: pytest.fail('Invalid connection reached transport'))
     if problem != 'missing':
         path = server_file()
@@ -59,7 +59,7 @@ def test_invalid_local_connection_never_runs_client_operation(project, monkeypat
 
 
 def test_upgrade_accepts_application_reference_and_revision(monkeypatch):
-    from metatables.runtime import upgrade_application
+    from metatables.client.runtime import upgrade_application
     calls = []
     def run(provider, **kwargs):
         calls.append((provider, kwargs))
@@ -74,7 +74,7 @@ def test_upgrade_accepts_application_reference_and_revision(monkeypatch):
 
 
 def test_every_checkout_connects_to_the_one_running_api(project, tmp_path, monkeypatch):
-    from metatables.local_connection import configure_local_client
+    from metatables.local.connection import configure_local_client
     publish_development_client(server_file(), port=18479, token='x' * 48)
     other = tmp_path / 'other-application'
     other.mkdir()

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mainsequence-metatable"
-version = "0.1.79"
+version = "0.1.80"
 description = "Main Sequence MetaTables Python client and standalone API"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
   "certifi>=2026.10.19",
-  "mainsequence[mcp]>=9.0.31,<10",
+  "mainsequence[mcp]>=9.0.41,<10",
   "alembic>=1.18,<2",
   "cachetools",
   "cryptography>=46,<51",
@@ -73,12 +73,12 @@ include = ["metatables*"]
 build_py = "metatables._build.BuildPy"
 
 [tool.setuptools.package-data]
-"metatables" = ["_admin_source.json"]
+"metatables" = ["_admin_source.json", "_client_skills/**/*.md"]
 "metatables.migrations.templates" = ["*.mako"]
 "metatables.api.backend.migrations" = ["script.py.mako", "versions/*.py"]
 "metatables.api.metatables" = ["configuration.yaml"]
 "metatables.examples" = ["data_sources/*.json"]
-"metatables.examples.local_app" = ["migrations/*.mako"]
+"metatables.examples.local_app" = ["README.md", "migrations/*.mako"]
 "metatables.examples.tutorial" = ["data/*.csv", "migrations/*.mako"]
 
 [tool.pytest.ini_options]

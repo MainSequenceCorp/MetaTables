@@ -254,10 +254,10 @@ address; normal requests do not repeatedly search for one.
 
 ## Implementation and acceptance criteria
 
-Implemented in `metatables.endpoint` and `metatables.transport`. Resource methods,
+Implemented in `metatables.client.endpoint` and `metatables.client.transport`. Resource methods,
 CLI commands and migrations share the resolver; operation scopes prevent a
 configuration change from retargeting active work. Endpoint reset is available as
-`metatables.endpoint.reset_api_endpoint()`.
+`metatables.client.endpoint.reset_api_endpoint()`.
 
 The two VS Code example launches select the local launcher's private connection
 or automatic hosted discovery. Their read step requires the tutorial tables and

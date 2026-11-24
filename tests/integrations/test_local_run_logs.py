@@ -10,8 +10,8 @@ import pytest
 import structlog.contextvars as cvars
 from mainsequence.logconf import logger
 
-from metatables.local_run_logs import LocalLogWriter, destroy_store, ensure_store, read_local
-from metatables.run_logging import _handlers, run_log_context
+from metatables.local.run_logs import LocalLogWriter, destroy_store, ensure_store, read_local
+from metatables.updaters.run_logging import _handlers, run_log_context
 
 
 def context(run):
@@ -87,7 +87,7 @@ def test_multiple_writers_do_not_overwrite_and_retention_is_explicit(tmp_path, m
         list(pool.map(work, range(4)))
     rows, _, status, _ = read_local(capture, run_uid, lambda row: True, [0])
     assert len(rows) == 40 and len({row["event"] for row in rows}) == 40 and status == "available"
-    monkeypatch.setattr("metatables.local_run_logs.MAX_STORE_FILES", 2)
+    monkeypatch.setattr("metatables.local.run_logs.MAX_STORE_FILES", 2)
     rows, _, status, _ = read_local(capture, run_uid, lambda row: True, [0])
     assert len(rows) == 20 and status == "partial"
 
@@ -134,7 +134,7 @@ def test_oversized_records_and_read_budget_report_bounds(tmp_path, monkeypatch):
     rows, _, status, truncated = read_local(capture, run_uid, lambda row: True, [0])
     assert status == "available" and not truncated
     assert "64 KiB" in rows[0]["message"]
-    monkeypatch.setattr("metatables.local_run_logs.MAX_READ_BYTES", 10)
+    monkeypatch.setattr("metatables.local.run_logs.MAX_READ_BYTES", 10)
     rows, _, _, truncated = read_local(capture, run_uid, lambda row: True, [0])
     assert truncated and rows == []
 
@@ -147,8 +147,8 @@ def test_independent_processes_share_the_runtime_store(tmp_path):
     capture = ensure_store(tmp_path / "runtime.sqlite", str(uuid4()))
     run_uid = str(uuid4())
     script = """import json, sys
-from metatables.local_run_logs import LocalLogWriter
-from metatables.log_contract import LogCapture
+from metatables.local.run_logs import LocalLogWriter
+from metatables.contracts.log import LogCapture
 writer = LocalLogWriter(LogCapture.model_validate(json.loads(sys.argv[1])), sys.argv[2])
 for number in range(3):
     writer.write({"timestamp": "2026-09-29T12:00:00Z", "event": sys.argv[3] + str(number), "operation_uid": sys.argv[2]})

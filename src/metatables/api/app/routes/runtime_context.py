@@ -13,7 +13,7 @@ from metatables.api.app.runtime_control import runtime_instance_id
 from metatables.api.backend.integrations.local_workspace import source_descriptor
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.request_timing import phase
-from metatables.runtime_contract import HostedAgent, HostedEnvironment, RuntimeContext
+from metatables.contracts.runtime import HostedAgent, HostedEnvironment, RuntimeContext
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ def runtime_context(
     with phase("resolution"):
         if transfer_contract == 1:
             from metatables.api.backend.backends.connection_pool import concurrency
-            from metatables.transfer_contract import DEFAULT_LIMITS
+            from metatables.contracts.transfer import DEFAULT_LIMITS
             result["transfer_limits"] = DEFAULT_LIMITS.model_copy(
                 update={"concurrent_requests": concurrency()}).model_dump()
         else:

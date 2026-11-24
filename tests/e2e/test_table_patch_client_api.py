@@ -21,7 +21,7 @@ from metatables.api.backend.persistence.models import MetaTable as StoredTable
 
 
 def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, monkeypatch, stub_source_metadata):
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -65,7 +65,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                 classmethod(lambda cls, operation: {}),
             )
             monkeypatch.setattr(
-                models,
+                base,
                 "make_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type,
