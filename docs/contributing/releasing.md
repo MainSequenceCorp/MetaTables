@@ -86,7 +86,7 @@ minimum, update it in `pyproject.toml`, then run:
 uv lock --upgrade-package mainsequence
 uv export --locked --no-dev --no-hashes --extra agent --format requirements-txt -o requirements.txt
 uv sync --frozen --all-extras
-uv run --frozen --all-extras python -m metatables.sdk_compat
+uv run --frozen --all-extras python -m metatables.contracts.sdk
 ```
 
 SDK 9.0.1 upgrade verification used a fresh Python 3.13 environment resolving

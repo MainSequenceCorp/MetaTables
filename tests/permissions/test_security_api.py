@@ -383,14 +383,14 @@ def test_external_tables_cannot_request_migration_connections(security, monkeypa
 def test_public_client_role_roundtrip(security, monkeypatch, model_name):
     from urllib.parse import urlsplit
 
-    from metatables import models
+    from metatables.models import base, meta_table, time_index
     f = security
     monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18500')
-    cls = getattr(models, model_name)
+    cls = {'MetaTable': meta_table.MetaTable, 'TimeIndexMetaTable': time_index.TimeIndexMetaTable}[model_name]
     monkeypatch.setattr(cls, 'build_session', classmethod(lambda cls: None))
     def transport(*, s, loaders, r_type, url, payload, time_out):
         return f.http.request(r_type, urlsplit(url).path, json=payload.get('json'), params=payload.get('params'))
-    monkeypatch.setattr(models, 'make_request', transport)
+    monkeypatch.setattr(base, 'make_request', transport)
     table = cls.model_construct(uid=str(f.uid))
     assert table.get_access()['me']['role'] == 'owner'
     assert 'tables.set_access' in table.allowed_actions()

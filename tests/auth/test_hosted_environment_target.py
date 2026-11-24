@@ -9,7 +9,7 @@ from fastapi import Response
 from metatables.api.app.auth.boundary import AdmittedCaller
 from metatables.api.app.platform_cache import PlatformCache
 from metatables.api.app.routes import runtime_context as route
-from metatables.runtime_contract import HostedAgent, HostedEnvironment, RuntimeContext
+from metatables.contracts.runtime import HostedAgent, HostedEnvironment, RuntimeContext
 
 
 @pytest.mark.parametrize("local", [True, False])

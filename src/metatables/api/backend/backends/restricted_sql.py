@@ -183,7 +183,7 @@ class RestrictedSQL:
                          offset=offset, statement_timeout_ms=statement_timeout_ms, transaction=True)
 
     def _run(self, identity, statements, *, operation, max_rows, offset, statement_timeout_ms, transaction):
-        from metatables.transfer_contract import PageBudget, TransferError, remaining_seconds
+        from metatables.contracts.transfer import PageBudget, TransferError, remaining_seconds
         statement_timeout_ms = min(statement_timeout_ms, max(1, int(remaining_seconds() * 1000)))
         if (
             not 1 <= max_rows <= 10000
@@ -238,7 +238,7 @@ class RestrictedSQL:
                 timer = Timer(remaining_seconds(statement_timeout_ms / 1000), cancel)
                 timer.daemon = True
                 timer.start()
-                from metatables.transfer_contract import on_disconnect
+                from metatables.contracts.transfer import on_disconnect
                 unregister_cancel = on_disconnect(cancel)
                 # Running the statement and fetching its rows count as database time.
                 fetchone = database_time(cursor.fetchone)

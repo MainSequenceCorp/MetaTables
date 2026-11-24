@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 import click
 import typer
 
-from metatables.endpoint import api_endpoint_scope
+from metatables.client.endpoint import api_endpoint_scope
 
 
 def _migration_function(name: str):
@@ -27,10 +27,10 @@ def _migration_function(name: str):
     return getattr(import_module("metatables.migrations"), name)
 
 
-def _model(name: str):
+def _model(module: str, name: str):
     from importlib import import_module
 
-    return getattr(import_module("metatables.models"), name)
+    return getattr(import_module(f"metatables.models.{module}"), name)
 
 
 def load_alembic_metatable_migration_provider(*args, **kwargs):
@@ -50,7 +50,7 @@ def scaffold_migration_package(*args, **kwargs):
 
 
 def MetaTableMigrationConnectionRequest(*args, **kwargs):
-    return _model("MetaTableMigrationConnectionRequest")(*args, **kwargs)
+    return _model("payloads", "MetaTableMigrationConnectionRequest")(*args, **kwargs)
 
 migrations = typer.Typer(help="Alembic-owned MetaTable migration commands")
 METATABLE_COLLECTION_ENDPOINT = "/meta-tables/"
@@ -403,7 +403,7 @@ def _collection_create_endpoint_for_items(items: Sequence[Any]) -> str:
 
 
 def _collection_create_endpoint_for_item(item: Any) -> str:
-    if isinstance(item, _model("TimeIndexMetaTable")):
+    if isinstance(item, _model("time_index", "TimeIndexMetaTable")):
         return TIME_INDEX_META_TABLE_COLLECTION_ENDPOINT
     if _item_value(item, "time_index_name") not in (None, ""):
         return TIME_INDEX_META_TABLE_COLLECTION_ENDPOINT
@@ -516,7 +516,7 @@ def _active_table_refs(prepared: Any, *, timeout: float | None) -> list[tuple[st
     if not uids:
         return []
     refs: list[tuple[str, str]] = []
-    for item in _model("MetaTable").filter_by_body(
+    for item in _model("meta_table", "MetaTable").filter_by_body(
         uid__in=uids, provisioning_status="active", limit=len(uids), timeout=timeout
     ):
         table_name = _item_value(item, "physical_table_name") or _contract_physical_table_name(item)

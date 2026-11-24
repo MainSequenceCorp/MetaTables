@@ -13,9 +13,9 @@ from alembic.operations import ops
 from sqlalchemy import JSON, Column, Integer, MetaData, String, Table, Text, create_engine, inspect
 from sqlalchemy.dialects import postgresql
 
-from metatables.encryption import EncryptedString
 from metatables.migrations import alembic_config_for_provider
 from metatables.migrations.scaffold import scaffold_migration_package
+from metatables.models.encryption import EncryptedString
 
 PACKAGE = "type_rendering"
 JSONB = postgresql.JSONB

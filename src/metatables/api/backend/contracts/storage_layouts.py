@@ -2,7 +2,7 @@ from typing import Any, Literal, Mapping, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from metatables.storage_layout_contract import (
+from metatables.contracts.storage_layout import (
     POSTGRESQL_IDENTIFIER_MAX_LENGTH,
     POSTGRESQL_IDENTIFIER_RE,
     SECONDARY_INDEX_PHYSICAL_SUFFIX,

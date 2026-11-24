@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from metatables.statistics_keys import statistics_key
+from metatables.contracts.statistics_keys import statistics_key
 
 
 class IndexStatisticsError(ValueError):

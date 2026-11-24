@@ -2,7 +2,7 @@
 
 import logging
 
-from metatables.log_contract import redact_text
+from metatables.contracts.log import redact_text
 
 logger = logging.getLogger("metatables.api")
 

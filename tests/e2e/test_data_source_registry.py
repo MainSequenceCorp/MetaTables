@@ -359,18 +359,18 @@ def test_python_client_uses_registry_http_contract(registry, monkeypatch, exampl
     from pathlib import Path
     from urllib.parse import urlsplit
 
-    from mainsequence.client import base
+    from mainsequence.client import base as sdk_base
 
     from metatables import DataSource as ClientSource
-    from metatables import models
+    from metatables.models import base
 
     def request(*, r_type, url, payload=None, **kwargs):
         return registry.http.request(r_type, urlsplit(url).path, **(payload or {}))
 
     monkeypatch.setenv("METATABLES_API_URL", 'http://127.0.0.1:18500')
     monkeypatch.setattr(ClientSource, 'build_session', classmethod(lambda cls: object()))
+    monkeypatch.setattr(sdk_base, 'make_request', request)
     monkeypatch.setattr(base, 'make_request', request)
-    monkeypatch.setattr(models, 'make_request', request)
     values = json.loads((Path(__file__).resolve().parents[2] / 'src/metatables/examples/data_sources' / f'{example}.json').read_text())
     source = ClientSource.register(**values)
     assert ClientSource.get_by_uid(source.uid).display_name == values['display_name']

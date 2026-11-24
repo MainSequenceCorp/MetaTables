@@ -19,18 +19,18 @@ from mainsequence.client.base import BaseObjectOrm
 from mainsequence.client.models_helpers import get_model_class
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from metatables.pydantic_metadata import (
+from metatables.models.pydantic_metadata import (
     is_serialized_pydantic_model,
     serialize_pydantic_model,
     strip_pydantic_hash_exclusions,
 )
-from metatables.time_index_table_refs import TimeIndexTableRef
+from metatables.updaters.time_index_table_refs import TimeIndexTableRef
 
 if TYPE_CHECKING:
     from .updaters import TimeIndexTableUpdater
 
 
-from metatables.update_configuration_contract import (
+from metatables.contracts.update_configuration import (
     CONFIGURATION_SCHEMA_VERSION,
     reject_legacy_configuration,
     validate_canonical_configuration,
@@ -104,7 +104,7 @@ def _import_qualified_name(module_name: str, qualname: str) -> Any:
 
 def _is_platform_time_index_meta_table_class(value: Any) -> bool:
     try:
-        from metatables.sqlalchemy_contracts import PlatformTimeIndexMetaTable
+        from metatables.models.sqlalchemy_contracts import PlatformTimeIndexMetaTable
     except ImportError:
         return False
 

@@ -22,23 +22,25 @@ SDK_MODULES = frozenset({
     'mainsequence.instrumentation', 'mainsequence.logconf', 'mainsequence.server.caller_assertions',
     'mainsequence.server.fastapi',
 })
-SHARED_MODULES = frozenset({'metatables.local_connection', 'metatables.local_files', 'metatables.sdk_compat', 'metatables.update_configuration_contract',
-                           'metatables.transfer_contract', 'metatables.runtime_contract', 'metatables.log_contract', 'metatables.local_run_logs',
-                           'metatables.storage_layout_contract', 'metatables.analysis', 'metatables.envelope_contract',
-                           'metatables.statistics_keys'})
+# The client code the API may import (ADR 0030): two packages and the Analyst's tools.
+# `metatables.analyst.local` loads the client, so the API imports only the tools module.
+SHARED_PACKAGES = ('metatables.contracts', 'metatables.local')
+SHARED_MODULES = frozenset({'metatables.analyst.analysis'})
+# `src/metatables/` holds packages; only these modules live at its root (ADR 0030).
+ROOT_MODULES = frozenset({'__init__.py', '_build.py'})
 # Read-only platform provenance for initialization and endpoint discovery. These exact
 # identifiers are allowed only at the SDK admission/display/discovery boundary; catalog
 # models, constraints and storage policy remain forbidden from owning them.
 DISPLAY_PROVENANCE = {
-    "src/metatables/endpoint.py": {"environment_uid", "organization_environment_uid", "resolve_organization_environment_uid"},
+    "src/metatables/client/endpoint.py": {"environment_uid", "organization_environment_uid", "resolve_organization_environment_uid"},
     "src/metatables/cli/local.py": {"sdk_session_environment", "vite_environment"},
-    "src/metatables/sdk_compat.py": {"is_organization_admin"},
+    "src/metatables/contracts/sdk.py": {"is_organization_admin"},
     'src/metatables/api/app/auth/boundary.py': {'environment_uid', 'organization_environment_uid', 'is_organization_admin'},
     'src/metatables/api/app/runtime.py': {'environment_cache'},
     'src/metatables/api/app/routes/runtime_context.py': {'environment', 'environment_uid', 'hosted_environment',
                                          'verified_environment', 'OrganizationEnvironment',
                                          'organization_environment_uid', 'cached_environment', 'environment_cache'},
-    'src/metatables/runtime_contract.py': {'hosted_environment'},
+    'src/metatables/contracts/runtime.py': {'hosted_environment'},
 }
 PLATFORM_PATH = re.compile(r'/(?:orm/api|auth/jwt-token|api/v1/data[-_]sources)(?:/|$)')
 
@@ -105,7 +107,8 @@ def check(project: Path = PROJECT) -> list[str]:
                 if is_api:
                     if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
                         errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
-                    if module.startswith('metatables') and not module.startswith('metatables.api') and module not in SHARED_MODULES:
+                    shared = module in SHARED_MODULES or module in SHARED_PACKAGES or module.startswith(tuple(p + '.' for p in SHARED_PACKAGES))
+                    if module.startswith('metatables') and not module.startswith('metatables.api') and not shared:
                         errors.append(f'{name}:{node.lineno}: API must not import client execution: {module}')
                 if module.split('.')[0] in {'api', 'examples'}:
                     errors.append(f'{name}:{node.lineno}: shipped modules must use the MetaTables namespace')
@@ -119,6 +122,9 @@ def check(project: Path = PROJECT) -> list[str]:
                     errors.append(f'{name}:{node.lineno}: only the authorized migration adapter may open a client database')
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLATFORM_PATH.search(node.value):
                 errors.append(f'{name}:{node.lineno}: platform route must be owned by SDK')
+    for path in sorted((project / 'src/metatables').glob('*.py')):
+        if path.name not in ROOT_MODULES:
+            errors.append(f'src/metatables/{path.name}: a module belongs in a package, not at the package root')
     config = project / 'pyproject.toml'
     if config.is_file():
         project_config = tomllib.loads(config.read_text()).get('project', {})

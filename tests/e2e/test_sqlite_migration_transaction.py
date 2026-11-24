@@ -7,9 +7,9 @@ import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect
 
+from metatables.client.runtime_context import get_runtime_context
 from metatables.migrations import alembic_config_for_provider
 from metatables.migrations.runner import run_migration
-from metatables.runtime_context import get_runtime_context
 from tests.e2e.test_application_owned_migrations import forget, scaffold_provider
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 

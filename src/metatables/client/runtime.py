@@ -1,6 +1,6 @@
 """Public API-mediated runtime inspection, bootstrap and application-owned migrations."""
 
-from metatables.endpoint import pin_api_endpoint
+from metatables.client.endpoint import pin_api_endpoint
 
 
 @pin_api_endpoint
@@ -8,7 +8,7 @@ def _request(endpoint: str, method: str, payload: dict | None = None, *, timeout
     from mainsequence.client.exceptions import raise_for_response
     from mainsequence.client.utils import make_request
 
-    from metatables.models import _MetaTablesBaseObjectOrm
+    from metatables.models.base import _MetaTablesBaseObjectOrm
 
     class RuntimeResource(_MetaTablesBaseObjectOrm):
         ENDPOINT = endpoint

@@ -17,9 +17,9 @@ from metatables import (
     PlatformTimeIndexMetaTable,
     table_contract_from_sqlalchemy_model,
 )
-from metatables import encryption as module
 from metatables.cli.app import app
-from metatables.encryption import (
+from metatables.models import encryption as module
+from metatables.models.encryption import (
     EncryptionError,
     Keyring,
     column_context,

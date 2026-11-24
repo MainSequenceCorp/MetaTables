@@ -9,11 +9,11 @@ from metatables.api.backend.backends.adapters.sqlite_connection import configure
 
 @contextmanager
 def table_cursor(connection, *, writable, timeout):
-    from metatables.transfer_contract import remaining_seconds
+    from metatables.contracts.transfer import remaining_seconds
     timeout = min(timeout, max(1, int(remaining_seconds() * 1000)))
     with connection.cursor(cursor_factory=RealDictCursor) as cursor:
         configure_cursor(cursor, readonly=not writable, statement_timeout_ms=timeout)
-        from metatables.transfer_contract import on_disconnect
+        from metatables.contracts.transfer import on_disconnect
 
         unregister = on_disconnect(connection.cancel)
         try:

@@ -55,7 +55,7 @@ class CredentialStoreDescriptor(BaseModel):
     error: str | None = None
 
 
-from .transfer_contract import TransferLimits
+from metatables.contracts.transfer import TransferLimits
 
 
 class RuntimeContext(BaseModel):

@@ -74,7 +74,7 @@ def main():
     parser.add_argument("--sdk-source", type=Path)
     args = parser.parse_args()
     if args.inside:
-        from metatables.sdk_compat import require_sdk_capabilities
+        from metatables.contracts.sdk import require_sdk_capabilities
 
         require_sdk_capabilities(server=True)
         result = 0

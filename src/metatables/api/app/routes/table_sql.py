@@ -40,7 +40,7 @@ from metatables.api.backend.persistence.locking import lock_shared_catalog
 from metatables.api.backend.persistence.models import MetaTable, SQLTablePolicy, TimeIndexTable
 from metatables.api.backend.persistence.table_queries import TableQueryRepository
 from metatables.api.request_timing import phase
-from metatables.transfer_contract import TransferError
+from metatables.contracts.transfer import TransferError
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 logger = logging.getLogger(__name__)

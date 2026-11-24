@@ -20,10 +20,10 @@ from sqlalchemy import MetaData, select
 
 from metatables import MetaTable, TimeIndexMetaTable, TimeIndexTableUpdate, decrypt_values
 from metatables.cli.encryption import re_encrypt_table
+from metatables.client.runtime_context import get_runtime_context
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-from metatables.encryption import EncryptionError, Keyring, is_envelope, set_keyring_source
 from metatables.migrations.scaffold import scaffold_migration_package
-from metatables.runtime_context import get_runtime_context
+from metatables.models.encryption import EncryptionError, Keyring, is_envelope, set_keyring_source
 from tests.e2e.test_application_owned_migrations import author, forget
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 

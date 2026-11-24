@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from metatables.time_index_table_refs import TimeIndexTableRef
+from metatables.updaters.time_index_table_refs import TimeIndexTableRef
 
 from .updaters import TimeIndexTableUpdater
 

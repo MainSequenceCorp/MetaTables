@@ -18,7 +18,7 @@ encryption = typer.Typer(help="Keyrings for application-encrypted columns (ADR 0
 def _keyring_module():
     from importlib import import_module
 
-    return import_module("metatables.encryption")
+    return import_module("metatables.models.encryption")
 
 
 @encryption.command("new-keyring")
@@ -67,7 +67,8 @@ def re_encrypt_table(table_uid: str, *, batch_size: int = 500, dry_run: bool = F
     from sqlalchemy import Column, MetaData, Table, bindparam
 
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-    from metatables.models import MetaTable, TimeIndexMetaTable
+    from metatables.models.meta_table import MetaTable
+    from metatables.models.time_index import TimeIndexMetaTable
 
     module = _keyring_module()
     meta_table = MetaTable.get_by_uid(table_uid)

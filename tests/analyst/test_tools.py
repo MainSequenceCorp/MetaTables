@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from metatables import analysis
+from metatables.analyst import analysis
 
 
 def table(uid, identifier, *, namespace="markets", time_indexed=False, schema="public"):

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import get_args
 
-from metatables.models import Role
+from metatables.models.namespace import Role
 
 OWNER_ROLE = "owner"
 # Every role but owner: a branch's workloads never manage access (ADR 0029). Derived from

@@ -20,7 +20,7 @@ from metatables.api.backend.persistence.models import Base, MetaTableColumn
 
 
 def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_path, monkeypatch, stub_source_metadata):
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -83,7 +83,7 @@ def test_public_body_filter_hydrates_visible_tables_and_counts_before_page(tmp_p
                 ),
             )
             monkeypatch.setattr(
-                models,
+                base,
                 "make_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type,

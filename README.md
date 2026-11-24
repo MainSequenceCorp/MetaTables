@@ -71,7 +71,7 @@ Python 3.13 or newer is required. The package selects the published compatible S
 
 ```bash
 python -m pip install -e '.[dev,docs]'
-python -m metatables.sdk_compat
+python -m metatables.contracts.sdk
 python -m pytest -q
 python -m scripts.check_project
 mkdocs build --strict

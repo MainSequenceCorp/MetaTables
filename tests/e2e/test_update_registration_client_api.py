@@ -20,7 +20,7 @@ from metatables.api.backend.persistence.models import Base, UpdateNode
 
 
 def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -68,7 +68,7 @@ def test_update_get_or_create_is_idempotent_and_revocation_is_immediate(tmp_path
                 TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object())
             )
             monkeypatch.setattr(
-                models,
+                base,
                 "make_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")

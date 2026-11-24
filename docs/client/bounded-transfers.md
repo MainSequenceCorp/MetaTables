@@ -86,8 +86,7 @@ For a restartable upload, retain a UUID before beginning:
 
 ```python
 from uuid import uuid4
-from metatables import TimeIndexTableUpdate
-from metatables.transfer import TransferOutcomeUnknown
+from metatables import TimeIndexTableUpdate, TransferOutcomeUnknown
 
 operation_id = str(uuid4())  # Persist with the input/version and chunk_size.
 try:
@@ -140,7 +139,7 @@ Capacity answers are the exception: 429 `transfer_capacity_exceeded` and 503
 Retry any request after `Retry-After`, including SQL and writes; the client does
 so automatically only for safe reads.
 
-Exceptions are available in `metatables.transfer`: `TransferLimitError`,
+Import the exceptions from `metatables`: `TransferLimitError`,
 `TransferDeadlineError`, `TransferRetryExhausted`, `TransferConflictError`, and
 `TransferOutcomeUnknown`. Deterministic authorization/validation errors retain
 the existing SDK error translation. An unknown outcome requires investigation,

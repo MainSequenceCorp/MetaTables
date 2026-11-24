@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import psutil
 
-from metatables.local_files import local_storage_root, write_private_json
+from metatables.local.files import local_storage_root, write_private_json
 
 
 def server_file() -> Path:

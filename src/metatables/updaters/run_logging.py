@@ -13,8 +13,8 @@ from threading import RLock
 import structlog
 from mainsequence.logconf import build_application_logger, logger
 
-from metatables.local_run_logs import LocalLogWriter
-from metatables.log_contract import LogCapture
+from metatables.contracts.log import LogCapture
+from metatables.local.run_logs import LocalLogWriter
 
 _handlers: dict[tuple[str, str], tuple["RunFileHandler", int]] = {}
 _lock = RLock()

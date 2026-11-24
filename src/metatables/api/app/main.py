@@ -201,7 +201,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
                             headers={"Retry-After": "1"} if error.code == CONNECTIONS_BUSY else None)
     from metatables.api import request_timing
     from metatables.api.app.transfer import TransferMiddleware
-    from metatables.transfer_contract import TransferDeadlineError, TransferError
+    from metatables.contracts.transfer import TransferDeadlineError, TransferError
 
     # Added first, so innermost: a request's thread wait starts after caller
     # verification and data-request admission (issue 47).

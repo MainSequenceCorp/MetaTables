@@ -25,7 +25,7 @@ from sqlalchemy import Column as _Column
 from sqlalchemy import event as _event
 from sqlalchemy.types import Text, TypeDecorator
 
-from .envelope_contract import (
+from metatables.contracts.envelope import (
     ENVELOPE_VERSION,
     SEPARATOR,
     column_context,

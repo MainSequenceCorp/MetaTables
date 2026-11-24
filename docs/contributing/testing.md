@@ -14,7 +14,7 @@ first, then install this project with development and documentation dependencies
 
 ```bash
 python -m pip install -e '.[dev,docs]'
-python -m metatables.sdk_compat
+python -m metatables.contracts.sdk
 python -m pytest -q
 python -m scripts.check_boundaries
 python -m scripts.check_client_api_coverage

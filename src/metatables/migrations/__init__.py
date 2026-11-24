@@ -10,23 +10,20 @@ from typing import Any, ClassVar, Literal
 
 from mainsequence.client.exceptions import ConflictError
 
-from metatables.models import (
+from metatables.models.data_source import DataSource, get_session_data_source, operation_data_source
+from metatables.models.meta_table import MetaTable
+from metatables.models.namespace import Namespace
+from metatables.models.payloads import (
     AlembicManagementRequest,
-    DataSource,
     ManagedMetaTableFinalizeRequest,
     ManagedMetaTableFinalizeResponse,
     ManagedMetaTableFinalizeTableResult,
-    MetaTable,
     MetaTableContract,
     MetaTablePhysicalContract,
     MetaTableRegistrationRequest,
-    Namespace,
     SchemaManagementRequest,
-    TimeIndexMetaTable,
-    get_session_data_source,
-    operation_data_source,
 )
-from metatables.sqlalchemy_contracts import (
+from metatables.models.sqlalchemy_contracts import (
     PlatformManagedMetaTable,
     PlatformTimeIndexMetaTable,
     _ensure_time_index_unique_grain_index,
@@ -41,6 +38,7 @@ from metatables.sqlalchemy_contracts import (
     _validate_time_index_contract,
     platform_managed_migration_registration_context,
 )
+from metatables.models.time_index import TimeIndexMetaTable
 
 from .alembic import (
     build_alembic_version_metatable,

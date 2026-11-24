@@ -285,8 +285,9 @@ def test_a_dependency_another_run_holds_names_that_run_and_is_admitted_after_it(
     # untyped 409 (MetaTables #148); the refusal now names the holding run.
     from urllib.parse import urlsplit
 
-    from metatables import models
-    from metatables.models import TimeIndexTableUpdate, UpdateExecutionActiveError
+    from metatables.models import base
+    from metatables.models.base import UpdateExecutionActiveError
+    from metatables.models.updates import TimeIndexTableUpdate
 
     f = graph_app
     alone = {"update_tree": True, "nodes": [{"update_uid": str(f.updates["shared"]), "update_hash": "shared"}]}
@@ -294,7 +295,7 @@ def test_a_dependency_another_run_holds_names_that_run_and_is_admitted_after_it(
     root, admission = start(f)
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18794")
     monkeypatch.setattr(TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object()))
-    monkeypatch.setattr(models, "make_request", lambda *, r_type, url, payload=None, **kw: f.http.request(
+    monkeypatch.setattr(base, "make_request", lambda *, r_type, url, payload=None, **kw: f.http.request(
         r_type, urlsplit(url).path, json=(payload or {}).get("json")))
     shared = TimeIndexTableUpdate.model_construct(uid=str(f.updates["shared"]), update_hash="shared")
     with pytest.raises(UpdateExecutionActiveError) as refused:
@@ -314,7 +315,7 @@ def test_a_dependency_another_run_holds_names_that_run_and_is_admitted_after_it(
 
 def _dependency_runner(monkeypatch, outcomes):
     """A runner whose dependency is held by another run once, and the holder's polled states."""
-    from metatables.models import UpdateExecutionActiveError
+    from metatables.models.base import UpdateExecutionActiveError
     from metatables.updaters import runner
 
     holder = str(uuid4())

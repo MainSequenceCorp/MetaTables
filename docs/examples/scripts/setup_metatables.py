@@ -5,8 +5,7 @@ from pathlib import Path
 
 
 def setup_metatables():
-    from metatables.endpoint import api_endpoint_scope, resolve_api_endpoint
-    from metatables.runtime import upgrade_application
+    from metatables import api_endpoint_scope, resolve_api_endpoint, upgrade_application
 
     with api_endpoint_scope():
         print(f"Preparing tutorial on MetaTables API: {resolve_api_endpoint().url}", flush=True)

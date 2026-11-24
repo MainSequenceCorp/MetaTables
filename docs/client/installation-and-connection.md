@@ -25,7 +25,7 @@ The pinned command above applies after that stable release is published; before
 then, install the exact `0.1.24.devN` artifact produced by the development publishing
 workflow alongside `mainsequence==9.0.19`. SDK 8 is outside this release's
 dependency range.
-`python -m metatables.sdk_compat` checks the required SDK interfaces without network
+`python -m metatables.contracts.sdk` checks the required SDK interfaces without network
 requests. Local SQLite uses the standard library driver.
 
 The CLI starts the installed API on `127.0.0.1:18473`, runs Admin's existing Vite
@@ -158,7 +158,7 @@ workflow in that Environment; if several match within it, remove the duplicates.
 Discovery also requires authorized SDK reads of the candidate releases' owning
 branch metadata to verify their Environments.
 
-Call `metatables.endpoint.reset_api_endpoint()` or restart the process to resolve
+Call `metatables.reset_api_endpoint()` or restart the process to resolve
 again. This rereads the workflow in editable installs; a wheel uses its packaged
 snapshot. Renamed deployment declarations require the matching package build.
 See [client ADR 0003](../adr/client/0003-api-endpoint-resolution.md).

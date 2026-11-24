@@ -22,6 +22,9 @@ verification within the requested scope.
 
 Use the installed `metatables` client. The API catalog resource, the client
 resource model, and a SQLAlchemy authoring class have different responsibilities.
+Import every name from `metatables` itself (`from metatables import MetaTable`). The
+modules under it, such as `metatables.client.endpoint` or `metatables.models.meta_table`,
+are internal and move between releases.
 Read [Architecture and glossary](https://potential-doodle-wn39mnm.pages.github.io/concepts/architecture/) and
 [Table contracts and lifecycle](https://potential-doodle-wn39mnm.pages.github.io/concepts/table-contracts-and-lifecycle/) before choosing a workflow.
 

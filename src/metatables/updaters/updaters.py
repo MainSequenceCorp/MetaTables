@@ -12,15 +12,12 @@ import pandas as pd
 from mainsequence.logconf import logger
 
 from metatables import PlatformTimeIndexMetaTable
-from metatables.endpoint import pin_api_endpoint
-from metatables.instrumentation import tracer
-from metatables.models import (
-    BaseUpdateStatistics,
-    TimeIndexTableUpdate,
-    UpdateStatistics,
-)
-from metatables.runtime_context import get_runtime_context
-from metatables.time_index_table_refs import (
+from metatables.client.endpoint import pin_api_endpoint
+from metatables.client.runtime_context import get_runtime_context
+from metatables.models.statistics import BaseUpdateStatistics, UpdateStatistics
+from metatables.models.updates import TimeIndexTableUpdate
+from metatables.updaters.instrumentation import tracer
+from metatables.updaters.time_index_table_refs import (
     TimeIndexTableAccessMixin,
     TimeIndexTableRef,
 )

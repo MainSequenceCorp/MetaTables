@@ -47,7 +47,7 @@ def connection_key(*parts):
 
 def request_cancelled():
     """True once the client of the current request disconnected (ADR 0012)."""
-    from metatables.transfer_contract import operation_cancellation
+    from metatables.contracts.transfer import operation_cancellation
 
     scope = operation_cancellation.get()
     return scope is not None and scope.cancelled
@@ -90,7 +90,7 @@ class ServerPool:
         When the cap is full the least recently used idle connection closes; with
         none idle, this waits within the request deadline.
         """
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
 
         deadline = None
         while True:

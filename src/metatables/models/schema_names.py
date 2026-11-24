@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .hashing import POSTGRES_IDENTIFIER_MAX_LENGTH, slugify_identifier
+from metatables.models.hashing import POSTGRES_IDENTIFIER_MAX_LENGTH, slugify_identifier
 
 _IDENTIFIER_HASH_LENGTH = 10
 _PART_SEPARATOR = "__"

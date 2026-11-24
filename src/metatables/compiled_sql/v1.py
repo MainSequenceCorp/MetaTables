@@ -12,9 +12,10 @@ from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
 _DIALECTS = {"postgresql": (postgresql, "pyformat"), "sqlite": (sqlite, "qmark"),
              "mysql": (mysql, "pyformat"), "mssql": (mssql, "qmark")}
 
-from metatables.dtype_codec import DATE, JSON, TIMESTAMP_TZ, sqlalchemy_type_to_token
-from metatables.endpoint import pin_api_endpoint
-from metatables.models import (
+from metatables.client.endpoint import pin_api_endpoint
+from metatables.contracts.runtime import DataSourceResolutionError
+from metatables.models.dtype_codec import DATE, JSON, TIMESTAMP_TZ, sqlalchemy_type_to_token
+from metatables.models.payloads import (
     COMPILED_SQL_V1,
     MAX_META_TABLE_TRANSACTION_STATEMENTS,
     MetaTableCompiledSQLDialect,
@@ -27,7 +28,6 @@ from metatables.models import (
     MetaTableTransactionStatement,
     MetaTableWriteOperation,
 )
-from metatables.runtime_contract import DataSourceResolutionError
 
 
 def build_operation(
@@ -94,7 +94,7 @@ class GuardedStatement:
 def _resolve_target(data_source_uid, dialect, paramstyle):
     """The DataSource, dialect and paramstyle: from the runtime, or offline when both given."""
     if data_source_uid is None or dialect is None:
-        from metatables.runtime_context import get_runtime_context
+        from metatables.client.runtime_context import get_runtime_context
         runtime = get_runtime_context()
         runtime_uid = runtime.require_data_source_uid()
         runtime_dialect, runtime_paramstyle = runtime.require_sql_dialect()
@@ -183,7 +183,7 @@ def _compile(
     expanded = compiled.construct_expanded_state()
     bind_types = dict(_rendered_bind_types(compiled, expanded.parameter_expansion))
     # Values bound to an EncryptedString leave the process encrypted on every dialect (ADR 0025).
-    from metatables.encryption import EncryptedString
+    from metatables.models.encryption import EncryptedString
     for name, bind_type in bind_types.items():
         if isinstance(bind_type, EncryptedString) and name in parameters:
             parameters[name] = bind_type.process_bind_param(parameters[name], compiled.dialect)
@@ -412,7 +412,7 @@ __all__ = [
 def dialect_insert(table, *, dialect=None):
     """Build an insert/upsert for the effective API dialect."""
     if dialect is None:
-        from metatables.runtime_context import get_runtime_context
+        from metatables.client.runtime_context import get_runtime_context
         dialect = get_runtime_context().dialect
     if dialect not in _DIALECTS:
         raise ValueError("Unsupported SQL dialect")
@@ -430,7 +430,7 @@ def dialect_upsert(table, values, *, key_columns, update_columns=None, dialect=N
     the generated statement through its ordinary governed SQL path.
     """
     if dialect is None:
-        from metatables.runtime_context import get_runtime_context
+        from metatables.client.runtime_context import get_runtime_context
         dialect = get_runtime_context().dialect
     values = dict(values)
     keys = tuple(key_columns)

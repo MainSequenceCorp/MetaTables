@@ -14,25 +14,24 @@ from sqlalchemy import inspect as _sqlalchemy_inspect
 from sqlalchemy.orm import declared_attr as _sqlalchemy_declared_attr
 from sqlalchemy.schema import BLANK_SCHEMA as _SQLALCHEMY_BLANK_SCHEMA
 
-from metatables.dtype_codec import (
+from metatables.contracts.storage_layout import derived_secondary_index_name_error
+from metatables.models.data_source import DataSource
+from metatables.models.dtype_codec import (
     is_temporal_token,
     sqlalchemy_backend_type,
     sqlalchemy_type_to_token,
 )
-from metatables.models import (
-    DataSource,
-    MetaTable,
+from metatables.models.hashing import build_meta_table_configured_storage_hash
+from metatables.models.meta_table import MetaTable
+from metatables.models.payloads import (
     MetaTableColumnContract,
     MetaTableContract,
     MetaTablePhysicalContract,
     MetaTableRegistrationRequest,
     SchemaManagementRequest,
-    TimeIndexMetaTable,
 )
-from metatables.storage_layout_contract import derived_secondary_index_name_error
-
-from .hashing import build_meta_table_configured_storage_hash
-from .schema_names import schema_index_name
+from metatables.models.schema_names import schema_index_name
+from metatables.models.time_index import TimeIndexMetaTable
 
 DEFAULT_PLATFORM_MANAGED_PROVISIONING = {
     "create_table": True,
@@ -421,7 +420,7 @@ class PlatformTimeIndexMetaTable(PlatformManagedMetaTable):
         timeout: int | float | tuple[float, float] | None = None,
         _registration_stack: tuple[str, ...] = (),
     ) -> Any:
-        from metatables.models import TimeIndexMetaTable
+        from metatables.models.time_index import TimeIndexMetaTable
 
         _require_platform_managed_migration_registration_context(cls)
         registration_key = _model_registration_key(cls)
@@ -505,7 +504,7 @@ def time_indexed_registration_request_from_sqlalchemy_model(
     index_names: Sequence[str] | None = None,
     storage_layout: Mapping[str, Any] | None = None,
 ) -> Any:
-    from metatables.models import TimeIndexMetaTableRegistrationRequest
+    from metatables.models.time_index import TimeIndexMetaTableRegistrationRequest
 
     table = _resolve_table(model_or_table)
     resolved_schema = _resolve_schema(table, schema=schema)
@@ -812,7 +811,7 @@ def _resolve_data_source_uid(
     resolved_data_source = data_source
     if resolved_data_source is None:
         try:
-            from metatables.models import get_session_data_source
+            from metatables.models.data_source import get_session_data_source
         except ImportError as exc:  # pragma: no cover - defensive import guard.
             raise RuntimeError("Could not import the session data source resolver.") from exc
         resolved_data_source = get_session_data_source()
@@ -1181,7 +1180,7 @@ def _iter_columns(table: Any) -> list[Any]:
 
 def _bind_encrypted_columns(table: Any, *, index_names: Sequence[str] = ()) -> None:
     """Bind each EncryptedString to its column and refuse it where equality matters (ADR 0025)."""
-    from metatables.encryption import EncryptedString
+    from metatables.models.encryption import EncryptedString
 
     for column in _iter_columns(table):
         if not isinstance(column.type, EncryptedString):
@@ -1194,7 +1193,7 @@ def _bind_encrypted_columns(table: Any, *, index_names: Sequence[str] = ()) -> N
 
 
 def _column_encryption(column: Any) -> dict[str, str] | None:
-    from metatables.encryption import EncryptedString
+    from metatables.models.encryption import EncryptedString
 
     column_type = getattr(column, "type", None)
     if not isinstance(column_type, EncryptedString):
@@ -1245,7 +1244,7 @@ def _column_contract(column: Any, *, ordinal_position: int) -> MetaTableColumnCo
 
 
 def _column_type_contract(column: Any) -> dict[str, str]:
-    from metatables.encryption import EncryptedString
+    from metatables.models.encryption import EncryptedString
 
     column_type = getattr(column, "type", None)
     if column_type is None:

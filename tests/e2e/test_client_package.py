@@ -19,7 +19,7 @@ from metatables.cli.app import app
 def test_unconfigured_metatable_client_uses_automatic_discovery(monkeypatch):
     from mainsequence import code_repository_context
 
-    from metatables import endpoint
+    from metatables.client import endpoint
 
     monkeypatch.delenv("METATABLES_API_URL", raising=False)
     endpoint.reset_api_endpoint()
@@ -46,7 +46,7 @@ def test_local_client_token_is_isolated_from_platform_and_hosted_sessions(monkey
         assert session is not platform_session
         assert session.headers["X-MetaTables-Local-Token"] == "local-private-token" * 3
     assert "X-MetaTables-Local-Token" not in platform_session.headers
-    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.client.endpoint import ApiEndpoint, api_endpoint_scope
     with api_endpoint_scope(ApiEndpoint("https://metatables.example.test", release_uid="hosted-release")):
         assert MetaTable.build_session() is not platform_session
         assert "X-MetaTables-Local-Token" not in MetaTable.build_session().headers
@@ -154,7 +154,7 @@ def test_client_has_no_database_storage_factories():
 def test_sdk_compatibility_requires_platform_secrets(monkeypatch):
     from mainsequence.client import Secret
 
-    from metatables.sdk_compat import require_sdk_capabilities
+    from metatables.contracts.sdk import require_sdk_capabilities
     monkeypatch.setattr(Secret, "get_by_uid", None)
     with pytest.raises(ImportError, match="compatible mainsequence SDK"):
         require_sdk_capabilities()

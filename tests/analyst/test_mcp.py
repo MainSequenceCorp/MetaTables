@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
-from metatables import analysis
+from metatables.analyst import analysis
 from metatables.api.backend.persistence.updates import UpdateRepository
 from tests.e2e.test_table_search_api import search_api  # noqa: F401  (fixture)
 

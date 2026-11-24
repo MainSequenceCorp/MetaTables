@@ -233,12 +233,12 @@ def test_meaning_ranking_finds_tables_without_shared_words_and_ignores_stale_vec
 
 
 def test_client_search_returns_ranked_tables(search_api, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(MetaTable, "build_session", classmethod(lambda cls: object()))
     monkeypatch.setattr(MetaTable, "_sdk_owned_query_context", classmethod(lambda cls, operation: {}))
-    monkeypatch.setattr(models, "make_request", lambda *, r_type, url, payload=None, **_kwargs: (
+    monkeypatch.setattr(base, "make_request", lambda *, r_type, url, payload=None, **_kwargs: (
         search_api.http.request(r_type, urlsplit(url).path, params=(payload or {}).get("params"))))
     result = MetaTable.search("bond prices", limit=3)
     assert isinstance(result, TableSearchResult) and result.semantic is False

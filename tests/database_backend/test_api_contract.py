@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 from metatables.api.backend.persistence.models import MetaTable
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-from metatables.models import _strip_client_metadata
+from metatables.models.base import _strip_client_metadata
 
 
 def test_external_registration_compiled_crud_and_unregistration(

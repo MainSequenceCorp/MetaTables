@@ -87,8 +87,8 @@ def test_two_client_only_providers_evolve_downgrade_and_preserve_system_history(
     api_runtime, providers, monkeypatch
 ):
     from metatables import MetaTable
+    from metatables.client.runtime_context import get_runtime_context
     from metatables.migrations import load_alembic_metatable_migration_provider
-    from metatables.runtime_context import get_runtime_context
 
     client_thread = threading.get_ident()
 
@@ -291,7 +291,7 @@ def test_finalization_runs_in_batches_with_the_version_table_first(
 
 def test_batched_finalization_sends_every_batch_and_merges_the_results(monkeypatch):
     from metatables.migrations import _finalize_in_batches
-    from metatables.models import ManagedMetaTableFinalizeResponse
+    from metatables.models.payloads import ManagedMetaTableFinalizeResponse
 
     monkeypatch.setattr("metatables.migrations.FINALIZE_BATCH_SIZE", 2)
     sent, statuses = [], []
@@ -315,8 +315,8 @@ def test_current_revision_still_refreshes_physical_shape_and_rejects_missing_tab
     api_runtime, providers, caplog
 ):
     from metatables import MetaTable
+    from metatables.client.runtime_context import get_runtime_context
     from metatables.migrations import AlembicProviderPhysicalStateError
-    from metatables.runtime_context import get_runtime_context
 
     migration = providers[0]
     author(migration)
@@ -348,7 +348,7 @@ def test_current_revision_still_refreshes_physical_shape_and_rejects_missing_tab
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 @pytest.mark.parametrize("kind", ["table", "view"])
 def test_unversioned_storage_still_blocks_migration(api_runtime, providers, kind):
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.runtime_context import get_runtime_context
 
     migration = providers[0]
     author(migration)
@@ -427,7 +427,7 @@ def test_ddl_failure_does_not_finalize_catalog(api_runtime, providers, monkeypat
 
 def test_offline_and_explicit_url_authoring_do_not_require_api(providers, tmp_path, monkeypatch):
     monkeypatch.setattr(
-        "metatables.runtime_context.get_runtime_context",
+        "metatables.client.runtime_context.get_runtime_context",
         lambda: pytest.fail("Authoring must not require an API"),
     )
     migration = providers[0]

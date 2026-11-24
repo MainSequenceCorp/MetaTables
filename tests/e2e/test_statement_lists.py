@@ -100,8 +100,8 @@ def borrowed(monkeypatch):
 
 @pytest.mark.parametrize("api_runtime", ["sqlite", "sqlite_override", "postgresql"], indirect=True)
 def test_snapshot_writes_commit_together_or_not_at_all(api_runtime, application, borrowed):
+    from metatables.client.runtime_context import get_runtime_context
     from metatables.migrations.runner import run_migration
-    from metatables.runtime_context import get_runtime_context
 
     author(application)
     assert run_migration(f"{PACKAGE}.migrations:migration")["migrated"]
@@ -202,7 +202,7 @@ def test_the_route_refuses_reads_long_lists_and_engines_without_the_check(api_ru
     import requests
 
     from metatables.api.backend.backends.sqlite_access import SQLiteAccess
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.runtime_context import get_runtime_context
 
     context = get_runtime_context()
     body = {"dialect": "sqlite", "operation": "insert", "data_source_uid": context.data_source["uid"],

@@ -7,7 +7,7 @@ from sqlalchemy import Integer, column, select, table
 
 from metatables import DataSourceResolutionError
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-from metatables.runtime_contract import RuntimeContext
+from metatables.contracts.runtime import RuntimeContext
 
 SOURCE_UID = "00000000-0000-0000-0000-000000000001"
 OTHER_UID = "00000000-0000-0000-0000-000000000002"
@@ -24,7 +24,7 @@ def context(**changes):
 @pytest.fixture
 def runtime(monkeypatch):
     resolve = Mock(return_value=context())
-    monkeypatch.setattr("metatables.runtime_context.get_runtime_context", resolve)
+    monkeypatch.setattr("metatables.client.runtime_context.get_runtime_context", resolve)
     return resolve
 
 
@@ -117,7 +117,7 @@ def test_runtime_source_and_dialect_are_refreshed_for_each_compilation(runtime):
 
 
 def test_session_source_uses_the_same_validation(runtime):
-    from metatables.models import get_session_data_source
+    from metatables.models.data_source import get_session_data_source
 
     assert get_session_data_source().uid == SOURCE_UID
     runtime.return_value = context(data_source={})
@@ -132,9 +132,9 @@ def test_api_runtime_response_validates_source_before_returning(monkeypatch, sou
     from mainsequence.client import utils
     from requests import Response
 
-    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
-    from metatables.models import _MetaTablesBaseObjectOrm
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.client.runtime_context import get_runtime_context
+    from metatables.models.base import _MetaTablesBaseObjectOrm
 
     response = Response()
     response.status_code = 200
@@ -153,8 +153,8 @@ def answer_runtime_context(monkeypatch, *statuses):
     from mainsequence.client import utils
     from requests import Response
 
-    import metatables.runtime_context as runtime_context
-    from metatables.models import _MetaTablesBaseObjectOrm
+    import metatables.client.runtime_context as runtime_context
+    from metatables.models.base import _MetaTablesBaseObjectOrm
 
     now, sent = [0.0], []
 
@@ -179,8 +179,8 @@ def answer_runtime_context(monkeypatch, *statuses):
 
 @pytest.mark.parametrize("status", [502, 503, 504])
 def test_runtime_context_waits_out_an_unavailable_api(monkeypatch, status):
-    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.client.runtime_context import get_runtime_context
 
     sent = answer_runtime_context(monkeypatch, status, status, 200)
     with api_endpoint_scope(ApiEndpoint("https://runtime.test")):
@@ -192,8 +192,8 @@ def test_runtime_context_waits_out_an_unavailable_api(monkeypatch, status):
 def test_runtime_context_reports_the_last_unavailable_answer_within_its_budget(monkeypatch, budget):
     from mainsequence.client.exceptions import ServerError
 
-    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.client.runtime_context import get_runtime_context
 
     sent = answer_runtime_context(monkeypatch, 503)
     with api_endpoint_scope(ApiEndpoint("https://runtime.test"), discovery_timeout=budget):
@@ -207,8 +207,8 @@ def test_runtime_context_reports_the_last_unavailable_answer_within_its_budget(m
 def test_runtime_context_does_not_retry_other_server_errors(monkeypatch):
     from mainsequence.client.exceptions import ServerError
 
-    from metatables.endpoint import ApiEndpoint, api_endpoint_scope
-    from metatables.runtime_context import get_runtime_context
+    from metatables.client.endpoint import ApiEndpoint, api_endpoint_scope
+    from metatables.client.runtime_context import get_runtime_context
 
     sent = answer_runtime_context(monkeypatch, 500)
     with api_endpoint_scope(ApiEndpoint("https://runtime.test")):

@@ -38,9 +38,9 @@ CONTRACT = {'physical': {}, 'columns': [{'name': 'observed_at', 'data_type': 'da
 
 @pytest.fixture
 def closed_app(tmp_path, monkeypatch):
-    from mainsequence.client import base
+    from mainsequence.client import base as sdk_base
 
-    from metatables import models
+    from metatables.models import base
     engine = create_engine(f'sqlite+pysqlite:///{tmp_path / "catalog.sqlite"}')
     @event.listens_for(engine, 'connect')
     def foreign_keys(connection, _record):
@@ -93,11 +93,11 @@ def closed_app(tmp_path, monkeypatch):
                 monkeypatch.setattr(cls, 'build_session', classmethod(lambda cls: object()))
                 monkeypatch.setattr(cls, '_sdk_owned_query_context', classmethod(lambda cls, *args: {'code_repository_branch_uid': str(uuid4())}))
                 monkeypatch.setattr(cls, '_with_sdk_owned_create_context', classmethod(lambda cls, operation, values: values))
-            monkeypatch.setattr(models, 'make_request', request)
-            monkeypatch.setattr(models, 'data_request', request)
             monkeypatch.setattr(base, 'make_request', request)
-            monkeypatch.setattr(models, '_with_current_metatable_code_repository_context', lambda payload: models._payload_json(payload))
-            monkeypatch.setattr(models, '_with_current_metatable_code_repository_context_collection', lambda payload: payload)
+            monkeypatch.setattr(base, 'data_request', request)
+            monkeypatch.setattr(sdk_base, 'make_request', request)
+            monkeypatch.setattr(base, '_with_current_metatable_code_repository_context', lambda payload: base._payload_json(payload))
+            monkeypatch.setattr(base, '_with_current_metatable_code_repository_context_collection', lambda payload: payload)
             yield SimpleNamespace(http=http, engine=engine, env=env, user=user, source=source, calls=calls)
     finally:
         app.dependency_overrides.clear()

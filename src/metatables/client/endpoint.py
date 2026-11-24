@@ -108,8 +108,8 @@ def _local_url(value: str) -> str:
 def _workflow_text() -> str:
     # Resolve our own source tree, never the consuming application's cwd.
     module = Path(__file__).resolve()
-    if module.parent.parent.name == "src":
-        source = module.parents[2] / ".mainsequence/workflows/metatables-api.yaml"
+    if module.parents[2].name == "src":
+        source = module.parents[3] / ".mainsequence/workflows/metatables-api.yaml"
         if source.is_file():
             return source.read_text(encoding="utf-8")
     try:
@@ -235,7 +235,7 @@ def _discover(generation: int, environment_uid: str, discovery_timeout: float) -
     access = _release_access(release, timeout=discovery_timeout)
     # Access tokens and admission state are deliberately excluded from this cache.
     endpoint = ApiEndpoint(_validate_url(access["rpc_url"]), str(release.uid), name, generation)
-    from .transport import remember_release_access
+    from metatables.client.transport import remember_release_access
     remember_release_access(endpoint, access)
     return endpoint
 

@@ -28,7 +28,7 @@ from metatables.api.backend.persistence.models import (
     UpdateRunGraph,
 )
 from metatables.api.backend.persistence.table_queries import TableQueryRepository
-from metatables.update_configuration_contract import validate_canonical_configuration
+from metatables.contracts.update_configuration import validate_canonical_configuration
 
 router = APIRouter(tags=['TimeIndexTableUpdates'])
 

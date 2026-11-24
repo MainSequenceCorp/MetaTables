@@ -27,7 +27,7 @@ from metatables.api.backend.persistence.models import Base, TimeIndexTable
 
 
 def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     # This test covers the client wire and catalog admission with a fake physical
     # source. Real database caller admission is exercised by the engine matrix.
@@ -106,7 +106,7 @@ def test_public_delete_after_date_replaces_stats_and_checks_edit_grant(tmp_path,
                 TimeIndexMetaTable, "build_session", classmethod(lambda cls: object())
             )
             monkeypatch.setattr(
-                models,
+                base,
                 "data_request",
                 lambda *, r_type, url, payload=None, **_kwargs: client.request(
                     r_type, urlsplit(url).path, json=(payload or {}).get("json")

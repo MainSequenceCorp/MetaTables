@@ -3,7 +3,7 @@
 import time
 from contextlib import contextmanager
 
-from .transfer_contract import (
+from metatables.contracts.transfer import (
     DEFAULT_LIMITS,
     PageBudget,
     TransferConflictError,

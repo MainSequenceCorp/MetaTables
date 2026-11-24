@@ -10,7 +10,7 @@ from metatables.api.app.development_client import (
     configure_development_client,
     publish_development_client,
 )
-from metatables.local_connection import running_server
+from metatables.local.connection import running_server
 
 
 def test_connection_is_private_current_and_does_not_replace_sdk_session(tmp_path, monkeypatch):

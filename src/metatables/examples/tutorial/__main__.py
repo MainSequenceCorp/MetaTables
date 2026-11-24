@@ -25,7 +25,7 @@ def main():
         except RuntimeError as exc:
             parser.error(str(exc))
     if args.step != "preview":
-        from metatables.endpoint import ApiResolutionError, resolve_api_endpoint
+        from metatables import ApiResolutionError, resolve_api_endpoint
 
         try:
             target = resolve_api_endpoint()
@@ -39,7 +39,7 @@ def main():
     if args.step not in {"preview", "connect"}:
         # Pin discovery for preparation and the requested step together. Hosted
         # deployments and the local launcher's selected storage use this path.
-        from metatables.endpoint import api_endpoint_scope
+        from metatables import api_endpoint_scope
         from metatables.examples.scripts.setup_metatables import setup_metatables
 
         with api_endpoint_scope():

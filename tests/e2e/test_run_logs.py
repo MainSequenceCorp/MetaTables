@@ -17,9 +17,9 @@ from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import UpdateRun
 from metatables.api.backend.persistence.updates import UpdateRepository
-from metatables.local_run_logs import LocalLogWriter, ensure_store, store_path
-from metatables.log_contract import LogCapture
-from metatables.run_logging import run_log_context
+from metatables.contracts.log import LogCapture
+from metatables.local.run_logs import LocalLogWriter, ensure_store, store_path
+from metatables.updaters.run_logging import run_log_context
 from metatables.updaters.runner import UpdateRunner
 from tests.auth.test_runtime_bootstrap import bootstrap_client
 
@@ -93,13 +93,13 @@ def emit(f, run, message="example.produced", fail=False, update_uid=None, table_
 
 def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app, monkeypatch):
     f = log_app
-    from metatables import models
-    from metatables.models import TimeIndexTableUpdate
+    from metatables.models import base
+    from metatables.models.updates import TimeIndexTableUpdate
 
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18793")
     monkeypatch.setattr(TimeIndexTableUpdate, "build_session", classmethod(lambda cls: object()))
     monkeypatch.setattr(
-        models,
+        base,
         "make_request",
         lambda *, r_type, url, payload=None, **kw: f.http.request(
             r_type,
@@ -141,7 +141,7 @@ def test_runner_capture_history_filter_pagination_restart_and_revocation(log_app
     assert run["update_time_end"] and not run["error_on_update"]
     assert run["log_capture"]["mode"] == "local"
     assert list(store_path(f.path).rglob("*.jsonl"))
-    from metatables.models import TableUpdateRun
+    from metatables.models.updates import TableUpdateRun
 
     monkeypatch.setattr(TableUpdateRun, "build_session", classmethod(lambda cls: object()))
     item = TableUpdateRun.model_construct(uid=run["uid"])
@@ -272,7 +272,7 @@ def test_runner_preserves_original_exception_if_completion_reporting_fails(monke
 
 def test_rotation_partial_records_and_expired_cursor(log_app, monkeypatch):
     f = log_app
-    monkeypatch.setattr("metatables.local_run_logs.MAX_SEGMENT_BYTES", 400)
+    monkeypatch.setattr("metatables.local.run_logs.MAX_SEGMENT_BYTES", 400)
     run = start(f)
     emit(f, run)
     root = Path(run.log_capture["directory"]) / run.uid

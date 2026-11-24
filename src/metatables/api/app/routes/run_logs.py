@@ -17,7 +17,7 @@ from metatables.api.backend.integrations.run_logs import _query, read_logs
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import MetaTable, UpdateNode, UpdateRun
 from metatables.api.backend.persistence.run_graphs import MAX_NODES
-from metatables.log_contract import LogPage
+from metatables.contracts.log import LogPage
 
 router = APIRouter(tags=["TimeIndexTableUpdates"])
 

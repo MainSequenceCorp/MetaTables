@@ -11,7 +11,12 @@ from weakref import WeakKeyDictionary
 import requests
 from urllib3.util import Timeout
 
-from .endpoint import ApiResolutionError, _release_access, _validate_url, resolve_api_endpoint
+from metatables.client.endpoint import (
+    ApiResolutionError,
+    _release_access,
+    _validate_url,
+    resolve_api_endpoint,
+)
 
 _lock = threading.RLock()
 _credentials = WeakKeyDictionary()
@@ -93,7 +98,7 @@ RUNTIME_SIGNALS = frozenset({409, 413, 422, 503})
 
 def note_runtime_signal(response):
     if response.status_code in RUNTIME_SIGNALS:
-        from .runtime_context import forget_runtime_context
+        from metatables.client.runtime_context import forget_runtime_context
         forget_runtime_context()
 
 
@@ -104,7 +109,7 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
     Authentication remains SDK-owned. Only operations explicitly declaring a
     retry-safe contract may repeat a request after an ambiguous failure.
     """
-    from .transfer import (
+    from metatables.client.transfer import (
         DEFAULT_LIMITS,
         TransferDeadlineError,
         TransferLimitError,
@@ -252,8 +257,8 @@ def effective_transfer_limits(resource=None):
     A hosted API's descriptor is kept per endpoint, so a transfer sends no request
     of its own; a 413 drops it and the next transfer asks again (MetaTables #106).
     """
-    from .runtime_context import get_runtime_context
-    from .transfer import DEFAULT_LIMITS
+    from metatables.client.runtime_context import get_runtime_context
+    from metatables.client.transfer import DEFAULT_LIMITS
 
     advertised = get_runtime_context().transfer_limits
     if advertised is None:

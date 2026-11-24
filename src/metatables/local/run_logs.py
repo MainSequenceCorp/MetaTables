@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from metatables.log_contract import (
+from metatables.contracts.log import (
     MAX_READ_BYTES,
     MAX_RECORD_BYTES,
     MAX_ROWS,

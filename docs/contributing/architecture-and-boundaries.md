@@ -20,9 +20,26 @@ names independently, including when they launch the installed MetaTables CLI.
 | `src/metatables/api/backend/integrations` | SDK adapters and physical operations with PostgreSQL and SQLite communication adapters. |
 | `src/metatables/api/backend/backends` | DatabaseBackend contract, engine registry, catalog, table and SQL implementations. |
 | `src/metatables/api/backend/migrations` | Catalog schema history. |
-| `src/metatables/models.py` | API resource clients and MetaTables-specific DataSource behavior. |
+| `src/metatables/models` | Table authoring and the API resource clients, one module per resource (`meta_table.py`, `time_index.py`, `updates.py`, `data_source.py`, `namespace.py`), their records (`payloads.py`, `impact.py`, `search.py`, `statistics.py`) and the shared HTTP base (`base.py`). |
+| `src/metatables/client` | Calls to the API: endpoint resolution, transport, transfer budgets, uploads and the runtime context. |
+| `src/metatables/contracts` | Records and rules the client and the API share; no I/O. |
+| `src/metatables/local` | The laptop runtime's files, locks, connection file and run logs. |
+| `src/metatables/analyst` | The Analyst's read tools (`analysis.py`) and the local session's caller (`local.py`). |
 | `src/metatables/migrations` | Application provider lifecycle and scoped Alembic access. |
 | `src/metatables/updaters` | Producer execution and configuration hashing. |
+
+## Package layout
+
+`src/metatables/` holds packages, one per concept ([ADR 0030](../adr/client/0030-package-layout-and-public-imports.md)).
+Only `__init__.py` and `_build.py` are modules at its root, and `scripts/check_boundaries.py`
+rejects any other. Applications import from `metatables`; `metatables.__all__` is the
+public API, and the modules inside a package can move without breaking an application.
+The packages this record created have empty `__init__.py` files, so code inside the
+project imports the module that defines a name.
+
+The API imports client code only from `metatables.contracts`, `metatables.local` and
+the module `metatables.analyst.analysis`. `metatables.analyst.local` loads the client,
+so the API does not import it.
 
 ## SDK boundary
 

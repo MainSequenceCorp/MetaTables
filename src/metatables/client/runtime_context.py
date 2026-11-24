@@ -6,13 +6,13 @@ import os
 import threading
 import time
 
-from metatables.endpoint import (
+from metatables.client.endpoint import (
     ApiEndpoint,
     discovery_budget,
     pin_api_endpoint,
     resolve_api_endpoint,
 )
-from metatables.runtime_contract import RuntimeContext
+from metatables.contracts.runtime import RuntimeContext
 
 # Answers while the API restarts, wakes, or cannot yet verify callers, such as the
 # SDK's 503 when the platform's caller keys are unavailable.
@@ -75,7 +75,7 @@ def _fetch() -> RuntimeContext:
     from mainsequence.client.exceptions import raise_for_response
     from mainsequence.client.utils import make_request
 
-    from metatables.models import _MetaTablesBaseObjectOrm
+    from metatables.models.base import _MetaTablesBaseObjectOrm
 
     class RuntimeResource(_MetaTablesBaseObjectOrm):
         ENDPOINT = "runtime-context/"

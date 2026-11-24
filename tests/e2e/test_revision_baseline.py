@@ -9,9 +9,9 @@ from typer.testing import CliRunner
 
 from metatables import MetaTable
 from metatables.cli.app import app
+from metatables.client.runtime_context import get_runtime_context
 from metatables.migrations import AlembicProviderPhysicalStateError, metadata_for_models
 from metatables.migrations.runner import run_migration
-from metatables.runtime_context import get_runtime_context
 from tests.e2e.test_application_owned_migrations import author, forget, scaffold_provider
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 

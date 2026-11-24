@@ -1,6 +1,6 @@
 """Incremental collection shared by generated relation and time-index reads."""
 
-from metatables.transfer_contract import PageBudget, TransferLimitError
+from metatables.contracts.transfer import PageBudget, TransferLimitError
 
 
 def collect_page(fetchmany, limit, *, latest=False):

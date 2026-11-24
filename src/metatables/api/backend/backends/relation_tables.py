@@ -37,7 +37,7 @@ class RelationContext:
 
     @classmethod
     def start(cls, milliseconds=60000):
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         return cls(monotonic() + remaining_seconds(milliseconds / 1000))
 
     def remaining(self):
@@ -202,7 +202,7 @@ class RelationAdapter:
                 timer = Timer(context.remaining() / 1000, cancel)
                 timer.daemon = True
                 timer.start()
-                from metatables.transfer_contract import on_disconnect
+                from metatables.contracts.transfer import on_disconnect
                 unregister_cancel = on_disconnect(cancel)
                 try:
                     self.configure(connection, context)

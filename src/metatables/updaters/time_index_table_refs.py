@@ -10,8 +10,10 @@ import structlog.contextvars as cvars
 from mainsequence.client.utils import DoesNotExist
 from mainsequence.logconf import logger
 
-from metatables.dtype_codec import TIMESTAMP_TZ, token_to_pandas_series
-from metatables.models import MetaTable, TimeIndexMetaTable, TimeIndexTableUpdate
+from metatables.models.dtype_codec import TIMESTAMP_TZ, token_to_pandas_series
+from metatables.models.meta_table import MetaTable
+from metatables.models.time_index import TimeIndexMetaTable
+from metatables.models.updates import TimeIndexTableUpdate
 
 
 def _required_uid(value: Any, *, context: str) -> str:
@@ -168,7 +170,7 @@ class TimeIndexTableAccessMixin:
 
     @property
     def logger(self) -> logging.Logger:
-        from metatables.run_logging import configure_run_logging
+        from metatables.updaters.run_logging import configure_run_logging
         configure_run_logging()
         if not hasattr(self, "_logger"):
             self._logger = logger.bind(**self.get_logger_context_variables())

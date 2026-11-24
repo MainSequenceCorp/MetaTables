@@ -22,12 +22,12 @@ and queries MetaTables read-only ([ADR 0019](docs/adr/agent/0019-metatables-anal
 Its runtime instructions are `.tau/SYSTEM.md`. The deployed Agent reads only `.tau/`
 (ms-tau-sdk ADR 0025); this file is for developers.
 
-- Tools: `src/metatables/analysis.py` holds the seven read tools (`list_namespaces`, `list_tables`,
+- Tools: `src/metatables/analyst/analysis.py` holds the seven read tools (`list_namespaces`, `list_tables`,
   `deep_search`, `describe_table`, `list_table_producers`, `run_sql`, `preview_rows`) over the API's REST contracts. The
   hosted API serves them over MCP at `/mcp` (`src/metatables/api/app/mcp.py`,
   [ADR 0021](docs/adr/agent/0021-api-serves-the-analyst-tools-over-mcp.md)), which the hosted agent
   declares as `mcp_applications`; `.tau/extensions/metatables_analyst/extension.py` registers them
-  only in a local `ms-tau` session. Keep logic in `metatables.analysis` and the adapters thin.
+  only in a local `ms-tau` session. Keep logic in `metatables.analyst.analysis` and the adapters thin.
 - Skills: `discover-tables` and `analyze-with-sql` in `.tau/skills/`, declared in
   `.agents/agent_card.json`, beside the vendored pg-aiguide skills (see
   `PG_AIGUIDE_SOURCE`). The Agent does not read `.agents/skills/`: `ms_tau_sdk/` there is

@@ -662,7 +662,7 @@ class PostgreSQLAccess(DatabaseAccess):
         return sent + self._send(connection, statements)
 
     def guard_shared(self, session, actor, *, write):
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
 
         timeout = max(1, int(remaining_seconds() * 1000))
         row = session.execute(

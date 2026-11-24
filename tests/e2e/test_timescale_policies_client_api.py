@@ -108,7 +108,7 @@ def _serve(catalog, *, user, kind="timescale_db", admin=False, writes=None, read
 
 
 def test_writer_sets_policies_through_the_client_and_the_change_is_journaled(catalog, monkeypatch):
-    from metatables import models
+    from metatables.models import base
 
     writes = []
     applied = {"retention": None}
@@ -127,7 +127,7 @@ def test_writer_sets_policies_through_the_client_and_the_change_is_journaled(cat
         monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
         monkeypatch.setattr(TimeIndexMetaTable, "build_session", classmethod(lambda cls: object()))
         monkeypatch.setattr(
-            models, "data_request",
+            base, "data_request",
             lambda *, r_type, url, payload=None, **_kwargs: client.request(
                 r_type, urlsplit(url).path, json=(payload or {}).get("json")
             ),

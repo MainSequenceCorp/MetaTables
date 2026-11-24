@@ -118,7 +118,7 @@ class RelationalTables(RelationTables):
         with self.backend.connection() as connection:
             from threading import Timer
 
-            from metatables.transfer_contract import remaining_seconds
+            from metatables.contracts.transfer import remaining_seconds
             transaction = connection.begin()
             active_cursor = None
             def remember(conn, cursor, statement, parameters, context, many):
@@ -137,7 +137,7 @@ class RelationalTables(RelationTables):
             timer = Timer(remaining_seconds(), cancel)
             timer.daemon = True
             timer.start()
-            from metatables.transfer_contract import on_disconnect
+            from metatables.contracts.transfer import on_disconnect
             unregister_cancel = on_disconnect(cancel)
             try:
                 self.backend.catalog.configure_operation(connection, write=write)

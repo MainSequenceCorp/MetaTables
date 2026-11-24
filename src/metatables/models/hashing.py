@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from metatables.pydantic_metadata import strip_pydantic_hash_exclusions
+from metatables.models.pydantic_metadata import strip_pydantic_hash_exclusions
 
 POSTGRES_IDENTIFIER_MAX_LENGTH = 63
 _HASH_SUFFIX_LENGTH = 33

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from metatables import analysis
+from metatables.analyst import analysis
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 
 def test_required_published_sdk_interfaces():
-    from metatables.sdk_compat import require_sdk_capabilities
+    from metatables.contracts.sdk import require_sdk_capabilities
 
     require_sdk_capabilities(server=True)
 
@@ -112,7 +112,7 @@ def test_migration_templates_are_installed():
 
 
 def test_api_deployment_name_is_readable_outside_the_checkout(tmp_path, monkeypatch):
-    from metatables.endpoint import deployment_name
+    from metatables.client.endpoint import deployment_name
 
     expected = deployment_name()
     monkeypatch.chdir(tmp_path)

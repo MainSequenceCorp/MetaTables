@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.backends.pages import collect_page
 from metatables.api.backend.persistence.models import Base, UploadReceipt
 from metatables.api.backend.persistence.upload_receipts import ReceiptError, claim, finish
-from metatables.transfer import (
+from metatables.client.transfer import (
     DEFAULT_LIMITS,
     CollectionBudget,
     PageBudget,
@@ -113,7 +113,7 @@ def test_disconnect_reaches_active_database_cancellation():
     from threading import Event
 
     from metatables.api.app.transfer import TransferMiddleware
-    from metatables.transfer_contract import on_disconnect
+    from metatables.contracts.transfer import on_disconnect
 
     cancelled = Event()
     async def exercise():
@@ -140,7 +140,7 @@ def test_disconnect_reaches_active_database_cancellation():
 
 
 def test_transport_disables_nested_write_retries_and_preserves_local_headers(monkeypatch):
-    from metatables.transport import data_request
+    from metatables.client.transport import data_request
     attempts = []
     def request(self, *args, **kwargs):
         attempts.append(dict(self.headers))
@@ -153,7 +153,7 @@ def test_transport_disables_nested_write_retries_and_preserves_local_headers(mon
         data_request(s=session, loaders=None, r_type="GET", url="http://127.0.0.1:18500/set-last-update-index-time/")
     assert len(attempts) == 1
     assert attempts[0]["X-MetaTables-Local-Token"] == "private-test-token"
-    monkeypatch.setattr("metatables.transport.time.sleep", lambda _: None)
+    monkeypatch.setattr("metatables.client.transport.time.sleep", lambda _: None)
     with pytest.raises(TransferRetryExhausted):
         data_request(s=session, loaders=None, r_type="POST", url="http://127.0.0.1:18500/read/", retry_safe=True)
     assert len(attempts) == 4
@@ -164,7 +164,7 @@ def test_data_requests_reuse_one_connection_and_carry_only_their_callers_state()
     import http.server
     import threading
 
-    from metatables.transport import data_request
+    from metatables.client.transport import data_request
 
     seen = []
 
@@ -207,8 +207,8 @@ def test_a_client_timeout_is_reported_as_one_and_chained(monkeypatch):
     # "Retry-After exceeds the remaining transfer deadline" with no cause (MetaTables #147).
     import time
 
-    from metatables.transfer_contract import operation_deadline
-    from metatables.transport import data_request
+    from metatables.client.transport import data_request
+    from metatables.contracts.transfer import operation_deadline
 
     def timeout(self, *args, **kwargs):
         raise requests.ReadTimeout("read timed out")
@@ -234,7 +234,7 @@ def test_a_late_page_reports_its_whole_reads_deadline(monkeypatch):
     import re
     import time
 
-    from metatables.transport import data_request
+    from metatables.client.transport import data_request
 
     def timeout(self, *args, **kwargs):
         raise requests.ReadTimeout("read timed out")
@@ -251,7 +251,7 @@ def test_a_late_page_reports_its_whole_reads_deadline(monkeypatch):
 
 def test_a_request_bounded_by_its_own_limit_reports_that_limit(monkeypatch):
     # A collection longer than one request's limit is not what ran out.
-    from metatables.transport import data_request
+    from metatables.client.transport import data_request
 
     def timeout(self, *args, **kwargs):
         raise requests.ReadTimeout("read timed out")
@@ -263,7 +263,7 @@ def test_a_request_bounded_by_its_own_limit_reports_that_limit(monkeypatch):
 
 
 def test_a_retry_after_beyond_the_deadline_names_the_response(monkeypatch):
-    from metatables.transport import data_request
+    from metatables.client.transport import data_request
 
     def busy(self, *args, **kwargs):
         response = requests.Response()
@@ -280,7 +280,7 @@ def test_a_retry_after_beyond_the_deadline_names_the_response(monkeypatch):
 
 
 def test_upload_sizing_stable_keys_and_partial_outcome(monkeypatch):
-    from metatables import upload
+    from metatables.client import upload
     limits = DEFAULT_LIMITS.model_copy(update={"max_chunk_rows": 2, "max_row_bytes": 100,
                                              "max_decoded_bytes": 60})
     monkeypatch.setattr(upload, "effective_transfer_limits", lambda _: limits)
@@ -467,7 +467,8 @@ def test_postgresql_stream_command_completion_preserves_affected_count(monkeypat
 def test_time_reader_yields_typed_pages_and_stops_without_prefetch(monkeypatch):
     from uuid import uuid4
 
-    from metatables import TimeIndexMetaTable, models
+    from metatables import TimeIndexMetaTable
+    from metatables.models import base
     table = TimeIndexMetaTable.model_construct(uid=uuid4())
     monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18500")
     monkeypatch.setattr(TimeIndexMetaTable, "build_session", classmethod(lambda cls: None))
@@ -478,7 +479,7 @@ def test_time_reader_yields_typed_pages_and_stops_without_prefetch(monkeypatch):
         calls.append(kwargs["payload"]["json"])
         return SimpleNamespace(status_code=200, json=lambda: {
             "results": [{"time": "2026-09-30T10:00:00Z", "id": "a", "x": 1}], "next_offset": 1})
-    monkeypatch.setattr(models, "data_request", request)
+    monkeypatch.setattr(base, "data_request", request)
     iterator = table.iter_batches(page_size=1)
     page = next(iterator)
     iterator.close()

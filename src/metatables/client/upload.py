@@ -7,18 +7,18 @@ from uuid import UUID, uuid4, uuid5
 
 from mainsequence.client.exceptions import raise_for_response
 
-from .transfer import (
+from metatables.client.transfer import (
     TransferConflictError,
     TransferLimitError,
     TransferOutcomeUnknown,
 )
-from .transport import data_request, effective_transfer_limits
+from metatables.client.transport import data_request, effective_transfer_limits
 
 
 def upload_frame(resource, frame, *, deadline_seconds=60, **kwargs):
     import time
 
-    from .transfer import operation_deadline, remaining_seconds
+    from metatables.client.transfer import operation_deadline, remaining_seconds
     token = operation_deadline.set(time.monotonic() + remaining_seconds(deadline_seconds))
     try:
         return _upload_frame(resource, frame, **kwargs)
@@ -42,7 +42,7 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
 
     def send(rows, start, last=False):
         nonlocal completed
-        from .transfer import remaining_seconds
+        from metatables.client.transfer import remaining_seconds
         remaining_seconds()
         decoded = ("[" + ",".join(rows) + "]").encode()
         compressed = gzip.compress(decoded, mtime=0)

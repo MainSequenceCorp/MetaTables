@@ -578,7 +578,7 @@ class DatabaseAccess:
         release the read-only transaction before exclusive reconciliation.
         """
         from metatables.api.backend.domain.permission_rules import current_team_facts
-        from metatables.transfer_contract import remaining_seconds
+        from metatables.contracts.transfer import remaining_seconds
         actor = current_team_facts(actor, write=write)
         for _ in range(3):
             remaining_seconds()

@@ -19,7 +19,9 @@ import structlog.contextvars as cvars
 from mainsequence.instrumentation import TracerInstrumentator
 from opentelemetry.trace import Status, StatusCode
 
-from metatables.dtype_codec import (
+# Client and ORM Models
+from metatables.models.base import RunPlanDiffersError, UpdateExecutionActiveError
+from metatables.models.dtype_codec import (
     DATE,
     LOCAL_DATETIME_NAIVE,
     TIMESTAMP_TZ,
@@ -28,17 +30,14 @@ from metatables.dtype_codec import (
     serialize_remote_value,
     sqlalchemy_type_to_token,
 )
-from metatables.instrumentation import tracer
-
-# Client and ORM Models
-from metatables.models import (
-    BaseUpdateStatistics,
-    RunPlanDiffersError,
-    TableUpdateRun,
-    TimeIndexTableUpdateDetails,
-    UpdateExecutionActiveError,
+from metatables.models.statistics import BaseUpdateStatistics
+from metatables.models.updates import TableUpdateRun, TimeIndexTableUpdateDetails
+from metatables.updaters.instrumentation import tracer
+from metatables.updaters.run_logging import (
+    configure_run_logging,
+    platform_job_reference,
+    run_log_context,
 )
-from metatables.run_logging import configure_run_logging, platform_job_reference, run_log_context
 
 if TYPE_CHECKING:
     from .updaters import TimeIndexTableUpdater

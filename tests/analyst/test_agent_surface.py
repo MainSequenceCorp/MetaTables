@@ -18,7 +18,7 @@ from tau_ai.fake import FakeProvider  # noqa: E402
 from tau_coding import CodingSession, CodingSessionConfig  # noqa: E402
 from tau_coding.skills import load_skills_with_diagnostics  # noqa: E402
 
-from metatables import analysis, analyst  # noqa: E402
+from metatables.analyst import analysis, local  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL_NAMES = ["list_namespaces", "list_tables", "deep_search", "describe_table", "list_table_producers",
@@ -103,7 +103,7 @@ def test_local_extension_registers_the_shared_tools_and_returns_json(monkeypatch
             return {"nodes": [], "edges": []}
         return {"uid": "t-1", "identifier": "prices", "columns": []}
 
-    monkeypatch.setattr(analyst, "local_api", local_api)
+    monkeypatch.setattr(local, "local_api", local_api)
     body, details = call(tools["describe_table"], table_uid="t-1")
     assert (body["uid"], body["identifier"], details) == ("t-1", "prices", {"is_error": False})
     body, details = call(tools["deep_search"], phrases=[])

@@ -131,7 +131,7 @@ def api_runtime(request, tmp_path, monkeypatch):
     monkeypatch.delenv("METATABLES_CATALOG_DATABASE_URL", raising=False)
     monkeypatch.delenv("LOCAL_DATA_SOURCES_FILE", raising=False)
     monkeypatch.delenv("METATABLES_DATA_SOURCE_UID", raising=False)
-    from metatables.models import _MetaTablesBaseObjectOrm
+    from metatables.models.base import _MetaTablesBaseObjectOrm
 
     monkeypatch.setattr(_MetaTablesBaseObjectOrm, "LOADERS", None)
     user = uuid4()
@@ -187,7 +187,7 @@ def api_runtime(request, tmp_path, monkeypatch):
         monkeypatch.setattr(_MetaTablesBaseObjectOrm, "build_session", classmethod(hosted_session))
         # The branch's Harness Agent is a platform lookup; a hosted API makes it, so it
         # stands in here instead of failing the test (MetaTables #133).
-        from metatables.runtime_contract import HostedAgent
+        from metatables.contracts.runtime import HostedAgent
         monkeypatch.setattr("metatables.api.app.routes.runtime_context.branch_agent",
                             lambda: HostedAgent(uid=None, status="not_found"))
         # So is whether the caller is a workload User (ADR 0029): this caller is a person.
@@ -331,12 +331,12 @@ def test_real_tutorial(api_runtime):
     from alembic import command
 
     from metatables import MetaTable
+    from metatables.client.runtime_context import get_runtime_context
     from metatables.examples.tutorial.migrations import migration
     from metatables.examples.tutorial.operations import read_returns, seed_assets
     from metatables.examples.tutorial.tables import Asset, DailyClose, DailyReturn
     from metatables.examples.tutorial.updaters import run_pipeline
     from metatables.migrations import alembic_config_for_provider
-    from metatables.runtime_context import get_runtime_context
 
     context = get_runtime_context()
     if context.dialect == "sqlite":
@@ -508,11 +508,11 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
     api_runtime, monkeypatch
 ):
     from metatables import MetaTable, TableUpdateRun
+    from metatables.client.runtime_context import get_runtime_context
     from metatables.examples.scripts.setup_metatables import setup_metatables
     from metatables.examples.tutorial import updaters
     from metatables.examples.tutorial.operations import read_returns, read_volatility, seed_assets
     from metatables.examples.tutorial.tables import DailyClose, DailyReturn, RollingVolatility
-    from metatables.runtime_context import get_runtime_context
 
     context = get_runtime_context()
     assert context.local_mode and context.dialect == "sqlite"

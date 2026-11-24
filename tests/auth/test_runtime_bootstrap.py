@@ -343,7 +343,7 @@ def test_the_data_path_descriptor_answers_from_memory(bootstrap_client, monkeypa
     assert context["runtime_instance_id"] == full["runtime_instance_id"]
     assert not {"bootstrap", "credential_store", "hosted_environment", "hosted_agent"} & context.keys()
     # Clients since 0.1.62 parse it with this same model.
-    from metatables.runtime_contract import RuntimeContext
+    from metatables.contracts.runtime import RuntimeContext
     assert RuntimeContext.model_validate(context).require_sql_dialect() == ("sqlite", "qmark")
 
 

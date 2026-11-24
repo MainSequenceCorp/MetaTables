@@ -8,9 +8,10 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from metatables import TimeIndexMetaTable, upgrade_application
-from metatables.analysis import describe_table
+from metatables.analyst.analysis import describe_table
 from metatables.api.backend.persistence.models import MetaTableSearchDocument
-from metatables.models import ManagedMetaTableFinalizeRequest, MetaTable
+from metatables.models.meta_table import MetaTable
+from metatables.models.payloads import ManagedMetaTableFinalizeRequest
 from tests.e2e.test_application_owned_migrations import author, forget, scaffold_provider
 from tests.e2e.test_migration_metadata_and_downgrade import capture_writes
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
