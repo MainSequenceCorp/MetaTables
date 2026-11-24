@@ -18,15 +18,19 @@ from metatables.examples.tutorial.frames import (
     START,
     SYMBOLS,
     daily_returns,
+    moving_average,
     recorded_prices,
     rolling_volatility,
 )
 from metatables.examples.tutorial.migrations import migration
 from metatables.examples.tutorial.operations import seed_operation
 from metatables.examples.tutorial.tables import Asset, DailyClose, DailyReturn
+from metatables.examples.tutorial.tables import MovingAverage as AverageTable
 from metatables.examples.tutorial.tables import RollingVolatility as VolatilityTable
 from metatables.examples.tutorial.updaters import (
+    AverageConfig,
     DailyReturns,
+    MovingAverage,
     PriceConfig,
     RecordedPrices,
     ReturnConfig,
@@ -80,7 +84,7 @@ def test_incremental_return_keeps_preceding_close_and_completed_sample_is_empty(
 @pytest.fixture
 def bound_tutorial_tables(monkeypatch):
     # Bind isolated catalog responses locally; construction must not need transport.
-    for model in (DailyClose, DailyReturn, VolatilityTable):
+    for model in (DailyClose, DailyReturn, VolatilityTable, AverageTable):
         uid = str(uuid4())
         metadata = TimeIndexMetaTable.model_construct(uid=uid)
         for attribute, value in {
@@ -202,6 +206,40 @@ def test_roots_share_the_same_return_producer_and_volatility_reads_its_output(
 
 
 
+def test_moving_average_has_full_windows_per_symbol_and_retains_incremental_history():
+    prices = recorded_prices()
+    average = moving_average(prices)
+    assert len(average) == 57 and average.index.names == ["time_index", "symbol"]
+    assert average.groupby("symbol").size().to_dict() == {"IWM": 19, "QQQ": 19, "SPY": 19}
+    spy = prices.xs("SPY", level="symbol")["adjusted_close"]
+    assert average.xs("SPY", level="symbol")["average_close"].iloc[0] == pytest.approx(spy.iloc[:5].mean())
+    boundary = pd.Timestamp("2026-07-15", tz="UTC")
+    assert_frame_equal(moving_average(prices, after=boundary), average.loc[average.index.get_level_values(0) > boundary])
+    assert moving_average(prices.iloc[:0]).empty and moving_average(prices, window_sessions=30).empty
+    with pytest.raises(ValueError, match="at least two"):
+        moving_average(prices, window_sessions=1)
+
+
+def test_average_and_volatility_write_different_tables_and_share_the_price_producer(
+    monkeypatch, bound_tutorial_tables
+):
+    volatility, average = build_pipeline("volatility"), build_pipeline("average")
+    assert isinstance(average, MovingAverage) and average.output_table is AverageTable
+    assert volatility.output_table is VolatilityTable
+    # The average reads the prices directly; the volatility reaches them through the returns.
+    assert set(average.dependencies()) == {"prices"}
+    assert average.prices.update_hash == volatility.returns.prices.update_hash
+    assert average.prices.output_table is DailyClose
+    different_window = MovingAverage(
+        config=AverageConfig(price_table=DailyClose, window_sessions=10),
+        output_table=AverageTable, hash_namespace="market-tutorial",
+    )
+    assert different_window.update_hash != average.update_hash
+    monkeypatch.setattr(average.prices, "get_df_between_dates", lambda **kwargs: recorded_prices())
+    average.update_statistics = UpdateStatistics()
+    assert_frame_equal(average.update(), moving_average(recorded_prices()))
+
+
 def test_producers_sharing_a_table_start_from_their_own_symbols(bound_tutorial_tables):
     # A SPY-only producer has written DailyClose through the sample's last session.
     stats = progress(pd.Timestamp("2026-07-17", tz="UTC"), symbols=("SPY",))
@@ -252,7 +290,7 @@ def test_fixed_migration_upgrades_matches_contracts_and_downgrades_on_sqlite(tmp
     url = f"sqlite+pysqlite:///{tmp_path / 'tutorial.sqlite'}"
     config = alembic_config_for_provider(migration, sqlalchemy_url=url)
     config.set_main_option("sqlalchemy.echo", "false")
-    assert set(migration.metatable_models) == {Asset, DailyClose, DailyReturn, VolatilityTable}
+    assert set(migration.metatable_models) == {Asset, DailyClose, DailyReturn, VolatilityTable, AverageTable}
     command.upgrade(config, "head")
     engine = create_engine(url)
     try:
@@ -261,6 +299,7 @@ def test_fixed_migration_upgrades_matches_contracts_and_downgrades_on_sqlite(tmp
             DailyClose.__tablename__,
             DailyReturn.__tablename__,
             VolatilityTable.__tablename__,
+            AverageTable.__tablename__,
             migration.version_table,
         }
         with engine.connect() as connection:
@@ -268,7 +307,7 @@ def test_fixed_migration_upgrades_matches_contracts_and_downgrades_on_sqlite(tmp
                 connection.execute(
                     text(f'SELECT version_num FROM "{migration.version_table}"')
                 ).scalar_one()
-                == "0002"
+                == "0003"
             )
         command.check(config)
         command.downgrade(config, "base")
@@ -301,6 +340,7 @@ def test_new_revision_preserves_existing_tutorial_observations(tmp_path):
                 assert connection.execute(select(DailyClose.adjusted_close)).scalar_one() == 123.0
                 assert connection.execute(select(DailyReturn.daily_return)).scalar_one() == 0.01
                 assert connection.execute(select(func.count()).select_from(VolatilityTable.__table__)).scalar_one() == 0
+                assert connection.execute(select(func.count()).select_from(AverageTable.__table__)).scalar_one() == 0
     finally:
         engine.dispose()
 

@@ -117,6 +117,51 @@ def test_a_dependencies_only_run_skips_every_head(api_runtime):
         assert TableUpdateRun.filter(table_update_uid=str(head.table_update.uid)) == []
 
 
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_the_tutorial_runs_two_outputs_of_the_prices_as_one_invocation(api_runtime, monkeypatch, capsys):
+    from metatables import TableUpdateRun, UpdatersFailedError
+    from metatables.examples.scripts.setup_metatables import setup_metatables
+    from metatables.examples.tutorial.operations import read_average, read_volatility, seed_assets
+
+    setup_metatables()
+    seed_assets()
+    monkeypatch.setattr(tutorial, "random", lambda: 0.75)  # DailyReturns succeeds
+    assert tutorial.run_pipeline("together") == {
+        "root": "together", "completed": True,
+        "updaters": {"RollingVolatility": "succeeded", "MovingAverage": "succeeded"}}
+    listed = TableUpdateRun.list_invocations()["results"]
+    assert len(listed) == 1 and listed[0]["outcome"] == "succeeded"
+    assert sorted(head["label"] for head in listed[0]["heads"]) == ["MovingAverage", "RollingVolatility"]
+    # A head and an attempt carry the hash that tells two updaters of one class apart.
+    hashes = {head["update_hash"] for head in listed[0]["heads"]}
+    assert hashes == {updater.update_hash for updater in (tutorial.build_pipeline("volatility"), tutorial.build_pipeline("average"))}
+    graph = TableUpdateRun.get_invocation_graph(listed[0]["uid"])
+    # Graphs of three and of two updaters are four nodes: the prices are in both.
+    assert _states(graph) == {name: "succeeded" for name in (
+        "RecordedPrices", "DailyReturns", "RollingVolatility", "MovingAverage")}
+    written = {node["output_table_uid"] for node in graph["nodes"] if node["kind"] == "update"}
+    assert len(written) == 4  # every updater writes its own table
+    assert len(read_volatility("SPY")) == 18 and len(read_average("SPY")) == 19
+    prices = next(node for node in graph["nodes"] if node["label"] == "RecordedPrices")
+    [attempt] = requests.get(
+        f"{api_runtime.url}/table-update-runs/", params={"table_update_uid": prices["uid"]},
+        headers={"X-MetaTables-Local-Token": api_runtime.token}, timeout=5).json()["results"]
+    assert attempt["updater_label"] == "RecordedPrices" and attempt["update_hash"] == prices["update_hash"]
+
+    capsys.readouterr()
+    monkeypatch.setattr(tutorial, "random", lambda: 0.25)  # DailyReturns fails
+    with pytest.raises(UpdatersFailedError):
+        tutorial.run_pipeline("together")
+    # Only the volatility needs the returns: the moving average still ran.
+    failed = TableUpdateRun.list_invocations()["results"][0]
+    assert failed["outcome"] == "failed"
+    assert _states(TableUpdateRun.get_invocation_graph(failed["uid"])) == {
+        "RecordedPrices": "succeeded", "DailyReturns": "failed",
+        "RollingVolatility": "blocked", "MovingAverage": "succeeded"}
+    assert '"RollingVolatility": "blocked"' in capsys.readouterr().out
+    assert len(TableUpdateRun.filter(table_update_uid=prices["uid"])) == 2
+
+
 def _fake(uid, **dependencies):
     """An updater the runner can plan without an API: a uid and its declared dependencies."""
     return SimpleNamespace(

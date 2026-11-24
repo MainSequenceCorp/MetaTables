@@ -153,7 +153,7 @@ def test_history_preserves_topology_and_each_invocations_states(graph_app):
     failed = f.http.get("/update-invocations/", params={"outcome": "failed", "limit": 1}).json()
     assert failed["count"] == 1 and failed["results"][0]["uid"] == shared["invocation_uid"]
     assert failed["results"][0]["heads"] == [
-        {"update_uid": str(f.updates["root"]), "label": "root", "state": "blocked", "run_uid": None}]
+        {"update_uid": str(f.updates["root"]), "label": "root", "update_hash": "root", "state": "blocked", "run_uid": None}]
     everything = f.http.get("/update-invocations/").json()
     assert everything["count"] == 2 and everything["results"][0]["uid"] == newer["invocation_uid"]
     assert everything["results"][0]["heads"][0]["run_uid"] == newer["uid"]

@@ -9,7 +9,13 @@ from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 from metatables.compiled_sql.v1 import dialect_insert as insert
 
 from .frames import START
-from .tables import ASSET_IDENTIFIER, RETURN_IDENTIFIER, VOLATILITY_IDENTIFIER, Asset
+from .tables import (
+    ASSET_IDENTIFIER,
+    AVERAGE_IDENTIFIER,
+    RETURN_IDENTIFIER,
+    VOLATILITY_IDENTIFIER,
+    Asset,
+)
 
 INSTRUMENTS = (
     {
@@ -72,4 +78,12 @@ def read_volatility(symbol: str = "SPY"):
         start_date=START,
         dimension_filters={"symbol": [symbol]},
         columns=["annualized_volatility"],
+    )
+
+
+def read_average(symbol: str = "SPY"):
+    return TimeIndexTableRef.from_identifier(AVERAGE_IDENTIFIER).get_df_between_dates(
+        start_date=START,
+        dimension_filters={"symbol": [symbol]},
+        columns=["average_close"],
     )

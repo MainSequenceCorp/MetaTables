@@ -138,7 +138,7 @@ def test_tutorial_provider_and_revision_are_installed():
 
     provider = load_alembic_metatable_migration_provider('metatables.examples.tutorial.migrations:migration')
     config = alembic_config_for_provider(provider, sqlalchemy_url='sqlite://')
-    assert ScriptDirectory.from_config(config).get_heads() == ['0002']
+    assert ScriptDirectory.from_config(config).get_heads() == ['0003']
     assert files('metatables.examples.tutorial').joinpath('data/yahoo_spy_qqq_iwm_2026-06-15_2026-07-17.csv').is_file()
 
 

@@ -441,8 +441,8 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     assert MetaTable.filter() == []
     first = setup_metatables()
     assert first['migrated'] is True
-    assert first['revision'] == '0002'
-    assert len(first['tables']) == 5
+    assert first['revision'] == '0003'
+    assert len(first['tables']) == 6
     assert all(table['provisioning_status'] == 'active' for table in first['tables'])
     # The migration script creates no sample rows or producers.
     asset = MetaTable.get(identifier='metatables_market_tutorial.asset')
@@ -526,7 +526,7 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
     assert context.local_mode and context.dialect == "sqlite"
     source_uid = context.data_source["uid"]
     first = setup_metatables()
-    assert first['revision'] == '0002' and first['data_source_uid'] == source_uid
+    assert first['revision'] == '0003' and first['data_source_uid'] == source_uid
     for model in (DailyClose, DailyReturn, RollingVolatility):
         assert str(MetaTable.get(identifier=model.__metatable_identifier__).data_source_uid) == source_uid
     seed_assets()

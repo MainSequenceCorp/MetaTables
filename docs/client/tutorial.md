@@ -1,7 +1,7 @@
 # Tutorial: prices, returns, volatility, and execution roots
 
 Build a small data pipeline with the MetaTables Python client. You will define
-an instrument table and three time-index tables, load recorded prices, calculate
+an instrument table and four time-index tables, load recorded prices, calculate
 daily returns and rolling volatility, and read published results independently.
 Choose different execution roots and inspect successes and simulated failures.
 
@@ -18,7 +18,8 @@ python -m metatables.examples.tutorial preview
 ```
 
 This command needs no API connection. Expect `Recorded prices: 69 rows` and
-`Daily returns: 66 rows`, and `Rolling volatility (5 sessions): 54 rows`, followed
+`Daily returns: 66 rows`, `Rolling volatility (5 sessions): 54 rows` and
+`Moving average (5 sessions): 57 rows`, followed
 by the final volatility observations. There are 23 trading
 dates per symbol. A return needs a preceding price, so each symbol has 22 returns.
 
@@ -40,7 +41,8 @@ A value of `0.01` represents a 1% change. The first observation has no return.
 The sample is finite: rerunning it does not fetch newer market observations.
 Volatility uses each symbol's last five trading-session returns: sample standard
 deviation (`ddof=1`) multiplied by `sqrt(252)`. The first four returns lack a full
-window, leaving 18 volatility observations per symbol.
+window, leaving 18 volatility observations per symbol. The moving average is the
+mean of each symbol's last five adjusted closes, 19 observations per symbol.
 
 ## 2. Understand the contracts
 
@@ -52,8 +54,9 @@ Read [tables.py](../examples/tutorial/tables.py):
 | `DailyClose` | One UTC trading day + symbol | A recorded adjusted closing price. |
 | `DailyReturn` | One UTC trading day + symbol | A change calculated from successive prices. |
 | `RollingVolatility` | One UTC trading day + symbol | Annualized volatility over a trailing return window. |
+| `MovingAverage` | One UTC trading day + symbol | Mean adjusted close over a trailing window of sessions. |
 
-`Asset` extends `PlatformManagedMetaTable`. The three observation tables extend
+`Asset` extends `PlatformManagedMetaTable`. The four observation tables extend
 `PlatformTimeIndexMetaTable` and declare `__index_names__ = ["time_index", "symbol"]`.
 This coordinate is their row grain. Their SQLAlchemy foreign keys reference the
 unique `Asset.symbol`, and the time-index mixin creates a unique index over the
@@ -108,7 +111,9 @@ and does not run setup. Preview works immediately without an API.
 
 The additive [volatility revision](../examples/tutorial/migrations/versions/metatables_market_tutorial/0002_create_rolling_volatility.py)
 upgrades `0001` to `0002`. It creates only the new volatility table and its index;
-existing rows and catalog identities are retained. Restart an API running older
+existing rows and catalog identities are retained. The
+[moving-average revision](../examples/tutorial/migrations/versions/metatables_market_tutorial/0003_create_moving_average.py)
+upgrades `0002` to `0003` the same way. Restart an API running older
 tutorial code so it loads the updated provider before setup.
 
 ## 4. Seed the instrument table
@@ -123,22 +128,26 @@ bound values, and declares write access to that table's UID. Its physical target
 comes from the returned resource. Repeating the command updates display names and
 preserves instrument identity without inserting duplicate symbols.
 
-Seed first because the three time-index tables' foreign keys require those symbols.
+Seed first because the four time-index tables' foreign keys require those symbols.
 
 ## 5. Run the connected updaters
 
 ```bash
 python -m metatables.examples.tutorial update --root returns
 python -m metatables.examples.tutorial update --root volatility
+python -m metatables.examples.tutorial update --root average
 ```
 
-[updaters.py](../examples/tutorial/updaters.py) contains three producers:
+[updaters.py](../examples/tutorial/updaters.py) contains four producers:
 
 1. `RecordedPrices` loads fixture prices newer than its last stored observation.
 2. `DailyReturns` declares the price producer in `dependencies()`, reads its
    published table, calculates per-symbol returns, and emits only new results.
 3. `RollingVolatility` declares `DailyReturns` in `dependencies()`, reads its
    published return table, and emits new observations with complete rolling windows.
+4. `MovingAverage` declares the price producer in `dependencies()`, reads the
+   published price table, and emits new observations with complete windows. It
+   does not read the returns.
 
 The example calls only the selected root's `run()`. The library executes its
 declared dependencies; the example never separately runs them or sets run states.
@@ -180,6 +189,55 @@ Inspect the saved invocation graph and exact attempt logs in **Runs**. The libra
 records these outcomes through its usual lifecycle. Failure preserves previously
 published output and adds another historical invocation.
 
+### Several producers as one invocation
+
+`RollingVolatility` and `MovingAverage` write different tables, and both need the
+prices:
+
+```mermaid
+flowchart LR
+    P[RecordedPrices] --> R[DailyReturns] --> V[RollingVolatility]
+    P --> A[MovingAverage]
+```
+
+```bash
+python -m metatables.examples.tutorial update --root together
+```
+
+`run_together()` builds the two producers and passes them to `run_updaters` in one
+call:
+
+```python
+from metatables import UpdatersFailedError, run_updaters
+
+updaters = [build_pipeline("volatility"), build_pipeline("average")]
+try:
+    outcomes = run_updaters(updaters)
+except UpdatersFailedError as failure:
+    outcomes = failure.outcomes  # one per updater passed, in the order passed
+    raise
+```
+
+Each producer has its own dependency graph. The library joins the two into one
+graph, keyed by update hash, and runs it as one invocation:
+
+| | `run()` on each | One `run_updaters` call |
+| --- | --- | --- |
+| Invocations | 2 | 1, with two heads |
+| Attempts | 5: the prices twice | 4: the prices once |
+| A `DailyReturns` failure | Fails the volatility invocation; the average is a separate run | Blocks the volatility only; the average still succeeds in the same invocation |
+
+On success, expect `"completed": true` and state `succeeded` for both producers.
+When `DailyReturns` draws its simulated failure, the command prints
+`"RollingVolatility": "blocked"` and `"MovingAverage": "succeeded"`, then
+`run_updaters` raises `UpdatersFailedError`. It raises only after everything that
+could still run has run.
+
+In **Runs**, turn on **Invocations**. The row is named by its heads,
+"RollingVolatility + 1 more". Its lineage graph shows the four updaters and the four
+tables they write, with both heads marked. See
+[Runs and execution graphs](../concepts/runs-and-execution-graphs.md) for the rules.
+
 The four VS Code example launches choose Local API or Hosted deployment and one
 of these roots. Each uses `read --prepare-data --root ...`: migrate, seed, invoke
 the chosen root once, then read its output on success. The Debug Console opens
@@ -212,7 +270,9 @@ frame = reference.get_df_between_dates(
 
 On the complete sample, SPY has 22 return rows ending July 17. The command displays
 the last six. The volatility reader selects `VOLATILITY_IDENTIFIER` and
-`annualized_volatility`, yielding 18 rows for SPY. The caller still needs view access even though the reader does not
+`annualized_volatility`, yielding 18 rows for SPY. `read --root average` selects
+`AVERAGE_IDENTIFIER` and `average_close`, yielding 19 rows, and `read --root together`
+prints both. The caller still needs view access even though the reader does not
 know how to produce the data.
 
 ## Verify or adapt the example
@@ -220,6 +280,7 @@ know how to produce the data.
 ```bash
 python -m pytest -q tests/examples/test_tutorial.py -k 'not postgresql'
 python -m pytest -q 'tests/e2e/test_sqlite_runtime.py::test_tutorial_selected_roots_use_library_dependency_execution_and_failure_states[sqlite]'
+python -m pytest -q 'tests/e2e/test_run_updaters.py::test_the_tutorial_runs_two_outputs_of_the_prices_as_one_invocation[sqlite]'
 ```
 
 The focused tests check per-symbol calculations, incremental boundaries, UTC

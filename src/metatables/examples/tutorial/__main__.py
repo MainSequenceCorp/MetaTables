@@ -10,8 +10,11 @@ def main():
     parser.add_argument("step", choices=["preview", "connect", "seed", "update", "read"])
     parser.add_argument("--symbol", choices=["SPY", "QQQ", "IWM"], default="SPY")
     parser.add_argument(
-        "--root", choices=["returns", "volatility"], default="returns",
-        help="Producer to invoke for update/preparation, and published output to read",
+        "--root", choices=["returns", "volatility", "average", "together"], default="returns",
+        help=(
+            "Producer to invoke for update/preparation, and published output to read. "
+            "together runs volatility and average as one invocation"
+        ),
     )
     parser.add_argument("--development-client", type=Path, help="Private connection file from the running API/Admin launcher")
     parser.add_argument("--prepare-data", action="store_true", help="Seed instruments and run sample producers after migrations (example debugger launches)")
@@ -71,10 +74,11 @@ def run_step(args):
 
         print(json.dumps(run_pipeline(args.root), indent=2))
     else:
-        from .operations import read_returns, read_volatility
+        from . import operations
 
-        reader = read_returns if args.root == "returns" else read_volatility
-        print(reader(args.symbol).tail(6))
+        outputs = ("volatility", "average") if args.root == "together" else (args.root,)
+        for output in outputs:
+            print(getattr(operations, f"read_{output}")(args.symbol).tail(6))
 
 
 if __name__ == "__main__":

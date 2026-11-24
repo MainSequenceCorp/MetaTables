@@ -212,7 +212,10 @@ def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor
         for row in rows:
             item = _run_payload(row)
             label, item['invocation_head'] = _saved_node(session, row)
-            item['updater_label'] = label or run_graphs.updater_label(session.get(UpdateNode, row.update_uid))
+            update = session.get(UpdateNode, row.update_uid)
+            item['updater_label'] = label or run_graphs.updater_label(update)
+            # A label is the updater's class: the hash tells two of one class apart.
+            item['update_hash'] = update.update_hash
             result.append(item)
         return result
     return page_records(request, session, statement.order_by(UpdateRun.started_at.desc(), UpdateRun.uid.desc()), serialize)
@@ -226,6 +229,7 @@ def get_run(run_uid: UUID, actor: TrustedActorFacts = Depends(trusted_actor_fact
     result = _run_payload(run)
     label, result['invocation_head'] = _saved_node(session, run)
     result['updater_label'] = label or run_graphs.updater_label(update)
+    result['update_hash'] = update.update_hash
     return result
 
 
@@ -279,6 +283,7 @@ def list_invocations(request: Request, actor: TrustedActorFacts = Depends(truste
         for row in rows:
             saved = {node['id']: node for node in row.snapshot['nodes']}
             heads = [{'update_uid': saved[head]['uid'], 'label': saved[head]['label'],
+                      'update_hash': saved[head]['update_hash'],
                       'state': row.node_states[head]['state'], 'run_uid': row.node_states[head]['run_uid']}
                      for head in row.snapshot['head_ids']
                      if grants.may_access_table(table_uid=UUID(saved[head]['output_table_uid']), actor=actor)]

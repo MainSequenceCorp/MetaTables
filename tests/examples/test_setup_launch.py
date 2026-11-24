@@ -9,6 +9,19 @@ import pytest
 from metatables.examples.tutorial import __main__ as tutorial
 
 
+def _local_endpoint(monkeypatch):
+    """Resolve a local address in place of the hosted deployment the checkout names."""
+    from metatables.client import endpoint
+
+    def resolve():
+        return endpoint.ApiEndpoint('http://127.0.0.1:18473')
+
+    monkeypatch.setattr(endpoint, 'resolve_api_endpoint', resolve)
+    # The package caches its lazy exports: once another test has read this name the
+    # tutorial's import no longer reaches the module attribute replaced above.
+    monkeypatch.setattr('metatables.resolve_api_endpoint', resolve, raising=False)
+
+
 @pytest.mark.parametrize("target", ["Local API", "Hosted deployment"])
 @pytest.mark.parametrize("root, label", [("returns", "DailyReturns"), ("volatility", "RollingVolatility")])
 def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, target, root, label):
@@ -22,7 +35,7 @@ def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, tar
     launch = next(item for item in launches if item['name'] == f'MetaTables Examples: {target} - {label} root')
     events = []
     monkeypatch.setattr(development_client, 'configure_development_client', lambda path: events.append('connect'))
-    monkeypatch.setattr(endpoint, 'resolve_api_endpoint', lambda: endpoint.ApiEndpoint('http://127.0.0.1:18473'))
+    _local_endpoint(monkeypatch)
     monkeypatch.setattr(setup_metatables, 'setup_metatables', lambda: events.append('migrate'))
     monkeypatch.setattr(operations, 'seed_assets', lambda: events.append('seed'))
     monkeypatch.setattr(updaters, 'run_pipeline', lambda selected: events.append(('update', selected)))
@@ -47,14 +60,14 @@ def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, tar
     assert events == (['connect'] if target == 'Local API' else []) + ['migrate', 'seed', ('update', root), ('read', root, 'SPY')]
 
 
-@pytest.mark.parametrize("root", ["returns", "volatility"])
+@pytest.mark.parametrize("root", ["returns", "volatility", "average", "together"])
 def test_prepare_update_invokes_only_one_root(monkeypatch, root):
     from metatables.client import endpoint
     from metatables.examples.scripts import setup_metatables
     from metatables.examples.tutorial import operations, updaters
 
     events = []
-    monkeypatch.setattr(endpoint, 'resolve_api_endpoint', lambda: endpoint.ApiEndpoint('http://127.0.0.1:18473'))
+    _local_endpoint(monkeypatch)
     monkeypatch.setattr(setup_metatables, 'setup_metatables', lambda: events.append('migrate'))
     monkeypatch.setattr(operations, 'seed_assets', lambda: events.append('seed'))
 
@@ -73,7 +86,7 @@ def test_failed_preparation_does_not_read_existing_results(monkeypatch):
     from metatables.examples.scripts import setup_metatables
     from metatables.examples.tutorial import operations, updaters
 
-    monkeypatch.setattr(endpoint, 'resolve_api_endpoint', lambda: endpoint.ApiEndpoint('http://127.0.0.1:18473'))
+    _local_endpoint(monkeypatch)
     monkeypatch.setattr(setup_metatables, 'setup_metatables', lambda: None)
     monkeypatch.setattr(operations, 'seed_assets', lambda: None)
 
@@ -92,7 +105,7 @@ def test_migration_failure_prevents_populating_or_running_example(monkeypatch):
     from metatables.client import endpoint
     from metatables.examples.scripts import setup_metatables
 
-    monkeypatch.setattr(endpoint, 'resolve_api_endpoint', lambda: endpoint.ApiEndpoint('http://127.0.0.1:18473'))
+    _local_endpoint(monkeypatch)
     def fail():
         raise RuntimeError('Migration failed')
     monkeypatch.setattr(setup_metatables, 'setup_metatables', fail)

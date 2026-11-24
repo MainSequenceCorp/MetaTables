@@ -18,7 +18,12 @@ under their invocation's heads when both are on the page. Select one to inspect 
 invocation and logs. The filters head the list: updater, outcome, a start-time
 range (last hour, 24 hours, 7 days or a custom local-time range) and
 **Invocations**, which lists one row per invocation named by its heads
-("Rebalance A + 2 more"). **Clear filters** keeps the selected run.
+("RollingVolatility + 1 more"). **Clear filters** keeps the selected run.
+
+An updater is named by its class. When several updaters of one class are shown
+together, as when one class runs with several configurations, each also shows the
+start of its update hash ("Rebalance · 3fa2c1"), and an invocation counts heads of
+one class ("Rebalance ×3").
 The URL keeps these filters and the selected run. On narrow screens, the list
 appears above the run.
 Use **Hide history** to give the run the full width; **Show history** restores
@@ -130,8 +135,10 @@ by descending start time and UID. `limit` accepts 1–500 and `offset` is nonneg
 
 `GET /table-update-runs/` lists attempts with the same outcome and time filters.
 `table_update_uid` selects an updater's attempts and `output_table_uid` the
-attempts of the updaters that write a table. Each attempt carries `invocation_uid`
-and `invocation_head`.
+attempts of the updaters that write a table. Each attempt carries `invocation_uid`,
+`invocation_head`, and its updater's `updater_label` and `update_hash`. Each head of
+an invocation carries `label` and `update_hash` too: the label is the updater's
+class, and the hash tells two updaters of one class apart.
 
 `GET /table-update-runs/{run_uid}/graph/` and
 `GET /update-invocations/{invocation_uid}/graph/` return the same document: the

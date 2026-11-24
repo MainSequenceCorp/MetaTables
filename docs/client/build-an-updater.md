@@ -71,7 +71,10 @@ Their dependency graphs are joined into one invocation, so a shared dependency r
 once. A failure stops only the updaters that need the failed node. `run_updaters`
 returns one outcome per updater passed and raises `UpdatersFailedError`, which
 carries them all, after everything that could run has run. Calling `run()` on each
-updater in turn runs every shared dependency once per call. Scheduling remains with Main Sequence Jobs. See
+updater in turn runs every shared dependency once per call. The tutorial runs this
+with three producers that share two dependencies:
+[several producers as one invocation](tutorial.md#several-producers-as-one-invocation).
+Scheduling remains with Main Sequence Jobs. See
 [Runs and execution graphs](../concepts/runs-and-execution-graphs.md) for the
 concepts and [Run history and graphs](../operations/run-history.md) for API examples.
 For rollback or repair of output tails, use the scoped deletion interface described
