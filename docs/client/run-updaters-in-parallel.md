@@ -116,7 +116,7 @@ updater before anything starts and names the updater and the argument that fails
 
 | Rule | Why |
 | --- | --- |
-| Define the updater and its table class at the top level of a module of the repository | The node Job run imports them by path; a class defined in the script that is run cannot be imported |
+| Declare the updater and its table class with a `class` statement at the top level of a module of the repository | The node Job run imports them by path and runs the same classes, with their columns and class methods. A class defined in the script that is run, or returned by a function, has no import address |
 | Put typed values in the pydantic config | A date, an Enum or a time passed as a separate constructor argument is saved as text and would come back as text |
 | Read another updater's result only from its table | A Job run shares no memory with any other: no module-level cache, no attribute set after construction |
 | Do not pass `override_update_stats` with `node_job` | It is a live object and cannot reach a Job run |

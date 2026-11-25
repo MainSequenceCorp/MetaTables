@@ -11,6 +11,14 @@ started on the platform, so two nodes running at the same time and a sized conta
 are not shown. Nothing has been run on PostgreSQL, TimescaleDB, MySQL or SQL Server.
 Hosted deployment is pending. "Verification" says which checks ran.
 
+Amended on 2026-11-25. Section 4 says how in each case:
+
+- Issue 165: the rule that a table class is imported stays. A node now binds the class
+  it imports before it checks it, because a new process has bound none. The refusal of
+  a class with no import address says to declare it with a class statement.
+- Issue 164: the orchestrator's check accepts an updater or a table reference in a
+  typed field of a pydantic config.
+
 The design was read against `development` at 94af27e in the MetaTables code, the
 platform's `pod_manager` (the platform repository, `development` at c59597ff9, which
 has the per-run size change and its ADR-089) and the `mainsequence` SDK 9.0.41, the
@@ -303,8 +311,8 @@ The entry point `run_updater_node()` does five things:
 1. Reads the update by uid.
 2. Imports its class from the saved `table_updater_class_import_path` and rebuilds its
    constructor arguments from the saved configuration.
-3. Takes the table class from `--output-table` and checks that its registered table is
-   the update's output table.
+3. Imports the table class from `--output-table`, binds it to its registration and
+   checks that it is the class of the update's output table.
 4. Constructs the updater and checks that its `update_hash` is the saved one.
 5. Runs it as the in-process loop runs one node today: `UpdateRunner([updater],
    update_tree=False, execution_trace_id=..., invocation_uid=...)`, after reading its
@@ -323,14 +331,29 @@ Three things are missing for steps 2 and 3 today:
   the same. The orchestrator's check in step 2 of section 2 catches it: it rebuilds each
   node's arguments from their saved form and compares them with the live ones.
 
+The check builds nothing and makes no request. Where a saved form names an updater, a
+table reference or a table class, the check uses the live value with that identity: the
+update hash or the table uid. A pydantic model is therefore rebuilt with real values,
+and a field typed as an updater or a table reference accepts them. A saved form that
+names what no live argument holds is refused.
+
 An updater built the documented way, with one pydantic config and its dependencies
 created inside the class, already rebuilds unchanged.
 
 Two things follow from rebuilding in another process:
 
 - **The classes must be importable.** The node Job run imports the updater and its
-  table class by path. A class defined in the script that is run, or inside a function,
-  is refused by the orchestrator's check.
+  table class by path, so a node runs the same classes as the orchestrator, with their
+  columns and class methods. A class defined in the script that is run, or inside a
+  function, is refused by the orchestrator's check. So is a table class that a function
+  returns: Python gives a class its import address where a `class` statement is written,
+  and a class made by a call has none, whatever name it is given. A library that offers
+  one table per configuration lets its users declare each table with a class statement.
+  The rule covers a node's output table, the table of an updater passed as an argument
+  and a table class held in a config.
+- **A new process has bound no table class.** A class is bound to its registration when
+  an updater is constructed with it. The node binds the class it imports before it
+  checks that it is the update's table.
 - **The saved configuration must be the live one.** An update keeps the configuration
   it was first registered with, and a field outside the hash can differ since then. The
   orchestrator writes the live configuration to the update before it opens the
@@ -677,6 +700,10 @@ stand-in whose Job runs execute the node entry point in the test process) and
 | Memory alone, 4 GiB and 16 GiB on a node Job of 1 vCPU | Not run: it is the platform's rule |
 | A date outside the config, `override_update_stats`, a local runtime | Ran |
 | An updater passed as a constructor argument is rebuilt in the node from `--argument-table` | Ran |
+| A table class that a function returns, as an output table, in a config and as the table of an updater passed as an argument: refused before anything starts, and the same updater runs in one process | Ran |
+| An import path that names another table's class | Ran |
+| Every node starts with no table class bound to its registration | Ran with the stand-in, which clears the bindings; not in a real new process |
+| An updater and a table reference in a typed field of the updater's config and of a model nested in it: the check passes, the node rebuilds the same updater, and the class of a held updater's table is sent | Ran |
 | The saved configuration is rewritten only when it differs from the live one | Ran |
 | A Job run that ends before its node started, and one killed during the calculation | Ran |
 | A node start from a user that is neither the starter nor the named one | Ran on the API |

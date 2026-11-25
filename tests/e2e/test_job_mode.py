@@ -3,10 +3,14 @@
 The client and the API are real. The platform is not: a stand-in node Job executes the
 node entry point in this process, so a Job run here ends before ``run_job`` returns.
 Nothing in this module shows two containers running at the same time.
+
+A node Job run is a new process. The stand-in starts each node with no table class
+bound to its registration, as a new process has them.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -14,13 +18,54 @@ from uuid import uuid4
 
 import pytest
 import requests
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import MetaData
+from sqlalchemy.orm import DeclarativeBase, mapped_column
 
-from metatables import NodeResources, TimeIndexTableUpdater
+from metatables import (
+    NodeResources,
+    PlatformTimeIndexMetaTable,
+    TimeIndexTableRef,
+    TimeIndexTableUpdater,
+)
 from metatables.examples.tutorial import updaters as tutorial
 from metatables.updaters import job_mode
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime  # noqa: F401
 
 NODE_JOB = "Updater node"
+_BINDINGS = ("__metatable__", "__metatable_uid__", "__metatable_data_source_uid__",
+             "__metatable_physical_schema__", "__metatable_physical_table_name__", "__time_index_meta_table__")
+
+
+def _table_classes(base=PlatformTimeIndexMetaTable):
+    for model in base.__subclasses__():
+        yield model
+        yield from _table_classes(model)
+
+
+@contextmanager
+def _as_a_new_process():
+    """Run with no table class bound to its registration, then put the bindings back."""
+    bound = [(model, name, vars(model)[name]) for model in _table_classes() for name in _BINDINGS if name in vars(model)]
+    for model, name, _ in bound:
+        setattr(model, name, None)
+    try:
+        yield
+    finally:
+        for model, name, value in bound:
+            setattr(model, name, value)
+
+
+def _built_table(model, name):
+    """A class of ``model``'s registered table that a function returns: no module holds it."""
+    class Base(DeclarativeBase):
+        metadata = MetaData()
+
+    columns = {column.name: mapped_column(column.type, nullable=column.nullable) for column in model.__table__.columns}
+    return type(name, (PlatformTimeIndexMetaTable, Base), {
+        "__tablename__": model.__tablename__, "__metatable_namespace__": model.__metatable_namespace__,
+        "__metatable_identifier__": model.__metatable_identifier__, "__time_index_name__": "time_index",
+        "__index_names__": ["time_index", "symbol"], "__cadence__": "1d", **columns})
 
 
 class SizedAverage(tutorial.MovingAverage):
@@ -54,6 +99,39 @@ class AverageOf(TimeIndexTableUpdater):
             after=tutorial.own_progress(self.update_statistics, self.config.symbols))
 
 
+class Source(BaseModel):
+    """A pydantic model that holds what an updater reads, in a typed field."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    reads: TimeIndexTableUpdater | TimeIndexTableRef
+
+
+class DirectConfig(tutorial.AverageConfig):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    reads: TimeIndexTableUpdater | TimeIndexTableRef
+
+
+class NestedConfig(tutorial.AverageConfig):
+    source: Source
+
+
+class AverageOfHeld(TimeIndexTableUpdater):
+    """Reads the updater or the table reference its config holds."""
+
+    def _held(self):
+        return self.config.reads if isinstance(self.config, DirectConfig) else self.config.source.reads
+
+    def dependencies(self):
+        return {"reads": self._held()}
+
+    def update(self):
+        prices = self._held().get_df_between_dates(
+            start_date=self.config.offset_start, dimension_filters={"symbol": list(self.config.symbols)})
+        return tutorial.moving_average(
+            prices, window_sessions=self.config.window_sessions,
+            after=tutorial.own_progress(self.update_statistics, self.config.symbols))
+
+
 class BadRequestError(Exception):
     """Stands for the SDK's error when the platform refuses a run's size."""
 
@@ -79,7 +157,8 @@ def platform(monkeypatch):
             state.runs.append(run)
             if state.behavior == "run":
                 try:
-                    job_mode.run_updater_node(command_args)
+                    with _as_a_new_process():
+                        job_mode.run_updater_node(command_args)
                 except SystemExit:
                     pass
             elif state.behavior == "die_running":
@@ -301,6 +380,87 @@ def test_an_updater_passed_as_a_constructor_argument_is_rebuilt_in_the_node(api_
         f"{prices.output_table_uid}=metatables.examples.tutorial.tables:DailyClose")
     assert "--argument-table" not in platform.runs[0].args
     assert _invocations()[0]["outcome"] == "succeeded"
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_a_table_class_a_function_returns_is_refused_before_anything_starts(api_runtime, monkeypatch, platform):
+    from metatables.examples.tutorial.tables import DailyClose
+    from metatables.examples.tutorial.tables import MovingAverage as AverageTable
+
+    _tutorial(monkeypatch)
+    price_storage = _built_table(DailyClose, "PriceStorage_3f9a1c")
+    average_storage = _built_table(AverageTable, "AverageStorage_3f9a1c")
+    refusal = "Table class {}_3f9a1c cannot be imported as .*Declare it with a class statement"
+    # As the node's own output table.
+    own = tutorial.MovingAverage(config=tutorial.AverageConfig(price_table=DailyClose),
+                                 output_table=average_storage, hash_namespace="built-tables")
+    with pytest.raises(job_mode.NodeRebuildError, match=refusal.format("AverageStorage")):
+        own.run(node_job=NODE_JOB)
+    # Held in a config: the dependency inside the class writes it, so its node is refused.
+    held = tutorial.MovingAverage(config=tutorial.AverageConfig(price_table=price_storage),
+                                  output_table=AverageTable, hash_namespace="built-tables")
+    with pytest.raises(job_mode.NodeRebuildError, match=refusal.format("PriceStorage")):
+        held.run(node_job=NODE_JOB)
+    with pytest.raises(job_mode.NodeRebuildError, match=refusal.format("PriceStorage")):
+        job_mode.node_arguments(held)
+    # As the table of an updater passed as a constructor argument.
+    prices = tutorial.RecordedPrices(config=tutorial.PriceConfig(), output_table=price_storage,
+                                     hash_namespace="built-tables")
+    passed = AverageOf(config=tutorial.AverageConfig(price_table=DailyClose), output_table=AverageTable,
+                       prices=prices, hash_namespace="built-tables")
+    with pytest.raises(job_mode.NodeRebuildError, match=refusal.format("PriceStorage")):
+        job_mode.node_arguments(passed)
+    assert _invocations() == [] and platform.runs == []
+    # In one process the same updaters run: the rule is about a node finding the class.
+    failed, _ = own.run()
+    assert failed is False
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_a_node_binds_the_table_class_it_imports_and_checks_it_is_the_updates_table(api_runtime, monkeypatch, platform):
+    from metatables.examples.tutorial.tables import MovingAverage as AverageTable
+
+    _, average = _tutorial(monkeypatch)
+    average.run()
+    update_uid, table_uid = str(average.table_update.uid), average.output_table_uid
+    with _as_a_new_process():
+        # Nothing has bound the class in a new process; the node binds it before checking it.
+        assert AverageTable.get_time_index_meta_table() is None
+        rebuilt = job_mode.rebuild_updater(update_uid, "metatables.examples.tutorial.tables:MovingAverage")
+        assert rebuilt.output_table is AverageTable and rebuilt.output_table_uid == table_uid
+        assert rebuilt.update_hash == average.update_hash
+        with pytest.raises(job_mode.NodeRebuildError, match="DailyClose is not the class of table"):
+            job_mode.rebuild_updater(update_uid, "metatables.examples.tutorial.tables:DailyClose")
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_an_updater_or_a_reference_in_a_typed_config_field_runs_in_a_node(api_runtime, monkeypatch, platform):
+    from metatables.examples.tutorial.tables import DailyClose
+    from metatables.examples.tutorial.tables import MovingAverage as AverageTable
+
+    _tutorial(monkeypatch)
+    prices = tutorial.RecordedPrices(config=tutorial.PriceConfig(), output_table=DailyClose,
+                                     hash_namespace="held")
+    prices.run()
+    reference = TimeIndexTableRef.from_uid(prices.output_table_uid)
+    price_path = "metatables.examples.tutorial.tables:DailyClose"
+    for held in (prices, reference):
+        for config in (DirectConfig(price_table=DailyClose, reads=held),
+                       NestedConfig(price_table=DailyClose, source=Source(reads=held))):
+            average = AverageOfHeld(config=config, output_table=AverageTable, hash_namespace="held")
+            # The check rebuilds the model with the live value, which its field type accepts.
+            arguments = job_mode.node_arguments(average)
+            # An updater a model holds is found there, and the class of its table is sent.
+            assert arguments["argument_tables"] == ({prices.output_table_uid: price_path} if held is prices else {})
+            assert average.run(node_job=NODE_JOB) == (False, None)
+            assert _invocations()[0]["outcome"] == "succeeded"
+            with _as_a_new_process():
+                rebuilt = job_mode.rebuild_updater(
+                    str(average.table_update.uid), arguments["output_table"], arguments["argument_tables"])
+                assert rebuilt.update_hash == average.update_hash and type(rebuilt._held()) is type(held)
+    # A saved form that names what no live argument holds is refused, not built.
+    with pytest.raises(job_mode.NodeRebuildError, match="names table_update nowhere, which no live argument holds"):
+        job_mode._NodeRebuilder(build=False).rebuild({"kind": "table_update", "update_hash": "nowhere"})
 
 
 def test_the_saved_configuration_follows_the_live_one():
