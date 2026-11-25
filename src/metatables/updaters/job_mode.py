@@ -5,6 +5,10 @@ from code, opens the invocation and starts one run of the node Job per ready nod
 node Job run is ``run_updater_node()``: it rebuilds one updater from its saved
 configuration and executes it as a node of that invocation.
 
+A node runs the classes of its own environment: it imports the updater class and
+every table class by path. A class a function returns has no import address, so a table
+class is declared with a ``class`` statement at the top level of a module (issue #165).
+
 The two never talk to each other. A node reports its start and its end to the API, and
 the orchestrator reads the invocation's graph. The Job run's state answers one question
 only: is the container still alive?
@@ -19,8 +23,12 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from pydantic import BaseModel
+
+from metatables.models.sqlalchemy_contracts import PlatformTimeIndexMetaTable
 from metatables.models.updates import TableUpdateRun, TimeIndexTableUpdate
 from metatables.updaters.configuration import ConfigRebuilder
+from metatables.updaters.managers import ensure_registered_output_table
 from metatables.updaters.namespacing import disable_hash_namespace, hash_namespace
 from metatables.updaters.run_logging import platform_job_reference
 from metatables.updaters.time_index_table_refs import TimeIndexTableRef
@@ -83,41 +91,97 @@ def _import_path(path: str) -> Any:
     return value
 
 
-def _importable_path(value: type, what: str) -> str:
-    """``module:qualname`` of a class another process can import; refuse any other."""
+def _import_address(value: type) -> str | None:
+    """``module:qualname`` of a class another process can import by it; None for any other."""
     path = f"{value.__module__}:{value.__qualname__}"
     try:
         found = None if value.__module__ == "__main__" else _import_path(path)
     except (ImportError, AttributeError):
         found = None
-    if found is not value:
+    return path if found is value else None
+
+
+def _importable_path(value: type, what: str) -> str:
+    """``module:qualname`` of a class another process can import; refuse any other."""
+    path = _import_address(value)
+    if path is None:
         raise NodeRebuildError(
-            f"{what} {value.__qualname__} cannot be imported as {path} by a node Job run. "
-            "Define it at the top level of a module of the repository, not in the script that is run."
+            f"{what} {value.__qualname__} cannot be imported as {value.__module__}:{value.__qualname__} "
+            "by a node Job run. Declare it with a class statement at the top level of a module of the "
+            "repository: a class a function returns, or one defined in the script that is run, has no "
+            "import address."
         )
     return path
 
 
-@dataclass(frozen=True)
-class _Reference:
-    """What a saved updater or table reference names, without building it."""
+def _is_table_class(value: Any) -> bool:
+    return isinstance(value, type) and issubclass(value, PlatformTimeIndexMetaTable)
 
-    kind: str
-    identity: str
+
+def _table_class(table_uid: str, path: str) -> type[PlatformTimeIndexMetaTable]:
+    """The class at ``path``, bound to its registration, which must be this table.
+
+    A node Job run is a new process: no table class is bound to its registration yet.
+    A class is bound when an updater is constructed with it, so it is bound here before
+    it is checked.
+    """
+    found = _import_path(path)
+    ensure_registered_output_table(found, context="A node Job run")
+    if found.get_meta_table_uid() != table_uid:
+        raise NodeRebuildError(f"{path} is not the class of table {table_uid}.")
+    return found
+
+
+def _live_values(value: Any, found: dict[tuple[str, str], Any]) -> dict[tuple[str, str], Any]:
+    """What a saved form names by identity, as the live constructor arguments hold it.
+
+    Keyed by kind and identity: an updater by its update hash, a table reference and a
+    registered table class by their table uid.
+    """
+    from .updaters import TimeIndexTableUpdater
+
+    if isinstance(value, TimeIndexTableUpdater):
+        found["table_update", value.update_hash] = value
+    elif isinstance(value, TimeIndexTableRef):
+        found["time_index_table_ref", str(value.output_table_uid)] = value
+    elif _is_table_class(value):
+        if value.get_meta_table_uid():
+            found["table", value.get_meta_table_uid()] = value
+    elif isinstance(value, BaseModel):
+        for name in type(value).model_fields:
+            _live_values(getattr(value, name), found)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _live_values(item, found)
+    elif isinstance(value, list | tuple | set | frozenset):
+        for item in value:
+            _live_values(item, found)
+    return found
 
 
 class _NodeRebuilder(ConfigRebuilder):
-    """Rebuild constructor arguments, including updaters and table references.
+    """Rebuild constructor arguments, including updaters, table references and table classes.
 
     ``argument_tables`` maps the output table uid of each updater passed as an argument
     to the import path of its table class, which a saved configuration never holds.
-    With ``build=False`` an updater or a reference becomes a ``_Reference``, so the
-    orchestrator can compare saved arguments with live ones without building anything.
+
+    With ``build=False`` the orchestrator compares saved arguments with live ones
+    without building anything and without a request. What a saved form names by
+    identity, an updater, a table reference or a table class, is the live value in
+    ``live`` with that identity. A pydantic model is then rebuilt with real values, so
+    its own field types accept them (issue #164).
     """
 
-    def __init__(self, argument_tables: dict[str, str] | None = None, *, build: bool = True):
+    def __init__(self, argument_tables: dict[str, str] | None = None, *, build: bool = True,
+                 live: dict[tuple[str, str], Any] | None = None):
         self.argument_tables = argument_tables or {}
         self.build = build
+        self.live = live or {}
+
+    def _live(self, kind: str, identity: str) -> Any:
+        if (kind, identity) not in self.live:
+            raise NodeRebuildError(f"The saved configuration names {kind} {identity}, which no live argument holds.")
+        return self.live[kind, identity]
 
     @property
     def registry(self):
@@ -126,7 +190,7 @@ class _NodeRebuilder(ConfigRebuilder):
     def _handle_kind(self, value: dict, **kwargs) -> Any:
         if value.get("kind") == "table_update" and "update_hash" in value:
             if not self.build:
-                return _Reference("table_update", value["update_hash"])
+                return self._live("table_update", value["update_hash"])
             table_uid = str(value["output_table_uid"])
             if table_uid not in self.argument_tables:
                 raise NodeRebuildError(f"No table class was passed for the updater argument {value['update_hash']}.")
@@ -136,8 +200,15 @@ class _NodeRebuilder(ConfigRebuilder):
             return rebuild_updater(str(found[0].uid), self.argument_tables[table_uid], self.argument_tables)
         if value.get("kind") == "time_index_table_ref" and "time_index_meta_table_uid" in value:
             uid = str(value["time_index_meta_table_uid"])
-            return TimeIndexTableRef.from_uid(uid) if self.build else _Reference("time_index_table_ref", uid)
+            return TimeIndexTableRef.from_uid(uid) if self.build else self._live("time_index_table_ref", uid)
         return {key: self.rebuild(item, **kwargs) for key, item in value.items()}
+
+    def _handle_complex_type(self, value: dict, **kwargs) -> Any:
+        if value.get("__type__") != "platform_time_index_meta_table":
+            return super()._handle_complex_type(value, **kwargs)
+        # A table class in a config is saved with its table uid and its import address.
+        table_uid, path = str(value["uid"]), f"{value['module']}:{value['qualname']}"
+        return _table_class(table_uid, path) if self.build else self._live("table", table_uid)
 
 
 def _output_table_uid(table_update) -> str:
@@ -156,10 +227,7 @@ def rebuild_updater(update_uid: str, output_table: str, argument_tables: dict[st
     class_path = saved["table_updater_class_import_path"]
     namespace = saved.get("hash_namespace") or ""
     updater_class = _import_path(f"{class_path['module']}:{class_path['qualname']}")
-    table_class = _import_path(output_table)
-    registered = table_class.get_time_index_meta_table()
-    if str(getattr(registered, "uid", None)) != _output_table_uid(table_update):
-        raise NodeRebuildError(f"{output_table} is not the output table of update {update_uid}.")
+    table_class = _table_class(_output_table_uid(table_update), output_table)
     arguments = _NodeRebuilder(argument_tables).rebuild(
         {name: value for name, value in saved.items() if name not in _NOT_ARGUMENTS})
     with hash_namespace(namespace) if namespace else disable_hash_namespace():
@@ -179,11 +247,15 @@ def _differs(live: Any, rebuilt: Any, tables: dict[str, str]) -> bool:
     if isinstance(live, TimeIndexTableUpdater):
         tables.update(node_arguments(live)["argument_tables"])
         tables[live.output_table_uid] = _importable_path(live.output_table, "Table class")
-        return rebuilt != _Reference("table_update", live.update_hash)
+        return not isinstance(rebuilt, TimeIndexTableUpdater) or rebuilt.update_hash != live.update_hash
     if isinstance(live, TimeIndexTableRef):
-        return rebuilt != _Reference("time_index_table_ref", str(live.output_table_uid))
+        return (not isinstance(rebuilt, TimeIndexTableRef)
+                or str(rebuilt.output_table_uid) != str(live.output_table_uid))
     if type(live) is not type(rebuilt):
         return True
+    if isinstance(live, BaseModel):
+        # Field by field, so an updater a model holds is checked as one and its table sent.
+        return any(_differs(getattr(live, name), getattr(rebuilt, name), tables) for name in type(live).model_fields)
     if isinstance(live, dict):
         return live.keys() != rebuilt.keys() or any(_differs(live[key], rebuilt[key], tables) for key in live)
     if isinstance(live, list | tuple):
@@ -194,10 +266,10 @@ def _differs(live: Any, rebuilt: Any, tables: dict[str, str]) -> bool:
 def node_arguments(updater: TimeIndexTableUpdater) -> dict[str, Any]:
     """Check that an updater rebuilds in another process and return what its node Job run needs.
 
-    The check runs in the orchestrator, on the live updater, before anything starts:
-    each constructor argument is rebuilt from its saved form and compared with the live
-    one. A date that comes back as text, or a class defined in the running script, is
-    refused here and names the updater and the argument.
+    The check runs in the orchestrator, on the live updater, before anything starts and
+    without a request: each constructor argument is rebuilt from its saved form and
+    compared with the live one. A date that comes back as text, or a class with no
+    import address, is refused here and names the updater and the argument.
     """
     name = f"{type(updater).__qualname__} ({updater.update_hash})"
     _importable_path(type(updater), "Updater class")
@@ -207,7 +279,12 @@ def node_arguments(updater: TimeIndexTableUpdater) -> dict[str, Any]:
     if saved.keys() != live.keys():
         raise NodeRebuildError(f"{name}: the saved configuration holds other arguments than the constructor took.")
     tables: dict[str, str] = {}
-    rebuilder = _NodeRebuilder(build=False)
+    held = _live_values(live, {})
+    for (kind, _), value in held.items():
+        if kind == "table":
+            # A table class a config holds is saved with its import address and imported by it.
+            _importable_path(value, "Table class")
+    rebuilder = _NodeRebuilder(build=False, live=held)
     for argument, value in live.items():
         try:
             differs = _differs(value, rebuilder.rebuild(saved[argument]), tables)
