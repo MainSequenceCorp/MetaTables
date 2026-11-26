@@ -350,9 +350,10 @@ def close_invocation(invocation_uid: UUID, actor: TrustedActorFacts = Depends(tr
                      session: Session = Depends(catalog_session)):
     """End an invocation whose runner stopped with nodes left; only its starter may."""
     from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
-    from metatables.api.backend.persistence.locking import lock_catalog
-    lock_catalog(session)
-    invocation = session.get(UpdateInvocation, invocation_uid)
+    from metatables.api.backend.persistence.locking import lock_row, lock_shared_catalog
+    # Its own row, as its nodes' starts and ends lock it (MetaTables #167).
+    lock_shared_catalog(session)
+    invocation = lock_row(session, UpdateInvocation, invocation_uid)
     if invocation is None or invocation.started_by_user_uid != actor.user_uid:
         raise HTTPException(404, 'Invocation not found.')
     try:

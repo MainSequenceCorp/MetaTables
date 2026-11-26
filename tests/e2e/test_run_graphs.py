@@ -604,3 +604,52 @@ def test_an_in_process_invocation_names_no_other_user(graph_app):
     shared, _ = start(f, "shared")
     with Session(f.engine) as session:
         assert session.get(UpdateInvocation, UUID(shared["invocation_uid"])).node_runner_user_uid is None
+
+
+def test_only_admitting_a_plan_takes_the_catalog_lock(graph_app, monkeypatch):
+    # A start or end under the catalog lock waited for every data request in the
+    # deployment and held all of them off; only edge registration needs it (MetaTables #167).
+    from metatables.api.backend.backends.registry import engine_descriptor
+
+    f = graph_app
+    catalog = engine_descriptor(f.engine.dialect.name).catalog
+    exclusive, taken = catalog.lock, []
+    monkeypatch.setattr(catalog, "lock", lambda session: (taken.append("exclusive"), exclusive(session))[1])
+    # SQLite's shared guard is its writer lock, so the original lock stands in for it.
+    monkeypatch.setattr(catalog, "lock_shared", lambda session, write=False: (taken.append("shared"), exclusive(session))[1])
+
+    def requests(send):
+        taken.clear()
+        result = send()
+        return result, list(taken)
+
+    (shared, _), locks = requests(lambda: start(f, "shared"))
+    assert locks == ["exclusive"]
+    assert requests(lambda: finish(f, "shared", shared))[1] == ["shared"]
+    (first, _), locks = requests(lambda: start(f, "first", shared))
+    assert locks == ["shared"]
+    assert requests(lambda: finish(f, "first", first))[1] == ["shared"]
+    closed, locks = requests(lambda: f.http.patch(f"/update-invocations/{shared['invocation_uid']}/close/"))
+    assert closed.status_code == 200 and locks == ["shared"]
+    assert states(graph(f, shared)) == {"root": "not_run", "first": "succeeded", "second": "not_run", "shared": "succeeded"}
+
+
+def test_a_row_lock_is_named_on_every_engine():
+    # SQLAlchemy renders with_for_update() as nothing on SQL Server, where the run's
+    # row locks would otherwise lock nothing (MetaTables #167).
+    from sqlalchemy.dialects import mssql, mysql, postgresql
+
+    from metatables.api.backend.persistence.locking import lock_row
+
+    sent = []
+
+    class Recorder:
+        def scalars(self, statement):
+            sent.append(statement)
+            return SimpleNamespace(one_or_none=lambda: None)
+
+    assert lock_row(Recorder(), UpdateDetails, uuid4()) is None
+    sql = {dialect.name: " ".join(str(sent[0].compile(dialect=dialect)).split())
+           for dialect in (postgresql.dialect(), mysql.dialect(), mssql.dialect())}
+    assert sql["postgresql"].endswith("FOR UPDATE") and sql["mysql"].endswith("FOR UPDATE"), sql
+    assert "FROM update_details WITH (XLOCK, ROWLOCK)" in sql["mssql"], sql

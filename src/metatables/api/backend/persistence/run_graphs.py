@@ -79,13 +79,12 @@ def _register_edges(session, actor, updates, upstream, inputs):
     for row in session.scalars(select(UpdateTableDependency).where(UpdateTableDependency.update_uid.in_(keys))):
         rows[str(row.update_uid)][1].add(str(row.upstream_table_uid))
     changed = [uid for uid in sorted(updates) if rows[uid] != (upstream[uid], inputs[uid])]
-    grants = GrantRepository(session)
-    for uid in changed:
-        for parent in upstream[uid] - rows[uid][0]:
-            producer = session.get(UpdateNode, UUID(parent))
-            _require(producer is not None and grants.may_access_table(
-                table_uid=producer.output_table_uid, actor=actor, action="tables.operate_updaters"),
-                "Run input producer is unavailable")
+    added = {UUID(parent) for uid in changed for parent in upstream[uid] - rows[uid][0]}
+    if added:
+        producers = list(session.scalars(select(UpdateNode).where(UpdateNode.uid.in_(added))))
+        _require(len(producers) == len(added) and GrantRepository(session).may_access_tables(
+            table_uids={producer.output_table_uid for producer in producers}, actor=actor,
+            action="tables.operate_updaters"), "Run input producer is unavailable")
     repository = UpdateRepository(session)
     # Every changed node loses its old edges before any new one is added, so an edge
     # being removed never makes a new one look like a cycle.
@@ -115,10 +114,11 @@ def build_snapshot(session, actor, plan):
     grants = GrantRepository(session)
     upstream = {uid: set(node["upstream_update_uids"]) for uid, node in declared.items()}
     inputs = {uid: set(node["input_table_uids"]) for uid, node in declared.items()}
+    # One query per right for the whole plan, not one per table (MetaTables #167).
+    _require(grants.may_access_tables(table_uids={update.output_table_uid for update in updates.values()},
+                                      actor=actor, action="tables.operate_updaters"), "Run updater is unavailable")
     for uid, node in declared.items():
         _require(node["update_hash"] == updates[uid].update_hash, "Run plan updater hash differs")
-        _require(grants.may_access_table(table_uid=updates[uid].output_table_uid, actor=actor,
-                                         action="tables.operate_updaters"), "Run updater is unavailable")
         if plan["update_tree"]:
             _require(upstream[uid] <= declared.keys(), "Run plan omits an executable dependency")
     _register_edges(session, actor, updates, upstream, inputs)
@@ -134,8 +134,8 @@ def build_snapshot(session, actor, plan):
     tables = {str(row.uid): (row, namespaces[row.uid])
               for row in session.scalars(select(MetaTable).where(MetaTable.uid.in_(table_uids)))}
     _require(len(tables) == len(table_uids), "Run plan contains unavailable tables")
-    for uid in table_uids:
-        _require(grants.may_access_table(table_uid=uid, actor=actor, action="tables.get_data"), "Run input is unavailable")
+    _require(grants.may_access_tables(table_uids=table_uids, actor=actor, action="tables.get_data"),
+             "Run input is unavailable")
     nodes, edges = [], []
     for uid, (table, table_namespaces) in sorted(tables.items()):
         nodes.append({"id": f"table:{uid}", "uid": uid,
@@ -199,13 +199,10 @@ def admit_node(session, actor, invocation, update_uid, trace_id):
     update = session.get(UpdateNode, update_uid)
     _require(update is not None and update.update_hash == node["update_hash"], "Updater differs from admitted plan")
     by_id = {item["id"]: item for item in invocation.snapshot["nodes"]}
-    grants = GrantRepository(session)
-    for edge in invocation.snapshot["edges"]:
-        if edge["target"] == node["id"]:
-            parent = by_id[edge["source"]]
-            table_uid = UUID(parent.get("output_table_uid") or parent["uid"])
-            _require(grants.may_access_table(table_uid=table_uid, actor=actor, action="tables.get_data"),
-                     "Run input is unavailable")
+    parents = [by_id[edge["source"]] for edge in invocation.snapshot["edges"] if edge["target"] == node["id"]]
+    _require(GrantRepository(session).may_access_tables(
+        table_uids={parent.get("output_table_uid") or parent["uid"] for parent in parents},
+        actor=actor, action="tables.get_data"), "Run input is unavailable")
     _ready(invocation, f"update:{update_uid}")
 
 

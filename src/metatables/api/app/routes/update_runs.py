@@ -17,7 +17,7 @@ from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence import run_graphs
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.locking import lock_catalog
+from metatables.api.backend.persistence.locking import lock_catalog, lock_row, lock_shared_catalog
 from metatables.api.backend.persistence.models import (
     MetaTable,
     TimeIndexTable,
@@ -143,7 +143,14 @@ def start_execution(
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
 ) -> dict:
-    lock_catalog(session)
+    # A plan registers its edges and checks them for cycles across every graph, so its
+    # start excludes all other catalog changes. Any other start coordinates on its own
+    # rows under the shared guard, which only holds off permission, schema and runtime
+    # changes: data requests and other runs go on (ADR 0012, MetaTables #167).
+    if payload.graph_plan is not None:
+        lock_catalog(session)
+    else:
+        lock_shared_catalog(session)
     update = session.get(UpdateNode, update_uid)
     if (
         update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")
@@ -154,7 +161,7 @@ def start_execution(
         inputs = set(session.scalars(select(UpdateTableDependency.upstream_table_uid).where(UpdateTableDependency.update_uid == update_uid)))
         upstream = list(session.scalars(select(UpdateNode).join(UpdateDependency, UpdateDependency.upstream_update_uid == UpdateNode.uid).where(UpdateDependency.update_uid == update_uid)))
         inputs.update(node.output_table_uid for node in upstream)
-        if any(not GrantRepository(session).may_access_table(table_uid=uid, actor=actor, action="tables.get_data") for uid in inputs):
+        if not GrantRepository(session).may_access_tables(table_uids=inputs, actor=actor, action="tables.get_data"):
             raise HTTPException(404, "An update input is unavailable.")
     table = session.get(TimeIndexTable, update.output_table_uid)
     if table is None:
@@ -162,13 +169,16 @@ def start_execution(
     stats = table.index_stats if isinstance(table.index_stats, dict) else {}
     try:
         signature = run_graphs.fingerprint(update_uid, actor, payload.model_dump(mode="json"))
+        # The invocation's row, then the update's, as an end locks them. A retry of this
+        # start waits here for the first attempt, then finds and answers its run.
+        invocation = lock_row(session, UpdateInvocation, payload.invocation_uid) if payload.invocation_uid else None
+        lock_row(session, UpdateDetails, update_uid)
         run = session.scalar(select(UpdateRun).where(UpdateRun.admission_uid == payload.admission_uid)) if payload.admission_uid else None
         if run is not None:
             if run.admission_fingerprint != signature:
                 raise CatalogInvariantError("Admission identity was already used for a different request")
         else:
             snapshot = run_graphs.build_snapshot(session, actor, payload.graph_plan.model_dump(mode="json")) if payload.graph_plan else None
-            invocation = session.get(UpdateInvocation, payload.invocation_uid) if payload.invocation_uid else None
             if payload.invocation_uid:
                 run_graphs.admit_node(session, actor, invocation, update_uid, payload.trace_id)
             run = UpdateRepository(session).start_execution(
@@ -223,7 +233,8 @@ def finish_execution(
     session: Session = Depends(catalog_session),
 ) -> dict:
     """Close the exact run of an editable update and return its current state."""
-    lock_catalog(session)
+    # The run's own rows are locked by the end itself (MetaTables #167).
+    lock_shared_catalog(session)
     update = session.get(UpdateNode, update_uid)
     if (
         update is None or not GrantRepository(session).may_access_table(table_uid=update.output_table_uid, actor=actor, action="tables.operate_updaters")

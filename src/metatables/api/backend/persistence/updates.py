@@ -9,12 +9,13 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
-from metatables.api.backend.persistence.locking import lock_catalog
+from metatables.api.backend.persistence.locking import lock_catalog, lock_row
 from metatables.api.backend.persistence.models import (
     MetaTable,
     TimeIndexTable,
     UpdateDependency,
     UpdateDetails,
+    UpdateInvocation,
     UpdateNode,
     UpdateRun,
     UpdateTableDependency,
@@ -173,6 +174,10 @@ class UpdateRepository:
         trace_id: str | None = None,
         actor_user_uid: UUID | None = None,
     ) -> UpdateRun:
+        """Start a run of the update; the caller holds its details row (``lock_row``, MetaTables #167).
+
+        That row lock, not the catalog lock, keeps two runs of one update from overlapping.
+        """
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
@@ -180,8 +185,7 @@ class UpdateRepository:
             trace_id = str(uuid4())
         elif not isinstance(trace_id, str) or len(trace_id) > 255:
             raise CatalogInvariantError("trace_id must be a string with at most 255 characters")
-        lock_catalog(self.session)
-        details = self.session.get(UpdateDetails, update_uid, with_for_update=True)
+        details = self.session.get(UpdateDetails, update_uid)
         if details is None:
             raise CatalogInvariantError("Update details do not exist")
         if details.active_update:
@@ -233,14 +237,21 @@ class UpdateRepository:
     def finish_execution(
         self, *, update_uid: UUID, run_uid: UUID, error_on_update: bool, close_invocation: bool = False
     ) -> UpdateRun:
+        """End the run, locking its row, its invocation's and the update's details, in that order.
+
+        A start locks the invocation and then the details, so the two never wait on each
+        other in a circle; nodes of one invocation that end at the same time update its
+        node states one after another (ADR 0032, MetaTables #167).
+        """
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
-        lock_catalog(self.session)
-        run = self.session.get(UpdateRun, run_uid, with_for_update=True)
+        run = lock_row(self.session, UpdateRun, run_uid)
         if run is None or run.update_uid != update_uid:
             raise CatalogInvariantError("Run does not belong to this update")
-        details = self.session.get(UpdateDetails, update_uid, with_for_update=True)
+        if run.invocation_uid is not None:
+            lock_row(self.session, UpdateInvocation, run.invocation_uid)
+        details = lock_row(self.session, UpdateDetails, update_uid)
         if run.ended_at is not None:
             # Imported history has no admission identity and must not be treated
             # as a replay of an execution completion.

@@ -19,6 +19,12 @@ Amended on 2026-11-25. Section 4 says how in each case:
 - Issue 164: the orchestrator's check accepts an updater or a table reference in a
   typed field of a pydantic config.
 
+Amended on 2026-11-26 (MetaTables #167): a node's start, its end and the close lock the
+invocation's row, not the catalog. Nodes that end at the same time still update its
+node states one after another, and they no longer wait for other runs or for data
+requests. Only the request that admits a plan, which registers its edges, takes the
+catalog lock.
+
 The design was read against `development` at 94af27e in the MetaTables code, the
 platform's `pod_manager` (the platform repository, `development` at c59597ff9, which
 has the per-run size change and its ADR-089) and the `mainsequence` SDK 9.0.41, the
@@ -55,7 +61,7 @@ can only be run by the process that built the whole graph in memory.
 
 The API is already ready for it. It holds the admitted graph, refuses to start a node
 whose dependencies have not succeeded, never lets two runs of one update overlap, and
-takes the catalog lock on every start, node-state and end request, so nodes that finish
+locks the invocation on every start, node-state and end request, so nodes that finish
 at the same time cannot overwrite each other.
 
 ## Decision

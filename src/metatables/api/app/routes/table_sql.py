@@ -36,7 +36,7 @@ from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations.runtime_binding import RuntimeBindingError
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.locking import lock_shared_catalog
+from metatables.api.backend.persistence.locking import lock_row, lock_shared_catalog
 from metatables.api.backend.persistence.models import MetaTable, SQLTablePolicy, TimeIndexTable
 from metatables.api.backend.persistence.table_queries import TableQueryRepository
 from metatables.api.request_timing import phase
@@ -134,8 +134,9 @@ def _relation_key(backend, schema, name):
 
 def _refresh_one(session, backend, identity, uid, keys):
     """Rebuild one written time-index table's stored statistics; None when it keeps none."""
-    table = session.get(MetaTable, uid, with_for_update=True, populate_existing=True)
-    specialization = session.get(TimeIndexTable, uid, with_for_update=True, populate_existing=True)
+    # Locked on every engine: only the shared guard is held here (MetaTables #167).
+    table = lock_row(session, MetaTable, uid)
+    specialization = lock_row(session, TimeIndexTable, uid)
     if (
         table is None or specialization is None or table.data_source_uid != backend.source.uid
         or table.provisioning_status != "active"
