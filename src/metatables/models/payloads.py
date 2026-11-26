@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import logging
 import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal
@@ -22,6 +23,8 @@ from metatables.models.dtype_codec import (
     normalize_dtype_token,
     serialize_remote_parameters,
 )
+
+logger = logging.getLogger(__name__)
 
 _TIME_INDEXED_CADENCE_RE = re.compile(
     r"^[1-9][0-9]*(mo|s|m|h|d|w|q|y)$",
@@ -855,7 +858,11 @@ class MetaTableMigrationConnection(BasePydanticModel):
 
     @pin_api_endpoint
     def close(self) -> None:
-        """Release the developer runtime hold after all database work has ended."""
+        """Release the developer runtime hold after all database work has ended.
+
+        A release names one lease and the API answers it the same when it was already
+        released, so a transient answer is retried (MetaTables #169).
+        """
         if self.runtime_lease_uid is None:
             return
 
@@ -863,11 +870,12 @@ class MetaTableMigrationConnection(BasePydanticModel):
             ENDPOINT = f"runtime-migrations/{self.runtime_lease_uid}/release/"
 
         with api_endpoint_scope(self._api_endpoint):
-            response = base.make_request(
+            response = base.data_request(
                 s=RuntimeMigration.build_session(), loaders=RuntimeMigration.LOADERS,
                 r_type="POST", url=RuntimeMigration.get_object_url(),
                 payload={"headers": {"X-MetaTables-Runtime-Instance": self.runtime_instance_id},
                          "json": {}},
+                retry_safe=True,
             )
         raise_for_response(response)
         self.runtime_lease_uid = None
@@ -876,7 +884,16 @@ class MetaTableMigrationConnection(BasePydanticModel):
         return self
 
     def __exit__(self, *exc):
-        self.close()
+        # The migration's own outcome stands: its work has committed or its error is
+        # the one to report. Only runtime reconfiguration reads the hold, and a hosted
+        # API never reconfigures (MetaTables #169).
+        try:
+            self.close()
+        except Exception as error:
+            logger.warning(
+                "Could not release migration runtime hold %s: %s. A Local API refuses "
+                "runtime reconfiguration until it restarts.", self.runtime_lease_uid, error,
+            )
 
 
 class ManagedMetaTableFinalizeRequest(BasePydanticModel):

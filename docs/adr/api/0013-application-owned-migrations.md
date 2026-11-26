@@ -1,5 +1,13 @@
 # ADR 0013: Application-owned migrations through the client
 
+> Amendment (2026-11-26, [MetaTables #169](https://github.com/mainsequence-projects/MetaTables/issues/169)):
+> Lifecycle step 6 retries a transient answer to the release (429, 502, 503, 504 or a lost
+> connection), since releasing a lease twice answers the same. A release that still fails is
+> logged as a warning. It never fails the migration and never replaces the migration's
+> error. Only runtime reconfiguration reads the hold, which a hosted API never does, so a
+> hold left behind matters only on a Local API, which refuses reconfiguration until it
+> restarts.
+
 > Amendment (2026-11-16): [ADR 0028](0028-tables-in-several-namespaces.md) has finalization carry
 > the namespaces each model declares. The table's provider adds and removes its declared
 > memberships; a namespace needs no revision, folder or provider of its own.
