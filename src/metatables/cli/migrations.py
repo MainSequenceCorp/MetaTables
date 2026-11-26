@@ -74,12 +74,6 @@ def _close_migration_connections(function):
     return run
 
 
-def _track_migration_connection(connection):
-    stack = _migration_connections.get()
-    if stack is not None and getattr(connection, "runtime_lease_uid", None):
-        stack.callback(connection.close)
-
-
 class _AlembicOutput:
     def __init__(self) -> None:
         self._chunks: list[str] = []

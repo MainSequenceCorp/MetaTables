@@ -673,12 +673,78 @@ def test_migration_cleanup_keeps_original_api_after_config_changes(monkeypatch):
         result = Response()
         result.status_code = 200
         return result
-    monkeypatch.setattr(base, 'make_request', request)
+    monkeypatch.setattr(base, 'data_request', request)
     connection.close()
     assert calls[0].startswith('http://127.0.0.1:18500/runtime-migrations/')
     assert endpoint.get_api_url() == 'http://127.0.0.1:18501'
     assert connection.runtime_lease_uid is None
     assert '_api_endpoint' not in connection.model_dump()
+
+
+@pytest.fixture
+def release_answers(monkeypatch):
+    """The release's answers, in order; every other request answers 200 (MetaTables #169)."""
+    import io
+
+    import requests
+
+    from metatables.models.base import _MetaTablesBaseObjectOrm
+
+    monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18500')
+    monkeypatch.setattr('metatables.client.transport.time.sleep', lambda _: None)
+    # No sign-in: the test must not read the developer's saved session.
+    monkeypatch.setattr(_MetaTablesBaseObjectOrm, 'LOADERS', None)
+    answers, sent = [], []
+    def request(self, method, url, **kwargs):
+        release = '/runtime-migrations/' in url
+        if release:
+            sent.append(method)
+        response = requests.Response()
+        response.status_code = answers.pop(0) if release and answers else 200
+        response.raw, response.url = io.BytesIO(b'{"ok": true}'), url
+        return response
+    monkeypatch.setattr(requests.Session, 'request', request)
+    return answers, sent
+
+
+def _held_connection():
+    from uuid import uuid4
+
+    from metatables.models.payloads import MetaTableMigrationConnection
+
+    connection = MetaTableMigrationConnection(ok=True, data_source_uid='source', dialect='postgresql',
+        credential_kind='role', uri='postgresql://localhost/test', runtime_lease_uid=uuid4())
+    connection._api_endpoint = endpoint.resolve_api_endpoint()
+    return connection
+
+
+def test_a_transient_answer_to_the_migration_release_is_retried(release_answers):
+    # The release was sent once, so one 503 failed a migration that had committed.
+    answers, sent = release_answers
+    answers.extend([503, 200])
+    connection = _held_connection()
+    connection.close()
+    assert sent == ['POST', 'POST']
+    assert connection.runtime_lease_uid is None
+
+
+def test_a_release_that_keeps_failing_never_fails_the_migration(release_answers, caplog):
+    from metatables.client.transfer import TransferRetryExhausted
+
+    answers, sent = release_answers
+    answers.extend([503] * 9)
+    connection = _held_connection()
+    with caplog.at_level('WARNING', logger='metatables.models.payloads'), connection:
+        pass
+    assert sent == ['POST'] * 3
+    assert connection.runtime_lease_uid is not None
+    assert 'Could not release migration runtime hold' in caplog.text
+    # A migration that failed reports its own error, not the release's.
+    with pytest.raises(RuntimeError, match='upgrade failed'), connection:
+        raise RuntimeError('upgrade failed')
+    # Releasing directly still says it failed.
+    with pytest.raises(TransferRetryExhausted):
+        connection.close()
 
 
 def test_inherited_sdk_detail_actions_pin_the_metatables_target(monkeypatch):
