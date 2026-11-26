@@ -162,6 +162,14 @@ class GrantRepository:
         return self.session.scalar(select(MetaTable.uid).where(MetaTable.uid == table_uid,
             self.table_access_predicate(actor, action)).limit(1)) is not None
 
+    def may_access_tables(self, *, table_uids, actor, action="tables.get"):
+        """Whether the actor may ``action`` every table of ``table_uids``, with one query (MetaTables #167)."""
+        uids = {UUID(str(uid)) for uid in table_uids}
+        if not uids:
+            return True
+        return set(self.session.scalars(select(MetaTable.uid).where(
+            MetaTable.uid.in_(uids), self.table_access_predicate(actor, action)))) == uids
+
     def table_role(self, *, table, actor):
         """The strongest role the actor holds on ``table``: ``owner`` for admins."""
         return self.table_roles(table_uids=[table.uid], actor=actor)[table.uid]

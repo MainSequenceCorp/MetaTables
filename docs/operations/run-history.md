@@ -186,7 +186,9 @@ an updater with no dependencies makes four requests: it finds its update with
 one `get-or-create`, which takes the catalog lock only to create one. Admitting the
 plan registers its edges where they differ from the registered ones, so a run sends no
 request per edge; a new edge to another updater needs the right to operate it, and the
-graph must stay acyclic. The last chunk of an insert carries the writer's progress
+graph must stay acyclic. That first start takes the catalog lock. Every other start,
+every end and a close lock only the invocation's row and the update's own rows, so they
+wait neither for data requests nor for other runs (MetaTables #167). The last chunk of an insert carries the writer's progress
 (`update_statistics`), merges it into the table's statistics and answers them, so the
 run reads no statistics of its own, and a node reads none of a dependency that ran in
 the same invocation. Dependency completion is awaited before
