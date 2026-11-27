@@ -22,10 +22,13 @@ context, SDK ADR 0040), and writes one `dependency.call.completed` or
 `MAINSEQUENCE_ENDPOINT` and to the release addresses it calls itself.
 
 The client finds the hosted API's release and its access as in ADR 0003, then sends
-its calls to the release's address with its own sessions. These calls carried no
-trace context and wrote no line. As a result:
+its calls to the release's address with its own sessions. Before 9.0.42 the SDK sent
+the caller's `traceparent` to every URL, so these calls still joined the caller's
+trace. From 9.0.42 they carry no trace context and write no line. The development
+API's request logs show the change: every request continued a caller's trace until
+2026-11-27 10:36 UTC, and every request since has started a new one. As a result:
 
-- every API request started a new trace;
+- every API request starts a new trace;
 - the trace of the request, Job run or Agent turn that called MetaTables stopped at
   the call;
 - the caller context never reached the API;

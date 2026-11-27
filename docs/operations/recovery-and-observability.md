@@ -78,6 +78,27 @@ logs do. The matching API error names only the exception type and, when the data
 server answered, its SQLSTATE and message. See the
 [deployment gate](hosted-runtime.md#deployment-gate).
 
+### Follow a call into the API
+
+A client call to the hosted API is a span of the caller's trace
+([ADR 0033](../adr/client/0033-api-calls-join-the-callers-trace.md)). To follow one:
+
+1. In the caller's logs (its Job run, release or Agent session), find the call's
+   `dependency.call.completed` line, or `dependency.call.failed` when no answer came.
+   `dependency_type` is `release`, `dependency_name` is the API release's uid, and
+   `route`, `status_code`, `duration_ms` and `outcome` describe the call. Its
+   `trace_id` and `span_id` name it.
+2. Search the API release's logs for that `trace_id`, for example with
+   `ResourceRelease.search_logs(organization_environment_uid=..., resource_release_uid=...,
+   start_time=..., end_time=..., trace_id=...)`. The request's `http.request.completed`
+   line, and any MetaTables error line it logged, carry the same `trace_id`.
+3. The `data` field of `http.request.completed` says where the API spent the time:
+   `thread_wait_ms`, `connection_wait_ms`, `db_ms`, `db_statements`, and one `<phase>_ms`
+   for each phase the route names.
+
+Each send is its own span, so a retried read has one line per attempt. Calls to a local
+development API write no line and carry no trace context.
+
 Distinguish HTTP availability, catalog readiness, caller admission, source grants,
 physical capabilities, and actual database connectivity when diagnosing failures.
 The [testing guide](../contributing/testing.md) distinguishes isolated tests from
