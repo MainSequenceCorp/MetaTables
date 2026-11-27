@@ -313,7 +313,7 @@ def run_updater_node(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Execute one updater node of an open invocation.")
     parser.add_argument("--update-uid", required=True, help="The node to run.")
     parser.add_argument("--invocation-uid", required=True, help="The invocation it belongs to.")
-    parser.add_argument("--trace-id", required=True, help="The invocation's execution UUID.")
+    parser.add_argument("--execution-uid", required=True, help="The invocation's execution UUID.")
     parser.add_argument("--output-table", required=True, help="Import path of the node's table class, module:qualname.")
     parser.add_argument("--argument-table", action="append", default=[], metavar="TABLE_UID=MODULE:QUALNAME",
                         help="Table class of an updater passed as a constructor argument.")
@@ -329,7 +329,7 @@ def run_updater_node(argv: list[str] | None = None) -> None:
         updater = rebuild_updater(
             args.update_uid, args.output_table, dict(item.split("=", 1) for item in args.argument_table))
         outcome = UpdateRunner(
-            [updater], update_tree=False, execution_trace_id=args.trace_id,
+            [updater], update_tree=False, execution_uid=args.execution_uid,
             invocation_uid=args.invocation_uid, owns_invocation=False,
         ).run()[0]
     if outcome.state != "succeeded":
@@ -423,7 +423,7 @@ def execute_in_jobs(runner: UpdateRunner) -> list[UpdaterOutcome]:
 
     invocation_uid = str(uuid4())
     TableUpdateRun.open_invocation(
-        invocation_uid=invocation_uid, graph_plan=runner.graph_plan, trace_id=runner.execution_trace_id,
+        invocation_uid=invocation_uid, graph_plan=runner.graph_plan, execution_uid=runner.execution_uid,
         job_run_uid=platform_job_reference(), node_runner_user_uid=str(job.workload_user_uid),
     )
     runner.invocation_uid, runner._invocation_open = invocation_uid, True
@@ -481,7 +481,7 @@ def execute_in_jobs(runner: UpdateRunner) -> list[UpdaterOutcome]:
                 break
             command_args = [
                 "--update-uid", uid, "--invocation-uid", invocation_uid,
-                "--trace-id", runner.execution_trace_id, "--output-table", arguments[uid]["output_table"],
+                "--execution-uid", runner.execution_uid, "--output-table", arguments[uid]["output_table"],
             ]
             for table_uid, path in sorted(arguments[uid]["argument_tables"].items()):
                 command_args += ["--argument-table", f"{table_uid}={path}"]

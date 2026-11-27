@@ -99,6 +99,9 @@ A client call to the hosted API is a span of the caller's trace
 Each send is its own span, so a retried read has one line per attempt. Calls to a local
 development API write no line and carry no trace context.
 
+From a run, start with its `trace_id` in run history
+([The trace that started a run](run-history.md#the-trace-that-started-a-run)).
+
 Distinguish HTTP availability, catalog readiness, caller admission, source grants,
 physical capabilities, and actual database connectivity when diagnosing failures.
 The [testing guide](../contributing/testing.md) distinguishes isolated tests from

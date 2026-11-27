@@ -98,6 +98,7 @@ nav:
           - "0028: Tables in several namespaces": adr/api/0028-tables-in-several-namespaces.md
           - "0029: Roles for a branch's workloads": adr/api/0029-roles-for-a-branchs-workloads.md
           - "0031: Several updaters run as one invocation": adr/api/0031-several-updaters-one-invocation.md
+          - "0034: Runs record their platform trace": adr/api/0034-runs-record-their-platform-trace.md
       - Agents:
           - "0019: MetaTables Analyst agent": adr/agent/0019-metatables-analyst-agent.md
           - "0020: The Analyst reads as its requester": adr/agent/0020-analyst-reads-as-its-requester.md

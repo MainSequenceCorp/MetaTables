@@ -175,7 +175,7 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
                 json={"time_index_table_update_uid": str(nodes["root"])},
             ).status_code == 404
             start_path = f"/time-index-table-updates/{nodes['root']}/set-start-of-execution/"
-            assert client.patch(start_path, json={"trace_id": "denied"}).status_code == 404
+            assert client.patch(start_path, json={"execution_uid": "denied"}).status_code == 404
 
             # View access alone cannot mutate the graph. Restore a view grant
             # first, then an edit grant for the public client method.
@@ -226,10 +226,10 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             assert client.patch(details_path, json={"unexpected": True}).status_code == 422
 
             run = TimeIndexTableUpdate.create_table_update_run(
-                time_index_table_update_uid=str(nodes["root"]), trace_id="manual-run"
+                time_index_table_update_uid=str(nodes["root"]), execution_uid="manual-run"
             )
             assert run.table_update_uid == str(nodes["root"])
-            assert run.trace_id == "manual-run"
+            assert run.execution_uid == "manual-run"
             assert run.updated_by_user_uid == str(user_uid)
             assert run.update_time_start is not None
 
@@ -287,13 +287,13 @@ def test_priority_client_filters_hidden_nodes_and_tracks_revocation(tmp_path, mo
             assert final_clear["cleared_update_dependency_count"] == 1
             assert final_clear["cleared_table_dependency_count"] == 1
 
-            started = public_node.set_start_of_execution(trace_id="execution-1")
+            started = public_node.set_start_of_execution(execution_uid="execution-1")
             assert started.table_update_uid == str(nodes["root"])
-            assert started.trace_id == "execution-1"
+            assert started.execution_uid == "execution-1"
             assert started.update_statistics is not None
             with Session(engine) as session:
                 assert session.get(UpdateDetails, nodes["root"]).active_update is True
-            assert client.patch(start_path, json={"trace_id": "again"}).status_code == 409
+            assert client.patch(start_path, json={"execution_uid": "again"}).status_code == 409
             end_path = f"/time-index-table-updates/{nodes['root']}/set-end-of-execution/"
             assert client.patch(
                 end_path,

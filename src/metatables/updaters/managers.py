@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import inspect
 import threading
@@ -586,8 +587,9 @@ class BaseTimeIndexTableUpdateManager:
             finally:
                 future_registry.remove_future(new_future)
 
+        # The thread keeps the run's context: its trace, endpoint and log fields.
         thread = threading.Thread(
-            target=_get_or_none_table_update,
+            target=contextvars.copy_context().run, args=(_get_or_none_table_update,),
             name=f"TableUpdateLookup-{self.update_hash}",
             daemon=False,
         )
@@ -657,7 +659,8 @@ class BaseTimeIndexTableUpdateManager:
                 future_registry.remove_future(future)
 
         thread = threading.Thread(
-            target=_update_task, name=f"BuildUpdateDetailsThread-{self.update_hash}", daemon=False
+            target=contextvars.copy_context().run, args=(_update_task,),
+            name=f"BuildUpdateDetailsThread-{self.update_hash}", daemon=False,
         )
         thread.start()
         future.add_done_callback(self.set_table_update_lazy_callback)

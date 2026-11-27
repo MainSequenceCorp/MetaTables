@@ -184,3 +184,38 @@ class socket_bound_and_closed:
 
     def __exit__(self, *exc):
         return False
+
+
+def test_a_run_outside_any_trace_is_one_trace(api, events):
+    """Without a caller's trace, a run's calls share the run's own trace (ADR 0034)."""
+    from metatables.updaters.runner import run_trace
+
+    endpoint = ApiEndpoint(api.url, RELEASE_UID)
+    with run_trace():
+        run = trace.get_current_span().get_span_context()
+        for _ in range(2):
+            make_request(s=release_session(endpoint), loaders=None, r_type="GET", url=f"{api.url}/namespaces/")
+
+    lines = [line for _, line in events.calls()]
+    assert len(lines) == 2
+    assert {(line["trace_id"], line["parent_span_id"]) for line in lines} == {
+        (format(run.trace_id, "032x"), format(run.span_id, "016x"))}
+    assert not trace.get_current_span().get_span_context().is_valid
+
+
+def test_a_run_inside_a_trace_keeps_it(caller):
+    from metatables.updaters.runner import run_trace
+
+    with run_trace():
+        span = trace.get_current_span().get_span_context()
+    assert (format(span.trace_id, "032x"), format(span.span_id, "016x")) == (CALLER_TRACE, CALLER_SPAN)
+
+
+def test_an_update_runner_runs_in_its_trace(monkeypatch):
+    from metatables.updaters import runner
+
+    seen = []
+    monkeypatch.setattr(runner.UpdateRunner, "_run",
+                        lambda self: seen.append(trace.get_current_span().get_span_context()) or [])
+    runner.UpdateRunner.run(object.__new__(runner.UpdateRunner))
+    assert seen[0].is_valid

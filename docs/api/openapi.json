@@ -455,12 +455,7 @@
             "title": "Error On Update",
             "type": "boolean"
           },
-          "time_index_table_update_uid": {
-            "format": "uuid",
-            "title": "Time Index Table Update Uid",
-            "type": "string"
-          },
-          "trace_id": {
+          "execution_uid": {
             "anyOf": [
               {
                 "maxLength": 255,
@@ -470,7 +465,12 @@
                 "type": "null"
               }
             ],
-            "title": "Trace Id"
+            "title": "Execution Uid"
+          },
+          "time_index_table_update_uid": {
+            "format": "uuid",
+            "title": "Time Index Table Update Uid",
+            "type": "string"
           },
           "update_time_end": {
             "anyOf": [
@@ -2154,6 +2154,12 @@
         "additionalProperties": false,
         "description": "A plan whose nodes will be started by other processes (ADR 0032).",
         "properties": {
+          "execution_uid": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Execution Uid",
+            "type": "string"
+          },
           "graph_plan": {
             "$ref": "#/components/schemas/GraphPlan"
           },
@@ -2185,18 +2191,12 @@
               }
             ],
             "title": "Node Runner User Uid"
-          },
-          "trace_id": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Trace Id",
-            "type": "string"
           }
         },
         "required": [
           "invocation_uid",
           "graph_plan",
-          "trace_id"
+          "execution_uid"
         ],
         "title": "OpenInvocationRequest",
         "type": "object"
@@ -3886,6 +3886,18 @@
             ],
             "title": "Admission Uid"
           },
+          "execution_uid": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Uid"
+          },
           "graph_plan": {
             "anyOf": [
               {
@@ -3919,18 +3931,6 @@
               }
             ],
             "title": "Job Run Uid"
-          },
-          "trace_id": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trace Id"
           }
         },
         "title": "StartExecutionRequest",
@@ -11633,6 +11633,22 @@
                 }
               ],
               "title": "End Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trace_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trace Id"
             }
           }
         ],

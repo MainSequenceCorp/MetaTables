@@ -670,6 +670,7 @@ class UpdateRun(Base):
         Index("ix_update_run_update_start", "update_uid", "started_at"),
         Index("ix_update_run_invocation", "invocation_uid"),
         Index("ix_update_run_admission", "admission_uid", unique=True),
+        Index("ix_update_run_trace", "trace_id"),
     )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -681,7 +682,10 @@ class UpdateRun(Base):
     )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_on_update: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    trace_id: Mapped[str | None] = mapped_column(String(255))
+    # The runner's execution UUID, shared by every node of one execution (ADR 0034).
+    execution_uid: Mapped[str | None] = mapped_column(String(255))
+    # The platform trace of the request that started the run; none outside a trace.
+    trace_id: Mapped[str | None] = mapped_column(String(32))
     updated_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     # The invocation this execution is a node of (ADR 0031); none for imported history.
     invocation_uid: Mapped[UUID | None] = mapped_column(
@@ -696,7 +700,10 @@ class UpdateInvocation(Base):
     """One run of a graph of updaters: its saved plan and every node's state (ADR 0031)."""
 
     __tablename__ = "update_invocation"
-    __table_args__ = (Index("ix_update_invocation_start", "started_at"),)
+    __table_args__ = (
+        Index("ix_update_invocation_start", "started_at"),
+        Index("ix_update_invocation_trace", "trace_id"),
+    )
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     started_at: Mapped[datetime] = mapped_column(
@@ -705,7 +712,10 @@ class UpdateInvocation(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Whether any head ended neither succeeded nor skipped.
     failed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    trace_id: Mapped[str | None] = mapped_column(String(255))
+    # The runner's execution UUID; a node's start must carry it (ADR 0032, ADR 0034).
+    execution_uid: Mapped[str | None] = mapped_column(String(255))
+    # The platform trace of the request that opened the invocation; none outside a trace.
+    trace_id: Mapped[str | None] = mapped_column(String(32))
     started_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     job_run_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     # The one other user that may start this invocation's nodes: the workload User of

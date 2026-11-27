@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from opentelemetry import context
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -66,6 +68,15 @@ def graph_app(catalog, monkeypatch):
         app.include_router(crud)
         app.dependency_overrides[trusted_actor_facts] = lambda: actor
 
+        @app.middleware("http")
+        async def request_trace(request, call_next):
+            """Stands in for the SDK's request identity: the request's trace is current."""
+            token = context.attach(TraceContextTextMapPropagator().extract(dict(request.headers)))
+            try:
+                return await call_next(request)
+            finally:
+                context.detach(token)
+
         def sessions():
             with Session(catalog) as session:
                 yield session
@@ -83,12 +94,17 @@ def graph_app(catalog, monkeypatch):
 
 def start(f, name, invocation=None, plan=None, **extra):
     """Start a node: the first start of an invocation carries the plan, later ones name it."""
-    payload = {"admission_uid": str(uuid4()), "trace_id": invocation["trace_id"] if invocation else str(uuid4()), **extra}
+    payload = {"admission_uid": str(uuid4()), "execution_uid": invocation["execution_uid"] if invocation else str(uuid4()), **extra}
     payload.update({"invocation_uid": invocation["invocation_uid"]} if invocation
                    else {"graph_plan": plan if plan is not None else f.plan})
     response = f.http.patch(f"/time-index-table-updates/{f.updates[name]}/set-start-of-execution/", json=payload)
     assert response.status_code == 201, response.text
     return response.json()["table_update_run"], payload
+
+
+def traced(trace_id):
+    """The headers of a request in the platform trace ``trace_id``."""
+    return {"traceparent": f"00-{trace_id}-{uuid4().hex[:16]}-01"}
 
 
 def finish(f, name, run, error=False, close=False):
@@ -292,18 +308,18 @@ def test_invalid_admissions_roll_back_and_do_not_borrow_previous_states(graph_ap
         assert session.scalar(select(func.count()).select_from(UpdateRun)) == 0
         assert session.scalar(select(func.count()).select_from(UpdateInvocation)) == 0
     shared, request = start(f, "shared")
-    assert f.http.patch(path.format(f.updates["shared"]), json={**request, "trace_id": "different"}).status_code == 409
+    assert f.http.patch(path.format(f.updates["shared"]), json={**request, "execution_uid": "different"}).status_code == 409
     # Its dependency is still running, another execution uuid, and a second plan are all refused.
     assert f.http.patch(path.format(f.updates["first"]), json={"admission_uid": str(uuid4()),
-        "invocation_uid": shared["invocation_uid"], "trace_id": shared["trace_id"]}).status_code == 409
+        "invocation_uid": shared["invocation_uid"], "execution_uid": shared["execution_uid"]}).status_code == 409
     assert f.http.patch(path.format(f.updates["first"]), json={"admission_uid": str(uuid4()),
-        "invocation_uid": shared["invocation_uid"], "trace_id": shared["trace_id"], "graph_plan": f.plan}).status_code == 422
+        "invocation_uid": shared["invocation_uid"], "execution_uid": shared["execution_uid"], "graph_plan": f.plan}).status_code == 422
     finish(f, "shared", shared)
     assert f.http.patch(path.format(f.updates["first"]), json={"admission_uid": str(uuid4()),
-        "invocation_uid": shared["invocation_uid"], "trace_id": "another"}).status_code == 409
+        "invocation_uid": shared["invocation_uid"], "execution_uid": "another"}).status_code == 409
     # A node that already ran is not admitted again.
     assert f.http.patch(path.format(f.updates["shared"]), json={"admission_uid": str(uuid4()),
-        "invocation_uid": shared["invocation_uid"], "trace_id": shared["trace_id"]}).status_code == 409
+        "invocation_uid": shared["invocation_uid"], "execution_uid": shared["execution_uid"]}).status_code == 409
     first, request = start(f, "first", shared)
     assert f.http.patch(path.format(f.updates["first"]), json=request).status_code == 201
     # Loss of the producer does not fabricate completion on restart.
@@ -378,7 +394,7 @@ def test_legacy_history_has_no_invented_graph(graph_app):
 def test_concurrent_admission_is_one_run_and_oversized_plan_creates_nothing(graph_app, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     f = graph_app
-    payload = {"admission_uid": str(uuid4()), "trace_id": str(uuid4()), "graph_plan": f.plan}
+    payload = {"admission_uid": str(uuid4()), "execution_uid": str(uuid4()), "graph_plan": f.plan}
     path = f"/time-index-table-updates/{f.updates['shared']}/set-start-of-execution/"
     with monkeypatch.context() as small:
         small.setattr("metatables.api.backend.persistence.run_graphs.MAX_SNAPSHOT_BYTES", 20)
@@ -429,7 +445,7 @@ def test_the_starter_closes_an_invocation_its_runner_left_open(graph_app):
     assert f.http.patch(close).json() == closed.json()
     # A closed invocation admits nothing more.
     assert f.http.patch(f"/time-index-table-updates/{f.updates['first']}/set-start-of-execution/", json={
-        "admission_uid": str(uuid4()), "invocation_uid": shared["invocation_uid"], "trace_id": shared["trace_id"]}).status_code == 409
+        "admission_uid": str(uuid4()), "invocation_uid": shared["invocation_uid"], "execution_uid": shared["execution_uid"]}).status_code == 409
 
 
 def test_an_invocation_is_deleted_with_the_last_of_its_heads(graph_app):
@@ -469,7 +485,7 @@ def test_a_node_another_run_holds_names_that_run_and_is_admitted_after_it(graph_
         r_type, urlsplit(url).path, json=(payload or {}).get("json")))
     first = TimeIndexTableUpdate.model_construct(uid=str(f.updates["first"]), update_hash="first")
     with pytest.raises(UpdateExecutionActiveError) as refused:
-        first.set_start_of_execution(admission_uid=str(uuid4()), trace_id=admission["trace_id"],
+        first.set_start_of_execution(admission_uid=str(uuid4()), execution_uid=admission["execution_uid"],
                                      invocation_uid=shared["invocation_uid"])
     assert refused.value.run_uid == holder["uid"]
     assert refused.value.payload["detail"] == {"code": "update_execution_active",
@@ -484,7 +500,7 @@ def test_a_node_another_run_holds_names_that_run_and_is_admitted_after_it(graph_
     with Session(f.engine) as session:
         before = session.scalar(select(func.count()).select_from(UpdateInvocation))
     with pytest.raises(UpdateExecutionActiveError) as refused:
-        first.set_start_of_execution(admission_uid=str(uuid4()), trace_id=str(uuid4()),
+        first.set_start_of_execution(admission_uid=str(uuid4()), execution_uid=str(uuid4()),
                                      graph_plan={**plan_of(f, "first"), "update_tree": False})
     assert refused.value.run_uid == again["uid"]
     with Session(f.engine) as session:
@@ -543,7 +559,7 @@ def test_an_opened_invocation_admits_its_starter_and_the_user_it_names(graph_app
     """A run whose nodes execute in Job runs opens its invocation before any node starts (ADR 0032)."""
     f = graph_app
     node_user = TrustedActorFacts(uuid4(), True, frozenset())
-    body = {"invocation_uid": str(uuid4()), "graph_plan": f.plan, "trace_id": str(uuid4()),
+    body = {"invocation_uid": str(uuid4()), "graph_plan": f.plan, "execution_uid": str(uuid4()),
             "job_run_uid": str(uuid4()), "node_runner_user_uid": str(node_user.user_uid)}
     opened = f.http.post("/update-invocations/", json=body)
     assert opened.status_code == 201, opened.text
@@ -551,7 +567,7 @@ def test_an_opened_invocation_admits_its_starter_and_the_user_it_names(graph_app
     assert opened.json()["job_run_uid"] == body["job_run_uid"]
     # A repeated request opens nothing twice; another request cannot reuse the uid.
     assert f.http.post("/update-invocations/", json=body).json() == opened.json()
-    assert f.http.post("/update-invocations/", json={**body, "trace_id": "another"}).status_code == 409
+    assert f.http.post("/update-invocations/", json={**body, "execution_uid": "another"}).status_code == 409
     with Session(f.engine) as session:
         saved = session.scalars(select(UpdateInvocation)).one()
         assert saved.node_runner_user_uid == node_user.user_uid and saved.started_by_user_uid == f.actor.user_uid
@@ -563,7 +579,7 @@ def test_an_opened_invocation_admits_its_starter_and_the_user_it_names(graph_app
     def start_as(client, name, **changes):
         return client.patch(f"/time-index-table-updates/{f.updates[name]}/set-start-of-execution/", json={
             "admission_uid": str(uuid4()), "invocation_uid": body["invocation_uid"],
-            "trace_id": body["trace_id"], **changes})
+            "execution_uid": body["execution_uid"], **changes})
 
     # Both other users hold the table roles; only the invocation tells them apart.
     other_user = TrustedActorFacts(uuid4(), True, frozenset())
@@ -579,7 +595,7 @@ def test_an_opened_invocation_admits_its_starter_and_the_user_it_names(graph_app
     with node, stranger:
         # Neither the starter nor the named user; the right user with another execution UUID.
         assert start_as(stranger, "shared").status_code == 409
-        assert start_as(node, "shared", trace_id="another").status_code == 409
+        assert start_as(node, "shared", execution_uid="another").status_code == 409
         # A node whose dependencies have not succeeded is refused, whoever starts it.
         assert start_as(node, "root").status_code == 409
         shared = start_as(node, "shared")
@@ -590,7 +606,7 @@ def test_an_opened_invocation_admits_its_starter_and_the_user_it_names(graph_app
                            json={"table_update_run_uid": run["uid"], "error_on_update": False})
         assert ended.status_code == 200, ended.text
         # The starter still runs nodes itself, and only the starter closes.
-        first, _ = start(f, "first", {"invocation_uid": body["invocation_uid"], "trace_id": body["trace_id"]})
+        first, _ = start(f, "first", {"invocation_uid": body["invocation_uid"], "execution_uid": body["execution_uid"]})
         finish(f, "first", first)
         assert node.patch(f"/update-invocations/{body['invocation_uid']}/close/").status_code == 404
     closed = f.http.patch(f"/update-invocations/{body['invocation_uid']}/close/")
@@ -653,3 +669,37 @@ def test_a_row_lock_is_named_on_every_engine():
            for dialect in (postgresql.dialect(), mysql.dialect(), mssql.dialect())}
     assert sql["postgresql"].endswith("FOR UPDATE") and sql["mysql"].endswith("FOR UPDATE"), sql
     assert "FROM update_details WITH (XLOCK, ROWLOCK)" in sql["mssql"], sql
+
+
+def test_runs_and_invocations_record_the_trace_of_the_request_that_started_them(graph_app):
+    """The API stores the platform trace of a start or an open request, and finds runs by it (ADR 0034)."""
+    f = graph_app
+    path = "/time-index-table-updates/{}/set-start-of-execution/"
+    trace, other = uuid4().hex, uuid4().hex
+    started = f.http.patch(path.format(f.updates["shared"]), headers=traced(trace), json={
+        "admission_uid": str(uuid4()), "execution_uid": "execution", "graph_plan": f.plan})
+    assert started.status_code == 201, started.text
+    shared = started.json()["table_update_run"]
+    assert (shared["execution_uid"], shared["trace_id"]) == ("execution", trace)
+    finish(f, "shared", shared)
+    # Each node records the trace of its own start, such as its Job run's; none outside a trace.
+    nodes = {}
+    for name, headers in (("first", traced(other)), ("second", {})):
+        response = f.http.patch(path.format(f.updates[name]), headers=headers, json={
+            "admission_uid": str(uuid4()), "invocation_uid": shared["invocation_uid"], "execution_uid": "execution"})
+        assert response.status_code == 201, response.text
+        nodes[name] = response.json()["table_update_run"]
+    assert (nodes["first"]["trace_id"], nodes["second"]["trace_id"]) == (other, None)
+
+    runs = f.http.get("/table-update-runs/", params={"trace_id": trace}).json()
+    assert [run["uid"] for run in runs["results"]] == [shared["uid"]]
+    invocations = f.http.get("/update-invocations/", params={"trace_id": trace}).json()
+    assert [(row["uid"], row["trace_id"]) for row in invocations["results"]] == [(shared["invocation_uid"], trace)]
+    assert f.http.get("/update-invocations/", params={"trace_id": other}).json()["count"] == 0
+    for listing in ("/table-update-runs/", "/update-invocations/"):
+        assert f.http.get(listing, params={"trace_id": "not-a-trace"}).status_code == 422
+
+    body = {"invocation_uid": str(uuid4()), "graph_plan": f.plan, "execution_uid": str(uuid4())}
+    opened = f.http.post("/update-invocations/", headers=traced(other), json=body)
+    assert opened.status_code == 201, opened.text
+    assert opened.json()["trace_id"] == other

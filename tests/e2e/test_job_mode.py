@@ -167,7 +167,7 @@ def platform(monkeypatch):
 
                 named = dict(zip(command_args[::2], command_args[1::2], strict=True))
                 TimeIndexTableUpdate.get(uid=named["--update-uid"]).set_start_of_execution(
-                    trace_id=named["--trace-id"], invocation_uid=named["--invocation-uid"],
+                    execution_uid=named["--execution-uid"], invocation_uid=named["--invocation-uid"],
                     admission_uid=str(uuid4()))
             return {"message": "started", "job_run_uid": run.uid}
 

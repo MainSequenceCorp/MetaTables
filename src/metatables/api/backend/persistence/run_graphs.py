@@ -164,17 +164,20 @@ def build_snapshot(session, actor, plan):
     return snapshot
 
 
-def create_invocation(session, actor, snapshot, *, trace_id, job_run_uid, uid=None, node_runner_user_uid=None):
+def create_invocation(session, actor, snapshot, *, execution_uid, trace_id, job_run_uid, uid=None,
+                      node_runner_user_uid=None):
     """Open an invocation for an admitted plan, with every node pending.
 
     ``uid`` and ``node_runner_user_uid`` come from a run whose nodes execute in Job runs
     (ADR 0032): its caller chooses the uid before any node starts, and names the one
-    other user that may start the nodes.
+    other user that may start the nodes. ``trace_id`` is the platform trace of the
+    opening request (ADR 0034).
     """
     states = {node["id"]: {"state": "pending", "run_uid": None, "started_at": None,
                            "ended_at": None, "reason": None}
               for node in snapshot["nodes"] if node["kind"] == "update"}
-    invocation = UpdateInvocation(trace_id=trace_id, started_by_user_uid=actor.user_uid, job_run_uid=job_run_uid,
+    invocation = UpdateInvocation(execution_uid=execution_uid, trace_id=trace_id,
+                                  started_by_user_uid=actor.user_uid, job_run_uid=job_run_uid,
                                   node_runner_user_uid=node_runner_user_uid,
                                   snapshot=snapshot, node_states=states, **({"uid": uid} if uid else {}))
     session.add(invocation)
@@ -184,13 +187,13 @@ def create_invocation(session, actor, snapshot, *, trace_id, job_run_uid, uid=No
     return invocation
 
 
-def admit_node(session, actor, invocation, update_uid, trace_id):
+def admit_node(session, actor, invocation, update_uid, execution_uid):
     """Check that ``update_uid`` may start now as a node of this open invocation."""
     _require(invocation is not None and invocation.ended_at is None,
              "Invocation is unavailable or already finished")
     # Its starter, or the user the starter named to run its nodes (ADR 0032).
     runners = {invocation.started_by_user_uid, invocation.node_runner_user_uid} - {None}
-    _require(actor.user_uid in runners and invocation.trace_id == trace_id,
+    _require(actor.user_uid in runners and invocation.execution_uid == execution_uid,
              "Node must belong to the admitted invocation")
     state = invocation.node_states.get(f"update:{update_uid}")
     _require(state is not None and state["state"] == "pending" and state["run_uid"] is None,
@@ -288,7 +291,8 @@ def invocation_summary(invocation):
     return {"invocation_uid": str(invocation.uid), "started_at": invocation.started_at,
             "ended_at": invocation.ended_at, "duration_seconds": duration,
             "outcome": "unfinished" if invocation.ended_at is None else "failed" if invocation.failed else "succeeded",
-            "job_run_uid": str(invocation.job_run_uid) if invocation.job_run_uid else None}
+            "job_run_uid": str(invocation.job_run_uid) if invocation.job_run_uid else None,
+            "trace_id": invocation.trace_id}
 
 
 def _aware(value):
