@@ -69,8 +69,9 @@ class _MetaTablesBaseObjectOrm(BaseObjectOrm):
                 local_session.hooks["response"].append(
                     lambda response, *args, **kwargs: note_runtime_signal(response))
                 return local_session
-        if resolve_api_endpoint().release_uid is not None:
-            return release_session()
+        endpoint = resolve_api_endpoint()
+        if endpoint.release_uid is not None:
+            return release_session(endpoint)
         return super().build_session()
 
     @classmethod
