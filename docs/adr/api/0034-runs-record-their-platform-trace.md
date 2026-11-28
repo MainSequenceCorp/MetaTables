@@ -52,8 +52,9 @@ executions.
 
 - The Admin shows an Execution column (`execution_uid`) and a Trace column
   (`trace_id`).
-- A client older than this change is refused when it opens a Job-mode invocation or
-  starts a node in one, because it sends `trace_id` where `execution_uid` is required.
-  The client and the API move together.
+- The client and the API move together. A client older than this change sends
+  `trace_id` with every run start and every invocation it opens, and those requests
+  refuse unknown fields (HTTP 422). Every updater run of such a client fails, in process
+  or in Job runs, until it moves to this release.
 - After the platform's logs of a trace expire, its id stays on the run and only groups
   the runs one caller started.
