@@ -52,7 +52,9 @@ output edit grants, validates bounded upload chunks, and refreshes statistics.
 Each invocation also saves its dependency graph and links every attempt made in it,
 the dependencies' and the updater's own, to that invocation. Open **Runs** in
 Admin or call `TableUpdateRun.get_graph()` to inspect that invocation and its
-exact logs.
+exact logs. Each run records `execution_uid`, shared by every attempt of one
+execution, and `trace_id`, the platform trace of the request, Job run or Agent turn
+that started it ([The trace that started a run](../operations/run-history.md#the-trace-that-started-a-run)).
 
 To run several updaters that share dependencies, pass them together:
 
