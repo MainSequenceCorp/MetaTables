@@ -66,9 +66,12 @@ The minimum and lockfile now select published SDK `9.0.19`. SDK 9.0.14 is the fi
 caller and to name workloads
 ([ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md)).
 SDK 9.0.10 is the first whose `User` reads workload User rows.
-The repository requires SDK 9.0.41, the first whose `Job.run_job` gives one run its own
-CPU, memory and GPUs, which a graph run in Job runs needs
-([ADR 0032](../adr/client/0032-updater-nodes-run-as-job-runs.md)). SDK 9.0.31 is the
+The repository requires SDK 9.0.47, the first whose directory reads take `as_caller=True`.
+It removes `reads_as_caller()`, so a MetaTables API older than 0.1.88 refuses to start with it. SDK 9.0.44 is the first with `dependency_call`, which makes the
+client's API calls spans of the caller's trace
+([ADR 0033](../adr/client/0033-api-calls-join-the-callers-trace.md)). SDK 9.0.41 is the
+first whose `Job.run_job` gives one run its own CPU, memory and GPUs, which a graph run in
+Job runs needs ([ADR 0032](../adr/client/0032-updater-nodes-run-as-job-runs.md)). SDK 9.0.31 is the
 first whose `Agent` parses platform Agent reads
 without the retired `runtime_update`; with earlier SDKs the hosted API cannot name its
 Analyst (ADR 0019). SDK 9.0.26 is the first whose request identity asks Team membership on

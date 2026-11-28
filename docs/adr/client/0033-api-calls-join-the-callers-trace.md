@@ -62,8 +62,15 @@ ms-markets had the same gap
    platform itself and fails at once while the API redeploys, which would undo #108.
    The span and its line are the same either way.
 
-The package requires `mainsequence` 9.0.45 or later. `dependency_call` arrived in
-9.0.44.
+`dependency_call` arrived in `mainsequence` 9.0.44; the package requires 9.0.47 for other
+reasons ([Publishing](../../contributing/releasing.md)).
+
+**Amendment 2026-11-28.** SDK 9.0.46 removed the reason in point 5
+([mainsequence-sdk#269](https://github.com/mainsequence-sdk/mainsequence-sdk/issues/269)).
+Per that issue the platform keeps a serving release `ready` through a rollout. The SDK's
+wait now asks again whenever the platform's answer carries `retry_after_ms`, retries a
+failed ask, and raises `ReleaseNotDeployedError` for a release with no active revision.
+Moving the client onto `ResourceRelease.call` is now possible and is a separate change.
 
 ## Consequences
 

@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
   "certifi>=2026.10.19",
-  "mainsequence[mcp]>=9.0.45,<10",
+  "mainsequence[mcp]>=9.0.47,<10",
   "alembic>=1.18,<2",
   "cachetools",
   "cryptography>=46,<51",

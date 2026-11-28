@@ -1,13 +1,12 @@
 """Platform directory access exclusively through supported SDK models.
 
-Every read answers with what the request's caller may see. A hosted request reads
-inside the SDK's ``reads_as_caller()``, which presents the caller assertion the
+Every read answers with what the request's caller may see. A hosted request passes
+the SDK's ``as_caller=True`` to each read, which presents the caller assertion the
 request arrived with; the API's own workload User would otherwise see almost no
 one. Local and developer runtimes install no request identity: their SDK session
 already belongs to the developer, so their reads run unchanged.
 """
 import logging
-from contextlib import contextmanager
 from uuid import UUID
 
 from mainsequence.client.models_user import Team, User
@@ -49,28 +48,21 @@ def caller_identity(uid):
     return is_workload(user), workload_branch(user)
 
 
-@contextmanager
-def caller_directory():
+def as_caller():
+    """The read option of a hosted request, ``as_caller=True``; none elsewhere."""
     from mainsequence.client import RequestIdentityError
     try:
         User.get_logged_user()
-        hosted = True
     except RequestIdentityError:
-        hosted = False
-    if not hosted:
-        yield
-        return
-    from mainsequence.server.fastapi import reads_as_caller
-    with reads_as_caller():
-        yield
+        return {}
+    return {"as_caller": True}
 
 
 def validate_principal(kind, uid):
     """Resolve a principal the caller can see; a workload row says whether the caller manages it."""
     try:
         model = DirectoryUser if kind == "user" else Team
-        with caller_directory():
-            value = model.get_by_uid(str(uid))
+        value = model.get_by_uid(str(uid), **as_caller())
         if UUID(str(value.uid)) != uid or value.is_active is not True:
             raise ValueError
         return value
@@ -89,8 +81,7 @@ def workloads_managed_by_caller(uids):
     if not uids:
         return frozenset()
     try:
-        with caller_directory():
-            rows = list(User.iter_filter(uid__in=uids, identity_type="workload"))
+        rows = list(User.iter_filter(uid__in=uids, identity_type="workload", **as_caller()))
     except Exception:
         logger.exception("Platform workload lookup failed")
         return frozenset()
@@ -129,13 +120,13 @@ def team_candidate(team):
 def _principals(max_items=None, **filters):
     # Workload Users are listed only on request (ADR-0048 section 7). A platform
     # that ignores the filter returns people, which are kept out by identity type.
-    with caller_directory():
-        users = {str(u.uid): u for u in User.iter_filter(max_items=max_items, **filters)}
-        workloads = User.iter_filter(max_items=max_items, identity_type="workload", **filters)
-        users.update((str(u.uid), u) for u in workloads if is_workload(u))
-        teams = Team.iter_filter(max_items=max_items, is_active=True, **filters)
-        return ([user_candidate(u) for u in users.values() if u.is_active],
-                [team_candidate(t) for t in teams if t.is_active])
+    caller = as_caller()
+    users = {str(u.uid): u for u in User.iter_filter(max_items=max_items, **filters, **caller)}
+    workloads = User.iter_filter(max_items=max_items, identity_type="workload", **filters, **caller)
+    users.update((str(u.uid), u) for u in workloads if is_workload(u))
+    teams = Team.iter_filter(max_items=max_items, is_active=True, **filters, **caller)
+    return ([user_candidate(u) for u in users.values() if u.is_active],
+            [team_candidate(t) for t in teams if t.is_active])
 
 
 def directory_candidates():
@@ -162,8 +153,7 @@ def granted_workload_candidates(uids):
     found = []
     for uid in uids:
         try:
-            with caller_directory():
-                user = User.get_by_uid(str(uid))
+            user = User.get_by_uid(str(uid), **as_caller())
         except Exception:
             continue
         if is_workload(user) and user.is_active:
@@ -174,8 +164,7 @@ def granted_workload_candidates(uids):
 def describe_user(uid):
     """One User as the caller sees it in the platform directory, or None when it cannot."""
     try:
-        with caller_directory():
-            user = User.get_by_uid(str(uid))
+        user = User.get_by_uid(str(uid), **as_caller())
         return user_candidate(user) if UUID(str(user.uid)) == uid else None
     except Exception:
         logger.exception("Platform user lookup failed")
@@ -187,8 +176,7 @@ def readable_teams(team_uids):
     teams, unreadable = {}, []
     for uid in team_uids:
         try:
-            with caller_directory():
-                team = Team.get_by_uid(str(uid))
+            team = Team.get_by_uid(str(uid), **as_caller())
             teams[uid] = {"name": team.name,
                           "members": {str(m if isinstance(m, str) else m.uid) for m in team.members}}
         except Exception:
