@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
+from metatables.api.app.tracing import current_trace_id
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence import run_graphs
@@ -40,7 +41,7 @@ class CreateUpdateRun(BaseModel):
     update_time_start: datetime = Field(default_factory=utc_now)
     update_time_end: datetime | None = None
     error_on_update: bool = False
-    trace_id: str | None = Field(default=None, max_length=255)
+    execution_uid: str | None = Field(default=None, max_length=255)
 
 
 class PlanNode(BaseModel):
@@ -67,7 +68,7 @@ class GraphPlan(BaseModel):
 class StartExecutionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     job_run_uid: UUID | None = None
-    trace_id: str | None = Field(default=None, max_length=255)
+    execution_uid: str | None = Field(default=None, max_length=255)
     admission_uid: UUID | None = None
     # The first start of an invocation carries its plan and opens it; every later
     # start names the invocation it belongs to (ADR 0031).
@@ -99,6 +100,7 @@ def _run_payload(run: UpdateRun) -> dict:
         "update_time_start": run.started_at,
         "update_time_end": run.ended_at,
         "error_on_update": run.error_on_update,
+        "execution_uid": run.execution_uid,
         "trace_id": run.trace_id,
         **run_graphs.run_summary(run),
         "updated_by_user_uid": (
@@ -125,7 +127,7 @@ def create_update_run(
             started_at=payload.update_time_start,
             ended_at=payload.update_time_end,
             error_on_update=payload.error_on_update,
-            trace_id=payload.trace_id,
+            execution_uid=payload.execution_uid,
             actor_user_uid=actor.user_uid,
         )
         session.commit()
@@ -180,9 +182,10 @@ def start_execution(
         else:
             snapshot = run_graphs.build_snapshot(session, actor, payload.graph_plan.model_dump(mode="json")) if payload.graph_plan else None
             if payload.invocation_uid:
-                run_graphs.admit_node(session, actor, invocation, update_uid, payload.trace_id)
+                run_graphs.admit_node(session, actor, invocation, update_uid, payload.execution_uid)
             run = UpdateRepository(session).start_execution(
-                update_uid=update_uid, trace_id=payload.trace_id, actor_user_uid=actor.user_uid,
+                update_uid=update_uid, execution_uid=payload.execution_uid, trace_id=current_trace_id(),
+                actor_user_uid=actor.user_uid,
             )
             run.admission_uid = payload.admission_uid
             run.admission_fingerprint = signature if payload.admission_uid else None
@@ -190,8 +193,9 @@ def start_execution(
             run.log_capture = capture_for_run(request.app.state.runtime, payload.job_run_uid)
             if snapshot is not None:
                 invocation = run_graphs.create_invocation(
-                    session, actor, snapshot, trace_id=run.trace_id, job_run_uid=payload.job_run_uid)
-                run_graphs.admit_node(session, actor, invocation, update_uid, run.trace_id)
+                    session, actor, snapshot, execution_uid=run.execution_uid, trace_id=run.trace_id,
+                    job_run_uid=payload.job_run_uid)
+                run_graphs.admit_node(session, actor, invocation, update_uid, run.execution_uid)
             if invocation is not None:
                 run_graphs.link_run(invocation, run)
         # Read after admission: a plan registers its edges (MetaTables #162).

@@ -51,26 +51,32 @@ def directory(monkeypatch):
     return rows
 
 
-def test_hosted_reads_present_the_callers_assertion_and_local_reads_do_not(platform_caller_assertions):
-    """Inside a hosted request every directory read carries the caller assertion it arrived with."""
+def test_hosted_reads_are_made_as_the_caller_and_local_reads_are_not(platform_caller_assertions, monkeypatch):
+    """Inside a hosted request every directory read passes the SDK's ``as_caller=True``."""
     from mainsequence.server.fastapi import install_request_identity
 
-    url = User.get_object_url() + "/"
+    uid, reads = uuid4(), []
+
+    def read(cls, value, **options):
+        reads.append(options)
+        return person(uid)
+
+    monkeypatch.setattr(User, "get_by_uid", classmethod(read))
     app = FastAPI()
 
     @app.get("/probe")
     def probe():
-        with principals.caller_directory():
-            return User._read_request_headers(url)
+        return {"found": principals.describe_user(uid) is not None}
 
     install_request_identity(app)
     assertion = platform_caller_assertions.sign(uuid4())
     with TestClient(app) as client:
         response = client.get("/probe", headers={platform_caller_assertions.header: assertion})
     assert response.status_code == 200, response.text
-    assert response.json() == {platform_caller_assertions.header: assertion}
-    with principals.caller_directory():  # No request identity: Local and developer runtimes.
-        assert User._read_request_headers(url) == {}
+    assert response.json() == {"found": True}
+    # No request identity: Local and developer runtimes read with their own session.
+    assert principals.describe_user(uid) is not None
+    assert reads == [{"as_caller": True}, {}]
 
 
 def test_a_workload_user_is_validated_like_a_person(monkeypatch):

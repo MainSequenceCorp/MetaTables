@@ -15,6 +15,7 @@ from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_response import project_table_response
 from metatables.api.app.routes.update_runs import GraphPlan, _run_payload
+from metatables.api.app.tracing import TRACE_ID, current_trace_id
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence import run_graphs
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -178,6 +179,13 @@ def get_details(update_uid: UUID, actor: TrustedActorFacts = Depends(trusted_act
         raise HTTPException(404, 'Update details not found.')
     return result
 
+def _trace_filter(value):
+    """A platform trace id to filter runs by: 32 lowercase hexadecimal characters (ADR 0034)."""
+    if not TRACE_ID.fullmatch(value):
+        raise HTTPException(422, 'trace_id must be 32 lowercase hexadecimal characters.')
+    return value
+
+
 @router.get('/table-update-runs/')
 def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts), session: Session = Depends(catalog_session),
               outcome: Literal['unfinished', 'succeeded', 'failed'] | None = None,
@@ -186,6 +194,9 @@ def list_runs(request: Request, actor: TrustedActorFacts = Depends(trusted_actor
         MetaTable, MetaTable.uid == UpdateNode.output_table_uid).where(GrantRepository.table_access_predicate(actor))
     for key in request.query_params:
         if key in {'limit','offset','code_repository_branch_uid','outcome','start_time','end_time'}:
+            continue
+        if key == 'trace_id':
+            statement = statement.where(UpdateRun.trace_id == _trace_filter(request.query_params[key]))
             continue
         column = {'uid': UpdateRun.uid, 'table_update_uid': UpdateRun.update_uid,
                   'output_table_uid': UpdateNode.output_table_uid,
@@ -254,15 +265,19 @@ def _require_interval(start_time, end_time):
 def list_invocations(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_facts),
                      session: Session = Depends(catalog_session), head_update_uid: UUID | None = None,
                      outcome: Literal['unfinished', 'succeeded', 'failed'] | None = None,
-                     start_time: datetime | None = None, end_time: datetime | None = None):
+                     start_time: datetime | None = None, end_time: datetime | None = None,
+                     trace_id: str | None = None):
     """Runs, newest first: one row per invocation with its heads (ADR 0031).
 
     A caller sees an invocation when they can read the table of at least one head.
     """
-    if set(request.query_params) - {'limit', 'offset', 'head_update_uid', 'outcome', 'start_time', 'end_time'}:
+    if set(request.query_params) - {'limit', 'offset', 'head_update_uid', 'outcome', 'start_time', 'end_time',
+                                    'trace_id'}:
         raise HTTPException(422, 'Unknown invocation filter.')
     _require_interval(start_time, end_time)
     statement = select(UpdateInvocation).where(run_graphs.head_predicate(actor))
+    if trace_id is not None:
+        statement = statement.where(UpdateInvocation.trace_id == _trace_filter(trace_id))
     if head_update_uid is not None:
         statement = statement.where(select(UpdateInvocationHead.invocation_uid).where(
             UpdateInvocationHead.invocation_uid == UpdateInvocation.uid,
@@ -300,7 +315,7 @@ class OpenInvocationRequest(BaseModel):
     # Chosen by the caller, so a repeated request opens nothing twice.
     invocation_uid: UUID
     graph_plan: GraphPlan
-    trace_id: str = Field(min_length=1, max_length=255)
+    execution_uid: str = Field(min_length=1, max_length=255)
     job_run_uid: UUID | None = None
     node_runner_user_uid: UUID | None = None
 
@@ -320,13 +335,14 @@ def open_invocation(payload: OpenInvocationRequest, actor: TrustedActorFacts = D
     try:
         invocation = session.get(UpdateInvocation, payload.invocation_uid)
         if invocation is not None:
-            if (invocation.started_by_user_uid != actor.user_uid or invocation.trace_id != payload.trace_id
+            if (invocation.started_by_user_uid != actor.user_uid or invocation.execution_uid != payload.execution_uid
                     or invocation.node_runner_user_uid != payload.node_runner_user_uid):
                 raise CatalogInvariantError('Invocation identity was already used for a different request')
         else:
             snapshot = run_graphs.build_snapshot(session, actor, payload.graph_plan.model_dump(mode='json'))
             invocation = run_graphs.create_invocation(
-                session, actor, snapshot, trace_id=payload.trace_id, job_run_uid=payload.job_run_uid,
+                session, actor, snapshot, execution_uid=payload.execution_uid, trace_id=current_trace_id(),
+                job_run_uid=payload.job_run_uid,
                 uid=payload.invocation_uid, node_runner_user_uid=payload.node_runner_user_uid)
         session.commit()
     except CatalogInvariantError as exc:

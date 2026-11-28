@@ -334,9 +334,10 @@ and Teams. Deployed Jobs, FastAPI releases and Agents also call MetaTables as
 their own workload Users, which need to be granted like people.
 
 - **Reads as the caller.** Every directory read (sharing candidates, principal
-  validation, names of granted principals and Team members) runs inside the SDK's
-  `reads_as_caller()`. That call presents the caller assertion the request arrived
-  with, and the platform answers with what the caller may see. Local and
+  validation, names of granted principals and Team members) passes the SDK's
+  `as_caller=True` (until SDK 9.0.47, it ran inside `reads_as_caller()`). That read
+  presents the caller assertion the request arrived with, and the platform answers
+  with what the caller may see. Local and
   developer runtimes have no assertion; their SDK session already belongs to the
   developer.
 - **Workload Users are `user` principals.** Writers and admins grant them like

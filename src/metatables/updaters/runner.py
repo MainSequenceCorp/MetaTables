@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime
 import gc
 import json
+import secrets
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -19,7 +20,9 @@ import structlog.contextvars as cvars
 
 # Instrumentation and Logging
 from mainsequence.instrumentation import TracerInstrumentator
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry import context as trace_context
+from opentelemetry import trace
+from opentelemetry.trace import NonRecordingSpan, SpanContext, Status, StatusCode, TraceFlags
 
 # Client and ORM Models
 from metatables.client.endpoint import api_endpoint_scope
@@ -335,7 +338,7 @@ class UpdateRunner:
         update_tree: bool = True,
         update_only_tree: bool = False,
         override_update_stats: BaseUpdateStatistics | None = None,
-        execution_trace_id: str | None = None,
+        execution_uid: str | None = None,
         invocation_uid: str | None = None,
         owns_invocation: bool = True,
         node_job: str | None = None,
@@ -354,7 +357,7 @@ class UpdateRunner:
         self.update_only_tree = update_only_tree
 
         self.override_update_stats = override_update_stats
-        self.execution_trace_id = execution_trace_id or str(uuid4())
+        self.execution_uid = execution_uid or str(uuid4())
         self.invocation_uid = invocation_uid
         # False in a node Job run: the invocation belongs to its orchestrator, which
         # closes it (ADR 0032).
@@ -464,7 +467,7 @@ class UpdateRunner:
         start names the invocation. A node's calculation starts with its start.
         """
         table_update_run = self.updater.update_manager.table_update.set_start_of_execution(
-            trace_id=self.execution_trace_id,
+            execution_uid=self.execution_uid,
             job_run_uid=platform_job_reference(),
             admission_uid=str(uuid4()),
             **({"invocation_uid": self.invocation_uid} if self.invocation_uid else {"graph_plan": self.graph_plan}),
@@ -478,7 +481,7 @@ class UpdateRunner:
             with run_log_context(
                 table_update_run, update_uid=self.updater.update_manager.table_update.uid,
                 output_table_uid=self.updater.output_table_uid,
-                update_hash=self.updater.update_hash, execution_uid=self.execution_trace_id,
+                update_hash=self.updater.update_hash, execution_uid=self.execution_uid,
             ) as capture_state:
                 result = self._execute_started_update(table_update_run, override_update_stats)
                 error_on_last_update = result[0]
@@ -773,7 +776,7 @@ class UpdateRunner:
                 return not any(self._runs(other, after) for other in later)
 
             node = UpdateRunner(
-                [updater], update_tree=False, execution_trace_id=self.execution_trace_id,
+                [updater], update_tree=False, execution_uid=self.execution_uid,
                 invocation_uid=self.invocation_uid,
             )
             node.graph_plan = None if self.invocation_uid else self.graph_plan
@@ -839,6 +842,10 @@ class UpdateRunner:
         A node that fails does not raise here: its error is in its outcome, and in the
         outcome of every updater it stopped. Errors raised before anything started do.
         """
+        with run_trace():
+            return self._run()
+
+    def _run(self) -> list[UpdaterOutcome]:
         # Initialize tracing and set initial flags
         tracer_instrumentator = TracerInstrumentator()
         tracer = tracer_instrumentator.build_tracer()
@@ -854,13 +861,13 @@ class UpdateRunner:
             self._register_updates()
             hashes = ",".join(updater.update_hash for updater in self.updaters)
             cvars.bind_contextvars(
-                table_update_trace_id=self.execution_trace_id,
+                execution_uid=self.execution_uid,
                 head_table_update_hash=hashes,
             )
 
             with tracer.start_as_current_span(f"TimeIndexTableUpdater Run: {hashes}") as span:
                 span.set_attribute("table_update_hash", hashes)
-                span.set_attribute("table_update_trace_id", self.execution_trace_id)
+                span.set_attribute("execution_uid", self.execution_uid)
                 if len(self.updaters) == 1:
                     physical_table_name = _physical_table_name(self.updater.update_manager.output_metadata)
                     if physical_table_name is not None:
@@ -890,6 +897,26 @@ class UpdateRunner:
 
         # Re-raise any captured exception after cleanup
         raise error_to_raise
+
+
+@contextmanager
+def run_trace():
+    """Make a run its own platform trace when nothing started one (ADR 0034).
+
+    A Job run, or a run inside a release's request, is already in a trace and keeps it.
+    Outside one, each call to the API would start its own trace; this one trace makes
+    the run's calls, and the runs the API records for them, share one ``trace_id``.
+    """
+    if trace.get_current_span().get_span_context().is_valid:
+        yield
+        return
+    span = SpanContext(secrets.randbits(128) or 1, secrets.randbits(64) or 1, is_remote=False,
+                       trace_flags=TraceFlags(TraceFlags.SAMPLED))
+    token = trace_context.attach(trace.set_span_in_context(NonRecordingSpan(span)))
+    try:
+        yield
+    finally:
+        trace_context.detach(token)
 
 
 def run_updaters(

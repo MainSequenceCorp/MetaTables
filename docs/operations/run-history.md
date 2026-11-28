@@ -173,12 +173,26 @@ invocation may.
 
 A run whose nodes execute in Job runs opens its invocation itself, because no node
 start comes from the process that holds the plan. `POST /update-invocations/` takes the
-`graph_plan`, the `trace_id`, an `invocation_uid` the caller chose, so a repeated
+`graph_plan`, the `execution_uid`, an `invocation_uid` the caller chose, so a repeated
 request opens nothing twice, the caller's `job_run_uid` and a `node_runner_user_uid`.
 It validates the plan as a first start does and starts no node. A node's start is then
 admitted from the invocation's starter or from the user it named, with the matching
-`trace_id`; from anyone else it answers HTTP 409. No node of such a run closes the
+`execution_uid`; from anyone else it answers HTTP 409. No node of such a run closes the
 invocation: its starter sends the close request when nothing is left to run.
+
+### The trace that started a run
+
+Each run and each invocation records `trace_id`, the platform trace of the request that
+started the run or opened the invocation
+([ADR 0034](../adr/api/0034-runs-record-their-platform-trace.md)). A run started by a
+Job run, a release's request or an Agent turn carries that caller's trace. A run with no
+caller trace opens its own, so all its calls share one. A node run in its own Job run
+records that Job run's trace; the platform starts a run the SDK asks for in the asking
+process's trace (SDK ADR 0042), so it is the orchestrator's. Runs against a local API,
+and history from before revision `0020_run_trace_ids`, have none.
+`GET /table-update-runs/?trace_id=...` and `GET /update-invocations/?trace_id=...` list
+the runs and invocations of one trace. To read the trace itself, see
+[Follow a call into the API](recovery-and-observability.md#follow-a-call-into-the-api).
 
 A run sends one start and one end per node and nothing else for the graph. A run of
 an updater with no dependencies makes four requests: it finds its update with
@@ -209,9 +223,10 @@ whose Job run ended before it reported its end is `failed`; a node whose Job run
 started it is `not_run`.
 
 Existing stores require system revisions `0018_update_invocations`, which turns every
-saved graph into an invocation with one head under the same UID, and
+saved graph into an invocation with one head under the same UID,
 `0019_invocation_node_runner`, which adds the user an invocation names to run its
-nodes. A hosted
+nodes, and `0020_run_trace_ids`, which renames the execution UUID `execution_uid` and
+adds the platform `trace_id`. A hosted
 deployment applies it before the API rolls out. Locally, restart the API with the
 updated code, then apply pending migrations explicitly in Settings. Local and hosted
 runtimes use the same migrations and run lifecycle.

@@ -75,8 +75,8 @@ Business fields live under `data.metatables` so the platform can preserve them
 through its generic structured-data contract. Merge existing `data` members rather
 than replacing unrelated application context. Do not overwrite platform workload
 identity or confuse the runner's existing execution UUID with an OpenTelemetry
-trace ID. The current catalog `trace_id` field carries that execution UUID;
-its interpretation must remain explicit when adapting existing run responses.
+trace ID. The catalog stores that execution UUID as `execution_uid`, and its
+`trace_id` is the platform trace ([ADR 0034](0034-runs-record-their-platform-trace.md)).
 
 Bind the run UID after the API creates the run and retain it through completion
 or failure logging. Dependency runs replace the current `operation_uid` with their

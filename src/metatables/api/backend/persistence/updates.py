@@ -171,20 +171,22 @@ class UpdateRepository:
         self,
         *,
         update_uid: UUID,
+        execution_uid: str | None = None,
         trace_id: str | None = None,
         actor_user_uid: UUID | None = None,
     ) -> UpdateRun:
         """Start a run of the update; the caller holds its details row (``lock_row``, MetaTables #167).
 
         That row lock, not the catalog lock, keeps two runs of one update from overlapping.
+        ``trace_id`` is the platform trace of the starting request (ADR 0034).
         """
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
-        if trace_id in (None, ""):
-            trace_id = str(uuid4())
-        elif not isinstance(trace_id, str) or len(trace_id) > 255:
-            raise CatalogInvariantError("trace_id must be a string with at most 255 characters")
+        if execution_uid in (None, ""):
+            execution_uid = str(uuid4())
+        elif not isinstance(execution_uid, str) or len(execution_uid) > 255:
+            raise CatalogInvariantError("execution_uid must be a string with at most 255 characters")
         details = self.session.get(UpdateDetails, update_uid)
         if details is None:
             raise CatalogInvariantError("Update details do not exist")
@@ -193,6 +195,7 @@ class UpdateRepository:
         run = UpdateRun(
             update_uid=update_uid,
             started_at=utc_now(),
+            execution_uid=execution_uid,
             trace_id=trace_id,
             updated_by_user_uid=actor_user_uid,
         )
@@ -212,22 +215,25 @@ class UpdateRepository:
         started_at: datetime,
         ended_at: datetime | None = None,
         error_on_update: bool = False,
-        trace_id: str | None = None,
+        execution_uid: str | None = None,
         actor_user_uid: UUID | None = None,
     ) -> UpdateRun:
-        """Create a historical run without changing current execution state."""
+        """Create a historical run without changing current execution state.
+
+        It ran in no trace this API saw, so it records none (ADR 0034).
+        """
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
-        if trace_id is not None and len(trace_id) > 255:
-            raise CatalogInvariantError("trace_id must have at most 255 characters")
+        if execution_uid is not None and len(execution_uid) > 255:
+            raise CatalogInvariantError("execution_uid must have at most 255 characters")
         lock_catalog(self.session)
         run = UpdateRun(
             update_uid=update_uid,
             started_at=started_at,
             ended_at=ended_at,
             error_on_update=error_on_update,
-            trace_id=trace_id,
+            execution_uid=execution_uid,
             updated_by_user_uid=actor_user_uid,
         )
         self.session.add(run)

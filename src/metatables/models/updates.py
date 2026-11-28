@@ -781,7 +781,12 @@ class _TableUpdateRunFields:
     update_time_start: datetime.datetime
     update_time_end: datetime.datetime | None = None
     error_on_update: bool = False
-    trace_id: str | None = Field(default=None, max_length=255)
+    execution_uid: str | None = Field(
+        default=None, max_length=255,
+        description="The runner's execution UUID, shared by every node of one execution")
+    trace_id: str | None = Field(
+        default=None, max_length=32,
+        description="The platform trace of the request that started the run; none outside a trace")
     updated_by_user_uid: str | None = Field(
         None, description="UID reference to the user that updated this record"
     )
@@ -837,7 +842,7 @@ class TableUpdateRun(_TableUpdateRunFields, BasePydanticModel, _MetaTablesBaseOb
 
     @classmethod
     @pin_api_endpoint
-    def open_invocation(cls, *, invocation_uid: str, graph_plan: dict, trace_id: str,
+    def open_invocation(cls, *, invocation_uid: str, graph_plan: dict, execution_uid: str,
                         job_run_uid: str | None = None, node_runner_user_uid: str | None = None) -> dict:
         """Open an invocation from a plan and start no node (ADR 0032).
 
@@ -849,7 +854,7 @@ class TableUpdateRun(_TableUpdateRunFields, BasePydanticModel, _MetaTablesBaseOb
             s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
             url=f"{cls.get_object_url('UpdateInvocation')}/",
             payload={"json": {"invocation_uid": str(invocation_uid), "graph_plan": graph_plan,
-                              "trace_id": trace_id, "job_run_uid": job_run_uid,
+                              "execution_uid": execution_uid, "job_run_uid": job_run_uid,
                               "node_runner_user_uid": node_runner_user_uid}})
         if response.status_code != 201:
             raise_for_response(response)

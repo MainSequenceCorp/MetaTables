@@ -15,8 +15,9 @@ Updaters use their existing `self.logger` or `mainsequence.logconf.logger`.
 The runner binds `operation_uid` to the exact run UID and adds updater, output
 table, configuration hash and dependency execution identities under
 `data.metatables`. Existing structured fields are preserved. Tracing IDs retain
-their tracing meaning; the existing run-history `trace_id` field is the shared
-execution UUID, not necessarily an OpenTelemetry trace ID.
+their tracing meaning. In run history, `execution_uid` is the shared execution UUID
+and `trace_id` is the platform trace of the request that started the run
+([ADR 0034](../adr/api/0034-runs-record-their-platform-trace.md)).
 
 ```python
 from mainsequence.logconf import logger

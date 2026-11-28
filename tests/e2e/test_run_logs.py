@@ -207,7 +207,7 @@ def test_invocation_logs_merge_the_readable_attempts_of_one_invocation(log_app, 
 
     def admit(update_uid, **payload):
         response = f.http.patch(f"/time-index-table-updates/{update_uid}/set-start-of-execution/",
-                                json={"admission_uid": str(uuid4()), "trace_id": trace, **payload})
+                                json={"admission_uid": str(uuid4()), "execution_uid": trace, **payload})
         assert response.status_code == 201, response.text
         return SimpleNamespace(**response.json()["table_update_run"])
 

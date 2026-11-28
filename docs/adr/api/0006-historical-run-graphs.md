@@ -23,7 +23,7 @@ and [API ADR 0005: Run logs and local file capture](0005-run-logs-and-local-file
 
 Historical updates already record individual updater executions as `UpdateRun`
 rows. The root updater and its executed dependencies share the runner's execution
-UUID, currently stored in `UpdateRun.trace_id`. ADR 0005 binds each attempt's logs
+UUID, stored in `UpdateRun.execution_uid` ([ADR 0034](0034-runs-record-their-platform-trace.md)). ADR 0005 binds each attempt's logs
 to its exact run UID and carries that shared UUID as
 `data.metatables.execution_uid`.
 

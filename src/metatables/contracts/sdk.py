@@ -26,8 +26,10 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             if not {"identity_type", "job_uid", "resource_release_uid", "agent_uid",
                     "managed_by_caller", "workload_name"} <= set(User.model_fields):
                 raise ImportError("SDK User does not read workload identities")
-            from mainsequence.server.fastapi import reads_as_caller
-            if not callable(reads_as_caller) or "search" not in (User.FILTERSET_FIELDS or {}):
+            from mainsequence.client.models_user import Team
+            if (any("as_caller" not in inspect.signature(read).parameters
+                    for read in (User.get_by_uid, User.iter_filter, Team.get_by_uid, Team.iter_filter))
+                    or "search" not in (User.FILTERSET_FIELDS or {})):
                 raise ImportError("SDK directory reads as the request's caller are unavailable")
             from mainsequence.client.models_user import UserSummary
             if "member_kind" not in UserSummary.model_fields or UserSummary.model_fields["username"].is_required():

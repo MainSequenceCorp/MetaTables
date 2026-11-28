@@ -297,7 +297,7 @@ def test_update_run_start_finish_and_result_are_catalog_owned(session):
     actor_uid = uuid4()
     run = updates.start_execution(update_uid=update_node.uid, actor_user_uid=actor_uid)
     details = session.get(UpdateDetails, update_node.uid)
-    assert run.trace_id
+    assert run.execution_uid and run.trace_id is None
     assert run.updated_by_user_uid == actor_uid
     assert details.active_update is True
     assert details.active_update_status == "U"
@@ -320,7 +320,7 @@ def test_update_run_start_finish_and_result_are_catalog_owned(session):
     with pytest.raises(CatalogInvariantError, match="result cannot change"):
         updates.finish_execution(update_uid=update_node.uid, run_uid=run.uid, error_on_update=True)
 
-    error_run = updates.start_execution(update_uid=update_node.uid, trace_id="trace-error")
+    error_run = updates.start_execution(update_uid=update_node.uid, execution_uid="trace-error")
     updates.finish_execution(
         update_uid=update_node.uid, run_uid=error_run.uid, error_on_update=True
     )

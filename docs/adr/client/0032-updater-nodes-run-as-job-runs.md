@@ -287,7 +287,7 @@ what the orchestrator passes:
 | --- | --- |
 | `--update-uid` | The node to run |
 | `--invocation-uid` | The invocation it belongs to |
-| `--trace-id` | The invocation's execution UUID, so its logs and spans join the run's |
+| `--execution-uid` | The invocation's execution UUID, so its logs join the run's ([ADR 0034](../api/0034-runs-record-their-platform-trace.md) renamed it from `--trace-id`) |
 | `--output-table` | Import path of the node's table class (section 4) |
 | `--argument-table` | Only for a node whose constructor takes another updater: that updater's table uid and the import path of its table class. Repeated per such updater |
 
@@ -299,7 +299,7 @@ node_job.run_job(
     command_args=[
         "--update-uid", "0b1f6c1e-52c4-4d0a-9d0e-6f1f4c6f0a11",
         "--invocation-uid", "7f0f2a55-6a0b-4f5e-8b55-0e2d0c9d7a42",
-        "--trace-id", "c3a4b6f0-1f1b-4a39-9a3c-5b7f6b0e1d90",
+        "--execution-uid", "c3a4b6f0-1f1b-4a39-9a3c-5b7f6b0e1d90",
         "--output-table", "metatables_project.tables:RiskTable",
     ],
     cpu_request="16",
@@ -321,7 +321,7 @@ The entry point `run_updater_node()` does five things:
    checks that it is the class of the update's output table.
 4. Constructs the updater and checks that its `update_hash` is the saved one.
 5. Runs it as the in-process loop runs one node today: `UpdateRunner([updater],
-   update_tree=False, execution_trace_id=..., invocation_uid=...)`, after reading its
+   update_tree=False, execution_uid=..., invocation_uid=...)`, after reading its
    direct dependencies' statistics.
 
 Three things are missing for steps 2 and 3 today:

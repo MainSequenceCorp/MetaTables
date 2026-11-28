@@ -3,6 +3,7 @@
 import os
 import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
@@ -80,13 +81,48 @@ class ApiLoaders:
 api_loaders = ApiLoaders()
 
 
-def release_session():
+def api_call(endpoint, method, url):
+    """The span of one send to the hosted API (ADR 0033), or ``None``.
+
+    Only a send to the address the platform gave for the API's release is a span and
+    carries the caller's trace context; a local development API gets neither
+    (SDK ADR 0042). ``route`` is the path after that address.
+    """
+    if endpoint is None or endpoint.release_uid is None:
+        return None
+    if url != endpoint.url and not url.startswith(endpoint.url + "/"):
+        return None
+    from mainsequence.instrumentation import dependency_call
+
+    return dependency_call("release", method, url[len(endpoint.url):] or "/", name=endpoint.release_uid)
+
+
+class _ReleaseSession(requests.Session):
+    """The session of the hosted API's release: each send is one span (ADR 0033)."""
+
+    endpoint = None
+
+    def send(self, request, **kwargs):
+        call = api_call(self.endpoint, request.method, request.url)
+        with call or nullcontext():
+            if call is not None:
+                # A header the caller set wins.
+                for name, value in call.headers().items():
+                    request.headers.setdefault(name, value)
+            response = super().send(request, **kwargs)
+            if call is not None:
+                call.status_code = response.status_code
+            return response
+
+
+def release_session(endpoint):
     # Keep release Bearer headers out of the SDK's shared platform session and
     # keep concurrently executing client requests from changing each other's headers.
     if not hasattr(_sessions, "session"):
-        session = requests.Session()
+        session = _ReleaseSession()
         session.hooks["response"].append(lambda response, *args, **kwargs: note_runtime_signal(response))
         _sessions.session = session
+    _sessions.session.endpoint = endpoint
     return _sessions.session
 
 
@@ -132,6 +168,7 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
     refreshed = False
     failure = None  # the last attempt's client-side error, chained into a deadline error
     session = _data_session(s)
+    endpoint = getattr(s, "endpoint", None)
     attempts = 0
     while True:
         remaining = deadline - time.monotonic()
@@ -142,23 +179,31 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
         if loaders is not None:
             session.headers.update(loaders.refresh_headers(session=session))
         attempts += 1
+        request = dict(payload or {})
+        # One attempt is one span, open until its body is read (ADR 0033).
+        call = api_call(endpoint, r_type, url)
+        if call is not None:
+            request["headers"] = {**call.headers(), **(request.get("headers") or {})}
         try:
-            response = session.request(
-                r_type, url, **(payload or {}), timeout=Timeout(connect=min(5, remaining), read=remaining, total=remaining),
-                stream=True, allow_redirects=False,
-            )
-            # Bound bytes while receiving, including chunked responses.
-            body = bytearray()
-            with response:
-                for part in response.iter_content(chunk_size=64 * 1024):
-                    if time.monotonic() >= deadline:
-                        raise requests.Timeout("Data response deadline exceeded")
-                    if len(body) + len(part) > DEFAULT_LIMITS.max_response_bytes:
-                        if not retry_safe:
-                            raise TransferOutcomeUnknown("Response exceeded the transfer budget; confirm the write outcome.",
-                                operation_id=operation_id, chunk_key=chunk_key)
-                        raise TransferLimitError("transfer_response_too_large")
-                    body.extend(part)
+            with call or nullcontext():
+                response = session.request(
+                    r_type, url, **request, timeout=Timeout(connect=min(5, remaining), read=remaining, total=remaining),
+                    stream=True, allow_redirects=False,
+                )
+                if call is not None:
+                    call.status_code = response.status_code
+                # Bound bytes while receiving, including chunked responses.
+                body = bytearray()
+                with response:
+                    for part in response.iter_content(chunk_size=64 * 1024):
+                        if time.monotonic() >= deadline:
+                            raise requests.Timeout("Data response deadline exceeded")
+                        if len(body) + len(part) > DEFAULT_LIMITS.max_response_bytes:
+                            if not retry_safe:
+                                raise TransferOutcomeUnknown("Response exceeded the transfer budget; confirm the write outcome.",
+                                    operation_id=operation_id, chunk_key=chunk_key)
+                            raise TransferLimitError("transfer_response_too_large")
+                        body.extend(part)
             response._content = bytes(body)
             response._content_consumed = True
         except requests.RequestException as exc:

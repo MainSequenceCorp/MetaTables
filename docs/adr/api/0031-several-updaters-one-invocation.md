@@ -79,7 +79,7 @@ A new system migration adds two tables and removes one.
 | `uid` | The run's identity |
 | `started_at`, `ended_at` | The whole run |
 | `failed` | Whether any head did not succeed |
-| `trace_id`, `started_by_user_uid`, `job_run_uid` | The runner's execution UUID, the actor and the optional platform job |
+| `execution_uid`, `started_by_user_uid`, `job_run_uid` | The runner's execution UUID (named `trace_id` until [ADR 0034](0034-runs-record-their-platform-trace.md)), the actor and the optional platform job |
 | `snapshot`, `node_states` | The saved graph and each node's state, moved here from `update_run_graph` |
 
 **`update_invocation_head`** (model `UpdateInvocationHead`), one row per head:

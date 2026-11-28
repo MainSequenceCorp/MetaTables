@@ -820,7 +820,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.43"
+version = "9.0.47"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -843,9 +843,9 @@ dependencies = [
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/6a/80fa300a4243f878c0e578cb08f727df27cc82ddf4d17b1149ace256c505/mainsequence-9.0.43.tar.gz", hash = "sha256:902bb5d8fca41a074e971ae65ca5f358b0810773bca44d329ad65a64ed392898", size = 442263, upload-time = "2026-11-27T10:48:36.163Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9c/96/da8650a550abf684b3fb67e6d8e65864d3c286e8350b6402adf93d47db83/mainsequence-9.0.47.tar.gz", hash = "sha256:56a23f05606810e32100a9df8c334bd0789ea334bc3274077a4cc3718d455ea1", size = 456387, upload-time = "2026-11-28T09:10:27.294Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/da/c46dc079d3874160d60da197d548ea4db88e2b4ebf6fa0938e8c25f482cf/mainsequence-9.0.43-py3-none-any.whl", hash = "sha256:e852655fdfa4e43c822e1046654eb8603dbc92a5069eef19cc6476cd4472541c", size = 344353, upload-time = "2026-11-27T10:48:34.099Z" },
+    { url = "https://files.pythonhosted.org/packages/53/45/fa015755559cf0ca3b0428f39e0e4ed02aa038838c425f91dafd245e0595/mainsequence-9.0.47-py3-none-any.whl", hash = "sha256:9e669597c125ab92f8362c0a0cbf50821b5846edfe84ed589fd3a93314699362", size = 357082, upload-time = "2026-11-28T09:10:25.689Z" },
 ]
 
 [package.optional-dependencies]
@@ -855,7 +855,7 @@ mcp = [
 
 [[package]]
 name = "mainsequence-metatable"
-version = "0.1.87"
+version = "0.1.88"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -918,7 +918,7 @@ requires-dist = [
     { name = "fastembed", specifier = ">=0.8.1,<0.9" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "keyring", specifier = ">=25,<26" },
-    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.43,<10" },
+    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.47,<10" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==3.0.5" },
     { name = "numpy" },
