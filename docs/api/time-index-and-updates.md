@@ -137,6 +137,13 @@ invocation on the invocation route. No route accepts filesystem paths or
 platform workload overrides. See [Run logs](../operations/run-logs.md) for the
 complete query and retention contract.
 
+In a hosted runtime these routes return no rows for a run that has a Job run. They
+answer `platform` for it and name its Job run in `job_run_uids`, a map from run UID to
+Job run UID. The caller reads the lines from the platform with its own access; the API
+does not read an application's Job runs
+([ADR 0035](../adr/api/0035-hosted-run-logs-are-read-from-the-platform.md)). The Python
+client and Admin do this for you.
+
 Run creation now returns `log_capture`, the API-selected capture descriptor.
 The client runner supplies the already available platform JobRun reference when
 present, emits correlated records, and reports capture availability when finishing

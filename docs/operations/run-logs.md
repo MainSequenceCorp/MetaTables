@@ -110,6 +110,9 @@ read/run limit was reached; narrow the window or select one run to inspect more.
 
 Continue with the same filters and page size. Cursors bind to the selected
 runtime and runs and hold a stable snapshot; new events appear on refresh.
+A cursor of a hosted read starts with `platform:` and continues from the snapshot the
+reading process holds for ten minutes; after that, or in another process, it raises
+`metatables.client.platform_logs.LogCursorExpired`.
 Expired snapshots or removed source segments return 410. Current table grants
 are checked on every page, including after revocation. Run history remains
 available via `/table-update-runs/?table_update_uid=...` even after log retention.

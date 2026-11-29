@@ -107,6 +107,21 @@ Workload Users change with each Environment and each recreated Job. A direct bin
 to one needs granting again for its replacement; through a Team, the replacement
 needs only membership; through its branch, nothing.
 
+### MetaTables' own workloads
+
+The dependency between MetaTables and an application points one way
+([ADR 0035](../adr/api/0035-hosted-run-logs-are-read-from-the-platform.md)):
+
+- **An application depends on MetaTables.** Its Jobs and releases declare `reader` on
+  the MetaTables branch in their own workflow file, to find and call the API.
+- **MetaTables never depends on an application.** The MetaTables API, its Jobs and the
+  Analyst hold no platform policy on an application's branch, Jobs or releases. Nobody
+  gives them one, by hand or in a workflow file, and no MetaTables feature needs one.
+
+So what belongs to an application in the platform, such as the logs of its Job runs,
+is read with the access of whoever asks, never with the API's. See
+[Who reads a hosted run's logs](../operations/run-logs.md#who-reads-a-hosted-runs-logs).
+
 ## Branches
 
 A `branch` binding gives its role to every active workload User declared on that code

@@ -177,8 +177,10 @@ and a local Python invocation needs no platform job.
 Logs belong to exact attempt run UIDs, with a shared execution UUID for correlation
 across an invocation. They are read separately from the graph, per attempt or
 merged across the invocation's attempts. Local runtime
-captures structured logs in files; hosted capture uses platform logging through
-the SDK. Expired logs do not erase the saved graph or recorded outcome.
+captures structured logs in files, which the API serves. Hosted capture uses platform
+logging: the lines stay in the platform's log store, and whoever reads them needs the
+platform's read on the Job that ran. Expired logs do not erase the saved graph or
+recorded outcome.
 
 For filters, API examples, retention limitations, and operational details, see
 [Run history and graphs](../operations/run-history.md) and

@@ -264,21 +264,49 @@ Do not claim a scheduling/release workflow from producer tests. If a published
 contract decision remains unknown, resolve that decision while continuing any
 independent authorized work.
 
-### Hosted run logs
+### Reading a run's logs
 
-On a hosted runtime the MetaTables API does not read a run's logs. `get_logs()` and
-the Admin take the lines from the platform, with the reader's own access to the Job
-run: a person's session, or the workload User of the process that calls it.
+```python
+from metatables import TableUpdateRun
 
-- A reader needs the platform's read on the Job's runs: `viewer` on the Job, or
-  `reader` on its branch. The application's owners give it to people through the
-  platform's sharing. A reader without it gets `availability: access_required` and
-  still sees the run.
+run = TableUpdateRun.get(uid="00000000-0000-0000-0000-000000000001")
+page = run.get_logs(level="error", limit=50)
+for row in page.rows:
+    print(row.timestamp, row.event, row.message)
+print(page.availability, page.run_statuses)
+```
+
+`TimeIndexTableUpdate.get_logs()` reads the latest runs of one producer the same way.
+Where the lines come from depends on the runtime:
+
+- **Local runtime.** The API serves its own log files.
+- **Hosted runtime.** The API does not read a run's logs. It names the run's Job run,
+  and `get_logs()` takes the lines from the platform with the access of the process
+  that calls it: a person's session, or that process's workload User. The Admin reads
+  them the same way, as the signed-in person.
+
+What `availability` and `run_statuses` say for a hosted run:
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `available` | The lines were read | Nothing |
+| `access_required` | The platform refused the reader this Job run | The reader needs `viewer` on the Job or `reader` on its branch. The application's owners give it to people in the platform. The run itself is not affected |
+| `unavailable` | The run has no Job run: it was started from a laptop or inside a release | Read that process's own output |
+| `error` | The platform read failed | Read again later |
+
+Rules:
+
+- Do not treat missing logs as a failed run. The run's `error_on_update`, its graph
+  and its times come from the catalog and need only the table's role.
 - Never give the MetaTables API, or any other MetaTables workload, a platform policy
   on the application's branch, Jobs or releases, by hand or in a workflow file. An
-  application configures no access for MetaTables. Releases 0.1.89 and 0.1.90 of this
-  skill said to attach `reader` for the API on the application's branch: that was
-  wrong. Do not do it, and if it was done, detach it.
+  application configures no access for MetaTables, and no MetaTables feature needs it.
+  Releases 0.1.89 and 0.1.90 of this skill said to attach `reader` for the API on the
+  application's branch: that was wrong. Do not do it, and if it was done, detach it.
+- Do not give a person or a workload access to another repository's Job to read its
+  logs. That is its owners' decision.
+
+See [Run logs](https://potential-doodle-wn39mnm.pages.github.io/operations/run-logs/#who-reads-a-hosted-runs-logs).
 
 To find what started a run, read its `trace_id`, the platform trace of the request, Job
 run or Agent turn that started it. Its `execution_uid` is the runner's id, shared by
