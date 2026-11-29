@@ -2,9 +2,9 @@
 
 Status: Accepted (2026-11-29).
 
-Implementation status: implemented on development (API, Python client, Admin). Tested
-with a stand-in platform; no hosted read has gone through the Admin or the changed
-client yet.
+Implementation status: implemented on development (API, Python client, Admin). The
+Python client's hosted read ran against the development Environment on 2026-11-29. The
+Admin's read is tested with a stand-in host and platform only.
 
 Owner: MetaTables API. The client and the Admin change with it.
 
@@ -105,10 +105,11 @@ assertion only on the User and Team directory reads; a Job run read refuses it.
 - That the Command Center host serves the Job run log route to the embedded Admin. The
   host answers `not_allowed` for a path it does not serve, and the Admin then says that
   Command Center does not serve Job run logs to it. If so, the host needs the route.
-- No hosted read has gone through the Admin or the changed client. On 2026-11-28 the
-  same two SDK calls the client makes, the Job run read and its log read filtered by
-  `operation_uid`, returned a run's lines with an Organization admin's session. A
-  person who holds only `viewer` on a Job has not been tried.
+- No hosted read has gone through the Admin.
+- A person who holds only `viewer` on a Job has not been tried. On 2026-11-29 the
+  Python client read two runs of the development Environment through the deployed API:
+  the API answered `platform` with each run's Job run, and the client read 23 and 13
+  lines from the platform. That session belonged to an Organization admin.
 
 ## Verification
 
