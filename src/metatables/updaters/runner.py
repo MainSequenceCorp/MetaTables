@@ -46,6 +46,7 @@ from metatables.updaters.run_logging import (
     platform_job_reference,
     run_log_context,
 )
+from metatables.updaters.stop_signal import report_end_when_stopped
 
 if TYPE_CHECKING:
     from .updaters import TimeIndexTableUpdater
@@ -841,9 +842,16 @@ class UpdateRunner:
 
         A node that fails does not raise here: its error is in its outcome, and in the
         outcome of every updater it stopped. Errors raised before anything started do.
+
+        When the platform stops the process (SIGTERM), the run ends the update it
+        started as failed, closes its invocation and exits (MetaTables #175).
         """
-        with run_trace():
-            return self._run()
+        with report_end_when_stopped() as stopped, run_trace():
+            try:
+                return self._run()
+            finally:
+                if stopped:
+                    self.logger.warning("The process was asked to stop; the run reported its end.")
 
     def _run(self) -> list[UpdaterOutcome]:
         # Initialize tracing and set initial flags

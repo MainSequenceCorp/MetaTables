@@ -75,6 +75,18 @@ No heartbeat, automatic failure detector or scheduler is introduced. Failures
 before admission do not have an execution graph. An empty successful update is
 still success; it does not automatically mean the executor reported a skip.
 
+A run that the platform stops reports its end first. The platform stops a Job run
+with SIGTERM and kills it 30 seconds later, for a cancel, the Job's maximum runtime
+and a node eviction alike. For the time of a run the runner handles that signal in
+the main thread: the node it started ends as **Failed**, everything downstream is
+**Blocked**, the invocation is closed, no further node starts, and the process exits
+with status 143. A process that gets no such signal, or cannot use it, still leaves
+its run **Started · unfinished** and its update held, so every later run of that
+update waits and then fails: memory exhaustion, a lost node, an end that takes
+longer than the 30 seconds, a calculation that does not return to Python in time,
+and a Job whose command runs the script under a shell that does not pass the signal
+on ([MetaTables#175](https://github.com/mainsequence-projects/MetaTables/issues/175)).
+
 Every node starts only after its dependencies complete, the heads last. A failed
 node blocks everything downstream of it at once, so a blocked head has no attempt.
 After a failure a node still runs when a head that can still succeed needs it. A

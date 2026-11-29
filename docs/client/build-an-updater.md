@@ -77,6 +77,14 @@ updater in turn runs every shared dependency once per call. The tutorial runs th
 with three producers that share two dependencies:
 [several producers as one invocation](tutorial.md#several-producers-as-one-invocation).
 
+When the platform stops the process during a run (a cancelled Job run, its maximum
+runtime, a node eviction), the run raises `SystemExit` in the main thread, ends the
+updater it started as failed, closes its invocation and exits. Do not catch
+`SystemExit` or `BaseException` around a run or inside `update()`, and keep any
+cleanup short: the platform kills the process 30 seconds after the signal. A SIGTERM
+handler the application installed itself is put back when the run ends and is then
+called. See [run history](../operations/run-history.md) for what this does not cover.
+
 On a hosted runtime, `run(node_job="...")` and `run_updaters([...], node_job="...")`
 execute every updater in its own run of one Main Sequence Job, so independent updaters
 run at the same time and each can have its own size. Two things apply when the updater

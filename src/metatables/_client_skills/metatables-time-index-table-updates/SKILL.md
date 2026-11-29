@@ -110,6 +110,11 @@ except UpdatersFailedError as failure:
 - `run_updaters` raises `UpdatersFailedError` after everything that could run has
   run. Let it fail the Job, and read `outcomes` for each producer's `state`:
   `succeeded`, `failed`, `blocked`, `skipped` or `not_run`.
+- When the platform stops the Job run (a cancel, its maximum runtime, a node
+  eviction), the run raises `SystemExit`, ends the producer it started as failed and
+  exits. Never catch `SystemExit` or `BaseException` around a run or inside
+  `update()`, and do not start the Job's script under a shell command: the shell does
+  not pass the signal on, and the producer stays held for every later run.
 - One run holds at most 500 graph nodes, counting producers and tables. Split a
   larger set into several calls.
 
