@@ -100,7 +100,8 @@ and event filters apply before page limits.
 
 Responses contain `rows`, `next_cursor`, `availability`, per-run `run_statuses`,
 `truncated`, and the resolved time window. Each row has its run UID, timestamp,
-level, event, message, source and structured context. Empty matches are distinct
+level, event, message, source and structured context. A row that is a span also has
+its span fields, described below. Empty matches are distinct
 from `unavailable` capture, `expired` retention, `damaged` records, `partial`
 coverage or a reader `error`. Truncation means a
 read/run limit was reached; narrow the window or select one run to inspect more.
@@ -110,6 +111,27 @@ runtime and runs and hold a stable snapshot; new events appear on refresh.
 Expired snapshots or removed source segments return 410. Current table grants
 are checked on every page, including after revocation. Run history remains
 available via `/table-update-runs/?table_update_uid=...` even after log retention.
+
+## Spans among the log rows
+
+A span is the line a call writes when it ends. Each call the client sends to the
+hosted API writes one, `dependency.call.completed` or `dependency.call.failed`
+([ADR 0033](../adr/client/0033-api-calls-join-the-callers-trace.md)), and so does each
+call the SDK sends to the platform. A span row carries these fields next to
+`context`; on any other row they are null.
+
+| Field | Meaning |
+| --- | --- |
+| `parent_span_id` | The span this one ran inside, 16 hexadecimal characters; null for a root |
+| `duration_ms` | How long the call took, in milliseconds. The call started at `timestamp` minus this |
+| `http_method`, `route` | The request. `route` is a template: identifiers are replaced by `{uid}` and it has no query string |
+| `status_code` | The answer's HTTP status; null when the call got no answer |
+| `outcome` | `success`, `rejected` or `failed` |
+| `dependency_type`, `dependency_name` | What was called: `release` and the release's UID for the MetaTables API, `api` for the platform |
+
+`trace_id` and `span_id` stay in `context`. Rows of one trace share `trace_id`, and
+`parent_span_id` equal to another row's `span_id` nests a call under it. Runs of a
+client older than ADR 0033 wrote no span lines.
 
 ## Hosted runtime
 

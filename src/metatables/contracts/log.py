@@ -72,6 +72,32 @@ def timestamp(value: Any) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+# What makes a line a span: the terminal event of a call, with its parent, duration
+# and outcome (ADR 0033). Each is its own typed field of the row (MetaTables #174).
+SPAN_TEXT_FIELDS = (
+    "parent_span_id", "http_method", "route", "outcome", "dependency_type", "dependency_name",
+)
+
+
+def _text(value: Any) -> str | None:
+    return None if value in (None, "") else redact(str(value))
+
+
+def _number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _status_code(value: Any) -> int | None:
+    number = _number(value)
+    return int(number) if number is not None and number == int(number) else None
+
+
 def log_row(record: dict, *, uid: str, run_uid: str) -> dict:
     context = {
         key: record[key]
@@ -91,6 +117,9 @@ def log_row(record: dict, *, uid: str, run_uid: str) -> dict:
             str(record.get("component") or record.get("application_name") or "metatables")
         ),
         "context": redact(context),
+        **{name: _text(record.get(name)) for name in SPAN_TEXT_FIELDS},
+        "status_code": _status_code(record.get("status_code")),
+        "duration_ms": _number(record.get("duration_ms")),
     }
 
 
@@ -103,6 +132,15 @@ class LogRow(BaseModel):
     message: str
     source: str
     context: dict
+    # A span's own fields; null on a line that is not one.
+    parent_span_id: str | None = None
+    http_method: str | None = None
+    route: str | None = None
+    outcome: str | None = None
+    dependency_type: str | None = None
+    dependency_name: str | None = None
+    status_code: int | None = None
+    duration_ms: float | None = None
 
 
 class LogPage(BaseModel):

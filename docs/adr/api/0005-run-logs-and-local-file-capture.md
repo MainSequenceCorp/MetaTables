@@ -71,6 +71,13 @@ endpoint, queue service or direct client access to SQLite.
 | `trace_id`, `span_id` | Actual tracing context, when present |
 | `job_run_uid` or another supported platform execution reference | Platform-supplied workload identity, when present |
 
+**Amendment 2026-11-29.** A line that is a span also returns `parent_span_id`,
+`duration_ms`, `http_method`, `route`, `status_code`, `outcome`, `dependency_type` and
+`dependency_name` as typed fields of the row, null on any other line. The row's
+`context` kept only the fields of this table, so the spans of
+[client ADR 0033](../client/0033-api-calls-join-the-callers-trace.md) reached readers
+without them ([MetaTables#174](https://github.com/mainsequence-projects/MetaTables/issues/174)).
+
 Business fields live under `data.metatables` so the platform can preserve them
 through its generic structured-data contract. Merge existing `data` members rather
 than replacing unrelated application context. Do not overwrite platform workload
