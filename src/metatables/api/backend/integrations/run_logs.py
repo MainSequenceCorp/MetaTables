@@ -1,4 +1,9 @@
-"""Shared bounded log reads; local JSONL and SDK-hosted adapters."""
+"""Bounded log reads of the local JSONL store.
+
+A hosted run's lines are in the platform's log store. The API does not read them: it
+answers ``platform`` with the run's Job run, and the reader takes the lines from the
+platform with its own access (ADR 0035).
+"""
 
 from __future__ import annotations
 
@@ -12,7 +17,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from metatables.contracts.log import MAX_ROWS, LogCapture, log_row, timestamp
+from metatables.contracts.log import MAX_ROWS, LogCapture, timestamp
 from metatables.local.run_logs import (
     _validate,
     ensure_store,
@@ -115,67 +120,6 @@ def _query(params):
     }
 
 
-def _hosted(run, capture, query, start, end, budget, jobs):
-    if not capture.job_run_uid:
-        return [], "unavailable", False
-    from mainsequence.client.exceptions import PermissionDeniedError
-    from mainsequence.client.models_helpers import JobRun
-    from mainsequence.client.utils import DoesNotExist
-
-    rows, cursor = [], None
-    try:
-        if capture.job_run_uid not in jobs:
-            try:
-                jobs[capture.job_run_uid] = JobRun.get(uid=capture.job_run_uid)
-            except (DoesNotExist, PermissionDeniedError):
-                # The API reads as its own workload User, and the platform answers a Job
-                # run that User was not given as one that does not exist. Asked once per
-                # Job run: its other attempts get the same answer.
-                jobs[capture.job_run_uid] = None
-                logger.warning(
-                    "Hosted run-log read refused: the API cannot read Job run %s",
-                    capture.job_run_uid,
-                )
-        job = jobs[capture.job_run_uid]
-        if job is None:
-            return rows, "access_required", False
-        while budget[0] < MAX_RUNS:
-            page = job.get_logs(
-                operation_uid=str(run.uid),
-                start_time=start,
-                end_time=end,
-                level=query["level"] or None,
-                event=query["event"] or None,
-                cursor=cursor,
-                limit=500,
-                timeout=15,
-            )
-            budget[0] += 1
-            for record in page.rows:
-                value = (
-                    record.model_dump(mode="json")
-                    if hasattr(record, "model_dump")
-                    else dict(record)
-                )
-                # Never disclose a provider row that lost its correlation filter.
-                if str(value.get("operation_uid")) != str(run.uid):
-                    continue
-                rows.append(log_row(value, uid=f"{run.uid}:{len(rows)}", run_uid=str(run.uid)))
-            cursor = page.next_cursor
-            if not cursor or len(rows) >= MAX_ROWS:
-                return rows, "available", bool(cursor)
-        return rows, "available", True
-    except PermissionDeniedError:
-        logger.warning(
-            "Hosted run-log read refused: the API cannot read the logs of Job run %s",
-            capture.job_run_uid,
-        )
-        return rows, "access_required", bool(rows)
-    except Exception:
-        logger.exception("Hosted run-log read failed")
-        return rows, "error", bool(rows)
-
-
 def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
     query = _query(params)
     token = params.get("cursor")
@@ -216,9 +160,8 @@ def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
                 and (not query["event"] or row["event"] == query["event"])
             )
 
-        rows, statuses, segments, captures = [], {}, [], []
-        budget, hosted_budget, truncated = [0], [0], len(runs) > max_runs
-        jobs = {}
+        rows, statuses, segments, captures, job_run_uids = [], {}, [], [], {}
+        budget, truncated = [0], len(runs) > max_runs
         for run in runs[:max_runs]:
             capture = LogCapture.model_validate(run.log_capture or {"mode": "unavailable"})
             status, found, more = "unavailable", [], False
@@ -242,11 +185,12 @@ def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
                         status = "error"
                 else:
                     status = "expired"
-            elif not state.config.local_mode and capture.mode == "hosted":
-                found, status, more = _hosted(run, capture, query, start, end, hosted_budget, jobs)
-                found = [row for row in found if matches(row)]
+            elif not state.config.local_mode and capture.mode == "hosted" and capture.job_run_uid:
+                status = "platform"
             if capture.status == "unavailable":
                 status = "unavailable"
+            if status == "platform":
+                job_run_uids[str(run.uid)] = capture.job_run_uid
             rows.extend(found)
             statuses[str(run.uid)] = status
             truncated = truncated or more
@@ -270,6 +214,7 @@ def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
             "run_uids": [str(run.uid) for run in runs],
             "rows": rows,
             "statuses": statuses,
+            "job_run_uids": job_run_uids,
             "segments": segments,
             "captures": captures,
             "truncated": truncated,
@@ -291,6 +236,7 @@ def read_logs(state, cache, runs, params, *, scope, max_runs=MAX_RUNS):
         "next_cursor": f"{token}:{end_index}" if end_index < len(snapshot["rows"]) else None,
         "availability": availability,
         "run_statuses": snapshot["statuses"],
+        "job_run_uids": snapshot["job_run_uids"],
         "truncated": snapshot["truncated"],
         "start_time": snapshot["start_time"],
         "end_time": snapshot["end_time"],

@@ -56,11 +56,10 @@ exact logs. Each run records `execution_uid`, shared by every attempt of one
 execution, and `trace_id`, the platform trace of the request, Job run or Agent turn
 that started it ([The trace that started a run](../operations/run-history.md#the-trace-that-started-a-run)).
 
-On a hosted runtime the logs of a deployed updater appear once the MetaTables API
-holds `reader` on the application's branch, given once per Environment by a person
-who decides who has access to that branch
-([The API reads as itself](../operations/run-logs.md#the-api-reads-as-itself)). Until
-then a log read answers `access_required`; the runs are not affected.
+On a hosted runtime `get_logs()` and Admin read a run's lines from the platform, with
+the reader's own access to the Job run
+([Who reads a hosted run's logs](../operations/run-logs.md#who-reads-a-hosted-runs-logs)).
+A reader the platform refuses gets `access_required`; the runs are not affected.
 
 To run several updaters that share dependencies, pass them together:
 

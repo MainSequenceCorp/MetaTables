@@ -264,40 +264,21 @@ Do not claim a scheduling/release workflow from producer tests. If a published
 contract decision remains unknown, resolve that decision while continuing any
 independent authorized work.
 
-### Run logs need one policy on the application's branch
+### Hosted run logs
 
-The hosted MetaTables API reads a run's Job logs as its own workload User. It can read
-only the Job runs of a branch it holds `reader` on. Without that policy the runs
-themselves are unaffected, but `get_logs()` answers `availability: access_required`
-with no rows and the Admin shows no logs for them.
+On a hosted runtime the MetaTables API does not read a run's logs. `get_logs()` and
+the Admin take the lines from the platform, with the reader's own access to the Job
+run: a person's session, or the workload User of the process that calls it.
 
-Give it once per Environment, from the application's checkout on that Environment's
-branch, signed in as a person who decides who has access to the branch:
-
-```python
-from mainsequence.client import CodeRepositoryBranch, ResourceRelease
-from mainsequence.code_repository_context import get_code_repository_context
-from metatables import resolve_api_endpoint
-
-api = ResourceRelease.get_by_uid(resolve_api_endpoint().release_uid)
-branch = CodeRepositoryBranch.get_by_uid(get_code_repository_context().code_repository_branch_uid)
-held = branch.explain_access("code-repository-branches.read", principal_uid=api.workload_user_uid)
-if not held.allowed:
-    branch.attach_policy("reader", principal_type="user", principal_uid=api.workload_user_uid)
-```
-
-- `reader` lets the API's workload see this branch's files, Jobs, runs and logs and
-  call its releases. It is the person's decision: ask before attaching it.
-- It takes effect on the next read. Nothing is deployed, and the workflow file does
-  not change: an application cannot declare this for another repository's workload.
-- Run it again in each Environment the application is deployed to. Each Environment
-  has its own MetaTables API and its own branch of the application.
-- For a single Job, `viewer` on that Job is the smallest policy. With a node Job
-  (below), use `reader` on the branch: every producer's logs are in a node Job run.
-- Never attach a policy on another repository's branch to make its logs appear. That
-  is its owner's step.
-
-See [Run logs](https://potential-doodle-wn39mnm.pages.github.io/operations/run-logs/#the-api-reads-as-itself).
+- A reader needs the platform's read on the Job's runs: `viewer` on the Job, or
+  `reader` on its branch. The application's owners give it to people through the
+  platform's sharing. A reader without it gets `availability: access_required` and
+  still sees the run.
+- Never give the MetaTables API, or any other MetaTables workload, a platform policy
+  on the application's branch, Jobs or releases, by hand or in a workflow file. An
+  application configures no access for MetaTables. Releases 0.1.89 and 0.1.90 of this
+  skill said to attach `reader` for the API on the application's branch: that was
+  wrong. Do not do it, and if it was done, detach it.
 
 To find what started a run, read its `trace_id`, the platform trace of the request, Job
 run or Agent turn that started it. Its `execution_uid` is the runner's id, shared by

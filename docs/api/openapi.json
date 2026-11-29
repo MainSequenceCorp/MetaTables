@@ -1399,6 +1399,14 @@
             "title": "End Time",
             "type": "string"
           },
+          "job_run_uids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Job Run Uids",
+            "type": "object"
+          },
           "next_cursor": {
             "anyOf": [
               {
