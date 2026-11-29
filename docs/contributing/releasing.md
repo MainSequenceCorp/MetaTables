@@ -53,8 +53,8 @@ provide ordinary `Secret.get_by_uid`, independent Git source context,
 `CallerAssertionVerifier.from_environment`, and the FastAPI request identity:
 `mainsequence.server.fastapi.install_request_identity` and `User.get_logged_user`.
 
-The next MetaTables stable release is `0.1.89`; its supported SDK range is
-`mainsequence>=9.0.47,<10`. Development builds use `0.1.89.devN`.
+The next MetaTables stable release is `0.1.90`; its supported SDK range is
+`mainsequence>=9.0.47,<10`. Development builds use `0.1.90.devN`.
 0.1.21 is the first release whose hosted API installs the SDK request identity.
 Since 2026-09-28 the platform's FastAPI launcher refuses an app without it, so a new
 hosted API revision needs 0.1.21
@@ -168,12 +168,16 @@ The stable workflow runs the shared checks, refuses duplicate versions or a tag
 on another commit, builds/verifies the package, and uploads it. After the upload,
 separate jobs create `vX.Y.Z` and the GitHub release, deploy the documentation,
 and merge the released commit into `development`. If it still declares the
-released version, the workflow bumps its patch number and updates `uv.lock`.
+released version, the workflow bumps its patch number, updates `uv.lock` and names the
+new version as the next release on this page and in
+[Installation and connection](../client/installation-and-connection.md).
 That automatic push uses the workflow token and does not trigger another
 development publication.
 
 For a minor or major release, declare that version deliberately on
-`development` and regenerate its lockfile. Every merge into `main` is a release;
+`development`, regenerate its lockfile and name it on those two pages. The package
+checks fail when they name another version than `pyproject.toml`
+(`python scripts/dev_release_version.py --check-docs`). Every merge into `main` is a release;
 even a documentation-only change there needs an unpublished version.
 
 ## Failure recovery

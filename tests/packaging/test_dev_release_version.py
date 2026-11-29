@@ -94,11 +94,55 @@ def test_cli_reads_project_name_and_only_modifies_build_copy(tmp_path, monkeypat
     assert 'version = "0.1.0.dev9"' in project.read_text()
 
 
-def test_bump_patch_is_offline(tmp_path, monkeypatch, capsys):
+def _checkout(tmp_path, version="0.1.9"):
+    """A project copy with the real pages that name the next release."""
     project = tmp_path / "pyproject.toml"
-    project.write_text('[project]\nname = "mainsequence-metatable"\nversion = "0.1.9"\n')
+    project.write_text(f'[project]\nname = "mainsequence-metatable"\nversion = "{version}"\n')
+    for name in release.NEXT_RELEASE_IN_DOCS:
+        page = tmp_path / name
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text((release.ROOT / name).read_text(encoding="utf-8"), encoding="utf-8")
+    return project
+
+
+def test_bump_patch_is_offline(tmp_path, monkeypatch, capsys):
+    project = _checkout(tmp_path)
     monkeypatch.setattr(release, "PYPROJECT", project)
     monkeypatch.setattr(release, "fetch_releases", lambda *_: pytest.fail("bump requested network access"))
     assert release.main(["--bump-patch"]) == 0
     assert capsys.readouterr().out == "0.1.10\n"
     assert release.declared_release(project.read_text()) == Version("0.1.10")
+
+
+def test_bump_patch_names_the_next_release_in_the_documentation(tmp_path, monkeypatch, capsys):
+    project = _checkout(tmp_path)
+    monkeypatch.setattr(release, "PYPROJECT", project)
+    assert release.main(["--bump-patch"]) == 0
+    install = (tmp_path / "docs/client/installation-and-connection.md").read_text()
+    releasing = (tmp_path / "docs/contributing/releasing.md").read_text()
+    assert '"mainsequence-metatable==0.1.10"' in install and "MetaTables 0.1.10," in install
+    assert "`0.1.10.devN` artifact" in install
+    assert "stable release is `0.1.10`" in releasing and "`0.1.10.devN`" in releasing
+    # Versions a page states as history are left alone.
+    assert "older than 0.1.88 refuses" in releasing
+
+
+def test_bump_patch_writes_nothing_when_a_page_no_longer_names_the_release(tmp_path, monkeypatch):
+    project = _checkout(tmp_path)
+    monkeypatch.setattr(release, "PYPROJECT", project)
+    page = tmp_path / "docs/contributing/releasing.md"
+    page.write_text(page.read_text().replace("The next MetaTables stable release is", "Next up:"))
+    with pytest.raises(release.DevVersionError, match="next release once"):
+        release.main(["--bump-patch"])
+    assert release.declared_release(project.read_text()) == Version("0.1.9")
+
+
+def test_check_docs_passes_here_and_names_the_page_that_fell_behind(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(release, "fetch_releases", lambda *_: pytest.fail("the check requested network access"))
+    # This repository: CI runs the same check.
+    assert release.main(["--check-docs"]) == 0
+    project = _checkout(tmp_path)
+    monkeypatch.setattr(release, "PYPROJECT", project)
+    with pytest.raises(release.DevVersionError, match=r"declares 0\.1\.9, .*releasing\.md"):
+        release.main(["--check-docs"])
+    assert release.main(["--bump-patch"]) == 0 and release.main(["--check-docs"]) == 0

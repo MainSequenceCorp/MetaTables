@@ -111,7 +111,7 @@ jobs:
           if [ "$declared" = "$RELEASED" ]; then
             next="$(python scripts/dev_release_version.py --bump-patch)"
             uv lock
-            git add -- pyproject.toml uv.lock
+            git add -- pyproject.toml uv.lock docs
             git commit -m "Declare $next as the next release after $RELEASED"
           fi
           git push origin HEAD:development

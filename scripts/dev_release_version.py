@@ -19,7 +19,22 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
-PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
+ROOT = Path(__file__).resolve().parents[1]
+PYPROJECT = ROOT / "pyproject.toml"
+# Where the documentation names the next release. Each must match exactly once, so a
+# reworded sentence fails the bump instead of leaving the old version behind.
+_RELEASE = r"\d+\.\d+\.\d+"
+NEXT_RELEASE_IN_DOCS = {
+    "docs/contributing/releasing.md": (
+        rf"(The next MetaTables stable release is `){_RELEASE}(`)",
+        rf"(Development builds use `){_RELEASE}(\.devN`)",
+    ),
+    "docs/client/installation-and-connection.md": (
+        rf'("mainsequence-metatable==){_RELEASE}(")',
+        rf"(The next stable release is MetaTables ){_RELEASE}(,)",
+        rf"(install the exact `){_RELEASE}(\.devN` artifact)",
+    ),
+}
 _PROJECT_SECTION = re.compile(r"(^\[project\][^\n]*\n)(.*?)(?=^\[|\Z)", re.M | re.S)
 _VERSION_ASSIGNMENT = re.compile(r"^version\s*=\s*(['\"])[^\n]*?\1[ \t]*(?:#.*)?$", re.M)
 
@@ -45,6 +60,24 @@ def apply_version(text: str, version: str) -> str:
     if tomllib.loads(result)["project"]["version"] != version:
         raise DevVersionError("Could not update the project version.")
     return result
+
+
+def apply_version_to_docs(text: str, patterns: tuple[str, ...], version: str) -> str:
+    """Name `version` as the next release wherever the page names one."""
+    for pattern in patterns:
+        text, found = re.subn(pattern, rf"\g<1>{version}\g<2>", text)
+        if found != 1:
+            raise DevVersionError(f"Expected the next release once for {pattern!r}, found {found}.")
+    return text
+
+
+def docs_naming_next_release(version: str, root: Path = ROOT) -> dict[Path, str]:
+    """The documentation pages with `version` as the next release, not yet written."""
+    pages = {}
+    for name, patterns in NEXT_RELEASE_IN_DOCS.items():
+        path = root / name
+        pages[path] = apply_version_to_docs(path.read_text(encoding="utf-8"), patterns, version)
+    return pages
 
 
 def fetch_releases(package: str, timeout: float = 15.0) -> Mapping[str, Any]:
@@ -102,7 +135,10 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--run-number", type=int, help="GitHub development publisher run number.")
     mode.add_argument("--final", action="store_true", help="Validate and print the final release version.")
-    mode.add_argument("--bump-patch", action="store_true", help="Write the next patch version after release.")
+    mode.add_argument("--bump-patch", action="store_true",
+                      help="Write the next patch version after release, in pyproject.toml and the documentation.")
+    mode.add_argument("--check-docs", action="store_true",
+                      help="Fail unless the documentation names the declared version as the next release.")
     parser.add_argument("--write", action="store_true", help="Write the development version for this build only.")
     args = parser.parse_args(argv)
     if args.write and args.run_number is None:
@@ -110,9 +146,20 @@ def main(argv: list[str] | None = None) -> int:
 
     text = PYPROJECT.read_text(encoding="utf-8")
     declared = declared_release(text)
-    if args.bump_patch:
+    if args.check_docs:
+        target = str(declared)
+        stale = [path.relative_to(PYPROJECT.parent).as_posix()
+                 for path, page in docs_naming_next_release(target, PYPROJECT.parent).items()
+                 if path.read_text(encoding="utf-8") != page]
+        if stale:
+            raise DevVersionError(f"pyproject.toml declares {target}, but another release is named in: {', '.join(stale)}.")
+    elif args.bump_patch:
         target = next_patch(declared)
+        # Every page is checked before anything is written.
+        pages = docs_naming_next_release(target, PYPROJECT.parent)
         PYPROJECT.write_text(apply_version(text, target), encoding="utf-8")
+        for path, page in pages.items():
+            path.write_text(page, encoding="utf-8")
     else:
         package = tomllib.loads(text)["project"]["name"]
         releases = fetch_releases(package)
