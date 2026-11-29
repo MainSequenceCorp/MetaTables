@@ -71,6 +71,13 @@ endpoint, queue service or direct client access to SQLite.
 | `trace_id`, `span_id` | Actual tracing context, when present |
 | `job_run_uid` or another supported platform execution reference | Platform-supplied workload identity, when present |
 
+**Amendment 2026-11-29.** A line that is a span also returns `parent_span_id`,
+`duration_ms`, `http_method`, `route`, `status_code`, `outcome`, `dependency_type` and
+`dependency_name` as typed fields of the row, null on any other line. The row's
+`context` kept only the fields of this table, so the spans of
+[client ADR 0033](../client/0033-api-calls-join-the-callers-trace.md) reached readers
+without them ([MetaTables#174](https://github.com/mainsequence-projects/MetaTables/issues/174)).
+
 Business fields live under `data.metatables` so the platform can preserve them
 through its generic structured-data contract. Merge existing `data` members rather
 than replacing unrelated application context. Do not overwrite platform workload
@@ -150,6 +157,18 @@ Platform execution identity supplies the workload scope; an application-provided
 by the existing platform operations and MetaTables table grants. No new SDK
 identity checks, Organization policy or authentication mechanism is introduced.
 SDK/platform contract decisions and implementation belong in their repositories.
+
+**Amendment 2026-11-29: the API reads as itself.** The hosted API reads a Job run
+and its logs as its own workload User, whoever asks for the page; MetaTables table
+grants decide who may ask. The platform shows a workload only the Job runs it was
+given, so the read needs a platform policy on the application's Job: `reader` on the
+Job's branch, or `viewer` on the Job. Without it the platform answers the Job run as
+one that does not exist, which the reader reported as `error`, the same as an outage
+([MetaTables#176](https://github.com/mainsequence-projects/MetaTables/issues/176)).
+It now reports `access_required`, and
+[Run logs](../../operations/run-logs.md#the-api-reads-as-itself) says how to give the
+policy. Reading as the person who opened the page is not decided against; it is not
+done now.
 
 A laptop process targeting a hosted API does not automatically enter platform
 collection. If it has no supported collector/forwarding path or execution

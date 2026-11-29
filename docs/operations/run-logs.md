@@ -100,9 +100,11 @@ and event filters apply before page limits.
 
 Responses contain `rows`, `next_cursor`, `availability`, per-run `run_statuses`,
 `truncated`, and the resolved time window. Each row has its run UID, timestamp,
-level, event, message, source and structured context. Empty matches are distinct
+level, event, message, source and structured context. A row that is a span also has
+its span fields, described below. Empty matches are distinct
 from `unavailable` capture, `expired` retention, `damaged` records, `partial`
-coverage or a reader `error`. Truncation means a
+coverage, a hosted Job run the API may not read (`access_required`,
+[below](#the-api-reads-as-itself)) or a reader `error`. Truncation means a
 read/run limit was reached; narrow the window or select one run to inspect more.
 
 Continue with the same filters and page size. Cursors bind to the selected
@@ -111,6 +113,27 @@ Expired snapshots or removed source segments return 410. Current table grants
 are checked on every page, including after revocation. Run history remains
 available via `/table-update-runs/?table_update_uid=...` even after log retention.
 
+## Spans among the log rows
+
+A span is the line a call writes when it ends. Each call the client sends to the
+hosted API writes one, `dependency.call.completed` or `dependency.call.failed`
+([ADR 0033](../adr/client/0033-api-calls-join-the-callers-trace.md)), and so does each
+call the SDK sends to the platform. A span row carries these fields next to
+`context`; on any other row they are null.
+
+| Field | Meaning |
+| --- | --- |
+| `parent_span_id` | The span this one ran inside, 16 hexadecimal characters; null for a root |
+| `duration_ms` | How long the call took, in milliseconds. The call started at `timestamp` minus this |
+| `http_method`, `route` | The request. `route` is a template: identifiers are replaced by `{uid}` and it has no query string |
+| `status_code` | The answer's HTTP status; null when the call got no answer |
+| `outcome` | `success`, `rejected` or `failed` |
+| `dependency_type`, `dependency_name` | What was called: `release` and the release's UID for the MetaTables API, `api` for the platform |
+
+`trace_id` and `span_id` stay in `context`. Rows of one trace share `trace_id`, and
+`parent_span_id` equal to another row's `span_id` nests a call under it. Runs of a
+client older than ADR 0033 wrote no span lines.
+
 ## Hosted runtime
 
 Hosted runs retain an opaque JobRun reference and read its logs through
@@ -118,6 +141,45 @@ Hosted runs retain an opaque JobRun reference and read its logs through
 20 platform log-page reads per snapshot and reports truncation when more remain.
 The platform controls workload visibility, collection and retention. MetaTables
 neither opens cloud log stores directly nor stores hosted log bodies in its database.
+
+### The API reads as itself
+
+The API reads a Job run and its logs as its own workload User, whoever opens the
+page. The platform shows a workload only the Job runs it was given. A run of a Job
+the API was not given reports `access_required` and no rows, and Admin says so above
+the log list.
+
+Give the API's workload User one of these platform policies. It takes effect on the
+next read; nothing is deployed.
+
+| Policy | On | Covers |
+| --- | --- | --- |
+| `reader` | The application's branch | Every Job of the branch, including the node Jobs of [Job mode](../client/run-updaters-in-parallel.md) |
+| `viewer` | One Job | That Job's runs and logs only |
+
+A person who decides who has access to the application's branch attaches it, in the
+platform's sharing dialog or with the SDK, from the application's checkout on that
+Environment's branch:
+
+```python
+from mainsequence.client import CodeRepositoryBranch, ResourceRelease
+from mainsequence.code_repository_context import get_code_repository_context
+from metatables import resolve_api_endpoint
+
+api = ResourceRelease.get_by_uid(resolve_api_endpoint().release_uid)
+branch = CodeRepositoryBranch.get_by_uid(get_code_repository_context().code_repository_branch_uid)
+held = branch.explain_access("code-repository-branches.read", principal_uid=api.workload_user_uid)
+if not held.allowed:
+    branch.attach_policy("reader", principal_type="user", principal_uid=api.workload_user_uid)
+```
+
+Each Environment has its own API and its own branch of the application, so the policy
+is given once per Environment. It is the application owner's step: the platform's
+declared access is written by the workload that reads, so an application cannot
+declare it in its own workflow file. Whoever deploys the API can declare it instead,
+as `access.branches` on the `metatables` resource of the API's workflow file with the
+application's repository and `policy: reader`. A declared entry the platform cannot
+grant stops that deployment of the API.
 
 Use the published SDK 9.0.1 or newer with the generic
 operation-filter change and the matching platform owner-log implementation.

@@ -393,6 +393,28 @@ def test_hosted_adapter_uses_generic_sdk_filter_and_same_response(log_app, monke
     assert outage.json()["availability"] == "error"
     assert "credentials" not in outage.text
 
+    # A Job run the API's workload User was not given is not an outage: the platform
+    # answers it as a run that does not exist, and the page says what is missing.
+    from mainsequence.client.exceptions import PermissionDeniedError
+    from mainsequence.client.utils import DoesNotExist
+
+    def not_shown(**query):
+        raise DoesNotExist("JobRun matching query does not exist.")
+
+    monkeypatch.setattr("mainsequence.client.models_helpers.JobRun.get", not_shown)
+    refused = f.http.get(f"/table-update-runs/{run.uid}/logs/").json()
+    assert refused["availability"] == "access_required" and refused["rows"] == []
+    assert refused["run_statuses"] == {run.uid: "access_required"}
+
+    def logs_refused(**query):
+        raise PermissionDeniedError("You do not have permission to read these logs.")
+
+    monkeypatch.setattr(
+        "mainsequence.client.models_helpers.JobRun.get",
+        lambda **kw: SimpleNamespace(get_logs=logs_refused),
+    )
+    assert f.http.get(f"/table-update-runs/{run.uid}/logs/").json()["availability"] == "access_required"
+
 
 def test_snapshot_lifetime_runtime_binding_and_missing_capture(log_app, monkeypatch):
     from metatables.api.backend.integrations import run_logs
@@ -419,3 +441,93 @@ def test_snapshot_lifetime_runtime_binding_and_missing_capture(log_app, monkeypa
         session.commit()
     result = f.http.get(url).json()
     assert result["availability"] == "unavailable" and result["rows"] == []
+
+
+# The span fields of one client call (ADR 0033), as its line carries them.
+SPAN = {
+    "parent_span_id": "a1b2c3d4e5f60718", "http_method": "POST", "route": "/meta-tables/filter/",
+    "outcome": "success", "dependency_type": "release", "dependency_name": "metatables",
+    "status_code": 200, "duration_ms": 4233.83,
+}
+FAILED_SPAN = {**SPAN, "status_code": None, "outcome": "failed"}
+NO_SPAN = dict.fromkeys(SPAN)
+
+
+def span_fields(row):
+    return {name: row[name] for name in SPAN}
+
+
+def test_a_span_line_keeps_its_span_fields_through_the_local_reader(log_app):
+    """MetaTables #174: the row's context list used to drop all of them."""
+    f = log_app
+    run = start(f)
+    with run_log_context(
+        run, update_uid=f.update_uid, output_table_uid=f.table_uid, update_hash="logs",
+        execution_uid="execution",
+    ):
+        logger.info("dependency.call.completed", **SPAN)
+        logger.warning("dependency.call.failed", **FAILED_SPAN)
+        logger.info("example.produced")
+    response = f.http.get(f"/table-update-runs/{run.uid}/logs/")
+    assert response.status_code == 200, response.text
+    rows = {row["event"]: row for row in response.json()["rows"]}
+    assert span_fields(rows["dependency.call.completed"]) == SPAN
+    assert span_fields(rows["dependency.call.failed"]) == FAILED_SPAN
+    # A line that is not a span returns them as null.
+    assert span_fields(rows["example.produced"]) == NO_SPAN
+    assert rows["dependency.call.completed"]["context"]["operation_uid"] == run.uid
+
+
+def test_a_span_line_keeps_its_span_fields_through_the_hosted_reader(log_app, monkeypatch):
+    f = log_app
+    run = start(f)
+    with f.state.bootstrap.factory() as session:
+        session.get(UpdateRun, UUID(run.uid)).log_capture = {"mode": "hosted", "job_run_uid": str(uuid4())}
+        session.commit()
+    at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    lines = [
+        {"event": "dependency.call.completed", "trace_id": "6bee2c743b6046fa859dde643ab22efb",
+         "span_id": "585612851e04dffc", **SPAN},
+        {"event": "dependency.call.failed", **FAILED_SPAN},
+        {"event": "example.produced"},
+    ]
+    page = SimpleNamespace(next_cursor=None, rows=[
+        {"occurred_at": (at + timedelta(milliseconds=index)).isoformat(), "operation_uid": run.uid,
+         "level": "info", **line} for index, line in enumerate(lines)])
+    monkeypatch.setattr(
+        "mainsequence.client.models_helpers.JobRun.get",
+        lambda **kw: SimpleNamespace(get_logs=lambda **query: page),
+    )
+    f.http.app.state.runtime = replace(f.state, config=replace(f.state.config, local_mode=False))
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+
+    f.http.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
+        user_uid=f.state.identity.user_uid
+    )
+    response = f.http.get(f"/table-update-runs/{run.uid}/logs/")
+    assert response.status_code == 200, response.text
+    rows = {row["event"]: row for row in response.json()["rows"]}
+    assert span_fields(rows["dependency.call.completed"]) == SPAN
+    assert span_fields(rows["dependency.call.failed"]) == FAILED_SPAN
+    assert span_fields(rows["example.produced"]) == NO_SPAN
+    # The trace and the span stay where they were.
+    assert rows["dependency.call.completed"]["context"]["span_id"] == "585612851e04dffc"
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("status_code", "200", 200), ("status_code", 200.0, 200), ("status_code", 200.5, None),
+        ("status_code", True, None), ("status_code", "refused", None),
+        ("duration_ms", "12.5", 12.5), ("duration_ms", 7, 7.0), ("duration_ms", float("nan"), None),
+        ("duration_ms", float("inf"), None), ("duration_ms", False, None),
+        ("route", "", None), ("outcome", None, None), ("parent_span_id", 16, "16"),
+        # The SDK writes a route template; a value that is not one is still redacted.
+        ("route", "/read/?token=abc123", "/read/?token=[redacted]"),
+    ],
+)
+def test_span_fields_are_typed_and_redacted(field, value, expected):
+    from metatables.contracts.log import LogRow, log_row
+
+    row = log_row({"timestamp": "2026-11-28T10:00:00Z", field: value}, uid="line", run_uid="run")
+    assert row[field] == expected and getattr(LogRow.model_validate(row), field) == expected

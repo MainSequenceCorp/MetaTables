@@ -56,6 +56,12 @@ exact logs. Each run records `execution_uid`, shared by every attempt of one
 execution, and `trace_id`, the platform trace of the request, Job run or Agent turn
 that started it ([The trace that started a run](../operations/run-history.md#the-trace-that-started-a-run)).
 
+On a hosted runtime the logs of a deployed updater appear once the MetaTables API
+holds `reader` on the application's branch, given once per Environment by a person
+who decides who has access to that branch
+([The API reads as itself](../operations/run-logs.md#the-api-reads-as-itself)). Until
+then a log read answers `access_required`; the runs are not affected.
+
 To run several updaters that share dependencies, pass them together:
 
 ```python
@@ -76,6 +82,14 @@ carries them all, after everything that could run has run. Calling `run()` on ea
 updater in turn runs every shared dependency once per call. The tutorial runs this
 with three producers that share two dependencies:
 [several producers as one invocation](tutorial.md#several-producers-as-one-invocation).
+
+When the platform stops the process during a run (a cancelled Job run, its maximum
+runtime, a node eviction), the run raises `SystemExit` in the main thread, ends the
+updater it started as failed, closes its invocation and exits. Do not catch
+`SystemExit` or `BaseException` around a run or inside `update()`, and keep any
+cleanup short: the platform kills the process 30 seconds after the signal. A SIGTERM
+handler the application installed itself is put back when the run ends and is then
+called. See [run history](../operations/run-history.md) for what this does not cover.
 
 On a hosted runtime, `run(node_job="...")` and `run_updaters([...], node_job="...")`
 execute every updater in its own run of one Main Sequence Job, so independent updaters

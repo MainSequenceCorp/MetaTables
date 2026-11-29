@@ -118,13 +118,27 @@ def _query(params):
 def _hosted(run, capture, query, start, end, budget, jobs):
     if not capture.job_run_uid:
         return [], "unavailable", False
+    from mainsequence.client.exceptions import PermissionDeniedError
     from mainsequence.client.models_helpers import JobRun
+    from mainsequence.client.utils import DoesNotExist
 
     rows, cursor = [], None
     try:
         if capture.job_run_uid not in jobs:
-            jobs[capture.job_run_uid] = JobRun.get(uid=capture.job_run_uid)
+            try:
+                jobs[capture.job_run_uid] = JobRun.get(uid=capture.job_run_uid)
+            except (DoesNotExist, PermissionDeniedError):
+                # The API reads as its own workload User, and the platform answers a Job
+                # run that User was not given as one that does not exist. Asked once per
+                # Job run: its other attempts get the same answer.
+                jobs[capture.job_run_uid] = None
+                logger.warning(
+                    "Hosted run-log read refused: the API cannot read Job run %s",
+                    capture.job_run_uid,
+                )
         job = jobs[capture.job_run_uid]
+        if job is None:
+            return rows, "access_required", False
         while budget[0] < MAX_RUNS:
             page = job.get_logs(
                 operation_uid=str(run.uid),
@@ -151,6 +165,12 @@ def _hosted(run, capture, query, start, end, budget, jobs):
             if not cursor or len(rows) >= MAX_ROWS:
                 return rows, "available", bool(cursor)
         return rows, "available", True
+    except PermissionDeniedError:
+        logger.warning(
+            "Hosted run-log read refused: the API cannot read the logs of Job run %s",
+            capture.job_run_uid,
+        )
+        return rows, "access_required", bool(rows)
     except Exception:
         logger.exception("Hosted run-log read failed")
         return rows, "error", bool(rows)

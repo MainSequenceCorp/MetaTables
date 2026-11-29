@@ -98,7 +98,9 @@ is not ready.
 
 The outcome of an updater comes from what it reported to the API, never from the state
 of its Job run. A Job run that ends before its updater reported its end fails that
-updater. A failed updater stops only the heads that need it, as in-process.
+updater. A node's Job run that the platform stops (a cancel, its maximum runtime, a
+node eviction) reports its updater as failed itself before it exits. A failed updater
+stops only the heads that need it, as in-process.
 
 If the orchestrator stops before the run ends, the Job runs it started finish their
 updaters, nothing more starts, and the invocation stays unfinished. Its starter ends it
