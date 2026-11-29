@@ -393,6 +393,28 @@ def test_hosted_adapter_uses_generic_sdk_filter_and_same_response(log_app, monke
     assert outage.json()["availability"] == "error"
     assert "credentials" not in outage.text
 
+    # A Job run the API's workload User was not given is not an outage: the platform
+    # answers it as a run that does not exist, and the page says what is missing.
+    from mainsequence.client.exceptions import PermissionDeniedError
+    from mainsequence.client.utils import DoesNotExist
+
+    def not_shown(**query):
+        raise DoesNotExist("JobRun matching query does not exist.")
+
+    monkeypatch.setattr("mainsequence.client.models_helpers.JobRun.get", not_shown)
+    refused = f.http.get(f"/table-update-runs/{run.uid}/logs/").json()
+    assert refused["availability"] == "access_required" and refused["rows"] == []
+    assert refused["run_statuses"] == {run.uid: "access_required"}
+
+    def logs_refused(**query):
+        raise PermissionDeniedError("You do not have permission to read these logs.")
+
+    monkeypatch.setattr(
+        "mainsequence.client.models_helpers.JobRun.get",
+        lambda **kw: SimpleNamespace(get_logs=logs_refused),
+    )
+    assert f.http.get(f"/table-update-runs/{run.uid}/logs/").json()["availability"] == "access_required"
+
 
 def test_snapshot_lifetime_runtime_binding_and_missing_capture(log_app, monkeypatch):
     from metatables.api.backend.integrations import run_logs

@@ -158,6 +158,18 @@ by the existing platform operations and MetaTables table grants. No new SDK
 identity checks, Organization policy or authentication mechanism is introduced.
 SDK/platform contract decisions and implementation belong in their repositories.
 
+**Amendment 2026-11-29: the API reads as itself.** The hosted API reads a Job run
+and its logs as its own workload User, whoever asks for the page; MetaTables table
+grants decide who may ask. The platform shows a workload only the Job runs it was
+given, so the read needs a platform policy on the application's Job: `reader` on the
+Job's branch, or `viewer` on the Job. Without it the platform answers the Job run as
+one that does not exist, which the reader reported as `error`, the same as an outage
+([MetaTables#176](https://github.com/mainsequence-projects/MetaTables/issues/176)).
+It now reports `access_required`, and
+[Run logs](../../operations/run-logs.md#the-api-reads-as-itself) says how to give the
+policy. Reading as the person who opened the page is not decided against; it is not
+done now.
+
 A laptop process targeting a hosted API does not automatically enter platform
 collection. If it has no supported collector/forwarding path or execution
 reference, report hosted logs as unavailable. A generic forwarding facility would
