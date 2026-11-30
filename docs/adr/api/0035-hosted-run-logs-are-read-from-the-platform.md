@@ -2,9 +2,10 @@
 
 Status: Accepted (2026-11-29).
 
-Implementation status: implemented on development (API, Python client, Admin). The
+Implementation status: released in 0.1.91 (API, Python client) and in the Admin. The
 Python client's hosted read ran against the development Environment on 2026-11-29. The
-Admin's read is tested with a stand-in host and platform only.
+Admin's read does not work inside Command Center yet: the host does not serve the Job
+run log route to embedded sites (Command Center issue 91).
 
 Owner: MetaTables API. The client and the Admin change with it.
 
@@ -100,11 +101,17 @@ assertion only on the User and Team directory reads; a Job run read refuses it.
   is not decided or tested.
 - **Telemetry in the invocation timeline.** It builds on the reads of this ADR.
 
+## Open: the host does not serve the route
+
+Read from the host's code on 2026-11-30: its list of platform routes for embedded sites
+holds only the routes of Command Center's own chat, and `GET
+/api/v1/job-runs/{uid}/logs/` is not one of them. The host answers `not_allowed`, and
+the Admin then says that Command Center does not serve Job run logs to it. Command
+Center issue 91 asks for the route. Until the host has it, the Python client reads
+hosted logs and the embedded Admin does not.
+
 ## Not verified
 
-- That the Command Center host serves the Job run log route to the embedded Admin. The
-  host answers `not_allowed` for a path it does not serve, and the Admin then says that
-  Command Center does not serve Job run logs to it. If so, the host needs the route.
 - No hosted read has gone through the Admin.
 - A person who holds only `viewer` on a Job has not been tried. On 2026-11-29 the
   Python client read two runs of the development Environment through the deployed API:
