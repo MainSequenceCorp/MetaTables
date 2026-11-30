@@ -60,8 +60,10 @@ outcomes rather than assuming catalog rollback restores physical objects.
 ## Logs and diagnostics
 
 [ADR 0005](../adr/api/0005-run-logs-and-local-file-capture.md) accepts a shared
-run-log API with local JSONL file capture and hosted retrieval through the SDK.
-The API serves run logs through the selected runtime reader. See
+run-log contract with local JSONL file capture. The API serves a local runtime's log
+files. A hosted run's lines stay in the platform's log store, and the Python client
+and Admin read them from the platform with the reader's own access
+([ADR 0035](../adr/api/0035-hosted-run-logs-are-read-from-the-platform.md)). See
 [Run logs](run-logs.md) for capture prerequisites, query limits and availability.
 Log bodies remain outside the catalog database.
 

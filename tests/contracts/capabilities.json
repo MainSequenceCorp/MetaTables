@@ -1258,7 +1258,7 @@
       "model": "TableUpdateRun",
       "method": "get_logs",
       "status": "tested",
-      "note": "Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate.",
+      "note": "Local JSONL capture read through the API. A hosted run's lines are read from the platform with the caller's own SDK session (ADR 0035); tested with a stand-in platform.",
       "routes": [
         {
           "method": "GET",
@@ -2442,7 +2442,7 @@
       "model": "TimeIndexTableUpdate",
       "method": "get_logs",
       "status": "tested",
-      "note": "Shared cursor log API; real local JSONL capture and SDK hosted adapter. Live hosted collection verification remains separate.",
+      "note": "Local JSONL capture read through the API. A hosted run's lines are read from the platform with the caller's own SDK session (ADR 0035); tested with a stand-in platform.",
       "routes": [
         {
           "method": "GET",

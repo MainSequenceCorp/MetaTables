@@ -148,6 +148,9 @@ class LogPage(BaseModel):
     next_cursor: str | None
     availability: str
     run_statuses: dict[str, str]
+    # Run UID to Job run UID, for each run whose status is ``platform``: its lines are
+    # in the platform's log store, read by the caller with its own access (ADR 0035).
+    job_run_uids: dict[str, str] = {}
     truncated: bool
     start_time: str
     end_time: str

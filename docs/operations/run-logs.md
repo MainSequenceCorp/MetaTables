@@ -6,7 +6,8 @@ survives log expiration; see [Run history and graphs](run-history.md).
 
 MetaTables records each updater attempt in its catalog. Its logs remain separate:
 local runtimes append JSON Lines files, and hosted runtimes use platform log
-collection. The Python client and Admin read both through the MetaTables API.
+collection. The Python client and Admin read local files through the MetaTables API
+and a hosted run's lines from the platform.
 Run success and failure come from catalog history, not from the presence of logs.
 
 ## Emitting records
@@ -103,12 +104,15 @@ Responses contain `rows`, `next_cursor`, `availability`, per-run `run_statuses`,
 level, event, message, source and structured context. A row that is a span also has
 its span fields, described below. Empty matches are distinct
 from `unavailable` capture, `expired` retention, `damaged` records, `partial`
-coverage, a hosted Job run the API may not read (`access_required`,
-[below](#the-api-reads-as-itself)) or a reader `error`. Truncation means a
+coverage, a hosted Job run the reader may not read (`access_required`,
+[below](#who-reads-a-hosted-runs-logs)) or a reader `error`. Truncation means a
 read/run limit was reached; narrow the window or select one run to inspect more.
 
 Continue with the same filters and page size. Cursors bind to the selected
 runtime and runs and hold a stable snapshot; new events appear on refresh.
+A cursor of a hosted read starts with `platform:` and continues from the snapshot the
+reading process holds for ten minutes; after that, or in another process, it raises
+`metatables.client.platform_logs.LogCursorExpired`.
 Expired snapshots or removed source segments return 410. Current table grants
 are checked on every page, including after revocation. Run history remains
 available via `/table-update-runs/?table_update_uid=...` even after log retention.
@@ -136,50 +140,43 @@ client older than ADR 0033 wrote no span lines.
 
 ## Hosted runtime
 
-Hosted runs retain an opaque JobRun reference and read its logs through
-`mainsequence-sdk`, with an exact `operation_uid` filter. The API performs at most
-20 platform log-page reads per snapshot and reports truncation when more remain.
-The platform controls workload visibility, collection and retention. MetaTables
-neither opens cloud log stores directly nor stores hosted log bodies in its database.
+Hosted runs retain an opaque JobRun reference. Their lines stay in the platform's log
+store and are read from it with an exact `operation_uid` filter. The platform controls
+visibility, collection and retention. MetaTables neither opens cloud log stores
+directly nor stores hosted log bodies in its database.
 
-### The API reads as itself
+### Who reads a hosted run's logs
 
-The API reads a Job run and its logs as its own workload User, whoever opens the
-page. The platform shows a workload only the Job runs it was given. A run of a Job
-the API was not given reports `access_required` and no rows, and Admin says so above
-the log list.
+The API does not read them
+([ADR 0035](../adr/api/0035-hosted-run-logs-are-read-from-the-platform.md)). It answers
+`platform` for a run that has a Job run and names it in `job_run_uids`. The reader
+then takes the lines from the platform with its own access:
 
-Give the API's workload User one of these platform policies. It takes effect on the
-next read; nothing is deployed.
+| Reader | Reads as |
+| --- | --- |
+| Admin inside Command Center | The signed-in person |
+| `get_logs()` in Python | The process's own SDK session: a person, or a workload User |
 
-| Policy | On | Covers |
-| --- | --- | --- |
-| `reader` | The application's branch | Every Job of the branch, including the node Jobs of [Job mode](../client/run-updaters-in-parallel.md) |
-| `viewer` | One Job | That Job's runs and logs only |
+The platform decides whether that reader may. It needs the platform's read on the
+Job's runs: `viewer` on the Job, or `reader` on its branch, which covers the node Jobs
+of [Job mode](../client/run-updaters-in-parallel.md). The application's owners give it
+to people through the platform's sharing. A reader without it gets `access_required`
+for that run and still sees the run, its graph and its times.
 
-A person who decides who has access to the application's branch attaches it, in the
-platform's sharing dialog or with the SDK, from the application's checkout on that
-Environment's branch:
+MetaTables' own workloads hold no policy on an application's branch or Jobs and are
+never given one: MetaTables does not depend on access from an application.
 
-```python
-from mainsequence.client import CodeRepositoryBranch, ResourceRelease
-from mainsequence.code_repository_context import get_code_repository_context
-from metatables import resolve_api_endpoint
+| Status of a hosted run | Meaning |
+| --- | --- |
+| `platform` | Not read yet: the API's answer, or an Admin opened as a direct link, which has no host to read through |
+| `available` | The reader read the run's lines |
+| `access_required` | The platform refused the reader this Job run |
+| `not_served` | Admin only: Command Center does not serve Job run logs to the site |
+| `error` | The platform read failed |
+| `unavailable` | The run has no Job run: it was started from a laptop or inside a release |
 
-api = ResourceRelease.get_by_uid(resolve_api_endpoint().release_uid)
-branch = CodeRepositoryBranch.get_by_uid(get_code_repository_context().code_repository_branch_uid)
-held = branch.explain_access("code-repository-branches.read", principal_uid=api.workload_user_uid)
-if not held.allowed:
-    branch.attach_policy("reader", principal_type="user", principal_uid=api.workload_user_uid)
-```
-
-Each Environment has its own API and its own branch of the application, so the policy
-is given once per Environment. It is the application owner's step: the platform's
-declared access is written by the workload that reads, so an application cannot
-declare it in its own workflow file. Whoever deploys the API can declare it instead,
-as `access.branches` on the `metatables` resource of the API's workflow file with the
-application's repository and `policy: reader`. A declared entry the platform cannot
-grant stops that deployment of the API.
+A platform read takes at most 20 platform pages and 10,000 rows. Further pages come
+from the reader's own snapshot, with a cursor that starts with `platform:`.
 
 Use the published SDK 9.0.1 or newer with the generic
 operation-filter change and the matching platform owner-log implementation.

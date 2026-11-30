@@ -203,7 +203,8 @@ class TimeIndexTableUpdate(TableUpdateNode, _MetaTablesBaseObjectOrm):
 
     @pin_api_endpoint
     def get_logs(self, *, level=None, event=None, start_time=None, end_time=None, limit=50, cursor=None):
-        """Read a bounded page through the connected API's active log adapter."""
+        """Read a bounded page of logs. A hosted run's lines come from the platform, read with
+        this process's own access to the Job run (ADR 0035)."""
         return _resource_logs(self, dict(level=level, event=event, start_time=start_time,
             end_time=end_time, limit=limit, cursor=cursor))
 
@@ -761,14 +762,25 @@ class TimeIndexTableUpdateDetails(BaseUpdateDetails, BasePydanticModel, _MetaTab
 
 
 def _resource_logs(resource, query):
+    """A page of logs: local files through the API, a hosted run's from the platform.
+
+    The API holds a local runtime's log files and returns their rows. For a hosted run
+    it returns the run's Job run, and this process reads the lines from the platform
+    with its own access (ADR 0035).
+    """
+    from metatables.client import platform_logs
     from metatables.contracts.log import LogPage
     uid = str(UUID(str(resource.uid)))
+    scope = f"{type(resource).__name__}:{uid}"
+    if platform_logs.is_platform_cursor(query.get("cursor")):
+        return platform_logs.continue_platform_logs(scope, query)
     response = base.make_request(s=resource.build_session(), loaders=resource.LOADERS,
         r_type="GET", url=f"{resource.get_object_url()}/{uid}/logs/",
         payload={"params": {key: value for key, value in query.items() if value is not None}})
     if response.status_code != 200:
         raise_for_response(response)
-    return LogPage.model_validate(response.json())
+    page = LogPage.model_validate(response.json())
+    return platform_logs.read_platform_logs(scope, page, query) if page.job_run_uids else page
 
 
 class _TableUpdateRunFields:
@@ -872,7 +884,8 @@ class TableUpdateRun(_TableUpdateRunFields, BasePydanticModel, _MetaTablesBaseOb
 
     @pin_api_endpoint
     def get_logs(self, *, level=None, event=None, start_time=None, end_time=None, limit=50, cursor=None):
-        """Read a bounded page through the connected API's active log adapter."""
+        """Read a bounded page of logs. A hosted run's lines come from the platform, read with
+        this process's own access to the Job run (ADR 0035)."""
         return _resource_logs(self, dict(level=level, event=event, start_time=start_time,
             end_time=end_time, limit=limit, cursor=cursor))
 

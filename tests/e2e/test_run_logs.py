@@ -342,78 +342,186 @@ def test_query_validation(log_app, query):
     assert f.http.get(f"/table-update-runs/{run.uid}/logs/", params=query).status_code == 422
 
 
-def test_hosted_adapter_uses_generic_sdk_filter_and_same_response(log_app, monkeypatch):
-    f = log_app
-    run = start(f)
-    with f.state.bootstrap.factory() as session:
-        row = session.get(UpdateRun, UUID(run.uid))
-        row.log_capture = {"mode": "hosted", "job_run_uid": str(uuid4())}
-        session.commit()
-    calls = []
+def hosted_client(f, monkeypatch):
+    """The Python client against this API served as a hosted runtime."""
+    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
+    from metatables.models import base
+    from metatables.models.updates import TableUpdateRun, TimeIndexTableUpdate
 
-    def logs(**query):
-        calls.append(query)
-        return SimpleNamespace(
-            next_cursor=None,
-            rows=[
-                {
-                    "occurred_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
-                    "operation_uid": run.uid,
-                    "event": "hosted.produced",
-                    "level": "info",
-                    "data": {"metatables": {"example": 1}},
-                },
-                {"operation_uid": "unrelated", "event": "must not leak"},
-            ],
-        )
-
+    monkeypatch.setenv("METATABLES_API_URL", "http://127.0.0.1:18793")
+    for model in (TableUpdateRun, TimeIndexTableUpdate):
+        monkeypatch.setattr(model, "build_session", classmethod(lambda cls: object()))
     monkeypatch.setattr(
-        "mainsequence.client.models_helpers.JobRun.get", lambda **kw: SimpleNamespace(get_logs=logs)
+        base, "make_request",
+        lambda *, r_type, url, payload=None, **kw: f.http.request(
+            r_type, urlsplit(url).path,
+            json=(payload or {}).get("json"), params=(payload or {}).get("params")),
     )
     f.http.app.state.runtime = replace(f.state, config=replace(f.state.config, local_mode=False))
-    # Keep the same fixture identity admission while using the hosted reader.
-    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
-
+    # Keep the same fixture identity admission while the API serves as hosted.
     f.http.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
         user_uid=f.state.identity.user_uid
     )
-    response = f.http.get(
-        f"/table-update-runs/{run.uid}/logs/", params={"event": "hosted.produced"}
-    )
-    assert response.status_code == 200, response.text
-    assert len(response.json()["rows"]) == 1
-    assert response.json()["availability"] == "available"
-    assert calls[0]["operation_uid"] == run.uid and calls[0]["event"] == "hosted.produced"
+    return TableUpdateRun, TimeIndexTableUpdate
 
-    def unavailable(**query):
+
+def platform(monkeypatch, get):
+    """Stand in for the platform's Job run read; returns the calls it received."""
+    asked = []
+
+    def job_run(**query):
+        asked.append(query)
+        return get(**query)
+
+    monkeypatch.setattr("mainsequence.client.models_helpers.JobRun.get", job_run)
+    return asked
+
+
+def hosted_line(run_uid, event, seconds_ago=1, **fields):
+    return {"occurred_at": (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).isoformat(),
+            "operation_uid": run_uid, "event": event, "level": "info", **fields}
+
+
+def test_the_hosted_api_returns_the_job_run_and_the_client_reads_the_platform(log_app, monkeypatch):
+    f = log_app
+    run = start(f)
+    job_run_uid = str(uuid4())
+    with f.state.bootstrap.factory() as session:
+        session.get(UpdateRun, UUID(run.uid)).log_capture = {"mode": "hosted", "job_run_uid": job_run_uid}
+        session.commit()
+    TableUpdateRun, TimeIndexTableUpdate = hosted_client(f, monkeypatch)
+    reads = []
+
+    def logs(**query):
+        reads.append(query)
+        return SimpleNamespace(next_cursor=None, rows=[
+            hosted_line(run.uid, "hosted.produced", data={"metatables": {"example": 1}}, password="x"),
+            {"operation_uid": "unrelated", "event": "must not leak"},
+        ])
+
+    asked = platform(monkeypatch, lambda **query: SimpleNamespace(get_logs=logs))
+
+    # The API reads nothing from the platform (ADR 0035): it names the Job run.
+    answer = f.http.get(f"/table-update-runs/{run.uid}/logs/", params={"event": "hosted.produced"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["rows"] == [] and answer.json()["availability"] == "platform"
+    assert answer.json()["run_statuses"] == {run.uid: "platform"}
+    assert answer.json()["job_run_uids"] == {run.uid: job_run_uid}
+    assert asked == [] and reads == []
+
+    # The client reads the Job run with its own session, filtered to the run.
+    page = TableUpdateRun.model_construct(uid=run.uid).get_logs(event="hosted.produced")
+    assert [row.event for row in page.rows] == ["hosted.produced"]
+    assert page.availability == "available" and page.run_statuses == {run.uid: "available"}
+    assert asked == [{"uid": job_run_uid}]
+    assert reads[0]["operation_uid"] == run.uid and reads[0]["event"] == "hosted.produced"
+    assert "password" not in page.rows[0].model_dump_json()
+    # The update's read selects its runs in the API and reads them the same way.
+    update = TimeIndexTableUpdate.model_construct(uid=str(f.update_uid), update_hash="logs")
+    assert [row.run_uid for row in update.get_logs().rows] == [run.uid]
+
+    # A platform outage is an error of this read, and says nothing of the cause.
+    def down(**query):
         raise RuntimeError("provider down; credentials must not leak")
 
-    monkeypatch.setattr("mainsequence.client.models_helpers.JobRun.get", unavailable)
-    outage = f.http.get(f"/table-update-runs/{run.uid}/logs/")
-    assert outage.json()["availability"] == "error"
-    assert "credentials" not in outage.text
+    platform(monkeypatch, down)
+    outage = TableUpdateRun.model_construct(uid=run.uid).get_logs()
+    assert outage.availability == "error" and outage.rows == []
+    assert "credentials" not in outage.model_dump_json()
 
-    # A Job run the API's workload User was not given is not an outage: the platform
-    # answers it as a run that does not exist, and the page says what is missing.
+    # A Job run the caller may not read: the platform answers it as one that does not
+    # exist, or refuses its logs. Either is the caller's own access, not an outage.
     from mainsequence.client.exceptions import PermissionDeniedError
     from mainsequence.client.utils import DoesNotExist
 
     def not_shown(**query):
         raise DoesNotExist("JobRun matching query does not exist.")
 
-    monkeypatch.setattr("mainsequence.client.models_helpers.JobRun.get", not_shown)
-    refused = f.http.get(f"/table-update-runs/{run.uid}/logs/").json()
-    assert refused["availability"] == "access_required" and refused["rows"] == []
-    assert refused["run_statuses"] == {run.uid: "access_required"}
-
     def logs_refused(**query):
         raise PermissionDeniedError("You do not have permission to read these logs.")
 
-    monkeypatch.setattr(
-        "mainsequence.client.models_helpers.JobRun.get",
-        lambda **kw: SimpleNamespace(get_logs=logs_refused),
-    )
-    assert f.http.get(f"/table-update-runs/{run.uid}/logs/").json()["availability"] == "access_required"
+    for refusal in (not_shown, lambda **query: SimpleNamespace(get_logs=logs_refused)):
+        platform(monkeypatch, refusal)
+        refused = TableUpdateRun.model_construct(uid=run.uid).get_logs()
+        assert refused.availability == "access_required" and refused.rows == []
+        assert refused.run_statuses == {run.uid: "access_required"}
+
+    # A run with no Job run has no hosted logs, and the platform is not asked.
+    with f.state.bootstrap.factory() as session:
+        session.get(UpdateRun, UUID(run.uid)).log_capture = None
+        session.commit()
+    asked = platform(monkeypatch, not_shown)
+    none = TableUpdateRun.model_construct(uid=run.uid).get_logs()
+    assert none.availability == "unavailable" and none.job_run_uids == {} and asked == []
+
+
+def test_a_platform_read_pages_from_the_clients_own_snapshot(log_app, monkeypatch):
+    from metatables.client import platform_logs
+
+    f = log_app
+    run = start(f)
+    with f.state.bootstrap.factory() as session:
+        session.get(UpdateRun, UUID(run.uid)).log_capture = {"mode": "hosted", "job_run_uid": str(uuid4())}
+        session.commit()
+    TableUpdateRun, _ = hosted_client(f, monkeypatch)
+    lines = [hosted_line(run.uid, "hosted.produced", seconds_ago=5 - index, sample=index) for index in range(3)]
+    asked = platform(monkeypatch, lambda **query: SimpleNamespace(
+        get_logs=lambda **read: SimpleNamespace(next_cursor=None, rows=lines)))
+    item = TableUpdateRun.model_construct(uid=run.uid)
+    first = item.get_logs(limit=2)
+    assert len(first.rows) == 2 and platform_logs.is_platform_cursor(first.next_cursor)
+    last = item.get_logs(limit=2, cursor=first.next_cursor)
+    assert len(last.rows) == 1 and last.next_cursor is None
+    assert [row.uid for row in first.rows + last.rows] == [f"{run.uid}:{index}" for index in range(3)]
+    # The continuation asked neither the API nor the platform again.
+    assert len(asked) == 1
+    with pytest.raises(ValueError, match="different query"):
+        item.get_logs(limit=2, level="error", cursor=first.next_cursor)
+    with pytest.raises(ValueError, match="limit"):
+        item.get_logs(limit=0, cursor=first.next_cursor)
+    with monkeypatch.context() as clock:
+        clock.setattr(platform_logs, "monotonic", lambda: 10**20)
+        with pytest.raises(platform_logs.LogCursorExpired):
+            item.get_logs(limit=2, cursor=first.next_cursor)
+
+
+def test_a_job_run_is_asked_for_once_and_reads_stop_at_the_page_budget(monkeypatch):
+    from mainsequence.client.utils import DoesNotExist
+
+    from metatables.client import platform_logs
+    from metatables.contracts.log import LogPage
+
+    now = datetime.now(timezone.utc)
+    runs = [str(uuid4()) for _ in range(3)]
+    shared, own = str(uuid4()), str(uuid4())
+    page = LogPage(rows=[], next_cursor=None, availability="platform", truncated=False,
+                   run_statuses=dict.fromkeys(runs, "platform"),
+                   job_run_uids={runs[0]: shared, runs[1]: shared, runs[2]: own},
+                   start_time=(now - timedelta(days=1)).isoformat(), end_time=now.isoformat())
+
+    # Two attempts in one Job run the caller may not read cost one refused read.
+    def refuse_shared(**query):
+        if query["uid"] == shared:
+            raise DoesNotExist("JobRun matching query does not exist.")
+        return SimpleNamespace(get_logs=lambda **read: SimpleNamespace(next_cursor=None, rows=[
+            hosted_line(read["operation_uid"], "hosted.produced")]))
+
+    asked = platform(monkeypatch, refuse_shared)
+    result = platform_logs.read_platform_logs("scope", page, {})
+    assert [query["uid"] for query in asked] == [shared, own]
+    assert result.run_statuses == {runs[0]: "access_required", runs[1]: "access_required", runs[2]: "available"}
+    assert result.availability == "partial" and [row.run_uid for row in result.rows] == [runs[2]]
+
+    # A Job run that never stops paging is cut at the budget and reported truncated.
+    reads = []
+
+    def endless(**read):
+        reads.append(read)
+        return SimpleNamespace(next_cursor="more", rows=[hosted_line(read["operation_uid"], "hosted.produced")])
+
+    platform(monkeypatch, lambda **query: SimpleNamespace(get_logs=endless))
+    result = platform_logs.read_platform_logs("scope", page, {})
+    assert len(reads) == platform_logs.MAX_PLATFORM_PAGES and result.truncated
 
 
 def test_snapshot_lifetime_runtime_binding_and_missing_capture(log_app, monkeypatch):
@@ -478,39 +586,26 @@ def test_a_span_line_keeps_its_span_fields_through_the_local_reader(log_app):
     assert rows["dependency.call.completed"]["context"]["operation_uid"] == run.uid
 
 
-def test_a_span_line_keeps_its_span_fields_through_the_hosted_reader(log_app, monkeypatch):
+def test_a_span_line_keeps_its_span_fields_through_the_platform_read(log_app, monkeypatch):
     f = log_app
     run = start(f)
     with f.state.bootstrap.factory() as session:
         session.get(UpdateRun, UUID(run.uid)).log_capture = {"mode": "hosted", "job_run_uid": str(uuid4())}
         session.commit()
-    at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    TableUpdateRun, _ = hosted_client(f, monkeypatch)
     lines = [
-        {"event": "dependency.call.completed", "trace_id": "6bee2c743b6046fa859dde643ab22efb",
-         "span_id": "585612851e04dffc", **SPAN},
-        {"event": "dependency.call.failed", **FAILED_SPAN},
-        {"event": "example.produced"},
+        hosted_line(run.uid, "dependency.call.completed", 3, trace_id="6bee2c743b6046fa859dde643ab22efb",
+                    span_id="585612851e04dffc", **SPAN),
+        hosted_line(run.uid, "dependency.call.failed", 2, **FAILED_SPAN),
+        hosted_line(run.uid, "example.produced", 1),
     ]
-    page = SimpleNamespace(next_cursor=None, rows=[
-        {"occurred_at": (at + timedelta(milliseconds=index)).isoformat(), "operation_uid": run.uid,
-         "level": "info", **line} for index, line in enumerate(lines)])
-    monkeypatch.setattr(
-        "mainsequence.client.models_helpers.JobRun.get",
-        lambda **kw: SimpleNamespace(get_logs=lambda **query: page),
-    )
-    f.http.app.state.runtime = replace(f.state, config=replace(f.state.config, local_mode=False))
-    from metatables.api.app.auth.boundary import AdmittedCaller, admit_request
-
-    f.http.app.dependency_overrides[admit_request] = lambda: AdmittedCaller(
-        user_uid=f.state.identity.user_uid
-    )
-    response = f.http.get(f"/table-update-runs/{run.uid}/logs/")
-    assert response.status_code == 200, response.text
-    rows = {row["event"]: row for row in response.json()["rows"]}
+    platform(monkeypatch, lambda **query: SimpleNamespace(
+        get_logs=lambda **read: SimpleNamespace(next_cursor=None, rows=lines)))
+    page = TableUpdateRun.model_construct(uid=run.uid).get_logs()
+    rows = {row.event: row.model_dump() for row in page.rows}
     assert span_fields(rows["dependency.call.completed"]) == SPAN
     assert span_fields(rows["dependency.call.failed"]) == FAILED_SPAN
     assert span_fields(rows["example.produced"]) == NO_SPAN
-    # The trace and the span stay where they were.
     assert rows["dependency.call.completed"]["context"]["span_id"] == "585612851e04dffc"
 
 
