@@ -236,6 +236,13 @@ class RiskModel(TimeIndexTableUpdater):
 - A sized run needs `policy: sized_runner` on the node Job. With `runner` the error
   names the policy to declare.
 
+Cancelling the orchestrator's Job run ends the whole run: it stops the node Job runs it
+started, ends their producers as failed and closes the invocation. To stop a Job-mode
+run, cancel the orchestrator, not each node. An orchestrator that stops for another
+reason (maximum runtime, eviction, memory) leaves its started nodes to finish and the
+invocation unfinished; end it with `TableUpdateRun.close_invocation(invocation_uid)`
+once no producer is running.
+
 When a Job-mode run is refused, the error names what to fix: the producer and the
 argument that does not rebuild, the missing or duplicate node Job, the image that is not
 ready, the local runtime, or the missing `sized_runner` policy.

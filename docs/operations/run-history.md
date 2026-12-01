@@ -80,7 +80,9 @@ with SIGTERM and kills it 30 seconds later, for a cancel, the Job's maximum runt
 and a node eviction alike. For the time of a run the runner handles that signal in
 the main thread: the node it started ends as **Failed**, everything downstream is
 **Blocked**, the invocation is closed, no further node starts, and the process exits
-with status 143. A process that gets no such signal, or cannot use it, leaves its
+with status 143. An orchestrator of Job mode that a person cancels also stops the
+node Job runs it started and ends their nodes, so the invocation closes
+([ADR 0032, section 8](../adr/client/0032-updater-nodes-run-as-job-runs.md)). A process that gets no such signal, or cannot use it, leaves its
 run **Started · unfinished** and its update held: memory exhaustion, a lost node, an
 end that takes longer than the 30 seconds, a calculation that does not return to
 Python in time, and a Job whose command runs the script under a shell that does not

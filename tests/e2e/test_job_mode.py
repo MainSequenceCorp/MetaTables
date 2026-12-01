@@ -325,6 +325,92 @@ def test_a_job_run_that_ends_without_its_node_fails_the_node(api_runtime, monkey
     assert average.run(node_job=NODE_JOB) == (False, None)
 
 
+def _stopped_while_a_node_runs(monkeypatch, platform, own_status, own_job_run=True):
+    """An orchestrator the platform stops while its first node runs in a live Job run."""
+    platform.behavior = "die_running"
+    seen = SimpleNamespace(own=str(uuid4()), own_reads=[], aborted=[], refuse_abort=None)
+    if own_job_run:
+        monkeypatch.setenv("JOB_RUN_UID", seen.own)
+    else:
+        monkeypatch.delenv("JOB_RUN_UID", raising=False)
+
+    def the_signal_arrives(job_run_uid):
+        raise SystemExit(143)
+
+    def own_status_read(job_run_uid, timeout=None):
+        seen.own_reads.append(job_run_uid)
+        return own_status
+
+    def abort(job_run_uid):
+        if seen.refuse_abort:
+            raise seen.refuse_abort
+        seen.aborted.append(job_run_uid)
+
+    monkeypatch.setattr(job_mode, "_job_run_active", the_signal_arrives)
+    monkeypatch.setattr(job_mode, "_job_run_status", own_status_read)
+    monkeypatch.setattr(job_mode, "_abort_job_run", abort)
+    monkeypatch.setattr(job_mode, "OWN_STATUS_READ_SECONDS", 0)
+    return seen
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_a_cancelled_orchestrator_stops_its_node_job_runs_and_the_run_ends_together(api_runtime, monkeypatch, platform):
+    from metatables import TableUpdateRun
+
+    _, average = _tutorial(monkeypatch)
+    seen = _stopped_while_a_node_runs(monkeypatch, platform, own_status="ABORTED")
+    with pytest.raises(SystemExit) as stop:
+        average.run(node_job=NODE_JOB)
+    assert stop.value.code == 143
+    # A person cancelled this Job run: the node Job run it started is stopped too.
+    assert seen.own_reads == [seen.own] and seen.aborted == [platform.runs[0].uid]
+    # Its node is ended, so the invocation closes and nothing is left unfinished.
+    newest = _invocations()[0]
+    assert newest["outcome"] == "failed"
+    graph = TableUpdateRun.get_invocation_graph(newest["uid"])
+    assert _states(graph) == {"RecordedPrices": "failed", "MovingAverage": "blocked"}
+    assert {node["label"]: node.get("reason") for node in graph["nodes"] if node["kind"] == "update"} == {
+        "RecordedPrices": "process_stopped", "MovingAverage": "dependency_failed"}
+    # The update is free: the next run starts at once.
+    platform.behavior = "run"
+    monkeypatch.setattr(job_mode, "_job_run_active", lambda job_run_uid: False)
+    assert average.run(node_job=NODE_JOB) == (False, None)
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("own_status, own_job_run, reads", [("RUNNING", True, 3), ("ABORTED", False, 0)],
+                         ids=["not-a-cancel", "no-own-job-run"])
+def test_an_orchestrator_stopped_for_another_reason_leaves_its_nodes_running(
+        api_runtime, monkeypatch, platform, own_status, own_job_run, reads):
+    """A maximum runtime or an eviction is not a cancel: the started nodes finish (ADR 0032, section 8)."""
+    from metatables import TableUpdateRun
+
+    _, average = _tutorial(monkeypatch)
+    seen = _stopped_while_a_node_runs(monkeypatch, platform, own_status, own_job_run)
+    with pytest.raises(SystemExit):
+        average.run(node_job=NODE_JOB)
+    # The cancel is recorded just after the stop is asked for, so the status is read more than once.
+    assert len(seen.own_reads) == reads and not seen.aborted
+    newest = _invocations()[0]
+    assert newest["outcome"] == "unfinished"
+    assert _states(TableUpdateRun.get_invocation_graph(newest["uid"]))["RecordedPrices"] == "running"
+
+
+@pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
+def test_a_node_job_run_that_cannot_be_stopped_keeps_its_node(api_runtime, monkeypatch, platform):
+    from metatables import TableUpdateRun
+
+    _, average = _tutorial(monkeypatch)
+    seen = _stopped_while_a_node_runs(monkeypatch, platform, own_status="ABORTED")
+    seen.refuse_abort = PermissionDeniedError("missing_action jobs.abort")
+    with pytest.raises(SystemExit):
+        average.run(node_job=NODE_JOB)
+    # A node whose Job run still runs is not ended, and the invocation stays open for it.
+    newest = _invocations()[0]
+    assert newest["outcome"] == "unfinished"
+    assert _states(TableUpdateRun.get_invocation_graph(newest["uid"]))["RecordedPrices"] == "running"
+
+
 @pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 def test_a_run_that_cannot_execute_in_job_runs_is_refused_before_anything_starts(api_runtime, monkeypatch, platform):
     from metatables.examples.tutorial.tables import DailyClose
