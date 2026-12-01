@@ -103,27 +103,67 @@ def _namespace_of(updater):
 
 # How long a run waits for an update that another process is updating (MetaTables #148, #153).
 DEPENDENCY_WAIT_SECONDS = 30 * 60
+# How often a waiting run asks the platform whether the holder's Job run is alive (ADR 0036).
+HOLDER_LIVENESS_SECONDS = 30.0
+END_STOPPED_HOLDER_TIMEOUT = 30
 
 
-def _ended_run(run_uid: str, deadline: float) -> TableUpdateRun | None:
-    """The run once it has ended, or ``None`` if it is still running at ``deadline``."""
+def _job_run_stopped(job_run_uid: str, logger) -> bool:
+    """Whether the platform says this Job run is over, read with this process's own access.
+
+    ``False`` when the platform refuses the read or does not answer: a holder this
+    process may not judge is waited for (ADR 0036).
+    """
+    from metatables.updaters.job_mode import _job_run_active
+
+    try:
+        return not _job_run_active(job_run_uid)
+    except Exception as error:
+        logger.info(f"Job run {job_run_uid} of the holding run could not be read ({type(error).__name__}); waiting.")
+        return False
+
+
+def _ended_run(run_uid: str, deadline: float, end_stopped=None, logger=None) -> tuple[TableUpdateRun | None, bool]:
+    """The run once it has ended, or ``None`` if it is still running at ``deadline``.
+
+    The second value says this process ended it: its Job run had stopped without
+    reporting the run's end, so ``end_stopped`` ended it as failed (ADR 0036).
+    """
     delay = 1.0
+    liveness_read = None
     while True:
         run = TableUpdateRun.get(pk=run_uid)
         if run.update_time_end is not None:
-            return run
+            return run, False
+        job_run_uid = (getattr(run, "log_capture", None) or {}).get("job_run_uid") if end_stopped else None
+        if job_run_uid and (liveness_read is None or time.monotonic() - liveness_read >= HOLDER_LIVENESS_SECONDS):
+            liveness_read = time.monotonic()
+            if _job_run_stopped(job_run_uid, logger):
+                # The holder may have reported its end between the two reads.
+                run = TableUpdateRun.get(pk=run_uid)
+                if run.update_time_end is not None:
+                    return run, False
+                try:
+                    end_stopped(run_uid)
+                except Exception as error:
+                    # Another waiting run may have ended it first; the next read tells.
+                    logger.info(f"Run {run_uid} could not be ended ({type(error).__name__}); reading it again.")
+                else:
+                    return TableUpdateRun.get(pk=run_uid), True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return None
+            return None, False
         time.sleep(min(delay, remaining))
         delay = min(delay * 2, 15.0)
 
 
-def _start_when_free(start, subject: str, logger, error_class: type[Exception]):
+def _start_when_free(start, subject: str, logger, error_class: type[Exception], end_stopped=None):
     """``start()``, waiting while another run holds the update (MetaTables #148, #153).
 
     When the holding run succeeds the update is started again; when it failed, or is
-    still running after ``DEPENDENCY_WAIT_SECONDS``, ``error_class`` names it.
+    still running after ``DEPENDENCY_WAIT_SECONDS``, ``error_class`` names it. A holder
+    whose Job run stopped without reporting its end is ended by ``end_stopped`` and the
+    update is started again (ADR 0036).
     """
     deadline = time.monotonic() + DEPENDENCY_WAIT_SECONDS
     while True:
@@ -133,13 +173,18 @@ def _start_when_free(start, subject: str, logger, error_class: type[Exception]):
             if active.run_uid is None:
                 raise
             logger.info(f"{subject} is being updated by run {active.run_uid}; waiting for it.")
-            holder = _ended_run(active.run_uid, deadline)
+            holder, stopped = _ended_run(active.run_uid, deadline, end_stopped, logger)
             if holder is None:
                 raise error_class(
                     f"{subject} was still being updated by run {active.run_uid} "
                     f"after waiting {DEPENDENCY_WAIT_SECONDS} s."
                 ) from active
-            if holder.error_on_update:
+            if stopped:
+                logger.warning(
+                    f"{subject} was held by run {active.run_uid}, whose Job run stopped without "
+                    "reporting its end. That run is ended as failed; starting the update."
+                )
+            elif holder.error_on_update:
                 raise error_class(
                     f"{subject} failed in run {active.run_uid}, which another process ran."
                 ) from active
@@ -723,13 +768,23 @@ class UpdateRunner:
         the node, this run waits for that run to end and then starts the node again:
         its data is then current, this run's graph records it, and a frame a head was
         given is still written.
+
+        A holder whose Job run stopped without reporting its end never ends by itself.
+        This run asks the platform about that Job run with its own access, ends such a
+        holder as failed and starts the node (ADR 0036).
         """
+        def end_stopped(run_uid: str) -> None:
+            node.updater.table_update.set_end_of_execution(
+                table_update_run_uid=run_uid, error_on_update=True, reason="process_stopped",
+                threaded_request=False, timeout=END_STOPPED_HOLDER_TIMEOUT)
+
         if uid in self._heads:
             return _start_when_free(
                 lambda: node._start_update(override_update_stats=self.override_update_stats),
-                f"Update {node.updater.update_hash}", self.logger, UpdateHeldError,
+                f"Update {node.updater.update_hash}", self.logger, UpdateHeldError, end_stopped,
             )
-        return _start_when_free(node._start_update, f"Dependency {uid}", self.logger, DependencyUpdateError)
+        return _start_when_free(
+            node._start_update, f"Dependency {uid}", self.logger, DependencyUpdateError, end_stopped)
 
     def _refresh_dependency_statistics(self, updater: TimeIndexTableUpdater, ran: set[str]) -> None:
         """Give each dependency its table's current statistics before ``updater`` runs.

@@ -114,7 +114,21 @@ except UpdatersFailedError as failure:
   eviction), the run raises `SystemExit`, ends the producer it started as failed and
   exits. Never catch `SystemExit` or `BaseException` around a run or inside
   `update()`, and do not start the Job's script under a shell command: the shell does
-  not pass the signal on, and the producer stays held for every later run.
+  not pass the signal on, and the run cannot report its end.
+- A run that is killed without reporting (memory exhaustion, a lost node) leaves its
+  producer held. The next run that needs the producer frees it: while it waits, it
+  asks the platform whether the holder's Job run is alive, ends a holder whose Job run
+  is over as failed, and starts. A message "was held by run ..., whose Job run stopped
+  without reporting its end" in the logs is that, not an error to fix.
+  - A holder of the same Job needs nothing declared: the platform lets a Job's
+    workload read its own Job's runs.
+  - A holder of another Job of the same repository is ended only if the workflow file
+    gives the waiting Job `viewer` on that Job. Declare it when two Jobs of the
+    repository run the same producer.
+  - A holder of another application's Job is not ended from here. Wait for that
+    application's next run, and never ask it for access to its Job.
+  - A run with no Job run, from a laptop or a release, is ended by a person. See
+    "A run whose process stopped without reporting" in the run history docs.
 - One run holds at most 500 graph nodes, counting producers and tables. Split a
   larger set into several calls.
 

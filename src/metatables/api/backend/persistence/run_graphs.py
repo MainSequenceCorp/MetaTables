@@ -250,8 +250,13 @@ def _settle(invocation, states, now):
     invocation.failed = any(states[head]["state"] not in SUCCESS for head in snapshot["head_ids"])
 
 
-def finish_node(session, run, error, close=False):
-    """Record the end of a node's execution; ``close`` also ends its invocation."""
+def finish_node(session, run, error, close=False, reason=None):
+    """Record the end of a node's execution; ``close`` also ends its invocation.
+
+    ``reason`` is ``process_stopped`` when another process ends the run because its own
+    stopped without reporting (ADR 0036). That also ends the invocation when the process
+    that stopped is the one that ran it: nothing is left to run its other nodes.
+    """
     if run.invocation_uid is None or run.ended_at is not None:
         return
     invocation = session.get(UpdateInvocation, run.invocation_uid)
@@ -262,7 +267,11 @@ def finish_node(session, run, error, close=False):
     _require(node is not None and node["run_uid"] == str(run.uid), "Run membership differs")
     now = utc_now().isoformat()
     node.update(state="failed" if error else "succeeded", ended_at=now,
-                reason="calculation_failed" if error else None)
+                reason=(reason or "calculation_failed") if error else None)
+    if reason == "process_stopped":
+        stopped = (run.log_capture or {}).get("job_run_uid")
+        ran_the_invocation = stopped is not None and str(invocation.job_run_uid) == str(stopped)
+        close = ran_the_invocation and not any(value["state"] == "running" for value in states.values())
     if error:
         # Everything downstream of a failed node is blocked at once, not at the close.
         for name in _ordered_nodes(states, invocation.snapshot["edges"]):

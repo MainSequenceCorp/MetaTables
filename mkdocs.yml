@@ -73,6 +73,7 @@ nav:
           - "0030: Package layout and one public import path": adr/client/0030-package-layout-and-public-imports.md
           - "0032: Updater nodes run in parallel as Job runs": adr/client/0032-updater-nodes-run-as-job-runs.md
           - "0033: API calls join the caller's trace": adr/client/0033-api-calls-join-the-callers-trace.md
+          - "0036: A waiting run ends a stopped holder": adr/client/0036-a-waiting-run-ends-a-holder-whose-job-run-stopped.md
       - API:
           - "0001: Unified API storage": adr/api/0001-unified-api-storage-and-local-sqlite.md
           - "0002: Administration and table ownership": adr/api/0002-application-administration-and-table-ownership.md

@@ -71,7 +71,7 @@ filters history to the same producer.
 | Not run | The invocation ended before reaching this node. |
 
 An unfinished invocation does not prove that its Python process is still running.
-No heartbeat, automatic failure detector or scheduler is introduced. Failures
+No heartbeat or scheduler is introduced. Failures
 before admission do not have an execution graph. An empty successful update is
 still success; it does not automatically mean the executor reported a skip.
 
@@ -80,12 +80,44 @@ with SIGTERM and kills it 30 seconds later, for a cancel, the Job's maximum runt
 and a node eviction alike. For the time of a run the runner handles that signal in
 the main thread: the node it started ends as **Failed**, everything downstream is
 **Blocked**, the invocation is closed, no further node starts, and the process exits
-with status 143. A process that gets no such signal, or cannot use it, still leaves
-its run **Started · unfinished** and its update held, so every later run of that
-update waits and then fails: memory exhaustion, a lost node, an end that takes
-longer than the 30 seconds, a calculation that does not return to Python in time,
-and a Job whose command runs the script under a shell that does not pass the signal
-on ([MetaTables#175](https://github.com/mainsequence-projects/MetaTables/issues/175)).
+with status 143. A process that gets no such signal, or cannot use it, leaves its
+run **Started · unfinished** and its update held: memory exhaustion, a lost node, an
+end that takes longer than the 30 seconds, a calculation that does not return to
+Python in time, and a Job whose command runs the script under a shell that does not
+pass the signal on.
+
+### A run whose process stopped without reporting
+
+The next run that needs the held update ends such a run
+([ADR 0036](../adr/client/0036-a-waiting-run-ends-a-holder-whose-job-run-stopped.md)).
+While it waits, it asks the platform every 30 seconds, with its own access, whether
+the holder's Job run is alive. When the Job run is over and the holder has no end, the
+waiting run ends it as **Failed** with the reason `process_stopped` and starts the
+update itself. The API asks the platform nothing.
+
+| Holder | What the waiting run does |
+| --- | --- |
+| A run of the same Job | Ends it. A Job's workload reads its own Job's runs with nothing declared |
+| A run of another Job of the same repository | Ends it if the workflow file gives the waiting Job `viewer` on that Job. Otherwise waits |
+| A run of another application's Job | Waits. That application's own next run ends it |
+| A run with no Job run, from a laptop or a release | Waits. A person ends it |
+
+A wait that cannot judge its holder ends after 30 minutes with "was still being
+updated by run … after waiting 1800 s", as before. To end a stuck run by hand, someone
+with `tables.operate_updaters` on the table calls, from Python:
+
+```python
+from metatables import TimeIndexTableUpdate
+
+update = TimeIndexTableUpdate.get(uid="<update uid>")
+update.set_end_of_execution(
+    table_update_run_uid="<run uid>", error_on_update=True, reason="process_stopped",
+    threaded_request=False,
+)
+```
+
+Do this only for a run whose process is gone. A live run that is ended this way keeps
+calculating, and another run can start the same update beside it.
 
 Every node starts only after its dependencies complete, the heads last. A failed
 node blocks everything downstream of it at once, so a blocked head has no attempt.

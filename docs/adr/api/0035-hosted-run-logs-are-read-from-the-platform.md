@@ -4,8 +4,9 @@ Status: Accepted (2026-11-29).
 
 Implementation status: released in 0.1.91 (API, Python client) and in the Admin. The
 Python client's hosted read ran against the development Environment on 2026-11-29. The
-Admin's read does not work inside Command Center yet: the host does not serve the Job
-run log route to embedded sites (Command Center issue 91).
+Admin's read needs the host to serve the Job run log route to embedded sites. The host
+gained it on its development branch on 2026-11-30 (Command Center issue 91). No hosted
+read has been watched in the Admin.
 
 Owner: MetaTables API. The client and the Admin change with it.
 
@@ -94,21 +95,21 @@ assertion only on the User and Team directory reads; a Job run read refuses it.
 - **Ending a run whose process stopped**
   ([MetaTables#175](https://github.com/mainsequence-projects/MetaTables/issues/175),
   part 2). The API cannot ask the platform whether an application's Job run is alive.
-  Whoever can, the application's own waiting process, would have to. That is a
-  separate decision.
+  The run that waits for the update can, and does:
+  [ADR 0036](../client/0036-a-waiting-run-ends-a-holder-whose-job-run-stopped.md).
 - **The API's own spans.** The database time of a request is in the logs of the API's
   own release. The API reading its own release is not access to an application, but it
   is not decided or tested.
 - **Telemetry in the invocation timeline.** It builds on the reads of this ADR.
 
-## Open: the host does not serve the route
+## The host serves the route since 2026-11-30
 
-Read from the host's code on 2026-11-30: its list of platform routes for embedded sites
-holds only the routes of Command Center's own chat, and `GET
-/api/v1/job-runs/{uid}/logs/` is not one of them. The host answers `not_allowed`, and
-the Admin then says that Command Center does not serve Job run logs to it. Command
-Center issue 91 asks for the route. Until the host has it, the Python client reads
-hosted logs and the embedded Admin does not.
+The host's list of platform routes for embedded sites held only the routes of Command
+Center's own chat. It answered `not_allowed` for `GET /api/v1/job-runs/{uid}/logs/`,
+and the Admin then said that Command Center does not serve Job run logs to it. Command
+Center issue 91 asked for the route, and the host's development branch has it since
+2026-11-30 (read from its code on 2026-12-01). A host released before that still
+refuses it.
 
 ## Not verified
 
