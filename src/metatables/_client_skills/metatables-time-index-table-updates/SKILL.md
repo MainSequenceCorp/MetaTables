@@ -114,7 +114,26 @@ except UpdatersFailedError as failure:
   eviction), the run raises `SystemExit`, ends the producer it started as failed and
   exits. Never catch `SystemExit` or `BaseException` around a run or inside
   `update()`, and do not start the Job's script under a shell command: the shell does
-  not pass the signal on, and the producer stays held for every later run.
+  not pass the signal on, and the run cannot report its end.
+- A run that is killed without reporting (memory exhaustion, a lost node) leaves its
+  producer held. The next run that needs the producer frees it: while it waits, it
+  asks the platform whether the holder's Job run is alive, ends a holder whose Job run
+  is over as failed, and starts. A message "was held by run ..., whose Job run stopped
+  without reporting its end" in the logs is that, not an error to fix.
+  - A holder of the same Job needs nothing declared: the platform lets a Job's
+    workload read its own Job's runs.
+  - A holder of another Job of the same repository is ended only if the workflow file
+    gives the waiting Job `viewer` on that Job. Declare it when two Jobs of the
+    repository run the same producer.
+  - A holder of another application's Job is not ended from here. Wait for that
+    application's next run, and never ask it for access to its Job.
+  - A holder with no Job run, from a laptop or a release, is not waited for. The run
+    fails at once with "is held by run ..., which has no Job run". If that run is
+    alive, run again when it has ended. If its process is gone, a person with editor
+    or owner on the producer's table ends it: **End as failed** on the run in the
+    MetaTables Admin, or `set_end_of_execution(table_update_run_uid=..., error_on_update=True,
+    reason="process_stopped", threaded_request=False)` on its `TimeIndexTableUpdate`.
+    Only for a run whose process is gone.
 - One run holds at most 500 graph nodes, counting producers and tables. Split a
   larger set into several calls.
 
@@ -216,6 +235,13 @@ class RiskModel(TimeIndexTableUpdater):
   fails that producer; it is not found before the run.
 - A sized run needs `policy: sized_runner` on the node Job. With `runner` the error
   names the policy to declare.
+
+Cancelling the orchestrator's Job run ends the whole run: it stops the node Job runs it
+started, ends their producers as failed and closes the invocation. To stop a Job-mode
+run, cancel the orchestrator, not each node. An orchestrator that stops for another
+reason (maximum runtime, eviction, memory) leaves its started nodes to finish and the
+invocation unfinished; end it with `TableUpdateRun.close_invocation(invocation_uid)`
+once no producer is running.
 
 When a Job-mode run is refused, the error names what to fix: the producer and the
 argument that does not rebuild, the missing or duplicate node Job, the image that is not

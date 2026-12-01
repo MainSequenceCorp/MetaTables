@@ -88,7 +88,15 @@ updater it started as failed, closes its invocation and exits. Do not catch
 `SystemExit` or `BaseException` around a run or inside `update()`, and keep any
 cleanup short: the platform kills the process 30 seconds after the signal. A SIGTERM
 handler the application installed itself is put back when the run ends and is then
-called. See [run history](../operations/run-history.md) for what this does not cover.
+called.
+
+A process that is killed without the signal reports nothing, and its updater stays
+held. The next run that needs that updater notices: while it waits, it asks the
+platform whether the holder's Job run is alive, ends a holder whose Job run is over as
+failed, and starts. Nothing has to be declared for a holder of the same Job. A holder
+with no Job run, from a laptop or a release, is not waited for: the run fails at once
+and names it. See
+[A run whose process stopped without reporting](../operations/run-history.md#a-run-whose-process-stopped-without-reporting).
 
 On a hosted runtime, `run(node_job="...")` and `run_updaters([...], node_job="...")`
 execute every updater in its own run of one Main Sequence Job, so independent updaters

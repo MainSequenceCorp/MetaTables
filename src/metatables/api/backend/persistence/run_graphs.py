@@ -250,8 +250,14 @@ def _settle(invocation, states, now):
     invocation.failed = any(states[head]["state"] not in SUCCESS for head in snapshot["head_ids"])
 
 
-def finish_node(session, run, error, close=False):
-    """Record the end of a node's execution; ``close`` also ends its invocation."""
+def finish_node(session, run, error, close=False, reason=None):
+    """Record the end of a node's execution; ``close`` also ends its invocation.
+
+    ``reason`` is ``process_stopped`` when someone else ends the run because its own
+    process stopped without reporting (ADR 0036). That also ends an invocation that
+    ran in that process: nothing is left to run its other nodes. In Job mode another
+    process, the orchestrator, runs the invocation and settles it (ADR 0032).
+    """
     if run.invocation_uid is None or run.ended_at is not None:
         return
     invocation = session.get(UpdateInvocation, run.invocation_uid)
@@ -262,7 +268,10 @@ def finish_node(session, run, error, close=False):
     _require(node is not None and node["run_uid"] == str(run.uid), "Run membership differs")
     now = utc_now().isoformat()
     node.update(state="failed" if error else "succeeded", ended_at=now,
-                reason="calculation_failed" if error else None)
+                reason=(reason or "calculation_failed") if error else None)
+    if reason == "process_stopped":
+        in_process = invocation.node_runner_user_uid is None
+        close = in_process and not any(value["state"] == "running" for value in states.values())
     if error:
         # Everything downstream of a failed node is blocked at once, not at the close.
         for name in _ordered_nodes(states, invocation.snapshot["edges"]):

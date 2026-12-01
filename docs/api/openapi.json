@@ -955,6 +955,18 @@
             ],
             "title": "Log Capture Status"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "const": "process_stopped",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "table_update_run_uid": {
             "format": "uuid",
             "title": "Table Update Run Uid",

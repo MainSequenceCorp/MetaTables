@@ -62,7 +62,7 @@ ms-markets had the same gap
    platform itself and fails at once while the API redeploys, which would undo #108.
    The span and its line are the same either way.
 
-`dependency_call` arrived in `mainsequence` 9.0.44; the package requires 9.0.47 for other
+`dependency_call` arrived in `mainsequence` 9.0.44; the package requires 9.0.49 for other
 reasons ([Publishing](../../contributing/releasing.md)).
 
 **Amendment 2026-11-28.** SDK 9.0.46 removed the reason in point 5

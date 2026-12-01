@@ -241,7 +241,8 @@ class UpdateRepository:
         return run
 
     def finish_execution(
-        self, *, update_uid: UUID, run_uid: UUID, error_on_update: bool, close_invocation: bool = False
+        self, *, update_uid: UUID, run_uid: UUID, error_on_update: bool, close_invocation: bool = False,
+        reason: str | None = None,
     ) -> UpdateRun:
         """End the run, locking its row, its invocation's and the update's details, in that order.
 
@@ -249,6 +250,8 @@ class UpdateRepository:
         other in a circle; nodes of one invocation that end at the same time update its
         node states one after another (ADR 0032, MetaTables #167).
         """
+        if reason is not None and not error_on_update:
+            raise CatalogInvariantError("A run ended for a reason is a failed run")
         update = self.session.get(UpdateNode, update_uid)
         if update is None:
             raise CatalogInvariantError("Update node does not exist")
@@ -271,7 +274,7 @@ class UpdateRepository:
         if not details.active_update:
             raise CatalogInvariantError("Run is not the active execution of this update")
         from metatables.api.backend.persistence.run_graphs import finish_node
-        finish_node(self.session, run, error_on_update, close_invocation)
+        finish_node(self.session, run, error_on_update, close_invocation, reason)
         ended_at = utc_now()
         run.ended_at = ended_at
         run.error_on_update = error_on_update

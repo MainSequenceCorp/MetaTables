@@ -90,6 +90,8 @@ class FinishExecutionRequest(BaseModel):
     error_on_update: bool
     # Set on the end of the last node that will run: it also ends the invocation.
     close_invocation: bool = False
+    # Why another process ends this run: its own process stopped without reporting (ADR 0036).
+    reason: Literal["process_stopped"] | None = None
 
 
 def _run_payload(run: UpdateRun) -> dict:
@@ -250,6 +252,7 @@ def finish_execution(
             run_uid=payload.table_update_run_uid,
             error_on_update=payload.error_on_update,
             close_invocation=payload.close_invocation,
+            reason=payload.reason,
         )
         if payload.log_capture_status is not None and run.log_capture:
             run.log_capture = {**run.log_capture, "status": payload.log_capture_status}

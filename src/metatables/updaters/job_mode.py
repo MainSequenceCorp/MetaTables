@@ -11,14 +11,17 @@ class is declared with a ``class`` statement at the top level of a module (issue
 
 The two never talk to each other. A node reports its start and its end to the API, and
 the orchestrator reads the invocation's graph. The Job run's state answers one question
-only: is the container still alive?
+only: is the container still alive? An orchestrator that a person cancels stops the
+node Job runs it started, so the run ends together.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextvars
 import importlib
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -44,6 +47,15 @@ POLL_SECONDS = 5.0
 LIVENESS_SECONDS = 30.0
 REQUEST_TIMEOUT = 60
 ACTIVE_JOB_RUN_STATUSES = frozenset({"PENDING", "QUEUED", "RUNNING"})
+# A cancelled orchestrator stops its node Job runs (ADR 0032, section 8). The platform
+# kills the process 30 seconds after the signal, so every request of the stop is short
+# and the node Job runs are stopped at the same time.
+STOP_REQUEST_TIMEOUT = 8
+STOP_WORKERS = 16
+# The platform records a cancel right after it asks the cluster to stop the run, so the
+# signal can reach the process first: the run reads its own status this many times.
+OWN_STATUS_READS = 3
+OWN_STATUS_READ_SECONDS = 1.0
 SUCCESS = frozenset({"succeeded", "skipped"})
 # Keys of a saved configuration that are not constructor arguments.
 _NOT_ARGUMENTS = frozenset({"table_updater_class_import_path", "configuration_schema_version", "hash_namespace"})
@@ -393,11 +405,42 @@ def _synchronize_saved_configuration(updater: TimeIndexTableUpdater) -> None:
         table_update.build_configuration = dict(local)
 
 
-def _job_run_active(job_run_uid: str) -> bool:
+def _job_run_status(job_run_uid: str, timeout: int = REQUEST_TIMEOUT) -> str:
     from mainsequence.client.models_helpers import JobRun
 
-    status = JobRun.get_by_uid(job_run_uid, timeout=REQUEST_TIMEOUT).status
-    return str(status or "").upper() in ACTIVE_JOB_RUN_STATUSES
+    return str(JobRun.get_by_uid(job_run_uid, timeout=timeout).status or "").upper()
+
+
+def _job_run_active(job_run_uid: str) -> bool:
+    return _job_run_status(job_run_uid) in ACTIVE_JOB_RUN_STATUSES
+
+
+def _abort_job_run(job_run_uid: str) -> None:
+    """Stop a Job run. A run that already finished keeps its status and raises nothing."""
+    from mainsequence.client.models_helpers import JobRun
+
+    JobRun.abort_by_uid(job_run_uid, timeout=STOP_REQUEST_TIMEOUT)
+
+
+def _cancelled(logger) -> bool:
+    """Whether a person cancelled the Job run this process is.
+
+    The platform records ``ABORTED`` for a cancel only. A run it stops for its maximum
+    runtime, or a node the cluster evicts, keeps another status.
+    """
+    own = platform_job_reference()
+    if own is None:
+        return False
+    for attempt in range(OWN_STATUS_READS):
+        if attempt:
+            time.sleep(OWN_STATUS_READ_SECONDS)
+        try:
+            if _job_run_status(own, STOP_REQUEST_TIMEOUT) == "ABORTED":
+                return True
+        except Exception as error:
+            logger.info(f"This run's own Job run {own} could not be read ({type(error).__name__}).")
+            return False
+    return False
 
 
 def _start_refusal(name: str, node_job: str, error: Exception) -> NodeJobRunError:
@@ -462,40 +505,88 @@ def execute_in_jobs(runner: UpdateRunner) -> list[UpdaterOutcome]:
             fail(uid, NodeJobRunError(
                 f"Job run {launched[uid]} of {label(uid)} ended before the node reported its end."))
 
-    while True:
-        current = states()
-        for uid in sorted(launched.keys() - ended):
-            settle(uid, current[uid], container_ended=False)
-            if uid in ended or time.monotonic() - liveness_read[uid] < LIVENESS_SECONDS:
-                continue
-            liveness_read[uid] = time.monotonic()
-            if not _job_run_active(launched[uid]):
-                # The node may have reported its end between the two reads.
-                settle(uid, states()[uid], container_ended=True)
-        for uid in runner._order:
-            if uid in launched or uid in errors or not runner._runs(uid, lost):
-                continue
-            if not runner._upstream[uid] <= succeeded:
-                continue
-            if runner.max_parallel_nodes != -1 and len(launched.keys() - ended) >= runner.max_parallel_nodes:
+    def stop_nodes() -> None:
+        """Stop the node Job runs still going and end their nodes, so the invocation can close."""
+        going = sorted(launched.keys() - ended)
+        if not going:
+            return
+
+        def together(request, uids: list[str]) -> dict[str, BaseException | None]:
+            """``request(uid)`` for every uid at the same time; the error of each, or ``None``."""
+            def attempt(uid: str) -> BaseException | None:
+                try:
+                    request(uid)
+                except Exception as error:
+                    return error
+                return None
+
+            # Each thread reads the API endpoint and the log context of this one.
+            futures = {uid: pool.submit(contextvars.copy_context().run, attempt, uid) for uid in uids}
+            return {uid: future.result() for uid, future in futures.items()}
+
+        with ThreadPoolExecutor(max_workers=min(len(going), STOP_WORKERS)) as pool:
+            refused = together(lambda uid: _abort_job_run(launched[uid]), going)
+            # Read after the stops: a node that started meanwhile is running here.
+            current = states()
+            unended = [uid for uid in going if refused[uid] is None and current[uid]["state"] == "running"]
+            failed = together(lambda uid: producers[uid].table_update.set_end_of_execution(
+                table_update_run_uid=current[uid]["run_uid"], error_on_update=True, reason="process_stopped",
+                threaded_request=False, timeout=STOP_REQUEST_TIMEOUT), unended)
+        for uid in going:
+            if refused[uid] is not None:
+                runner.logger.error(
+                    f"Job run {launched[uid]} of {label(uid)} could not be stopped "
+                    f"({type(refused[uid]).__name__}: {refused[uid]}); it keeps running.")
+            elif failed.get(uid) is not None:
+                runner.logger.error(f"{label(uid)} could not be ended ({type(failed[uid]).__name__}: {failed[uid]}).")
+            else:
+                runner.logger.warning(f"Stopped Job run {launched[uid]} of {label(uid)}.")
+
+    try:
+        while True:
+            current = states()
+            for uid in sorted(launched.keys() - ended):
+                settle(uid, current[uid], container_ended=False)
+                if uid in ended or time.monotonic() - liveness_read[uid] < LIVENESS_SECONDS:
+                    continue
+                liveness_read[uid] = time.monotonic()
+                if not _job_run_active(launched[uid]):
+                    # The node may have reported its end between the two reads.
+                    settle(uid, states()[uid], container_ended=True)
+            for uid in runner._order:
+                if uid in launched or uid in errors or not runner._runs(uid, lost):
+                    continue
+                if not runner._upstream[uid] <= succeeded:
+                    continue
+                if runner.max_parallel_nodes != -1 and len(launched.keys() - ended) >= runner.max_parallel_nodes:
+                    break
+                command_args = [
+                    "--update-uid", uid, "--invocation-uid", invocation_uid,
+                    "--execution-uid", runner.execution_uid, "--output-table", arguments[uid]["output_table"],
+                ]
+                for table_uid, path in sorted(arguments[uid]["argument_tables"].items()):
+                    command_args += ["--argument-table", f"{table_uid}={path}"]
+                try:
+                    started = job.run_job(timeout=REQUEST_TIMEOUT, command_args=command_args, **resources[uid])
+                except Exception as error:
+                    fail(uid, _start_refusal(label(uid), runner.node_job, error))
+                    continue
+                launched[uid] = str(started["job_run_uid"])
+                liveness_read[uid] = time.monotonic()
+                runner.logger.info(f"Started {label(uid)} in Job run {launched[uid]}.")
+            if not launched.keys() - ended:
                 break
-            command_args = [
-                "--update-uid", uid, "--invocation-uid", invocation_uid,
-                "--execution-uid", runner.execution_uid, "--output-table", arguments[uid]["output_table"],
-            ]
-            for table_uid, path in sorted(arguments[uid]["argument_tables"].items()):
-                command_args += ["--argument-table", f"{table_uid}={path}"]
-            try:
-                started = job.run_job(timeout=REQUEST_TIMEOUT, command_args=command_args, **resources[uid])
-            except Exception as error:
-                fail(uid, _start_refusal(label(uid), runner.node_job, error))
-                continue
-            launched[uid] = str(started["job_run_uid"])
-            liveness_read[uid] = time.monotonic()
-            runner.logger.info(f"Started {label(uid)} in Job run {launched[uid]}.")
-        if not launched.keys() - ended:
-            break
-        time.sleep(POLL_SECONDS)
+            time.sleep(POLL_SECONDS)
+    except SystemExit:
+        # The platform is stopping this process. When a person cancelled it, the run ends
+        # together: its node Job runs are stopped too, and the caller closes the invocation.
+        try:
+            if _cancelled(runner.logger):
+                runner.logger.warning("This Job run was cancelled; stopping the node Job runs it started.")
+                stop_nodes()
+        except Exception:
+            runner.logger.exception("The node Job runs of the cancelled run could not be stopped.")
+        raise
 
     runner._close_invocation_if_open()
     results = dict.fromkeys(succeeded)

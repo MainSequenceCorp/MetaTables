@@ -534,6 +534,22 @@ hold the roles that branch's migrations declare (ADR 0029).
 - **The orchestrator stops** before the run ends. The Job runs already started finish
   their nodes, nothing more is started, and the invocation stays unfinished. Its
   starter closes it with the existing close request once no node is running.
+- **A person cancels the orchestrator** (amended 2026-12-01,
+  [MetaTables#175](https://github.com/mainsequence-projects/MetaTables/issues/175)).
+  The run then ends together. The platform records `ABORTED` for a cancel only, so when
+  the stop signal arrives the orchestrator reads its own Job run. If it is `ABORTED`,
+  the orchestrator stops every node Job run still going with the SDK's
+  `JobRun.abort_by_uid`, ends the nodes that were running as failed with the reason
+  `process_stopped`, and closes the invocation.
+    - It needs nothing new. Stopping a run takes `jobs.abort` on the node Job, which
+      `runner` and `sized_runner` include, and a Job's workload reads its own Job run.
+    - A stop for the maximum runtime, or an eviction, is not a cancel: the nodes are
+      left to finish, as above.
+    - The platform kills the orchestrator 30 seconds after the signal. The node Job
+      runs are stopped at the same time, and each request has 8 seconds.
+    - A node Job run that could not be stopped keeps its node, and the invocation
+      stays unfinished for it.
+    - It needs `mainsequence` 9.0.49, the first SDK with the call.
 - **Another process holds a node's update.** The entry point waits for it, as a
   dependency does today (#148).
 
@@ -712,6 +728,7 @@ stand-in whose Job runs execute the node entry point in the test process) and
 | An updater and a table reference in a typed field of the updater's config and of a model nested in it: the check passes, the node rebuilds the same updater, and the class of a held updater's table is sent | Ran |
 | The saved configuration is rewritten only when it differs from the live one | Ran |
 | A Job run that ends before its node started, and one killed during the calculation | Ran |
+| A cancelled orchestrator stops its node Job run, ends its node and closes the invocation; one stopped for another reason, or with no Job run of its own, leaves its node running; a node Job run that cannot be stopped keeps its node | Ran with the stand-in. No hosted orchestrator was cancelled |
 | A node start from a user that is neither the starter nor the named one | Ran on the API |
 | Two executions that overlap in time | Not run: the stand-in's Job runs end before the next one starts |
 | Every node's execution carries the uid of a node Job run | Not run: a local API records no Job run uid |

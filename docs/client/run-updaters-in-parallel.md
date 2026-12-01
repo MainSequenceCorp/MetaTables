@@ -102,9 +102,15 @@ updater. A node's Job run that the platform stops (a cancel, its maximum runtime
 node eviction) reports its updater as failed itself before it exits. A failed updater
 stops only the heads that need it, as in-process.
 
-If the orchestrator stops before the run ends, the Job runs it started finish their
-updaters, nothing more starts, and the invocation stays unfinished. Its starter ends it
-with `TableUpdateRun.close_invocation(invocation_uid)` once no updater is running.
+When a person cancels the orchestrator's Job run, the whole run ends: the orchestrator
+stops the Job runs it started, ends their updaters as failed and closes the invocation.
+It needs nothing declared beyond the `runner` or `sized_runner` it already has on the
+node Job.
+
+If the orchestrator stops for another reason before the run ends (its maximum runtime,
+a node eviction, memory exhaustion), the Job runs it started finish their updaters,
+nothing more starts, and the invocation stays unfinished. Its starter ends it with
+`TableUpdateRun.close_invocation(invocation_uid)` once no updater is running.
 
 A Job-mode call returns no frame: `updater.run(node_job=...)` returns `(False, None)`,
 and an `UpdaterOutcome` has no `result`. Read the table instead.

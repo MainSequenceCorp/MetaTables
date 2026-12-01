@@ -134,7 +134,7 @@ linkify-it-py==2.2.0
     # via markdown-it-py
 loguru==0.7.3
     # via fastembed
-mainsequence==9.0.47
+mainsequence==9.0.49
     # via mainsequence-metatable
 mako==1.4.3
     # via alembic
