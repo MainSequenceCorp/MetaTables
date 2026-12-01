@@ -53,8 +53,8 @@ provide ordinary `Secret.get_by_uid`, independent Git source context,
 `CallerAssertionVerifier.from_environment`, and the FastAPI request identity:
 `mainsequence.server.fastapi.install_request_identity` and `User.get_logged_user`.
 
-The next MetaTables stable release is `0.1.92`; its supported SDK range is
-`mainsequence>=9.0.49,<10`. Development builds use `0.1.92.devN`.
+The next MetaTables stable release is `0.1.93`; its supported SDK range is
+`mainsequence>=9.0.49,<10`. Development builds use `0.1.93.devN`.
 0.1.21 is the first release whose hosted API installs the SDK request identity.
 Since 2026-09-28 the platform's FastAPI launcher refuses an app without it, so a new
 hosted API revision needs 0.1.21
