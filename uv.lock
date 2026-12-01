@@ -820,7 +820,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.48"
+version = "9.0.49"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -843,9 +843,9 @@ dependencies = [
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/99/d5/7508457da7b55189b449c77985aa7179e716a02ae4cd894c80ae04e13aa9/mainsequence-9.0.48.tar.gz", hash = "sha256:c08df7491ea60636930b3ebb8433f122266a8e84eb3c3e5324d2ee54510a50c4", size = 456935, upload-time = "2026-12-01T06:17:59.852Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/95/cd75091c58a3005d7fb0b9ab8088b35db596dbb4de8c7427fffdaf5acb37/mainsequence-9.0.49.tar.gz", hash = "sha256:1dd2eb92c6e17f2147ee73ccfacc9b9d4de470471447e493d306c4053c154568", size = 458561, upload-time = "2026-12-01T14:20:10.657Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/06/f0/f98079de844c9a648b041091a6dd3a862843958afd3f29f1fb9d5885ad0d/mainsequence-9.0.48-py3-none-any.whl", hash = "sha256:bd23c48e24bb43a2f038b41033633f20f7a24853d6c38e34fb40b744fcf0c99d", size = 357339, upload-time = "2026-12-01T06:17:58.216Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/65/077f28fd96e967d3425a56391da96902a00eaaa479ff395f11327b9e4df9/mainsequence-9.0.49-py3-none-any.whl", hash = "sha256:8c9dbb2532efa10862a75bef35bc905b13c24645485250ef52a0a936b7002ad8", size = 359046, upload-time = "2026-12-01T14:20:08.584Z" },
 ]
 
 [package.optional-dependencies]
@@ -918,7 +918,7 @@ requires-dist = [
     { name = "fastembed", specifier = ">=0.8.1,<0.9" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "keyring", specifier = ">=25,<26" },
-    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.48,<10" },
+    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.49,<10" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==3.0.5" },
     { name = "numpy" },

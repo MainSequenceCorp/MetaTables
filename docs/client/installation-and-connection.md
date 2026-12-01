@@ -11,7 +11,7 @@ require running another service locally.
 Install in your application's Python environment on macOS or Linux:
 
 ```bash
-python -m pip install "mainsequence-metatable==0.1.92" "mainsequence==9.0.48"
+python -m pip install "mainsequence-metatable==0.1.92" "mainsequence==9.0.49"
 mainsequence login
 metatables init --local
 metatables serve --local --admin
@@ -19,11 +19,11 @@ metatables serve --local --admin
 
 Run from an application Git checkout with a commit and an `origin` remote. Python
 3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. The package
-requires published `mainsequence>=9.0.48,<10`; no SDK checkout is needed.
-The next stable release is MetaTables 0.1.92, paired with published SDK 9.0.48.
+requires published `mainsequence>=9.0.49,<10`; no SDK checkout is needed.
+The next stable release is MetaTables 0.1.92, paired with published SDK 9.0.49.
 The pinned command above applies after that stable release is published; before
 then, install the exact `0.1.92.devN` artifact produced by the development publishing
-workflow alongside `mainsequence==9.0.48`. SDK 8 is outside this release's
+workflow alongside `mainsequence==9.0.49`. SDK 8 is outside this release's
 dependency range. MetaTables 0.1.87 and earlier accept SDK 9.0.47, but their API does
 not start with it; install them with `mainsequence<9.0.47`.
 `python -m metatables.contracts.sdk` checks the required SDK interfaces without network
