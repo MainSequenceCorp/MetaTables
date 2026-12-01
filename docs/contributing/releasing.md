@@ -54,7 +54,7 @@ provide ordinary `Secret.get_by_uid`, independent Git source context,
 `mainsequence.server.fastapi.install_request_identity` and `User.get_logged_user`.
 
 The next MetaTables stable release is `0.1.92`; its supported SDK range is
-`mainsequence>=9.0.47,<10`. Development builds use `0.1.92.devN`.
+`mainsequence>=9.0.48,<10`. Development builds use `0.1.92.devN`.
 0.1.21 is the first release whose hosted API installs the SDK request identity.
 Since 2026-09-28 the platform's FastAPI launcher refuses an app without it, so a new
 hosted API revision needs 0.1.21
@@ -66,7 +66,11 @@ SDK 9.0.14 is the first with the User `search` filter, `managed_by_caller`,
 caller and to name workloads
 ([ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md)).
 SDK 9.0.10 is the first whose `User` reads workload User rows.
-The repository requires SDK 9.0.47, the first whose directory reads take `as_caller=True`.
+The repository requires SDK 9.0.48, the first that declares the platform's `own_workload`
+access source. A Job's workload User holds it on its own Job, which is how a waiting run
+reads the Job run of the run that holds its update
+([ADR 0036](../adr/client/0036-a-waiting-run-ends-a-holder-whose-job-run-stopped.md)).
+SDK 9.0.47 is the first whose directory reads take `as_caller=True`.
 It removes `reads_as_caller()`, so a MetaTables API older than 0.1.88 refuses to start with it. SDK 9.0.44 is the first with `dependency_call`, which makes the
 client's API calls spans of the caller's trace
 ([ADR 0033](../adr/client/0033-api-calls-join-the-callers-trace.md)). SDK 9.0.41 is the

@@ -69,7 +69,7 @@ A waiting run needs the platform's read on the holder's Job run.
 
 | Who waits | Whose Job holds the update | Reads it |
 | --- | --- | --- |
-| The next run of the same Job | Its own Job | Yes. The platform gives a Job's workload User `viewer` on its own Job, with nothing declared |
+| The next run of the same Job | Its own Job | Yes. The platform gives a Job's workload User `viewer` on its own Job, with nothing declared. `mainsequence` 9.0.48 is the first SDK that names that access source, `own_workload` |
 | The orchestrator of Job mode | The node Job it started | Yes, with the `runner` or `sized_runner` it declares |
 | A Job of the same repository | Another Job of that repository | Only if the repository's workflow file gives it `viewer` on that Job |
 | A person | Any Job | With `viewer` on the Job or `reader` on its branch |
