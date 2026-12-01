@@ -110,15 +110,15 @@ def _reasons(saved):
     return {node["label"]: node.get("reason") for node in saved["nodes"] if node["kind"] == "update"}
 
 
-def test_ending_a_stopped_run_closes_the_invocation_its_process_ran(graph_app):
+@pytest.mark.parametrize("job_run", [str(uuid4()), None], ids=["job-run", "no-job-run"])
+def test_ending_a_stopped_run_closes_the_invocation_its_process_ran(graph_app, job_run):
     f = graph_app
-    job_run = str(uuid4())
-    shared, _ = start(f, "shared", job_run_uid=job_run)
+    shared, _ = start(f, "shared", **({"job_run_uid": job_run} if job_run else {}))
     # A reason is for a failed run only.
     assert _end_stopped(f, "shared", shared, error_on_update=False).status_code == 409
     assert _end_stopped(f, "shared", shared).status_code == 200
     saved = graph(f, shared)
-    # The process that ran the invocation is the one that stopped: nothing is left to run the rest.
+    # The invocation ran in the process that stopped: nothing is left to run the rest.
     assert saved["outcome"] == "failed"
     assert states(saved) == {"shared": "failed", "first": "blocked", "second": "blocked", "root": "blocked"}
     assert _reasons(saved)["shared"] == "process_stopped"

@@ -52,11 +52,16 @@ platform answers it with its own access.
 
 5. **The API records why.** `set-end-of-execution` takes `reason: process_stopped`,
    only with `error_on_update: true`. The node's reason in the graph is then
-   `process_stopped` and not `calculation_failed`. When the Job run that stopped is
-   the one that ran the invocation, the API also closes the invocation, because
-   nothing is left to run its other nodes. In Job mode the orchestrator runs the
-   invocation in another Job run, so the invocation stays open and the orchestrator
-   settles it.
+   `process_stopped` and not `calculation_failed`. The API also closes the
+   invocation when it ran in the process that stopped, which is every run outside Job
+   mode, because nothing is left to run its other nodes. In Job mode the orchestrator
+   runs the invocation in another process, so the invocation stays open and the
+   orchestrator settles it.
+
+6. **A person can do the same from the Admin.** An unfinished run has an "End as
+   failed" action. It sends the same request with the same reason, for whoever holds
+   editor or owner on the updater's table. This is the way out for a run that no
+   waiting run can judge.
 
 ## Who can judge a holder
 
@@ -77,7 +82,7 @@ A waiting run needs the platform's read on the holder's Job run.
 - The statement in the run history page that no failure is detected automatically no
   longer holds for a run that has a Job run.
 - A run with no Job run, started from a laptop or inside a release, is still ended by
-  a person.
+  a person, from the Admin or from Python.
 - A second run that waits for the same holder finds it ended as failed, and fails as
   it does for any failed holder. Only the run that ended the holder starts at once.
 - The platform is asked at most once every 30 seconds for each wait.
@@ -95,5 +100,6 @@ run stopped, ended as failed with the reason and followed by the start; a live h
 asked about once a period; a holder the platform does not show; a holder with no Job
 run, which costs no platform read; a holder that reported its end between the reads;
 and an end another waiting run made first. For the API: the reason, the invocation
-closed when its own Job run stopped, left open in Job mode, and an ordinary failure
-unchanged.
+closed when it ran in the process that stopped, with or without a Job run, left open
+in Job mode, and an ordinary failure unchanged. The Admin's tests cover the request
+its action sends.

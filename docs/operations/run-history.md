@@ -103,8 +103,16 @@ update itself. The API asks the platform nothing.
 | A run with no Job run, from a laptop or a release | Waits. A person ends it |
 
 A wait that cannot judge its holder ends after 30 minutes with "was still being
-updated by run … after waiting 1800 s", as before. To end a stuck run by hand, someone
-with `tables.operate_updaters` on the table calls, from Python:
+updated by run … after waiting 1800 s", as before. A person then ends the stuck run.
+It takes editor or owner on the updater's table.
+
+In the Admin, open the run under **Runs**. An unfinished run shows **Completion not
+recorded** with an **End as failed** action. After the confirmation the run is
+**Failed** with the reason process stopped, everything downstream of it in the
+invocation is **Blocked**, an invocation that ran in that process is closed, and the
+updater is free.
+
+From Python:
 
 ```python
 from metatables import TimeIndexTableUpdate
