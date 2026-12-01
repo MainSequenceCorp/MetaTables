@@ -127,8 +127,10 @@ except UpdatersFailedError as failure:
     repository run the same producer.
   - A holder of another application's Job is not ended from here. Wait for that
     application's next run, and never ask it for access to its Job.
-  - A run with no Job run, from a laptop or a release, is ended by a person with
-    editor or owner on the producer's table: **End as failed** on the run in the
+  - A holder with no Job run, from a laptop or a release, is not waited for. The run
+    fails at once with "is held by run ..., which has no Job run". If that run is
+    alive, run again when it has ended. If its process is gone, a person with editor
+    or owner on the producer's table ends it: **End as failed** on the run in the
     MetaTables Admin, or `set_end_of_execution(table_update_run_uid=..., error_on_update=True,
     reason="process_stopped", threaded_request=False)` on its `TimeIndexTableUpdate`.
     Only for a run whose process is gone.

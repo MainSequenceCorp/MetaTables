@@ -507,14 +507,22 @@ def test_a_node_another_run_holds_names_that_run_and_is_admitted_after_it(graph_
         assert session.scalar(select(func.count()).select_from(UpdateInvocation)) == before
 
 
+def _holder_state(ended=False, failed=False, job_run_uid="a-job-run"):
+    """What a read of the holding run answers; ``job_run_uid=None`` for a run outside a Job run."""
+    return SimpleNamespace(update_time_end="ended" if ended else None, error_on_update=failed,
+                           log_capture={"mode": "hosted", "job_run_uid": job_run_uid} if job_run_uid else None)
+
+
 def _held_node(monkeypatch, outcomes, head=False):
     """A runner whose node another run holds once, and the holder's polled states (#148, #153)."""
     from metatables.models.base import UpdateExecutionActiveError
-    from metatables.updaters import runner
+    from metatables.updaters import job_mode, runner
 
     holder = str(uuid4())
     polls = iter(outcomes)
     monkeypatch.setattr(runner.TableUpdateRun, "get", classmethod(lambda cls, pk: next(polls)))
+    # The platform says the holder's Job run is alive.
+    monkeypatch.setattr(job_mode, "_job_run_active", lambda job_run_uid: True)
     monkeypatch.setattr(runner.time, "sleep", lambda seconds: None)
     attempts = []
 
@@ -533,8 +541,7 @@ def _held_node(monkeypatch, outcomes, head=False):
 
 @pytest.mark.parametrize("head", [False, True])
 def test_a_node_waits_for_the_run_that_holds_it_then_starts_it(monkeypatch, head):
-    running, ended = (SimpleNamespace(update_time_end=end, error_on_update=False) for end in (None, "ended"))
-    runner, me, node, holder, attempts = _held_node(monkeypatch, [running, ended], head)
+    runner, me, node, holder, attempts = _held_node(monkeypatch, [_holder_state(), _holder_state(ended=True)], head)
     assert runner.UpdateRunner._start_node(me, node, "shared") == (False, None)
     assert len(attempts) == 2
 
@@ -543,16 +550,28 @@ def test_a_node_waits_for_the_run_that_holds_it_then_starts_it(monkeypatch, head
 def test_a_node_fails_naming_a_holder_that_failed_or_outlasted_the_wait(monkeypatch, head, subject):
     from metatables.updaters import runner
     error = runner.UpdateHeldError if head else runner.DependencyUpdateError
-    failed = SimpleNamespace(update_time_end="ended", error_on_update=True)
-    runner, me, node, holder, attempts = _held_node(monkeypatch, [failed], head)
+    runner, me, node, holder, attempts = _held_node(monkeypatch, [_holder_state(ended=True, failed=True)], head)
     with pytest.raises(error, match=f"^{subject} failed in run {holder}"):
         runner.UpdateRunner._start_node(me, node, "shared")
     assert len(attempts) == 1
-    running = SimpleNamespace(update_time_end=None, error_on_update=False)
-    runner, me, node, holder, attempts = _held_node(monkeypatch, [running], head)
+    runner, me, node, holder, attempts = _held_node(monkeypatch, [_holder_state()], head)
     monkeypatch.setattr(runner, "DEPENDENCY_WAIT_SECONDS", 0)
     with pytest.raises(error, match=f"still being updated by run {holder}"):
         runner.UpdateRunner._start_node(me, node, "shared")
+
+
+@pytest.mark.parametrize("head, subject", [(False, "Dependency shared"), (True, "Update interpolatedprices_shared")])
+def test_a_node_does_not_wait_for_a_holder_with_no_job_run(monkeypatch, head, subject):
+    """Nothing can tell whether a run outside a Job run is alive: the node fails at once, naming it."""
+    from metatables.updaters import runner
+    error = runner.UpdateHeldError if head else runner.DependencyUpdateError
+    # One read of the holder; a second would exhaust the polls.
+    runner, me, node, holder, attempts = _held_node(monkeypatch, [_holder_state(job_run_uid=None)], head)
+    slept = []
+    monkeypatch.setattr(runner.time, "sleep", slept.append)
+    with pytest.raises(error, match=f"^{subject} is held by run {holder}, which has no Job run"):
+        runner.UpdateRunner._start_node(me, node, "shared")
+    assert len(attempts) == 1 and not slept
 
 
 def test_an_opened_invocation_admits_its_starter_and_the_user_it_names(graph_app):

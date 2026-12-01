@@ -46,11 +46,18 @@ platform answers it with its own access.
    update for whoever holds `tables.operate_updaters` on its table, and a run that
    starts an update holds it. The waiting run does what a person could do by hand.
 
-4. **A holder that cannot be judged is waited for.** That is a holder with no Job run,
-   one whose Job run the platform does not show to the waiting run, and a platform
-   that does not answer. The wait then ends as before, after 30 minutes.
+4. **A holder with no Job run is not waited for.** A run started from a laptop or
+   inside a release has no Job run, so nothing can tell whether its process is alive.
+   The run that needs the update fails at once and names the holder. It does not end
+   the holder, which may be alive. Until 2026-12-01 such a holder was waited for like
+   any other, for 30 minutes.
 
-5. **The API records why.** `set-end-of-execution` takes `reason: process_stopped`,
+5. **A Job run that cannot be read is waited for.** That is a holder whose Job run the
+   platform does not show to the waiting run, and a platform that does not answer. The
+   holder is a Job run, which the platform ends, so the wait ends as before, after
+   30 minutes.
+
+6. **The API records why.** `set-end-of-execution` takes `reason: process_stopped`,
    only with `error_on_update: true`. The node's reason in the graph is then
    `process_stopped` and not `calculation_failed`. The API also closes the
    invocation when it ran in the process that stopped, which is every run outside Job
@@ -58,7 +65,7 @@ platform answers it with its own access.
    runs the invocation in another process, so the invocation stays open and the
    orchestrator settles it.
 
-6. **A person can do the same from the Admin.** An unfinished run has an "End as
+7. **A person can do the same from the Admin.** An unfinished run has an "End as
    failed" action. It sends the same request with the same reason, for whoever holds
    editor or owner on the updater's table. This is the way out for a run that no
    waiting run can judge.
@@ -83,6 +90,8 @@ A waiting run needs the platform's read on the holder's Job run.
   longer holds for a run that has a Job run.
 - A run with no Job run, started from a laptop or inside a release, is still ended by
   a person, from the Admin or from Python.
+- Two runs outside Job runs that need the same update no longer queue. The second
+  fails at once, naming the first, and is run again when the first has ended.
 - A second run that waits for the same holder finds it ended as failed, and fails as
   it does for any failed holder. Only the run that ended the holder starts at once.
 - The platform is asked at most once every 30 seconds for each wait.
@@ -98,7 +107,7 @@ A waiting run needs the platform's read on the holder's Job run.
 `tests/e2e/test_stopped_holder.py` covers, with a stand-in platform: a holder whose Job
 run stopped, ended as failed with the reason and followed by the start; a live holder,
 asked about once a period; a holder the platform does not show; a holder with no Job
-run, which costs no platform read; a holder that reported its end between the reads;
+run, which fails the run at once with no platform read, no sleep and no end; a holder that reported its end between the reads;
 and an end another waiting run made first. For the API: the reason, the invocation
 closed when it ran in the process that stopped, with or without a Job run, left open
 in Job mode, and an ordinary failure unchanged. The Admin's tests cover the request

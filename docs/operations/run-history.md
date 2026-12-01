@@ -100,11 +100,17 @@ update itself. The API asks the platform nothing.
 | A run of the same Job | Ends it. A Job's workload reads its own Job's runs with nothing declared |
 | A run of another Job of the same repository | Ends it if the workflow file gives the waiting Job `viewer` on that Job. Otherwise waits |
 | A run of another application's Job | Waits. That application's own next run ends it |
-| A run with no Job run, from a laptop or a release | Waits. A person ends it |
+| A run with no Job run, from a laptop or a release | Does not wait. It fails at once and names the run |
 
-A wait that cannot judge its holder ends after 30 minutes with "was still being
-updated by run … after waiting 1800 s", as before. A person then ends the stuck run.
-It takes editor or owner on the updater's table.
+A run with no Job run cannot be asked about, so nothing is waited for: the run that
+needs the update fails at once with "is held by run …, which has no Job run". If that
+run is alive, run again when it has ended. If its process is gone, a person ends it.
+
+A wait for a Job run the waiting run may not read ends after 30 minutes with "was
+still being updated by run … after waiting 1800 s", as before. A person then ends the
+stuck run.
+
+Ending a run by hand takes editor or owner on the updater's table.
 
 In the Admin, open the run under **Runs**. An unfinished run shows **Completion not
 recorded** with an **End as failed** action. After the confirmation the run is
@@ -210,10 +216,12 @@ admission identity; new invocations use new identities.
 Two runs of one updater never overlap. While one runs, a start of the same updater
 answers HTTP 409 with `{"code": "update_execution_active", "execution_run_uid": ...}`,
 naming the run that holds it. A run that needs that updater, as a dependency or as
-a head, waits for the holding run to end, for up to 30 minutes,
+a head, waits for a holding run that runs in a Job run to end, for up to 30 minutes,
 then starts the updater again in its own graph: a dependency's data is then current,
 and a head given its frame still writes it. If the holding run failed, or is still
-running when the wait ends, the waiting run fails and names it.
+running when the wait ends, the waiting run fails and names it. A holding run with no
+Job run, from a laptop or a release, is not waited for: the run fails at once and
+names it.
 
 A start records its node as running: a node starts only when its dependencies are
 done, so its calculation starts with it. The finish action records completion, and a

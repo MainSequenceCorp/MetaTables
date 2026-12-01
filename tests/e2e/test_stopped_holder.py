@@ -8,12 +8,18 @@ from uuid import uuid4
 import pytest
 
 from tests.catalog.test_migration import catalog, empty_catalog  # noqa: F401
-from tests.e2e.test_run_graphs import _held_node, graph, graph_app, start, states  # noqa: F401
+from tests.e2e.test_run_graphs import (  # noqa: F401
+    _held_node,
+    _holder_state,
+    graph,
+    graph_app,
+    start,
+    states,
+)
 
 
 def _holder(job_run_uid, ended=False, failed=False):
-    return SimpleNamespace(update_time_end="ended" if ended else None, error_on_update=failed,
-                           log_capture={"mode": "hosted", "job_run_uid": job_run_uid} if job_run_uid else None)
+    return _holder_state(ended=ended, failed=failed, job_run_uid=job_run_uid)
 
 
 def _waiting(monkeypatch, outcomes, job_run_active, head=False):
@@ -69,12 +75,11 @@ def test_a_holder_the_platform_does_not_show_is_waited_for(monkeypatch):
     assert asked == [job_run] and not ended
 
 
-def test_a_holder_with_no_job_run_costs_no_platform_read(monkeypatch):
+def test_a_holder_with_no_job_run_is_not_waited_for_asked_about_or_ended(monkeypatch):
     runner, me, node, holder, attempts, asked, ended = _waiting(monkeypatch, [_holder(None)], job_run_active=False)
-    monkeypatch.setattr(runner, "DEPENDENCY_WAIT_SECONDS", 0)
-    with pytest.raises(runner.DependencyUpdateError, match="still being updated"):
+    with pytest.raises(runner.DependencyUpdateError, match=f"held by run {holder}, which has no Job run"):
         runner.UpdateRunner._start_node(me, node, "shared")
-    assert not asked and not ended
+    assert not asked and not ended and len(attempts) == 1
 
 
 def test_a_holder_that_reported_its_end_meanwhile_is_not_ended_again(monkeypatch):
