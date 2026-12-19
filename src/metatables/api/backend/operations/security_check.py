@@ -25,11 +25,13 @@ def _record(session, record):
     session.commit()
 
 
-def run_security_check(session, access, *, trigger, revisions=None):
+def run_security_check(session, access, *, trigger, revisions=None, namespace_owners=None):
     """Run the full check in ``session`` and record its outcome.
 
-    ``trigger`` is ``schedule`` or ``admin``. Returns the record; a failure is
-    recorded with its error code and raised again.
+    ``trigger`` is ``schedule`` or ``admin``. ``namespace_owners``, given by the hosted
+    Job, reports which namespaces have no owning branch and why (#182); it changes
+    nothing. Returns the record; a failure is recorded with its error code and raised
+    again.
     """
     session.info["sql_security_maintenance"] = True
     started = _now()
@@ -45,6 +47,8 @@ def run_security_check(session, access, *, trigger, revisions=None):
         raise
     record = dict(trigger=trigger, outcome="repaired" if statements else "passed", started_at=started,
                   finished_at=_now(), statements=statements)
+    if namespace_owners is not None:
+        record["namespace_owners"] = namespace_owners(session)
     session.get(SQLSecurityState, 1).last_check = record
     session.commit()
     logger.info("Security check (%s): %s, %s statements", trigger, record["outcome"], statements)

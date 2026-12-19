@@ -110,7 +110,7 @@ def job_runtime(monkeypatch):
         calls.append(("inspect", validate_schema))
         self.status, self.current, self.error, self.uid = runtime.status, runtime.current, runtime.error, uid
 
-    def run(session, access, *, trigger, revisions):
+    def run(session, access, *, trigger, revisions, namespace_owners=None):
         calls.append(("check", access.source_uid, trigger, revisions))
         return dict(outcome="passed", statements=0)
 
@@ -133,7 +133,7 @@ def _session(calls):
 
 def test_job_checks_under_the_bootstrap_lock_at_the_current_revisions(job_runtime):
     assert check_runtime_security("admin") == {"status": "passed", "statements": 0,
-                                               "revisions": ["0016_table_namespaces"]}
+                                               "revisions": ["0016_table_namespaces"], "namespace_owners": None}
     assert job_runtime.calls == ["lock", ("inspect", False), "session",
                                  ("check", job_runtime.uid, "admin", ["0016_table_namespaces"]), "unlock", "close"]
 
@@ -244,3 +244,12 @@ def test_hosted_route_answers_with_the_refusal():
         run_security_check_now(hosted_request(), Response(), actor=None, session=None, sources=None,
                                start_job=refuse)
     assert refused.value.status_code == 409 and refused.value.detail == "A security check is already running."
+
+
+def test_the_hosted_check_records_which_namespaces_have_no_owning_branch(catalog):
+    """Report only (#182): the check reads, records and changes no binding."""
+    report = {"owned": 2, "resolvable": [], "unresolved": [{"namespace": "workspaces", "reason": "workloads_without_branch"}]}
+    with Session(catalog) as session:
+        record = operation.run_security_check(session, Access(catalog), trigger="schedule",
+                                              namespace_owners=lambda session: report)
+    assert record["namespace_owners"] == report and last_check(catalog)[0]["namespace_owners"] == report

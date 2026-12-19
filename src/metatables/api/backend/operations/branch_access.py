@@ -2,8 +2,9 @@
 
 The declaration is the branch's whole set: every namespace it names gets a ``declared``
 binding for the caller's branch, and every ``declared`` binding of that branch on a
-namespace it no longer names is removed. Bindings a person made (``explicit``) are never
-changed here. Nothing else is: the access routes still refuse every workload.
+namespace it no longer names is removed. Bindings a person made (``explicit``) and the
+branch's ``owning`` binding on the namespaces it owns are never changed here. Nothing else
+is: the access routes still refuse every workload.
 """
 from __future__ import annotations
 
@@ -24,7 +25,12 @@ from metatables.api.backend.domain.permission_rules import (
     is_workload,
     own_branch,
 )
-from metatables.api.backend.persistence.grants import GrantRepository, principal_predicate
+from metatables.api.backend.persistence.grants import (
+    OWNING,
+    GrantRepository,
+    owning_branch,
+    principal_predicate,
+)
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import Namespace, NamespaceGrant
 
@@ -79,14 +85,23 @@ def declare_branch_access(session: Session, actor: TrustedActorFacts, roles: Map
                 "detail": f"Namespace {name!r} does not exist. A table registered into it creates it."})
             continue
         kept.add(namespace.uid)
+        binding = existing.get(namespace.uid)
+        if binding is not None and binding.source == OWNING:
+            # The branch owns this namespace: it keeps editor whatever it declares (#182).
+            row.update(status="owned", role=binding.access_level)
+            continue
         current = allowing(actor, lambda candidate, uid=namespace.uid: grants.may_access_namespace(
             namespace_uid=uid, actor=candidate, action="tables.create"))
         if current is None:
+            owner = owning_branch(session, namespace.uid)
             row.update(status="refused", error={
                 "code": "namespace_access_required",
-                "detail": (f"Caller {caller} lacks tables.create on namespace {name!r}. Ask an owner of the "
-                           f"namespace to grant branch {branch} editor on it once (principal kind 'branch'); "
-                           "the role then covers every workload of that branch."),
+                "detail": (f"Caller {caller} lacks tables.create on namespace {name!r}"
+                           + (f", which branch {owner} owns. Declare roles only on your own namespaces, "
+                              f"or ask an owner of {name!r} to share it with branch {branch}."
+                              if owner is not None else
+                              f". Ask an owner of the namespace to share it with branch {branch} "
+                              "(principal kind 'branch').")),
                 "action": "tables.create"})
             continue
         actor = current
@@ -96,7 +111,6 @@ def declare_branch_access(session: Session, actor: TrustedActorFacts, roles: Map
                 "code": "role_above_caller",
                 "detail": f"Caller {caller} holds {own or 'no role'} on namespace {name!r} and cannot declare {role}."})
             continue
-        binding = existing.get(namespace.uid)
         if binding is not None and binding.source != "declared":
             # A person's binding for the branch wins; one principal holds one binding.
             row.update(status="explicit_binding_kept", role=binding.access_level)

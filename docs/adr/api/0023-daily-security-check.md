@@ -1,5 +1,11 @@
 # ADR 0023: A daily security check instead of a sweep in every deployment
 
+> Amended 2026-12-19 for [#182](https://github.com/mainsequence-projects/MetaTables/issues/182):
+> the hosted check's record also lists, under `namespace_owners`, the namespaces that have no
+> owning branch and why ([ADR 0029](0029-roles-for-a-branchs-workloads.md) section 3b). The
+> check reads their creators from the platform as its own Job and records no owner; the
+> deployment does.
+
 Status: Accepted.
 
 Implementation status: implemented on development. Non-container tests pass; the
