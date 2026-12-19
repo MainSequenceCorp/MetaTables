@@ -1,4 +1,5 @@
 """Access roles on namespaces and tables (ADR 0024), and application security administration."""
+from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Literal
 from uuid import UUID
@@ -25,6 +26,7 @@ from metatables.api.backend.integrations.platform_principals import (
     caller_team_memberships,
     directory_candidates,
     granted_workload_candidates,
+    readable_teams,
     search_principals,
     team_member_uids,
     validate_principal,
@@ -38,6 +40,7 @@ from metatables.api.backend.persistence.models import (
     DataSource,
     GrantAudit,
     MetaTable,
+    MetaTableGrant,
     Namespace,
     NamespaceGrant,
     SQLSecurityState,
@@ -90,21 +93,64 @@ def run_security_check_now(request: Request, response: Response, actor=Depends(r
     permission state when it finishes. Local runs the check in this request.
     """
     from metatables.api.backend.integrations.security_check_job import SecurityCheckUnavailable
+    from metatables.api.backend.operations.security_check import (
+        record_team_workloads,
+        run_security_check,
+    )
+    # Read as this admin before the run, which keeps it on its record; the Job's own
+    # workload cannot read Team members.
+    report = team_workload_bindings(session, actor)
+    record_team_workloads(session, report)
     if not request.app.state.runtime.config.local_mode:
         try:
             started = start_job()
         except SecurityCheckUnavailable as exc:
             raise HTTPException(exc.status_code, exc.detail) from exc
         response.status_code = 202
-        return {"status": "started", **started}
+        return {"status": "started", **started, "team_workloads": report}
     from metatables.api.backend.backends.registry import backend_for
-    from metatables.api.backend.operations.security_check import run_security_check
     backend = backend_for(sources.get(sources.default_uid()))
     try:
         record = run_security_check(session, backend.access, trigger="admin")
     except Exception as exc:
         raise HTTPException(503, "The security check failed; its error code is in the permission state.") from exc
     return {"status": "finished", "last_check": record}
+
+
+def team_workload_bindings(session, actor):
+    """Every Team binding in the catalog, on a namespace or a table, whose Team has at least
+    one workload User member, read as ``actor`` like the access map reads Teams (#182).
+
+    It only reports. A Team the caller cannot read is listed in ``unread_team_uids``, and a
+    member it cannot identify in ``unidentified_user_uids``, never skipped.
+    """
+    grants = [("namespace", g) for g in session.scalars(select(NamespaceGrant).where(
+        NamespaceGrant.principal_kind == "team").order_by(NamespaceGrant.namespace_uid, NamespaceGrant.uid))]
+    grants += [("table", g) for g in session.scalars(select(MetaTableGrant).where(
+        MetaTableGrant.principal_kind == "team").order_by(MetaTableGrant.meta_table_uid, MetaTableGrant.uid))]
+    team_uids = sorted({g.principal_uid for _, g in grants}, key=str)
+    teams, unread = readable_teams(team_uids)
+    members = {member for team in teams.values() for member in team["members"]}
+    directory_users, _ = directory_candidates()
+    users = {user["uid"]: user for user in directory_users if user["uid"] in members}
+    users.update((user["uid"], user) for user in granted_workload_candidates(sorted(members - set(users))))
+    bindings = []
+    for kind, grant in grants:
+        team = teams.get(grant.principal_uid)
+        workloads = sorted((users[uid] for uid in (team["members"] if team else ())
+                            if uid in users and users[uid]["identity_type"] == "workload"), key=lambda u: u["uid"])
+        if not workloads:
+            continue
+        target_uid = grant.namespace_uid if kind == "namespace" else grant.meta_table_uid
+        target = session.get(Namespace if kind == "namespace" else MetaTable, target_uid)
+        bindings.append({
+            "target_kind": kind, "target_uid": str(target_uid),
+            "target_name": target.name if kind == "namespace" else target.identifier or target.physical_table_name,
+            "team_uid": str(grant.principal_uid), "team_name": team["name"], "role": grant.access_level,
+            "workloads": [{"uid": user["uid"], "name": user["name"]} for user in workloads]})
+    return {"status": "read", "read_at": datetime.now(UTC).isoformat(), "read_by_user_uid": str(actor.user_uid),
+            "team_bindings": len(grants), "bindings": bindings, "unread_team_uids": [str(uid) for uid in unread],
+            "unidentified_user_uids": sorted(members - set(users))}
 
 
 KIND_OF = {"table": "table", "namespace": "namespace"}

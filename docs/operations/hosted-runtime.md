@@ -178,6 +178,16 @@ Run it from the Admin with **Run security check now**:
 The API starts the Job (its workload has `edit` on `check-security`); a second request
 while a run is pending or running is refused.
 
+Running it now also reads, as you, which Team bindings give access to a workload User.
+The check reads every Team binding in the catalog, on namespaces and on tables, and
+reports each whose Team has a workload member: the namespace or table, the Team, the
+role and the workloads. A Team you cannot read is listed as unread. The report is on the
+last check under `team_workloads` and in the response, and it changes nothing. Read it
+in Production and in development before deploying the release that stops counting Teams
+for workloads ([#182](https://github.com/mainsequence-projects/MetaTables/issues/182)).
+Give each listed workload's branch the role, then take the workload out of the Team. The
+03:00 run does not read Team members, and its record says `not_read`.
+
 ## API pods and Settings
 
 API pods read the same declaration and Secret at startup and never run DDL. They

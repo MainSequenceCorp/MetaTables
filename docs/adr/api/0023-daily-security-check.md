@@ -1,5 +1,12 @@
 # ADR 0023: A daily security check instead of a sweep in every deployment
 
+> Amended 2026-12-19 for [#182](https://github.com/mainsequence-projects/MetaTables/issues/182):
+> when an administrator runs the check now, the request also reads, as that administrator,
+> every Team binding in the catalog and reports each one whose Team has a workload User
+> member (section "Run it now"). It is the read that clears the release which stops
+> counting Teams for workloads. It only reports. The scheduled run reads no Team members
+> and its record says so.
+
 Status: Accepted.
 
 Implementation status: implemented on development. Non-container tests pass; the
@@ -73,6 +80,19 @@ workload may run that Job (`level: edit`), one run at a time. Local runs the che
 the request. The Admin's Database permissions panel has **Run security check now** and
 shows the last check.
 
+Before it starts the run, the request reads every Team binding in the catalog, on
+namespaces and on tables, including tables in no namespace, with no table limit. It reads
+them as the administrator, with the same platform reads as the access map: each bound
+Team's members, and which members are workload Users. It reports each binding whose Team
+has at least one workload member: the object, the Team, the role and the workloads. A
+Team the administrator cannot read is listed in `unread_team_uids`, and a member who
+cannot be identified in `unidentified_user_uids`. The report goes on the last check
+under `team_workloads`, so the Job's record of that run keeps it, and the response
+returns it too. It changes no binding. The Job cannot read it itself: its workload User
+cannot read Team members. A scheduled run therefore records `team_workloads` as
+`not_read`. A scheduled run that ends after an administrator's read replaces that read's
+report.
+
 ### Access rule changes
 
 A release that changes how MetaTables computes access reaches the database at the next
@@ -104,6 +124,9 @@ someone forgets to bump it, the deployment skips the check silently.
   a rotated password sets only passwords; pending changes apply; outside drift waits
   for the check; the check probes logins before the lock and counts its repairs.
 - `tests/permissions/test_security_check.py`: the recorded outcome, the Job's lock and
-  skip, and starting the Job or refusing to.
+  skip, and starting the Job or refusing to. An administrator's run reports the Team
+  bindings that reach a workload, across namespaces and tables in no namespace, lists
+  unread Teams and unidentified members, changes no binding, and its Job keeps the
+  report. A scheduled run records that it read no Team members.
 - `tests/auth/test_runtime_storage_binding.py`: Local runs the check in the request; a
   failure is recorded and never pauses SQL.

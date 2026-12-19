@@ -224,23 +224,109 @@ def hosted_request():
         runtime=SimpleNamespace(config=SimpleNamespace(local_mode=False)))))
 
 
-def test_hosted_route_starts_the_job_and_never_checks_in_the_request():
+@pytest.fixture
+def directory(monkeypatch):
+    """The platform as the admin who runs the check now sees it: no Teams, by default."""
+    from metatables.api.app.routes import security
+
+    seen = SimpleNamespace(teams={}, unreadable=[], users=[], workloads=[])
+    monkeypatch.setattr(security, "readable_teams", lambda uids: (
+        {uid: seen.teams[uid] for uid in uids if uid in seen.teams}, [uid for uid in uids if uid in seen.unreadable]))
+    monkeypatch.setattr(security, "directory_candidates", lambda: (seen.users, []))
+    monkeypatch.setattr(security, "granted_workload_candidates",
+                        lambda uids: [user for user in seen.workloads if user["uid"] in uids])
+    return seen
+
+
+@pytest.fixture
+def full_catalog(tmp_path):
+    from metatables.api.backend.persistence.models import Base
+    engine = create_engine(f"sqlite:///{tmp_path / 'full.sqlite'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(SQLSecurityState(id=1, ready=True, pending=False, manifest={"roles": {}}))
+        session.commit()
+    yield engine
+    engine.dispose()
+
+
+def test_hosted_route_starts_the_job_and_never_checks_in_the_request(full_catalog, directory):
     from metatables.api.app.routes.security import run_security_check_now
 
     response = Response()
-    result = run_security_check_now(hosted_request(), response, actor=None, session=None, sources=None,
-                                    start_job=lambda: {"job_uid": "job", "requested_at": "now"})
+    with Session(full_catalog) as session:
+        result = run_security_check_now(hosted_request(), response, actor=SimpleNamespace(user_uid=uuid4()),
+                                        session=session, sources=None,
+                                        start_job=lambda: {"job_uid": "job", "requested_at": "now"})
     assert response.status_code == 202
-    assert result == {"status": "started", "job_uid": "job", "requested_at": "now"}
+    assert {key: result[key] for key in ("status", "job_uid", "requested_at")} == {
+        "status": "started", "job_uid": "job", "requested_at": "now"}
+    assert result["team_workloads"]["status"] == "read" and result["team_workloads"]["bindings"] == []
 
 
-def test_hosted_route_answers_with_the_refusal():
+def test_hosted_route_answers_with_the_refusal(full_catalog, directory):
     from metatables.api.app.routes.security import run_security_check_now
 
     def refuse():
         raise security_check_job.SecurityCheckUnavailable(409, "A security check is already running.")
 
-    with pytest.raises(HTTPException) as refused:
-        run_security_check_now(hosted_request(), Response(), actor=None, session=None, sources=None,
-                               start_job=refuse)
+    with Session(full_catalog) as session, pytest.raises(HTTPException) as refused:
+        run_security_check_now(hosted_request(), Response(), actor=SimpleNamespace(user_uid=uuid4()),
+                               session=session, sources=None, start_job=refuse)
     assert refused.value.status_code == 409 and refused.value.detail == "A security check is already running."
+
+
+def test_an_admins_run_reports_every_team_binding_that_reaches_a_workload(full_catalog, directory):
+    """The whole catalog in one read, as the admin (#182): namespaces, tables in a namespace or in
+    none, and no table limit. It changes no binding."""
+    from metatables.api.app.routes.security import run_security_check_now
+    from metatables.api.backend.domain.catalog_rules import TableRegistration
+    from metatables.api.backend.persistence.catalog import CatalogRepository
+    from metatables.api.backend.persistence.grants import GrantRepository
+    from metatables.api.backend.persistence.models import MetaTableGrant, NamespaceGrant
+
+    ops, people, hidden = uuid4(), uuid4(), uuid4()
+    job, person, stranger = str(uuid4()), str(uuid4()), str(uuid4())
+    directory.teams = {ops: {"name": "ops", "members": {job, person, stranger}},
+                       people: {"name": "people", "members": {person}}}
+    directory.unreadable = [hidden]
+    directory.users = [{"uid": person, "name": "Ana", "identity_type": "person"}]
+    directory.workloads = [{"uid": job, "name": "migrate (Job workload)", "identity_type": "workload"}]
+    with Session(full_catalog) as session:
+        repo, grants = CatalogRepository(session), GrantRepository(session)
+        ledger, _ = repo.get_or_create_namespace(name="ledger")
+        loose = repo.register_table(TableRegistration(
+            data_source_uid=uuid4(), physical_table_name="loose", management_mode="external_registered",
+            schema_management_mode="external_registered", provisioning_status="active"))
+        for team, role in ((ops, "editor"), (people, "data_viewer"), (hidden, "data_viewer")):
+            grants.set_namespace_grant(namespace_uid=ledger.uid, principal_kind="team", principal_uid=team, role=role)
+        grants.set_table_grant(table_uid=loose.uid, principal_kind="team", principal_uid=ops, role="data_writer")
+        session.commit()
+        before = sorted((g.principal_uid, g.access_level) for model in (NamespaceGrant, MetaTableGrant)
+                        for g in session.query(model))
+        result = run_security_check_now(hosted_request(), Response(), actor=SimpleNamespace(user_uid=uuid4()),
+                                        session=session, sources=None,
+                                        start_job=lambda: {"job_uid": "job", "requested_at": "now"})
+        after = sorted((g.principal_uid, g.access_level) for model in (NamespaceGrant, MetaTableGrant)
+                       for g in session.query(model))
+    report = result["team_workloads"]
+    assert {(b["target_kind"], b["target_name"], b["team_name"], b["role"], tuple(w["uid"] for w in b["workloads"]))
+            for b in report["bindings"]} == {("namespace", "ledger", "ops", "editor", (job,)),
+                                             ("table", "loose", "ops", "data_writer", (job,))}
+    assert report["team_bindings"] == 4
+    assert report["unread_team_uids"] == [str(hidden)]
+    assert report["unidentified_user_uids"] == [stranger]
+    assert before == after
+    # The Job's run keeps the report on its record.
+    with Session(full_catalog) as session:
+        assert session.get(SQLSecurityState, 1).last_check["team_workloads"] == report
+        record = operation.run_security_check(session, Access(full_catalog), trigger="admin")
+    assert record["team_workloads"] == report
+
+
+def test_a_scheduled_run_says_it_read_no_team_members(catalog):
+    with Session(catalog) as session:
+        operation.record_team_workloads(session, {"status": "read", "bindings": []})
+        record = operation.run_security_check(session, Access(catalog), trigger="schedule")
+    assert record["team_workloads"] == operation.TEAM_MEMBERS_NOT_READ
+    assert last_check(catalog)[0]["team_workloads"]["status"] == "not_read"
