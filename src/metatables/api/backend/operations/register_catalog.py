@@ -22,10 +22,11 @@ from metatables.api.backend.domain.permission_rules import (
     allowing,
     editor_grantee,
     is_workload,
+    own_branch,
 )
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
 from metatables.api.backend.persistence.catalog import CatalogRepository
-from metatables.api.backend.persistence.grants import GrantRepository
+from metatables.api.backend.persistence.grants import GrantRepository, owning_branch
 from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.memberships import namespace_names
@@ -162,24 +163,38 @@ def admit_namespaces(session: Session, actor: TrustedActorFacts, names: list[str
             namespace_uid=uid, actor=candidate, action="tables.create"))
         if current is None:
             grantee, how, branch = editor_grantee(actor)
+            owner = owning_branch(session, namespace.uid)
+            if owner is not None:
+                # Another application's namespace: its tables are that branch's (#182).
+                recovery = (f"Namespace {name!r} is owned by branch {owner}, another application's. "
+                            f"Put the table in a namespace of your own, or ask an owner of {name!r} to "
+                            f"share it with {grantee}{how}.")
+            else:
+                recovery = (f"Ask an owner of the namespace, or a manager of the workload that created it, "
+                            f"to grant {grantee} editor on it{how}.")
             raise CatalogAccessError(
                 "namespace_access_required",
-                f"Caller {caller} lacks tables.create on namespace {name!r}. Ask an owner of the "
-                f"namespace, or a manager of the workload that created it, to grant {grantee} editor "
-                f"on it{how}.",
+                f"Caller {caller} lacks tables.create on namespace {name!r}. {recovery}",
                 caller_user_uid=caller, namespace=name, action="tables.create",
                 owners=namespace_owners(session, namespace, actor),
                 **({"caller_branch_uid": str(branch)} if branch is not None else {}),
+                **({"owning_branch_uid": str(owner)} if owner is not None else {}),
             )
         actor = current
     missing = [name for name in names if name not in found]
     workload = bool(missing) and is_workload(actor)
+    # A workload's branch owns what it creates (#182); a workload with none, such as an
+    # external workload, gets editor itself.
+    branch = own_branch(actor) if workload else None
     repository = CatalogRepository(session)
     for name in missing:
         namespace, created = repository.get_or_create_namespace(
             name=name, created_by_workload_uid=actor.user_uid if workload else None)
         found[name] = namespace
-        if created:
+        if created and branch is not None:
+            grants.set_owning_branch(namespace_uid=namespace.uid, branch_uid=branch,
+                                     granted_by_user_uid=actor.user_uid)
+        elif created:
             grants.set_namespace_grant(
                 namespace_uid=namespace.uid, principal_kind="user", principal_uid=actor.user_uid,
                 role="editor" if workload else "owner", granted_by_user_uid=actor.user_uid, source="creator")

@@ -42,8 +42,10 @@ This is part of the MetaTables model, not a preference. Apply it whenever you se
 repair or explain access:
 
 - **An application's own Jobs, releases and Agents** get their roles from their code
-  repository branch. Declare them with `branch_access` on the migration provider; the
-  migration Job writes the binding after each run.
+  repository branch. The branch owns the namespace its migration Job creates (`editor`,
+  for every workload of the branch, recreated ones included); declare other roles with
+  `branch_access` on the migration provider. Nobody grants anything for an application
+  to deploy.
 - **Another repository's workloads** get a role when an owner of the namespace grants
   their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
   Environment.
@@ -103,7 +105,7 @@ migrations. Read [Migrate in the deployment workflow](https://potential-doodle-w
    code repository branch: the FastAPI, Agents and other Jobs deployed from the same
    workflow file. They have the role on their first request in every Environment, and
    a renamed or recreated Job or release keeps it. Nobody grants anything. Each role is
-   at most the Job's own (`editor` on a namespace it created) and never `owner`. The
+   at most the Job's own (`editor` on a namespace its branch owns) and never `owner`. The
    declaration replaces the previous one, so a namespace removed from `branch_access`
    loses the branch's role at the next migration. With several providers in one
    repository, give each the same `branch_access` from one constant: a provider whose
@@ -120,10 +122,9 @@ migrations. Read [Migrate in the deployment workflow](https://potential-doodle-w
 5. **Grant an owner, and anyone outside the branch.** This is a person's action in
    MetaTables, in each Environment; follow "Give the Job access" in
    [Migrate in the deployment workflow](https://potential-doodle-wn39mnm.pages.github.io/client/deploy-application-migrations/). A person who manages the Job in the
-   platform manages the namespace's access: they grant `owner` to themselves or to a
-   Team they belong to, so the namespace keeps an owner when the Job is recreated:
-   their authority follows the workload User that created the namespace, and a
-   recreated Job runs as a new one. Managing the Job gives no access to the
+   platform manages the namespace's access, and keeps managing it after the Job is
+   deleted through edit on its branch. The application needs no grant of its own: its
+   branch owns the namespace its migration Job creates, recreated Jobs included. Managing the Job gives no access to the
    namespace's tables until they grant themselves a role. People, Teams and another
    repository's workloads get roles only this way: an owner grants another
    repository's branch with `grant_role(<branch_uid>, "data_viewer",
@@ -161,9 +162,9 @@ Rules:
   branch's role nothing. Teams are for people: never add a workload User to a Team to
   give it a role. Do not run the Job as an Organization admin to get around a
   refusal.
-- The Job needs `editor` on every namespace the provider's tables declare; resources
-  that only read and write rows need `data_writer`. `branch_access` gives them that
-  role through the branch.
+- The Job needs `editor` on every namespace the provider's tables declare. Its branch
+  owns the namespaces it creates, so it has `editor` there; resources that only read
+  and write rows need `data_writer`, which `branch_access` gives them through the branch.
 
 ## Namespaces of a table
 
@@ -451,10 +452,11 @@ Read [Recovery, deletion, and observability](https://potential-doodle-wn39mnm.pa
   module (see [Provider placement](#provider-placement)), preserving its provider
   identity and applied revision history. Do not edit files in `site-packages`.
 - If reservation fails with `namespace_access_required` (403), the namespace already
-  exists: it is taken, or the Job was recreated with a new workload User. An owner the
-  error lists, or a manager of the workload that created the namespace, grants the
-  Job's branch `editor` once (`caller_branch_uid` in the error; `grant_role(<branch_uid>,
-  "editor", principal_kind="branch")`), then the Job is re-run. With `namespace_required`, set the table's namespace. With
+  exists and the Job's branch does not own it. With `owning_branch_uid` in the error,
+  another application owns it: choose a namespace of your own. Without it, it is an
+  older namespace MetaTables could not give an owner; the security check's record lists
+  why under `namespace_owners`. A namespace the Job's own branch owns never refuses it,
+  even after the Job is recreated. With `namespace_required`, set the table's namespace. With
   `table_not_editable`, an owner of the table or of one of its namespaces grants the
   caller's branch `editor` the same way. Do not change code or physical names to get around it.
 - If finalization reports `namespace_access_required` for a table, the code declares a
@@ -471,9 +473,8 @@ Read [Recovery, deletion, and observability](https://potential-doodle-wn39mnm.pa
   no source applies. Fix: declare `branch_access` (step 4) and run the migration; a
   person grants the new workload User only as a stopgap.
 - If the Job fails with `BranchAccessRefused`, finalization succeeded and only the
-  declaration was refused. `namespace_access_required`: the Job lacks `tables.create`
-  on that namespace; an owner grants the Job `editor` once, and the branch binding
-  then covers its replacements. `role_above_caller`: declare a role at most the Job's
+  declaration was refused. `namespace_access_required`: the namespace is not the
+  branch's own; declare roles only on namespaces the branch owns or was shared. `role_above_caller`: declare a role at most the Job's
   own. `namespace_not_found`: no table registered into that name yet; fix the name.
 - If reservation fails otherwise, compare provider scope and physical identities
   before changing code. Do not create a second catalog row for the same table.
@@ -512,6 +513,6 @@ Read [Recovery, deletion, and observability](https://potential-doodle-wn39mnm.pa
 Verify provider scope and placement, revision content, the selected environment
 connection, repeat execution, and final active bindings. Check that the deployment
 workflow runs the migration Job before every resource that uses the tables, and
-that in each Environment the Job's workload User holds `editor` on its namespaces, the
+that in each Environment the Job's branch owns its namespaces (`owning` binding), the
 other resources hold the roles they need, and a person or Team holds `owner`. Report
 separately what was checked offline and what was exercised against a configured API.
