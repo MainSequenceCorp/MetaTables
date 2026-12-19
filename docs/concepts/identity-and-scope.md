@@ -21,7 +21,7 @@ roles; the deployment's migration Job initializes it. Local Settings initializes
 selects the SQLite file. Both use the same bootstrap operation.
 
 The SDK supplies trusted User identity, membership answers for the Teams MetaTables
-grants name, Organization admin status,
+grants name, the code repository branch a workload caller is declared on, Organization admin status,
 and independent Git source facts. MetaTables owns workspace identity and
 role bindings on tables and namespaces. It does not store an independent membership
 registry or replicate platform Organization policy. See the implemented

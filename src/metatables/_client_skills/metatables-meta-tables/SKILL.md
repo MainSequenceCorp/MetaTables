@@ -40,6 +40,27 @@ A hosted API's deployment declares and initializes its runtime DataSource; Local
 Settings explicitly initializes or selects the SQLite file. Startup never runs
 Alembic. See [Initialize and upgrade the runtime database](https://potential-doodle-wn39mnm.pages.github.io/operations/catalog-migrations/).
 
+## Access rule: Teams for people, branches for workloads
+
+This is part of the MetaTables model, not a preference. Apply it whenever you set up,
+repair or explain access:
+
+- **An application's own Jobs, releases and Agents** get their roles from their code
+  repository branch. Declare them with `branch_access` on the migration provider; the
+  migration Job writes the binding after each run.
+- **Another repository's workloads** get a role when an owner of the namespace grants
+  their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
+  Environment.
+- **People** get roles themselves or through a Team.
+- **Never add a workload User to a Team to give it a role, and never propose it.** A
+  recreated or renamed workload gets a new User that is in no Team; its branch does not
+  change.
+- A direct grant to one workload User is only for a workload that must hold a different
+  role from the rest of its branch. It has to be granted again after every recreation.
+- When a workload is refused (`namespace_access_required`, `table_not_editable`,
+  `table_access_required`), the fix is a grant to its branch, which the error names as
+  `caller_branch_uid`. Do not grant the `caller_user_uid`.
+
 ## Authoring decisions
 
 Establish row meaning, ownership, DataSource, physical schema/name, namespace,

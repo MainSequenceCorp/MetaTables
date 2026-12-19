@@ -28,7 +28,7 @@ migrations using the environment connection.
 
 - [Overview and implementation status](security/index.md): platform facts and application-owned permissions.
 - [Administration, actions and roles](security/permissions.md): global operations and the roles on namespaces and tables.
-- [Ownership, sharing, and inheritance](security/ownership-and-sharing.md): the central grant model, User/Team access, revocation, and examples.
+- [Ownership, sharing, and inheritance](security/ownership-and-sharing.md): the central grant model, Teams for people and branches for workloads, revocation, and examples.
 - [Current API behavior](concepts/permissions-namespaces-labels.md): implemented roles and present limitations.
 
 ## Python client
