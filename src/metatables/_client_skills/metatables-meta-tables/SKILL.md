@@ -196,7 +196,8 @@ table or `Namespace` for roles (`metadata_viewer`, `data_viewer`, `data_writer`,
 `editor`, `owner`); `Namespace.create(name)` makes the caller its owner. A role is
 granted to a User, a Team or a code repository branch (ADR 0029):
 `grant_role(<branch_uid>, "data_viewer", principal_kind="branch")` gives it to every
-workload of that branch, never `owner`. Each binding has a `grant_source`: `explicit`,
+workload of that branch, never `owner`. Give workloads their roles through their
+branch and people theirs through a Team; never add a workload User to a Team for it. Each binding has a `grant_source`: `explicit`,
 `creator`, `converted`, or `declared` by a migration's `branch_access`. Registering a
 table into a missing namespace also creates it: a person gets `owner`, a workload `editor`
 (see the [migrations skill](../metatables-migrations/SKILL.md)). A table can be in

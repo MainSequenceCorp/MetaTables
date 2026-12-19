@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1240" height="740" viewBox="0 0 1240 740" role="img" aria-labelledby="ns-title ns-desc">
   <title id="ns-title">Namespaces are access groups, not application boundaries</title>
-  <desc id="ns-desc">In one Environment, the workload Users of the prices application are members of the Team prices-development, which holds editor on namespace prices. The workload Users of the trading application are members of trading-development, which holds editor on namespace trading and data_viewer on namespace prices. Creating a table in a namespace requires tables.create on it (editor or owner) or admin. Reading or writing a table requires a role on the table or its namespace, checked by the API and by the database. Which project's tables go in which namespace is not checked.</desc>
+  <desc id="ns-desc">In one Environment, the workload Users of the prices application are declared on the branch of repository prices, which holds editor on namespace prices. The workload Users of the trading application are declared on the branch of repository trading, which holds editor on namespace trading and data_viewer on namespace prices. Creating a table in a namespace requires tables.create on it (editor or owner) or admin. Reading or writing a table requires a role on the table or its namespace, checked by the API and by the database. Which project's tables go in which namespace is not checked.</desc>
   <style>
     .sans { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -29,10 +29,10 @@
   </defs>
   <rect width="1240" height="740" rx="16" fill="#f8fafc"/>
   <text x="40" y="48" class="sans title">Namespaces are access groups, not application boundaries</text>
-  <text x="40" y="74" class="sans sub">One Environment · Teams own namespaces · every check is on the caller's identity, never on its project</text>
+  <text x="40" y="74" class="sans sub">One Environment · branches hold the workloads' roles · every check is on the caller's identity, never on its project</text>
 
   <text x="40" y="114" class="sans col">WORKLOAD USERS</text>
-  <text x="380" y="114" class="sans col">PLATFORM TEAMS</text>
+  <text x="380" y="114" class="sans col">CODE REPOSITORY BRANCHES</text>
   <text x="760" y="114" class="sans col">METATABLES NAMESPACES AND TABLES</text>
 
   <!-- prices application -->
@@ -43,8 +43,8 @@
   <path d="M 300 157 L 378 179" class="member"/>
   <path d="M 300 217 L 378 196" class="member"/>
   <rect x="380" y="159" width="230" height="56" rx="10" class="team"/>
-  <text x="396" y="184" class="mono name">prices-development</text>
-  <text x="396" y="203" class="sans small">Team</text>
+  <text x="396" y="184" class="mono name">prices</text>
+  <text x="396" y="203" class="sans small">branch</text>
 
   <path d="M 610 187 L 758 187" class="writer"/>
   <text x="684" y="178" class="sans label" fill="#c2410c" text-anchor="middle">editor</text>
@@ -67,8 +67,8 @@
   <path d="M 300 387 L 378 409" class="member"/>
   <path d="M 300 447 L 378 426" class="member"/>
   <rect x="380" y="389" width="230" height="56" rx="10" class="team"/>
-  <text x="396" y="414" class="mono name">trading-development</text>
-  <text x="396" y="433" class="sans small">Team</text>
+  <text x="396" y="414" class="mono name">trading</text>
+  <text x="396" y="433" class="sans small">branch</text>
 
   <path d="M 610 425 L 758 425" class="writer"/>
   <text x="684" y="448" class="sans label" fill="#c2410c" text-anchor="middle">editor</text>
@@ -86,14 +86,14 @@
   <rect x="780" y="448" width="400" height="24" rx="6" class="pill"/>
   <text x="792" y="465" class="mono table">trading.orders</text>
 
-  <text x="40" y="510" class="sans small">A new workload User, after a new Environment or a recreated Job, only needs Team membership. The namespaces and their tables keep their owner.</text>
+  <text x="40" y="510" class="sans small">A recreated or renamed Job is still on its branch and needs nothing. The namespaces and their tables keep their owner.</text>
 
   <!-- checks -->
   <rect x="40" y="540" width="373" height="170" rx="12" class="box"/>
   <text x="58" y="570" class="sans tag" fill="#15803d">ENFORCED</text>
   <text x="58" y="596" class="sans head">Creating a table in a namespace</text>
   <text x="58" y="622" class="sans note">The caller needs tables.create (editor, owner),</text>
-  <text x="58" y="642" class="sans note">directly or through a Team, or an admin.</text>
+  <text x="58" y="642" class="sans note">itself, through its branch or Team, or an admin.</text>
   <text x="58" y="662" class="sans note">Otherwise: 403 namespace_access_required.</text>
   <text x="58" y="682" class="sans note">The new table gets no binding of its own.</text>
 
@@ -101,7 +101,7 @@
   <text x="451" y="570" class="sans tag" fill="#15803d">ENFORCED</text>
   <text x="451" y="596" class="sans head">Reading or writing a table</text>
   <text x="451" y="622" class="sans note">A role on the table or on its namespace,</text>
-  <text x="451" y="642" class="sans note">to the caller or one of its Teams. Checked</text>
+  <text x="451" y="642" class="sans note">to the caller, its branch or a Team. Checked</text>
   <text x="451" y="662" class="sans note">by the API and by the caller's own role in</text>
   <text x="451" y="682" class="sans note">the database.</text>
 

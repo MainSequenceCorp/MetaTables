@@ -136,8 +136,9 @@ Rules:
 - Tables belong to their namespace's roles, never to one workload User. A table
   created in a namespace gets no binding of its own. Workloads cannot create tables
   outside a namespace (`namespace_required`). Workload Users change with each
-  Environment and each recreated Job: a direct role needs granting again, a Team
-  only membership. Do not run the Job as an Organization admin to get around a
+  Environment and each recreated Job: a direct role needs granting again, a
+  branch's role nothing. Teams are for people: never add a workload User to a Team to
+  give it a role. Do not run the Job as an Organization admin to get around a
   refusal.
 - The Job needs `editor` on every namespace the provider's tables declare; resources
   that only read and write rows need `data_writer`. `branch_access` gives them that
@@ -431,10 +432,10 @@ Read [Recovery, deletion, and observability](https://potential-doodle-wn39mnm.pa
 - If reservation fails with `namespace_access_required` (403), the namespace already
   exists: it is taken, or the Job was recreated with a new workload User. An owner the
   error lists, or a manager of the workload that created the namespace, grants the
-  `caller_user_uid` `editor`, or adds it to a Team that holds it, then the Job is
-  re-run. With `namespace_required`, set the table's namespace. With
-  `table_not_editable`, an owner of the table or of one of its namespaces grants
-  `editor`. Do not change code or physical names to get around it.
+  Job's branch `editor` once (`caller_branch_uid` in the error; `grant_role(<branch_uid>,
+  "editor", principal_kind="branch")`), then the Job is re-run. With `namespace_required`, set the table's namespace. With
+  `table_not_editable`, an owner of the table or of one of its namespaces grants the
+  caller's branch `editor` the same way. Do not change code or physical names to get around it.
 - If finalization reports `namespace_access_required` for a table, the code declares a
   namespace that exists and the Job lacks `tables.create` on it. The table keeps its
   namespaces and the other tables are finalized. An owner of that namespace grants the

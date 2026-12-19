@@ -85,8 +85,8 @@ def declare_branch_access(session: Session, actor: TrustedActorFacts, roles: Map
             row.update(status="refused", error={
                 "code": "namespace_access_required",
                 "detail": (f"Caller {caller} lacks tables.create on namespace {name!r}. Ask an owner of the "
-                           f"namespace to grant {caller} editor on it once; the branch binding then covers "
-                           "the branch's other workloads."),
+                           f"namespace to grant branch {branch} editor on it once (principal kind 'branch'); "
+                           "the role then covers every workload of that branch."),
                 "action": "tables.create"})
             continue
         actor = current

@@ -8,7 +8,8 @@ it. A person who creates or registers a table outside any namespace is granted
 the namespace's roles cover it, so it never depends on the identity that created it.
 
 `owner` decides who has access. An owner can grant any role on their namespace or
-table to people, workload Users and Teams, change it, or revoke it. Several
+table to people and Teams of people, and to the branches whose workloads need it,
+change it, or revoke it ([Teams for people, branches for workloads](#teams-for-people-branches-for-workloads)). Several
 principals can be owners. `created_by_user_uid` records who created a table and
 grants nothing. Organization admins hold every action on every object, so a
 namespace or table never ends up without someone who can manage it.
@@ -22,8 +23,8 @@ grant themselves a role.
 
 Workload Users never create tables outside a namespace, never grant roles through the
 access routes and are never granted `owner`. A migration Job declares roles only for its
-own branch's workloads ([Branches](#branches)). An existing namespace needs `editor` from its owners, its creating
-workload's managers or a Team. See [Namespaces and applications](#namespaces-and-applications).
+own branch's workloads ([Branches](#branches)). On an existing namespace, the Job's branch needs `editor`
+from the namespace's owners or its creating workload's managers, once. See [Namespaces and applications](#namespaces-and-applications).
 
 ## Roles and bindings
 
@@ -90,22 +91,41 @@ namespace's creating workload, and never `owner`. Workloads never grant or revok
 Anyone can revoke their own binding, and a workload's manager can lower or revoke that
 workload's binding. Revoking the last owner leaves the admins.
 
+## Teams for people, branches for workloads
+
+One rule decides how a role is given
+([issue #182](https://github.com/mainsequence-projects/MetaTables/issues/182)):
+
+| Who needs access | How | Who acts |
+| --- | --- | --- |
+| An application's own Jobs, releases and Agents | Its [branch](#branches), declared by its migration (`branch_access`) | Nobody; the push does it |
+| Another repository's workloads | Their branch, granted by the namespace's owner | An owner, once per Environment |
+| People | A Team, or a direct binding | An owner |
+
+**Do not put a workload User in a Team to give it table access.** Team membership is
+kept by people, and a workload the platform recreates gets a new User that is in no
+Team. Its branch does not change, so a branch binding keeps working with nobody acting.
+
 ## Workload Users
 
 A deployed Job, FastAPI release or Agent calls MetaTables as its own workload User,
-not as the person who deployed it. Grant it a role like a person, directly or through
-a Team:
+not as the person who deployed it. It gets its roles from its branch. Workload Users
+change with each Environment and each recreated Job; a branch binding covers the
+replacement on its first request.
 
-- Search for it by its Job, release or Agent name, or pass its `workload_user_uid`.
-  MetaTables labels a workload by its name when you can view that workload,
-  otherwise by its kind and UID.
+A direct binding to one workload User is the exception, for a workload that must hold
+a different role from the rest of its branch. It needs granting again for every
+replacement:
+
+- Search for the workload by its Job, release or Agent name, or pass its
+  `workload_user_uid`. MetaTables labels a workload by its name when you can view that
+  workload, otherwise by its kind and UID.
 - **The person who manages a workload can grant it** any role whose actions they hold
   on the object, and lower or revoke that binding, without being an owner.
 - A workload User whose workload was deleted is inactive and cannot be granted.
 
-Workload Users change with each Environment and each recreated Job. A direct binding
-to one needs granting again for its replacement; through a Team, the replacement
-needs only membership; through its branch, nothing.
+A workload refused for a missing role is told which branch to grant: the refusal
+names `caller_branch_uid`.
 
 ### MetaTables' own workloads
 
@@ -187,7 +207,7 @@ says it belongs to. It never asks which project, repository or migration provide
 request comes from. A namespace is an access group, and its owners decide who works
 in it.
 
-![Two applications in one Environment. The prices migration Job and API are members of Team prices-development, which holds editor on namespace prices. The trading migration Job and API are members of trading-development, which holds editor on namespace trading and data_viewer on namespace prices. Creating a table in a namespace and reading or writing a table are enforced; which project uses which namespace is not.](../assets/diagrams/namespace-access.svg)
+![Two applications in one Environment. The prices migration Job and API are declared on the branch of repository prices, which holds editor on namespace prices. The trading migration Job and API are declared on the branch of repository trading, which holds editor on namespace trading and data_viewer on namespace prices. Creating a table in a namespace and reading or writing a table are enforced; which project uses which namespace is not.](../assets/diagrams/namespace-access.svg)
 
 [Open the full-size diagram](../assets/diagrams/namespace-access.svg).
 
@@ -223,11 +243,9 @@ tables without a namespace.
 4. A person who manages the Job grants `owner` to themselves or to a Team they belong to.
 
 This needs no Organization admin and no namespace created by hand. Without
-`branch_access`, the person also grants each workload User, or a Team that contains them,
-again whenever a workload User changes. Teams are Organization-wide and a workload reaches only its
-own Environment's MetaTables, so one Team can hold the application's roles in every
-Environment's catalog. Another application gets read access through one `data_viewer`
-binding on the namespace; revoking it removes access to every table at once. See
+`branch_access`, a person grants each workload User again whenever a workload User
+changes. Another application gets read access through one `data_viewer` binding for
+its branch on the namespace; revoking it removes access to every table at once. See
 [Migrate in the deployment workflow](../client/deploy-application-migrations.md#give-the-job-access).
 
 ## A table in several namespaces
@@ -241,7 +259,7 @@ namespace to share part of an application's tables without naming them one by on
 namespace my-provider                namespace my-provider-market-data
   bars  quotes  orders  positions      bars  quotes
 
-Team my-provider-development: editor  Team research: data_viewer
+branch my-provider: editor            Team research: data_viewer
 ```
 
 Team research reads `bars` and `quotes` and nothing else. A market-data table added
