@@ -284,8 +284,8 @@ class GrantAccess:
 
 # ``explicit``: granted through the access routes or migrated; ``creator``: given to whoever
 # created the object; ``converted``: rewritten from an older role; ``declared``: a branch's role
-# declared by its own migration (ADR 0029).
-GRANT_SOURCES = "source IN ('explicit', 'creator', 'converted', 'declared')"
+# declared by its own migration; ``owning``: the branch that owns a namespace (ADR 0029).
+GRANT_SOURCES = "source IN ('explicit', 'creator', 'converted', 'declared', 'owning')"
 
 
 class MetaTableGrant(GrantAccess, Base):

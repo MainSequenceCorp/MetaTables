@@ -46,8 +46,10 @@ This is part of the MetaTables model, not a preference. Apply it whenever you se
 repair or explain access:
 
 - **An application's own Jobs, releases and Agents** get their roles from their code
-  repository branch. Declare them with `branch_access` on the migration provider; the
-  migration Job writes the binding after each run.
+  repository branch. The branch owns the namespace its migration Job creates (`editor`,
+  for every workload of the branch, recreated ones included); declare other roles with
+  `branch_access` on the migration provider. Nobody grants anything for an application
+  to deploy.
 - **Another repository's workloads** get a role when an owner of the namespace grants
   their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
   Environment.
@@ -221,8 +223,9 @@ granted to a User, a Team or a code repository branch (ADR 0029):
 `grant_role(<branch_uid>, "data_viewer", principal_kind="branch")` gives it to every
 workload of that branch, never `owner`. Give workloads their roles through their
 branch and people theirs through a Team; a Team gives its workload members no role. Each binding has a `grant_source`: `explicit`,
-`creator`, `converted`, or `declared` by a migration's `branch_access`. Registering a
-table into a missing namespace also creates it: a person gets `owner`, a workload `editor`
+`creator`, `converted`, `declared` by a migration's `branch_access`, or `owning`: the
+branch that owns the namespace, which nobody changes. Registering a table into a missing
+namespace also creates it: a person gets `owner`, a workload's branch owns it (`editor`)
 (see the [migrations skill](../metatables-migrations/SKILL.md)). A table can be in
 several namespaces: `table.namespaces` lists each with its `source` (`declared` by the
 application's code, or `manual`), and `table.namespace_names` their names. A table an

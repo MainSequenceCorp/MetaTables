@@ -15,16 +15,31 @@ grants nothing. Organization admins hold every action on every object, so a
 namespace or table never ends up without someone who can manage it.
 
 Registering a table into a namespace that does not exist creates it. A person who does
-so owns it. A workload User gets `editor` instead, and the namespace records it as its
-**creating workload**: the people who manage that Job, release or Agent in the platform
-manage the namespace's access. They can see the namespace and its bindings and grant
+so owns it. When a workload creates it, the workload's code repository branch **owns**
+it: every workload of that branch holds `editor` on it, a recreated or renamed Job
+included, and no binding names the Job's own User
+([ADR 0029](../adr/api/0029-roles-for-a-branchs-workloads.md)). The namespace also records
+the Job as its **creating workload**: the people who manage that Job, release or Agent in
+the platform manage the namespace's access, and after the workload is deleted the people
+with edit on its branch still do. They can see the namespace and its bindings and grant
 or revoke any role on it, `owner` included, but get no access to its tables until they
-grant themselves a role.
+grant themselves a role. A workload with no branch, such as an external workload, gets
+`editor` itself instead.
 
-Workload Users never create tables outside a namespace, never grant roles through the
-access routes and are never granted `owner`. A migration Job declares roles only for its
-own branch's workloads ([Branches](#branches)). On an existing namespace, the Job's branch needs `editor`
-from the namespace's owners or its creating workload's managers, once. See [Namespaces and applications](#namespaces-and-applications).
+An application owns its namespace through its branch: nobody grants anything in
+MetaTables for the application to deploy. The owning binding (source `owning`) is never
+changed or revoked through the access routes, and a namespace has at most one owning
+branch. Workload Users never create tables outside a namespace, never grant roles through
+the access routes and are never granted `owner`. A migration Job declares roles only for
+its own branch's workloads ([Branches](#branches)). See
+[Namespaces and applications](#namespaces-and-applications).
+
+Namespaces created before branches owned them get their owner at MetaTables' own
+deployment: the migration Job reads who registered each namespace's tables from the
+platform and records the one branch their workloads belong to. A namespace with no such
+workload, with workloads of several branches, with a workload that has no branch, or
+whose creators could not be read stays unowned. The Job's output and every security
+check's record list it under `namespace_owners`, with the reason.
 
 ## Roles and bindings
 
@@ -101,7 +116,7 @@ One rule decides how a role is given
 
 | Who needs access | How | Who acts |
 | --- | --- | --- |
-| An application's own Jobs, releases and Agents | Its [branch](#branches), declared by its migration (`branch_access`) | Nobody; the push does it |
+| An application's own Jobs, releases and Agents | Its [branch](#branches), which owns the namespace it creates and declares its other roles (`branch_access`) | Nobody; the push does it |
 | Another repository's workloads | Their branch, granted by the namespace's owner | An owner, once per Environment |
 | People | A Team, or a direct binding | An owner |
 
@@ -113,11 +128,11 @@ keeps Team membership; it does not count that membership, in its own checks or i
 database. `access/me/` and `explain` list each Team binding that would have applied to a
 workload under `not_counted`, with the reason, so an operator can see why it has no role.
 
-Before a release that stops counting Teams for workloads, check which workloads still
-depend on one: an administrator's **Run security check now** reports every Team binding
-in the catalog whose Team has a workload member
-([ADR 0023](../adr/api/0023-daily-security-check.md)). Give each such workload's branch
-the role, then take the workload out of the Team.
+An application's workloads do not depend on a Team for its own namespace: its branch owns
+it. MetaTables' deployment, and every security check record, list under `namespace_owners`
+each namespace that has no owning branch
+([ADR 0023](../adr/api/0023-daily-security-check.md)); only the workloads of such a
+namespace can lose access when Teams stop counting.
 
 ## Workload Users
 
@@ -164,6 +179,9 @@ Agent of the branch has the role on its first request. It never matches a person
 Environment is bound to one branch, so a binding never matches another Environment's
 workloads.
 
+- **Owning.** The branch whose workload created the namespace, or the one MetaTables'
+  deployment found for an older namespace, holds `editor` on it. Nothing but ownership
+  writes, changes or removes this binding; a declaration leaves it as it is.
 - **Declared.** A migration provider's `branch_access` declares roles for its own branch
   after each finalization. Each is at most the Job's own role and never `owner`, and needs
   `tables.create` on the namespace. The next declaration replaces it. These bindings are
@@ -251,7 +269,7 @@ tables without a namespace.
 
 1. Pushing the workflow file creates the workload Users.
 2. The first deployment's migration Job registers its tables in `crm`, which creates
-   the namespace and gives the Job `editor`.
+   the namespace, owned by the Job's branch.
 3. The provider's `branch_access` gives the application's other workloads their roles,
    in every Environment and after any rename.
 4. A person who manages the Job grants `owner` to themselves or to a Team they belong to.

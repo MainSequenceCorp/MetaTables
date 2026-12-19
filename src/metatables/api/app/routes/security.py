@@ -32,7 +32,11 @@ from metatables.api.backend.integrations.platform_principals import (
     workloads_managed_by_caller,
 )
 from metatables.api.backend.integrations.platform_principals import is_workload as is_workload_user
-from metatables.api.backend.persistence.grants import GrantRepository, principal_predicate
+from metatables.api.backend.persistence.grants import (
+    GrantRepository,
+    owning_branch,
+    principal_predicate,
+)
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import (
     DataSource,
@@ -288,6 +292,10 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     revokes = {(r.principal_kind, r.principal_uid) for r in body.revoke}
     if len(grants) != len(body.grant) or len(revokes) != len(body.revoke) or grants.keys() & revokes:
         raise HTTPException(422, "Each principal appears once in one change.")
+    owner = owning_branch(session, uid) if kind == "namespace" else None
+    if owner is not None and ("branch", owner) in grants.keys() | revokes:
+        # The application owns its namespace through its branch (#182).
+        raise HTTPException(409, f"Branch {owner} owns this namespace and keeps editor; its binding cannot change.")
     manager = holds(session, actor, kind, uid, SET_ACCESS[kind])
     # The managers of a namespace's creating workload grant any role, owner included, to
     # people and Teams (ADR 0024).

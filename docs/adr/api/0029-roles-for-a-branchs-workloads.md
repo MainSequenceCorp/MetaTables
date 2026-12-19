@@ -15,6 +15,21 @@
 > counting it. Granting a Team stays as it is. Still to do: the Admin grants and names a
 > branch.
 
+> Amended 2026-12-19 for [#182](https://github.com/mainsequence-projects/MetaTables/issues/182):
+> **an application owns its namespace through its branch.** An application's own CI/CD must
+> be enough: nobody grants anything in MetaTables for it to deploy. A namespace created by
+> a workload with a branch is owned by that branch: a `branch` binding with source
+> `owning` and role `editor`, and no binding for the Job's User, which the platform replaces
+> whenever it recreates the Job (section 3a). The owning branch's migration Job can therefore
+> always declare. Namespaces created earlier get their owner at MetaTables' own deployment,
+> from the platform's record of who registered their tables (section 3b); those that do not
+> resolve to one branch stay unowned and are reported. The people who manage the creating
+> workload keep managing the namespace's access, also after that workload is deleted
+> (section 3c). Sharing with another application is unchanged: an owner grants that
+> application's branch. An application declaring its consumers or its owning Team by name
+> is not part of this decision: what a migration Job can resolve on the platform for other
+> repositories' branches and for Teams has not been verified.
+
 Status: Accepted.
 
 Implementation status: implemented in the API, the Python client and the client skills. The
@@ -151,12 +166,48 @@ Job per repository is the documented layout.
 Declarations are per namespace only. A narrower set of tables is a namespace of its own,
 as ADR 0028 describes.
 
-The migration Job gets `tables.create` in one of two ways:
+The migration Job gets `tables.create` from its branch's ownership of the namespace
+(section 3a). On another application's namespace it has only what an owner shared with its
+branch.
 
-- It creates the namespace by registering into a free name and is granted `editor`
-  (ADR 0024).
-- A person grants it `editor` on an existing namespace once. After that, the branch
-  binding it declares covers its own replacements.
+### 3a. The owning branch
+
+A namespace has at most one owning branch, recorded as a `branch` binding with source
+`owning` and role `editor`. Because it is an ordinary branch binding, the evaluator, the
+database plan (ADR 0007), `access/me`, `explain` and the access map treat it like any other;
+only who may change it differs. Nothing but ownership writes, changes or removes it: the
+access routes refuse it with 409, and a declaration that names the branch's own namespace
+answers `owned` and leaves it as it is. Registering a table into a free name as a workload
+with a branch creates the namespace with this binding and none for the Job's User. A
+workload with no branch, such as an external workload, gets `editor` itself, as before. A
+separate column was rejected: it would add a case to the evaluator, the plan and the
+explanations, which the binding reuses unchanged.
+
+### 3b. Owners of existing namespaces
+
+MetaTables' own migration Job, after the system migrations and before the deployment's
+security step, looks at each namespace without an owning branch. It takes the distinct
+`created_by_user_uid` of its tables, and its creating workload, and reads each User from
+the platform by UID as the Job. That read answers any workload of the Organization, also
+for an inactive workload User, whose row keeps its branch; the list route answers workload
+callers nothing. It keeps the workloads that have a branch and ignores people. Exactly one
+branch becomes the owner. Otherwise the namespace is left as it is and reported in the
+Job's output under `namespace_owners`, with the reason `several_branches`,
+`workloads_without_branch`, `no_workload` or `platform_read_failed`. A failed read fails
+that namespace only and is never read as "no branch". A resolved namespace is not read
+again, so a deployment changes nothing once every namespace is resolved. The daily
+security check (ADR 0023) runs the same reading without recording anything and keeps the
+report on its record. A Job declared on the branch before this change keeps its other
+bindings. A `declared` or `explicit` binding the branch already had on the namespace
+becomes the owning one.
+
+### 3c. Managing the access of an owned namespace
+
+`created_by_workload_uid` stays: the people who manage the creating workload manage the
+namespace's access (ADR 0024). The platform keeps that management after the workload is
+deleted: people with edit on the branch it was declared on still manage its User. Its list
+read returns only workloads the caller can view, which a deleted one no longer is, so
+MetaTables reads the rest by UID, where the platform answers `managed_by_caller`.
 
 ### 4. Why a workload may do this
 
@@ -283,9 +334,10 @@ role (see Consequences).
   Team bindings keep working for people and give a workload caller no role (amendment of
   2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)). A
   workload that held a role only through a Team loses it on the release that carries this.
-  An administrator's on-demand security check reports, before that release, every Team
-  binding whose Team has a workload member (ADR 0023).
-- A cross-repository role still needs a person once per Environment.
+  By then its application's branch owns its namespace, and MetaTables' deployment reports
+  every namespace that has no owning branch (section 3b).
+- An application's own namespace needs nobody: its branch owns it. A cross-repository
+  role still needs a person once per Environment.
 - The Admin shows branch bindings with their source and lets an owner remove them. A
   removed `declared` binding comes back at the next finalization while the code still
   declares it.

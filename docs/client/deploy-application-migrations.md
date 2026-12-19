@@ -124,8 +124,10 @@ by registering its first table there, and declares its branch's roles
    their workload Users before any step runs.
 2. **The first migration creates the namespace.** When a provider's tables name a
    namespace that does not exist in this Environment, the Job's registration creates
-   it and grants the Job `editor`. The namespace records the Job as its creating
-   workload. Later runs and new tables need nothing more. A provider whose tables
+   it, owned by the Job's code repository branch: every workload of the branch holds
+   `editor` on it, a recreated or renamed Job included. The namespace records the Job as
+   its creating workload. Later runs, new tables and recreated Jobs need nothing more;
+   nobody grants anything in MetaTables for the application to deploy. A provider whose tables
    declare several namespaces creates each missing one the same way.
 3. **The migration gives the branch's workloads their roles.** The provider declares
    `branch_access`, and after each finalization the Job gives those roles to every
@@ -266,10 +268,12 @@ the database.
 
 - **`namespace_access_required`**: the namespace already exists, but the
   `caller_user_uid` the error names lacks `tables.create` on it. The error lists the
-  namespace's owners when the caller can see the namespace. One of them, or a manager
-  of the workload that created the namespace, grants the Job's branch `editor`, once:
-  the error names it as `caller_branch_uid`. A recreated Job gets this too when only
-  its old workload User held the role, not its branch.
+  namespace's owners when the caller can see the namespace. When another application's
+  branch owns it, the error names that branch as `owning_branch_uid`: use a namespace of
+  your own, or have an owner share this one with your branch (`caller_branch_uid`). A
+  namespace your own branch owns never refuses your Jobs, a recreated one included. An
+  older namespace that MetaTables' deployment could not give an owner is listed, with the
+  reason, under `namespace_owners` in the security check's record.
 - **`namespace_required`**: a workload tried to create a table outside any namespace.
   Set the table's namespace.
 - **`table_not_editable`**: the table already exists and the caller lacks
