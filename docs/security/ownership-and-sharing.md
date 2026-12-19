@@ -57,13 +57,16 @@ when it commits a change, rather than trusting a previously enabled button.
 
 MetaTables combines a caller's direct bindings, the bindings of the caller's current
 platform Teams, and the bindings on every namespace the table is in. The strongest
-applicable role wins. Without a matching binding there is no access.
+applicable role wins. Without a matching binding there is no access. A workload
+caller's Teams count for nothing: its roles come from its
+[branch](#teams-for-people-branches-for-workloads).
 
 | Bindings that apply to Bob on `prices` | Bob's role |
 | --- | --- |
 | None | No access |
 | Direct `data_viewer` | `data_viewer` |
 | Team Research `editor`, and Bob is a current member | `editor` |
+| Team Research `editor`, and Bob is a workload User in it | No access |
 | Direct `data_viewer` plus Team Research `data_writer` | `data_writer` |
 | Namespace `metadata_viewer` plus direct `owner` | `owner` |
 
@@ -85,8 +88,8 @@ To grant a role on a namespace or table, the caller must:
 A non-admin grants roles only to Teams they belong to, checked with the platform when
 they grant, and to people and workload Users they can find in their own platform
 directory. A branch is granted by its UID, by callers who hold `set_access` or manage the
-namespace's creating workload, and never `owner`. Workloads never grant or revoke roles, whatever they hold; a Team holding
-`owner` gives its workload members no access management.
+namespace's creating workload, and never `owner`. Workloads never grant or revoke roles, whatever they hold, and a Team binding gives its
+workload members no role.
 
 Anyone can revoke their own binding, and a workload's manager can lower or revoke that
 workload's binding. Revoking the last owner leaves the admins.
@@ -102,9 +105,18 @@ One rule decides how a role is given
 | Another repository's workloads | Their branch, granted by the namespace's owner | An owner, once per Environment |
 | People | A Team, or a direct binding | An owner |
 
-**Do not put a workload User in a Team to give it table access.** Team membership is
-kept by people, and a workload the platform recreates gets a new User that is in no
-Team. Its branch does not change, so a branch binding keeps working with nobody acting.
+**A Team binding gives a workload User no role, even when it is a member.** Team
+membership is kept by people, and a workload the platform recreates gets a new User that
+is in no Team. Its branch does not change, so a branch binding keeps working with nobody
+acting. MetaTables cannot stop a workload User being added to a Team, since the platform
+keeps Team membership; it does not count that membership, in its own checks or in the
+database. `access/me/` and `explain` list each Team binding that would have applied to a
+workload under `not_counted`, with the reason, so an operator can see why it has no role.
+
+Before a release that stops counting Teams for workloads, check which workloads still
+depend on one: the Admin's **Access map** tab of each namespace shows its Team bindings
+and their members, with workload Users marked as workloads. Give each such workload's
+branch the role, then take the workload out of the Team.
 
 ## Workload Users
 
@@ -181,7 +193,8 @@ directory, not what the API's own identity can see:
 
 `explain` for another User counts the Teams bound on the object, or on its namespaces,
 whose members you can see. Any bound Team you cannot see is listed in
-`unreadable_team_uids`.
+`unreadable_team_uids`. For a workload User, the Team bindings it is a member of are
+listed in `not_counted` and give it no role.
 
 ## Live namespace inheritance
 

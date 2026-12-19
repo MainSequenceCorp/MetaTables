@@ -237,7 +237,25 @@ def me_document(session, actor, kind, row, managed=None):
                               "workload_user_uid": str(row.created_by_workload_uid)}]
         actions += [action for action in CREATOR_MANAGER_ACTIONS if action not in actions]
     # The revision lets a workload's manager, who need not see every binding, change theirs.
-    return dict(role=role, allowed_actions=actions, sources=sources, revision=revision(grant_rows(session, kind, row.uid)))
+    return dict(role=role, allowed_actions=actions, sources=sources, not_counted=not_counted(session, actor, kind, row),
+                revision=revision(grant_rows(session, kind, row.uid)))
+
+
+# Why ``explain`` and ``access/me`` list a Team binding as not counted (#182).
+NOT_COUNTED_REASON = ("The caller is a workload: Team bindings give workloads no role. Grant the "
+                      "workload's code repository branch instead (ADR 0029).")
+
+
+def not_counted(session, actor, kind, row):
+    """The Team bindings that would apply to a workload caller, which MetaTables does not
+    count: Teams are for people and branches for workloads (#182)."""
+    teams = actor.uncounted_team_uids
+    if not teams:
+        return []
+    bound = ([g for g in GrantRepository(session).contributions(table=row) if g["principal_kind"] == "team"]
+             if kind == "table" else [binding(g, "direct") | {"grant_uid": str(g.uid)} for g in grant_rows(
+                 session, kind, row.uid) if g.principal_kind == "team"])
+    return [g | {"reason": NOT_COUNTED_REASON} for g in bound if UUID(g["principal_uid"]) in teams]
 
 
 def access_document(session, actor, kind, row):
@@ -353,13 +371,16 @@ def explain(session, actor, kind, row, user_uid, action):
         # here that the caller can see.
         members, unreadable = team_member_uids(granted)
         teams = frozenset(team for team, uids in members.items() if str(user_uid) in uids)
+        workload = is_workload_user(principal)
         subject = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=teams,
+                                    check_workload=lambda: workload,
                                     check_branch=lambda _required=False: branch)
     # Whether another User manages the creating workload is not shown: the platform tells
     # only the caller which workloads they manage.
     me = me_document(session, subject, kind, row, managed=None if subject is actor else False)
     return {"user_uid": str(subject.user_uid), "action": action, "allowed": action in me["allowed_actions"],
-            "role": me["role"], "sources": me["sources"], "unreadable_team_uids": [str(t) for t in unreadable],
+            "role": me["role"], "sources": me["sources"], "not_counted": me["not_counted"],
+            "unreadable_team_uids": [str(t) for t in unreadable],
             "admin_status": "not shown for other Users" if subject is not actor else bool(actor.is_admin),
             "manager_status": "not shown for other Users" if subject is not actor else any(
                 source["source"] == "manager" for source in me["sources"])}

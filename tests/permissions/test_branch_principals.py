@@ -170,3 +170,44 @@ def test_the_platform_row_gives_a_workloads_branch_and_a_person_none(monkeypatch
     monkeypatch.setattr(principals.DirectoryUser, "get_by_uid", classmethod(lambda cls, value: rows[value]))
     assert principals.caller_identity(job) == (True, branch)
     assert principals.caller_identity(person) == (False, None)
+
+
+def test_a_team_binding_gives_its_workload_members_no_role(session):
+    """Teams are for people and branches for workloads (#182)."""
+    team, branch = uuid4(), uuid4()
+    orders = namespace(session, "orders", ("team", team, "editor"), ("branch", branch, "data_viewer"))
+    person, job = caller(workload=False, teams=[team]), caller(branch=branch, teams=[team])
+    assert can(session, person, orders) and not can(session, job, orders)
+    assert security.caller_role(session, job, "namespace", orders) == "data_viewer"  # Its branch's role.
+    assert job.counted_team_uids == frozenset() and job.uncounted_team_uids == {team}
+    assert person.counted_team_uids == {team} and person.uncounted_team_uids == frozenset()
+    me = security.me_document(session, job, "namespace", orders)
+    assert [(s["principal_kind"], s["role"]) for s in me["sources"]] == [("branch", "data_viewer")]
+    assert [(s["principal_kind"], s["principal_uid"], s["role"]) for s in me["not_counted"]] == [
+        ("team", str(team), "editor")]
+    assert me["not_counted"][0]["reason"] == security.NOT_COUNTED_REASON
+    assert security.me_document(session, person, "namespace", orders)["not_counted"] == []
+
+
+def test_a_person_in_a_team_no_binding_names_is_never_asked_about(session):
+    """Whether the caller is a workload is asked only when it is in a bound Team."""
+    def unasked():
+        raise AssertionError("asked whether the caller is a workload")
+    person = TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset(),
+                               check_workload=unasked)
+    assert person.counted_team_uids == frozenset()
+
+
+def test_a_workloads_login_is_never_a_member_of_a_team_role(session):
+    team, branch, job, person = uuid4(), uuid4(), uuid4(), uuid4()
+    namespace(session, "orders", ("team", team, "data_viewer"))
+    # Teams stored before the workload was last admitted give its login nothing either.
+    session.add(SQLPrincipal(user_uid=job, teams=[str(team)], is_admin=False, credential_revision="r",
+                             branch_uid=branch))
+    session.add(SQLPrincipal(user_uid=person, teams=[str(team)], is_admin=False, credential_revision="r"))
+    session.flush()
+    access = DatabaseAccess(SimpleNamespace(source=SimpleNamespace(uid=uuid4(), storage_access_mode="read_write")))
+    memberships = {tuple(row) for row in access.plan(session)["memberships"]}
+    team_role = access.role("team", team)
+    assert (access.role("login", job), team_role) not in memberships
+    assert (access.role("login", person), team_role) in memberships

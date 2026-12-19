@@ -48,9 +48,11 @@ repair or explain access:
   their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
   Environment.
 - **People** get roles themselves or through a Team.
-- **Never add a workload User to a Team to give it a role, and never propose it.** A
-  recreated or renamed workload gets a new User that is in no Team; its branch does not
-  change.
+- **A Team gives a workload User no role, even when it is a member.** Never add a
+  workload User to a Team for a role, and never propose it. A recreated or renamed
+  workload gets a new User that is in no Team; its branch does not change. `explain` and
+  `access/me` list a Team binding that would have applied to a workload under
+  `not_counted`: the fix is a grant to its branch.
 - A direct grant to one workload User is only for a workload that must hold a different
   role from the rest of its branch. It has to be granted again after every recreation.
 - When a workload is refused (`namespace_access_required`, `table_not_editable`,
@@ -158,8 +160,8 @@ Rules:
   created in a namespace gets no binding of its own. Workloads cannot create tables
   outside a namespace (`namespace_required`). Workload Users change with each
   Environment and each recreated Job: a direct role needs granting again, a
-  branch's role nothing. Teams are for people: never add a workload User to a Team to
-  give it a role. Do not run the Job as an Organization admin to get around a
+  branch's role nothing. Teams are for people: a Team gives its workload members no
+  role. Do not run the Job as an Organization admin to get around a
   refusal.
 - The Job needs `editor` on every namespace the provider's tables declare; resources
   that only read and write rows need `data_writer`. `branch_access` gives them that

@@ -184,7 +184,9 @@ def _table_payload(source, namespace=None, name="ledger__alembic_version"):
     return payload if namespace is None else {**payload, "namespaces": [namespace]}
 
 
-def test_team_owned_namespace_survives_workload_replacement(tmp_path):
+def test_a_team_owned_namespace_gives_its_workload_members_nothing(tmp_path):
+    """Teams are for people and branches for workloads (#182): a workload User in the
+    namespace's editor Team is refused like an outsider, and a person in it is not."""
     from metatables.api.backend.domain.catalog_rules import CatalogAccessError
     from metatables.api.backend.persistence.catalog import CatalogRepository
     from metatables.api.backend.persistence.grants import GrantRepository
@@ -192,8 +194,8 @@ def test_team_owned_namespace_survives_workload_replacement(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     team = uuid4()
-    first, replacement, outsider = _workload(team, workload=True), _workload(team, workload=True), _workload()
-    source = _source(first)
+    person, member, replacement = _workload(team), _workload(team, workload=True), _workload(team, workload=True)
+    source = _source(person)
 
     def register(actor):
         return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
@@ -203,21 +205,21 @@ def test_team_owned_namespace_survives_workload_replacement(tmp_path):
         namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger")
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team",
                                                      principal_uid=team, role="editor")
-        table = register(first).table
+        table = register(person).table
         session.commit()
         # The namespace's roles cover the table; its creator is only attributed.
         assert session.query(MetaTableGrant).count() == 0
-        assert table.created_by_user_uid == first.user_uid
-        assert register(replacement).created is False
-        session.commit()
-        with pytest.raises(CatalogAccessError) as refused:
-            register(outsider)
-        detail = refused.value.detail
-        assert detail["code"] == "table_not_editable" and detail["action"] == "tables.update"
-        assert detail["caller_user_uid"] == str(outsider.user_uid)
-        assert detail["namespaces"] == ["ledger"]
-        assert "owners" not in detail
-        assert f"Ask an owner of namespace 'ledger' to grant {outsider.user_uid} editor" in detail["message"]
+        assert table.created_by_user_uid == person.user_uid
+        for workload in (member, replacement):
+            with pytest.raises(CatalogAccessError) as refused:
+                register(workload)
+            detail = refused.value.detail
+            assert detail["code"] == "table_not_editable" and detail["action"] == "tables.update"
+            assert detail["caller_user_uid"] == str(workload.user_uid)
+            assert detail["namespaces"] == ["ledger"]
+            assert "owners" not in detail
+            assert f"Ask an owner of namespace 'ledger' to grant {workload.user_uid} editor" in detail["message"]
+            assert "through a Team" not in detail["message"]
     engine.dispose()
 
 
@@ -283,16 +285,16 @@ def test_a_refusal_asks_for_current_team_membership_before_it_stands(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     team = uuid4()
-    job = _workload(workload=True)
-    source = _source(job)
+    person = _workload()
+    source = _source(person)
     asked = []
 
     def answering(cached, current):
-        """The job as admitted with ``cached`` teams; the platform now says ``current``."""
+        """The person as admitted with ``cached`` teams; the platform now says ``current``."""
         def check(max_age):
             asked.append(max_age)
             return frozenset(current)
-        return replace(job, active_team_uids=frozenset(cached), check_teams=check)
+        return replace(person, active_team_uids=frozenset(cached), check_teams=check)
 
     def register(actor, name="ledger__alembic_version"):
         return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,

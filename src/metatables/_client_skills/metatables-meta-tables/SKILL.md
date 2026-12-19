@@ -52,9 +52,11 @@ repair or explain access:
   their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
   Environment.
 - **People** get roles themselves or through a Team.
-- **Never add a workload User to a Team to give it a role, and never propose it.** A
-  recreated or renamed workload gets a new User that is in no Team; its branch does not
-  change.
+- **A Team gives a workload User no role, even when it is a member.** Never add a
+  workload User to a Team for a role, and never propose it. A recreated or renamed
+  workload gets a new User that is in no Team; its branch does not change. `explain` and
+  `access/me` list a Team binding that would have applied to a workload under
+  `not_counted`: the fix is a grant to its branch.
 - A direct grant to one workload User is only for a workload that must hold a different
   role from the rest of its branch. It has to be granted again after every recreation.
 - When a workload is refused (`namespace_access_required`, `table_not_editable`,
@@ -218,7 +220,7 @@ table or `Namespace` for roles (`metadata_viewer`, `data_viewer`, `data_writer`,
 granted to a User, a Team or a code repository branch (ADR 0029):
 `grant_role(<branch_uid>, "data_viewer", principal_kind="branch")` gives it to every
 workload of that branch, never `owner`. Give workloads their roles through their
-branch and people theirs through a Team; never add a workload User to a Team for it. Each binding has a `grant_source`: `explicit`,
+branch and people theirs through a Team; a Team gives its workload members no role. Each binding has a `grant_source`: `explicit`,
 `creator`, `converted`, or `declared` by a migration's `branch_access`. Registering a
 table into a missing namespace also creates it: a person gets `owner`, a workload `editor`
 (see the [migrations skill](../metatables-migrations/SKILL.md)). A table can be in

@@ -118,3 +118,15 @@ def test_other_engines_take_their_own_guard_and_read_their_rows():
         lock_shared=lambda session, write=False: locked.append((session, write)))))
     assert access.guard_shared("session", actor(), write=True) is None
     assert locked == [("session", True)]
+
+
+def test_a_workloads_teams_never_reach_its_login(access):
+    """A workload in a bound Team is admitted with no Team (#182); a person is not."""
+    team, uid = uuid4(), uuid4()
+    job = TrustedActorFacts(user_uid=uid, user_active=True, active_team_uids=frozenset({team}),
+                            check_workload=lambda: True)
+    access.admit_committed(Session(row(access, job)), job, write=False)
+    person = TrustedActorFacts(user_uid=uid, user_active=True, active_team_uids=frozenset({team}),
+                               check_workload=lambda: False)
+    with pytest.raises(ReconcilingPath):
+        access.admit_committed(Session(row(access, person)), person, write=False)

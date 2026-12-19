@@ -214,9 +214,8 @@ workload by its Job or release name and grant it a role; from Python, pass its
 ResourceRelease. Such a grant names one workload User: a recreated Job or release needs
 it again. A grant takes effect on the next request, with no redeployment.
 
-**Not a Team.** Teams are for people. Do not add workload Users to a Team to give them
-roles: a recreated Job or release gets a new workload User that is in no Team, and a
-person has to add it again
+**Not a Team.** Teams are for people: a Team binding gives its workload members no role.
+A recreated Job or release would also get a new workload User that is in no Team
 ([Teams for people, branches for workloads](../security/ownership-and-sharing.md#teams-for-people-branches-for-workloads)).
 
 **A name that is already taken.** If the namespace already exists, created by another

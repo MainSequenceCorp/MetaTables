@@ -6,10 +6,14 @@
 > repository's workloads get theirs from a grant to their branch (section 5). A workload
 > User is not put in a Team to get table access. A direct binding to one workload User
 > remains only for a workload that must hold a different role from its branch. Refusals
-> tell a workload caller to have its branch granted and give the branch UID. Still to do:
-> the Admin grants and names a branch, and, once every application has moved, a Team
-> binding stops contributing to a workload caller's access. Until that last step a Team
-> binding still matches its workload members.
+> tell a workload caller to have its branch granted and give the branch UID. A Team
+> binding gives a workload caller no role: in the catalog's checks, in `access/me` and
+> `explain`, and in the database, where a workload's login is never a member of a Team's
+> role (section 6). `access/me` and `explain` list each Team binding that would have applied
+> to a workload under `not_counted`, with the reason. MetaTables cannot refuse a workload
+> User being added to a Team: the platform keeps Team membership, and MetaTables only stops
+> counting it. Granting a Team stays as it is. Still to do: the Admin grants and names a
+> branch.
 
 Status: Accepted.
 
@@ -185,7 +189,12 @@ redeploy, and the billing code declares nothing about orders.
   is the caller's branch. Checks, list filters, `access/me` and `explain` all use that
   one evaluator.
 - In the database, a branch has a group role like a Team's. The caller's login role is a
-  member of its branch's role. SQL admission stores the branch on the caller's
+  member of its branch's role, and a workload's login is a member of no Team's role (#182).
+  SQL admission stores no Team for a workload caller, and the plan gives no Team
+  membership to a login whose row has a branch, so the daily security check also removes
+  memberships stored before the change. A workload with no branch keeps a stored Team list
+  until its next admission, which clears it; its login role is used only through
+  admission. SQL admission stores the branch on the caller's
   `sql_principal` row once it is known and never clears it, since a workload's branch
   never changes; a pod that has not yet seen a branch binding therefore cannot take the
   membership away. The daily security check (ADR 0023) rebuilds memberships from those rows.
@@ -271,9 +280,10 @@ role (see Consequences).
   access routes. Its only binding change is its own branch's `declared` bindings, made
   through finalization.
 - Direct workload bindings and the creating-workload managers keep working unchanged.
-  Team bindings keep working for people. For workloads they are no longer a documented
-  way to grant, and stop matching a workload caller once applications have moved
-  (amendment of 2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)).
+  Team bindings keep working for people and give a workload caller no role (amendment of
+  2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)). A
+  workload that held a role only through a Team loses it on the release that carries this;
+  an operator checks the Access map of each namespace first.
 - A cross-repository role still needs a person once per Environment.
 - The Admin shows branch bindings with their source and lets an owner remove them. A
   removed `declared` binding comes back at the next finalization while the code still
@@ -312,6 +322,10 @@ role (see Consequences).
   refuses `owner`, a role above the caller's own, and a namespace where the caller lacks
   `tables.create`. It leaves an `explicit` binding unchanged.
 - A person's call never declares, and the access routes still refuse every workload.
+- A workload User in a Team bound on a namespace gets no role from it, a person in the same
+  Team does, and `access/me` and `explain` list the Team binding under `not_counted`. A
+  workload's login is never a member of a Team's role, also when its stored row still
+  lists one.
 - In the database, a branch binding gives `SELECT` or write privileges to the workload's
   login role and none to a login role of another branch.
 - The example application in section 7 deploys to a new Environment and survives a Job
