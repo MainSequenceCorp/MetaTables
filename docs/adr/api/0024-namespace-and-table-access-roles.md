@@ -6,6 +6,13 @@
 > and removing it (`tables.create` on the namespace); `tables.update` no longer covers leaving
 > a namespace. Where this record says "its namespace", read "each namespace it is in".
 
+> Amendment (2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)): Teams are for people and branches are for workloads
+> ([ADR 0029](0029-roles-for-a-branchs-workloads.md)). Where this record grants a workload
+> User through a Team, or grants each workload User of an application by hand, read: the
+> application's migration declares its branch's role, and an owner grants another
+> repository's branch. A workload User is not put in a Team to get table access. The roles'
+> principal lists below still say what the API accepts today.
+
 Status: Accepted.
 
 Implementation status: implemented on development, in the API and in the MetaTables
@@ -310,9 +317,10 @@ This completes without an administrator:
 
 - Every step needs only the push, the registration in step 2, or managing the Job.
 - No namespace is created by hand, and the first migration succeeds.
-- A Team is optional. With direct bindings, a recreated workload's new User needs an
-  owner, or a manager of the creating workload, to grant its role again. With a Team,
-  it needs only Team membership.
+- A direct binding names one workload User: a recreated workload's new User needs an
+  owner, or a manager of the creating workload, to grant its role again. A branch
+  binding does not ([ADR 0029](0029-roles-for-a-branchs-workloads.md)), and is how
+  workloads get their roles since the amendment of 2026-12-19. A Team is for people.
 - A taken name stops the migration with `namespace_access_required`, naming the Job's
   workload User, the namespace, the missing action and the owners when the Job may see
   them. An owner grants the Job `editor`, or the application uses another namespace.

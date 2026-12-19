@@ -9,6 +9,10 @@ creates its application's namespace on its first run, and the people who manage 
 Job manage that namespace's access. Nobody needs to become an Organization admin to
 deploy an application or maintain its tables.
 
+People get their roles themselves or through a Team. Workloads get theirs through their
+code repository branch, never through a Team
+([Teams for people, branches for workloads](ownership-and-sharing.md#teams-for-people-branches-for-workloads)).
+
 The API enforces this model in both local and hosted runtimes. In Local mode the person
 running the API administers their own SQLite runtime and holds every action, whatever
 their platform admin flag. The Admin UI and

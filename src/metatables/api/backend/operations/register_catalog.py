@@ -17,7 +17,12 @@ from metatables.api.backend.domain.catalog_rules import (
     TimeIndexSpec,
     normalize_namespace_name,
 )
-from metatables.api.backend.domain.permission_rules import TrustedActorFacts, allowing, is_workload
+from metatables.api.backend.domain.permission_rules import (
+    TrustedActorFacts,
+    allowing,
+    editor_grantee,
+    is_workload,
+)
 from metatables.api.backend.integrations.runtime_data_sources import RuntimeDataSource
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -103,13 +108,15 @@ def not_editable(session: Session, table: MetaTable, *, actor: TrustedActorFacts
     visible = grants.may_access_table(table_uid=table.uid, actor=actor)
     names = [name for name in namespace_names(session, table.uid) if visible or name in requested_namespaces]
     context = {"caller_user_uid": caller, "action": "tables.update"}
+    grantee, how, branch = editor_grantee(actor)
+    if branch is not None:
+        context["caller_branch_uid"] = str(branch)
     if names:
         context["namespaces"] = names
         listed = " or ".join(repr(name) for name in names)
-        recovery = (f"Ask an owner of namespace {listed} to grant {caller} editor on it, "
-                    "directly or through a Team")
+        recovery = f"Ask an owner of namespace {listed} to grant {grantee} editor on it{how}"
     else:
-        recovery = f"Ask an owner of the table to grant {caller} editor, directly or through a Team"
+        recovery = f"Ask an owner of the table to grant {grantee} editor{how}"
     if visible:
         context["owners"] = [
             {key: item[key] for key in ("principal_kind", "principal_uid", "source")}
@@ -154,13 +161,15 @@ def admit_namespaces(session: Session, actor: TrustedActorFacts, names: list[str
         current = allowing(actor, lambda candidate, uid=namespace.uid: grants.may_access_namespace(
             namespace_uid=uid, actor=candidate, action="tables.create"))
         if current is None:
+            grantee, how, branch = editor_grantee(actor)
             raise CatalogAccessError(
                 "namespace_access_required",
                 f"Caller {caller} lacks tables.create on namespace {name!r}. Ask an owner of the "
-                f"namespace, or a manager of the workload that created it, to grant {caller} editor "
-                "on it, directly or through a Team.",
+                f"namespace, or a manager of the workload that created it, to grant {grantee} editor "
+                f"on it{how}.",
                 caller_user_uid=caller, namespace=name, action="tables.create",
                 owners=namespace_owners(session, namespace, actor),
+                **({"caller_branch_uid": str(branch)} if branch is not None else {}),
             )
         actor = current
     missing = [name for name in names if name not in found]

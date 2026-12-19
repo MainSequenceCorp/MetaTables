@@ -1,5 +1,16 @@
 # ADR 0029: Roles for a branch's workloads
 
+> Amendment (2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)): the branch is the one way a workload gets its roles.
+> **Teams are for people and branches are for workloads.** An application's own Jobs,
+> releases and Agents get their roles from the declaration of section 3. Another
+> repository's workloads get theirs from a grant to their branch (section 5). A workload
+> User is not put in a Team to get table access. A direct binding to one workload User
+> remains only for a workload that must hold a different role from its branch. Refusals
+> tell a workload caller to have its branch granted and give the branch UID. Still to do:
+> the Admin grants and names a branch, and, once every application has moved, a Team
+> binding stops contributing to a workload caller's access. Until that last step a Team
+> binding still matches its workload members.
+
 Status: Accepted.
 
 Implementation status: implemented in the API, the Python client and the client skills. The
@@ -259,8 +270,10 @@ role (see Consequences).
 - ADR 0024's constraint becomes: a workload never grants or revokes a role through the
   access routes. Its only binding change is its own branch's `declared` bindings, made
   through finalization.
-- Teams, direct workload bindings and the creating-workload managers keep working
-  unchanged.
+- Direct workload bindings and the creating-workload managers keep working unchanged.
+  Team bindings keep working for people. For workloads they are no longer a documented
+  way to grant, and stop matching a workload caller once applications have moved
+  (amendment of 2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)).
 - A cross-repository role still needs a person once per Environment.
 - The Admin shows branch bindings with their source and lets an owner remove them. A
   removed `declared` binding comes back at the next finalization while the code still

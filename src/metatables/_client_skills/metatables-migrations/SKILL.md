@@ -36,6 +36,27 @@ hosted API's deployment applies them before it rolls out, and Local mode runs th
 from Settings; see [Initialize and upgrade the runtime database](https://potential-doodle-wn39mnm.pages.github.io/operations/catalog-migrations/). They are not
 application-provider revisions.
 
+## Access rule: Teams for people, branches for workloads
+
+This is part of the MetaTables model, not a preference. Apply it whenever you set up,
+repair or explain access:
+
+- **An application's own Jobs, releases and Agents** get their roles from their code
+  repository branch. Declare them with `branch_access` on the migration provider; the
+  migration Job writes the binding after each run.
+- **Another repository's workloads** get a role when an owner of the namespace grants
+  their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
+  Environment.
+- **People** get roles themselves or through a Team.
+- **Never add a workload User to a Team to give it a role, and never propose it.** A
+  recreated or renamed workload gets a new User that is in no Team; its branch does not
+  change.
+- A direct grant to one workload User is only for a workload that must hold a different
+  role from the rest of its branch. It has to be granted again after every recreation.
+- When a workload is refused (`namespace_access_required`, `table_not_editable`,
+  `table_access_required`), the fix is a grant to its branch, which the error names as
+  `caller_branch_uid`. Do not grant the `caller_user_uid`.
+
 ## Recommended workflow
 
 Follow this sequence, which mirrors how the MetaTables API deploys its own system
@@ -136,8 +157,9 @@ Rules:
 - Tables belong to their namespace's roles, never to one workload User. A table
   created in a namespace gets no binding of its own. Workloads cannot create tables
   outside a namespace (`namespace_required`). Workload Users change with each
-  Environment and each recreated Job: a direct role needs granting again, a Team
-  only membership. Do not run the Job as an Organization admin to get around a
+  Environment and each recreated Job: a direct role needs granting again, a
+  branch's role nothing. Teams are for people: never add a workload User to a Team to
+  give it a role. Do not run the Job as an Organization admin to get around a
   refusal.
 - The Job needs `editor` on every namespace the provider's tables declare; resources
   that only read and write rows need `data_writer`. `branch_access` gives them that
@@ -431,10 +453,10 @@ Read [Recovery, deletion, and observability](https://potential-doodle-wn39mnm.pa
 - If reservation fails with `namespace_access_required` (403), the namespace already
   exists: it is taken, or the Job was recreated with a new workload User. An owner the
   error lists, or a manager of the workload that created the namespace, grants the
-  `caller_user_uid` `editor`, or adds it to a Team that holds it, then the Job is
-  re-run. With `namespace_required`, set the table's namespace. With
-  `table_not_editable`, an owner of the table or of one of its namespaces grants
-  `editor`. Do not change code or physical names to get around it.
+  Job's branch `editor` once (`caller_branch_uid` in the error; `grant_role(<branch_uid>,
+  "editor", principal_kind="branch")`), then the Job is re-run. With `namespace_required`, set the table's namespace. With
+  `table_not_editable`, an owner of the table or of one of its namespaces grants the
+  caller's branch `editor` the same way. Do not change code or physical names to get around it.
 - If finalization reports `namespace_access_required` for a table, the code declares a
   namespace that exists and the Job lacks `tables.create` on it. The table keeps its
   namespaces and the other tables are finalized. An owner of that namespace grants the
