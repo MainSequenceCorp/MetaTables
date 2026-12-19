@@ -282,8 +282,9 @@ role (see Consequences).
 - Direct workload bindings and the creating-workload managers keep working unchanged.
   Team bindings keep working for people and give a workload caller no role (amendment of
   2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)). A
-  workload that held a role only through a Team loses it on the release that carries this;
-  an operator checks the Access map of each namespace first.
+  workload that held a role only through a Team loses it on the release that carries this.
+  An administrator's on-demand security check reports, before that release, every Team
+  binding whose Team has a workload member (ADR 0023).
 - A cross-repository role still needs a person once per Environment.
 - The Admin shows branch bindings with their source and lets an owner remove them. A
   removed `declared` binding comes back at the next finalization while the code still

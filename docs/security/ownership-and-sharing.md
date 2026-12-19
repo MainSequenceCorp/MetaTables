@@ -114,9 +114,10 @@ database. `access/me/` and `explain` list each Team binding that would have appl
 workload under `not_counted`, with the reason, so an operator can see why it has no role.
 
 Before a release that stops counting Teams for workloads, check which workloads still
-depend on one: the Admin's **Access map** tab of each namespace shows its Team bindings
-and their members, with workload Users marked as workloads. Give each such workload's
-branch the role, then take the workload out of the Team.
+depend on one: an administrator's **Run security check now** reports every Team binding
+in the catalog whose Team has a workload member
+([ADR 0023](../adr/api/0023-daily-security-check.md)). Give each such workload's branch
+the role, then take the workload out of the Team.
 
 ## Workload Users
 
