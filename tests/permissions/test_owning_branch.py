@@ -233,6 +233,21 @@ def test_the_platform_row_of_a_deleted_workload_still_gives_its_branch(monkeypat
         principals.recorded_branch(job)
 
 
+def test_a_user_the_platform_does_not_find_is_read_as_a_person(monkeypatch):
+    """A migration Job cannot see people: the platform answers 404 for one. Every workload
+    User of the Organization resolves by UID, so 404 is never a workload (#182)."""
+    from mainsequence.client.exceptions import NotFoundError
+    from mainsequence.client.utils import DoesNotExist
+
+    for error in (DoesNotExist("No User matches the given query."),
+                  NotFoundError.__new__(NotFoundError)):
+        def missing(cls, value, error=error):
+            raise error
+
+        monkeypatch.setattr(principals.DirectoryUser, "get_by_uid", classmethod(missing))
+        assert principals.recorded_branch(uuid4()) == (False, None)
+
+
 def test_managers_of_a_deleted_creating_workload_are_read_by_uid(monkeypatch):
     listed, deleted, unknown = uuid4(), uuid4(), uuid4()
     rows = {str(listed): SimpleNamespace(uid=str(listed), identity_type="workload", managed_by_caller=True),

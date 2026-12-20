@@ -53,13 +53,20 @@ def recorded_branch(uid):
 
     Unlike ``caller_identity`` it answers for an inactive User too: the platform keeps a
     deleted workload's branch on its row, and any workload may read it by UID. The list
-    route answers workload callers nothing, so this reads one User. A failed read raises
-    and is never read as "no branch".
+    route answers workload callers nothing, so this reads one User.
+
+    The platform resolves every workload User by UID for any caller of the same platform
+    tenant, and answers "not found" for a person the caller cannot see. So "not found" is
+    never a workload: it is read as a person. Any other failed read raises and is never
+    read as "no branch".
     """
+    from mainsequence.client.utils import DoesNotExist
     try:
         user = DirectoryUser.get_by_uid(str(uid), **as_caller())
         if UUID(str(user.uid)) != UUID(str(uid)):
             raise ValueError
+    except DoesNotExist:
+        return False, None
     except Exception as exc:
         raise PrincipalUnavailable("User is unavailable in the platform directory.") from exc
     return is_workload(user), workload_branch(user)

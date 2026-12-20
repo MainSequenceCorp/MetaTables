@@ -186,7 +186,9 @@ security step, looks at each namespace without an owning branch. It takes the di
 `created_by_user_uid` of its tables, and its creating workload, and reads each User from
 the platform by UID as the Job. That read answers any workload of the Organization, also
 for an inactive workload User, whose row keeps its branch; the list route answers workload
-callers nothing. It keeps the workloads that have a branch and ignores people. Exactly one
+callers nothing. It keeps the workloads that have a branch and ignores people. The Job cannot
+see people, so the platform answers "not found" for one; since every workload User of the
+Organization resolves by UID, "not found" is read as a person, never as a failed read. Exactly one
 branch becomes the owner. Otherwise the namespace is left as it is and reported in the
 Job's output under `namespace_owners`, with the reason `several_branches`,
 `workloads_without_branch`, `no_workload` or `platform_read_failed`. A failed read fails
