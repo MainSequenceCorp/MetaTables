@@ -83,5 +83,5 @@ use the Python client or run the API.
 
 ## License
 
-MetaTables is licensed under the MIT License. See [LICENSE](LICENSE) for the
-complete terms.
+MetaTables is licensed under the PolyForm Shield License 1.0.0. See
+[LICENSE](LICENSE) for the complete terms.
