@@ -11,22 +11,41 @@ are in; the strongest role wins. The API filters lists, counts, search, and line
 by the same roles; hidden resources generally return 404. Organization admins hold
 every action, data included.
 
+## Who holds a role
+
+A role is held by one of three kinds of principal, and each kind is for one thing:
+
+| Principal | Stands for | Used for |
+| --- | --- | --- |
+| User | one person | a person's own access |
+| Team | a group of people, kept by people in the platform | people who share access |
+| Branch | every Job, release and Agent declared on a code repository branch in this Environment | an application's workloads |
+
+**Teams are for people and branches are for workloads.** A workload is never put in a
+Team to give it access: the platform gives a recreated workload a new User, which is in
+no Team, while its branch stays the same. An application's migration declares its own
+branch's roles; a namespace's owner grants another repository's branch. See
+[Teams for people, branches for workloads](../security/ownership-and-sharing.md#teams-for-people-branches-for-workloads).
+
 ## Namespaces
 
 A catalog namespace groups tables for access. Any person can create a namespace whose
 name is free and becomes its owner. Registering a table into a missing namespace also
-creates it: a person owns it; a workload gets `editor`, and the people who manage that
-workload manage the namespace's access. A namespace is visible to whoever holds a role
+creates it: a person owns it; a workload's code repository branch owns it, so every
+workload of that branch holds `editor` on it, and the people who manage that workload
+manage the namespace's access. An application owns its namespace through its branch:
+nobody grants anything for it to deploy. A namespace is visible to whoever holds a role
 on it, can see at least one of its tables, or manages its creating workload; counts
 show visible tables only. A role on a
 namespace gives the table role of the same name on its current and future tables.
 Revoking it, or removing a table from the namespace, removes that contribution;
 independent direct or Team bindings remain.
 
-A namespace's bindings can name a code repository branch: every workload of that branch
-holds the role ([ADR 0029](../adr/api/0029-roles-for-a-branchs-workloads.md)). An
-application's migration declares its own branch's roles with `branch_access`; an owner
-grants another repository's branch. This does not tie the namespace to that repository:
+A namespace's bindings name a code repository branch to give workloads their role: every
+workload of that branch holds it ([ADR 0029](../adr/api/0029-roles-for-a-branchs-workloads.md)). An
+application's branch owns the namespace its migration creates, and the migration
+declares its branch's other roles with `branch_access`; an owner grants another
+repository's branch. This does not tie the namespace to that repository:
 any branch can hold roles on any namespace.
 
 A table can be in several namespaces

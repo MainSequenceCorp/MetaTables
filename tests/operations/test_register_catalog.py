@@ -221,6 +221,57 @@ def test_team_owned_namespace_survives_workload_replacement(tmp_path):
     engine.dispose()
 
 
+def test_a_refused_workload_is_told_to_have_its_branch_granted(tmp_path):
+    """Teams are for people and branches for workloads (#182): the refusal names the branch."""
+    from metatables.api.backend.domain.catalog_rules import CatalogAccessError
+    from metatables.api.backend.domain.permission_rules import editor_grantee
+    from metatables.api.backend.persistence.catalog import CatalogRepository
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
+    Base.metadata.create_all(engine)
+    branch = uuid4()
+    owner = _workload(admin=True)
+    on_a_branch = TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset(),
+                                    check_workload=lambda: True, check_branch=lambda _always: branch)
+    source = _source(owner)
+
+    def register(actor):
+        return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
+                                      allow_new=True, payload=_table_payload(source, "ledger"))
+
+    with Session(engine) as session:
+        CatalogRepository(session).get_or_create_namespace(name="ledger")
+        with pytest.raises(CatalogAccessError) as refused:
+            register(on_a_branch)
+        detail = refused.value.detail
+        assert detail["code"] == "namespace_access_required"
+        assert detail["caller_user_uid"] == str(on_a_branch.user_uid)
+        assert detail["caller_branch_uid"] == str(branch)
+        assert f"to grant branch {branch} editor on it (principal kind 'branch')" in detail["message"]
+        assert "through a Team" not in detail["message"]
+        register(owner)
+        session.commit()
+        with pytest.raises(CatalogAccessError) as refused:
+            register(on_a_branch)
+        detail = refused.value.detail
+        assert detail["code"] == "table_not_editable" and detail["caller_branch_uid"] == str(branch)
+        assert f"Ask an owner of namespace 'ledger' to grant branch {branch} editor on it" in detail["message"]
+    engine.dispose()
+
+    person = _workload()
+    assert editor_grantee(person) == (str(person.user_uid), ", directly or through a Team", None)
+    # A workload with no branch, and one whose branch cannot be read, are named themselves.
+    no_branch = _workload(workload=True)
+    assert editor_grantee(no_branch) == (str(no_branch.user_uid), "", None)
+
+    def unreadable(_always):
+        raise RuntimeError("platform unavailable")
+
+    failing = TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset(),
+                                check_workload=lambda: True, check_branch=unreadable)
+    assert editor_grantee(failing) == (str(failing.user_uid), "", None)
+
+
 def test_a_refusal_asks_for_current_team_membership_before_it_stands(tmp_path):
     """A day-old "not a member" answer never refuses registration (#80)."""
     from dataclasses import replace

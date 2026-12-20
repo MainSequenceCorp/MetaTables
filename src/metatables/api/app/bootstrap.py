@@ -146,6 +146,8 @@ class RuntimeBootstrap:
         self.lock = Lock()
         self.status = "unconfigured"
         self.error = None
+        # The deployment's report of which branch owns each namespace (#182).
+        self.namespace_owners = None
         self.current = []
         self.expected = list(catalog_scripts().get_heads())
         self.workspace = identity.workspace if identity else None
@@ -470,6 +472,9 @@ class RuntimeBootstrap:
                             row.is_default, row.status, row.storage_access_mode = True, "AVAILABLE", "read_write"
                         from metatables.api.backend.backends.registry import backend_for
                         session.flush()
+                    if not self.config.local_mode:
+                        with bootstrap_phase("namespace_owners"):
+                            self.namespace_owners = resolve_owners(session)
                     with bootstrap_phase("security_reconciliation"):
                         backend_for(replace(self.backend.source, uid=row.uid)).access.initialize(
                             session, revisions=self.expected)
@@ -614,6 +619,28 @@ class RuntimeBootstrap:
         self.active = True
 
 
+def resolve_owners(session):
+    """Record the owning branch of each existing namespace that resolves to one, reading
+    its creators from the platform as this Job (ADR 0029, #182). An owner recorded here
+    reaches the database in this deployment's security step."""
+    from metatables.api.backend.integrations.platform_principals import recorded_branch
+    from metatables.api.backend.operations.namespace_owners import resolve_namespace_owners
+    from metatables.api.backend.persistence.models import SQLSecurityState
+    report = resolve_namespace_owners(session, recorded_branch)
+    state = session.get(SQLSecurityState, 1)
+    if report["resolved"] and state is not None:
+        state.pending = True
+    return report
+
+
+def report_owners(session):
+    """The namespaces with no owning branch and why, for the security check; it records
+    nothing (#182)."""
+    from metatables.api.backend.integrations.platform_principals import recorded_branch
+    from metatables.api.backend.operations.namespace_owners import resolve_namespace_owners
+    return resolve_namespace_owners(session, recorded_branch, apply=False)
+
+
 def deploy_runtime_database(user_uid):
     """The deployment gate: verify, migrate and register the declared runtime database.
 
@@ -635,7 +662,8 @@ def deploy_runtime_database(user_uid):
             previous = target.migrate(user_uid)
         revisions = sorted(target.current)
         status = "initialized" if not previous else "upgraded" if previous != revisions else "up_to_date"
-        return dict(status=status, previous_revisions=previous, revisions=revisions, data_source_uid=str(target.uid))
+        return dict(status=status, previous_revisions=previous, revisions=revisions, data_source_uid=str(target.uid),
+                    namespace_owners=target.namespace_owners)
     finally:
         target.close()
 
@@ -669,8 +697,10 @@ def check_runtime_security(trigger="schedule"):
                 raise BootstrapError(target.error or f"The runtime database is {target.status}.")
             access = backend_for(replace(target.backend.source, uid=target.uid)).access
             with bootstrap_phase("security_check"), target.factory() as session:
-                record = run_security_check(session, access, trigger=trigger, revisions=target.current)
-        return dict(status=record["outcome"], statements=record["statements"], revisions=sorted(target.current))
+                record = run_security_check(session, access, trigger=trigger, revisions=target.current,
+                                            namespace_owners=report_owners)
+        return dict(status=record["outcome"], statements=record["statements"], revisions=sorted(target.current),
+                    namespace_owners=record.get("namespace_owners"))
     finally:
         target.close()
 

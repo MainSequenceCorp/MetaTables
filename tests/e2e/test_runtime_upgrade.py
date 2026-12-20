@@ -51,7 +51,8 @@ def test_every_deployment_verifies_migrates_and_registers(gate):
     # Even an up-to-date database is freshly checked, so a changed declaration
     # or a rotated password is applied by this deployment.
     assert deploy_runtime_database(USER) == {"status": "up_to_date", "previous_revisions": ["0009"],
-                                             "revisions": ["0009"], "data_source_uid": str(SOURCE)}
+                                             "revisions": ["0009"], "data_source_uid": str(SOURCE),
+                                             "namespace_owners": None}
     assert gate.calls == [("declared", DEPLOYMENT_CONFIGURATION, False), ("configure", CANDIDATE, USER, False, False),
                           ("migrate", USER), ("close",)]
 

@@ -124,8 +124,10 @@ by registering its first table there, and declares its branch's roles
    their workload Users before any step runs.
 2. **The first migration creates the namespace.** When a provider's tables name a
    namespace that does not exist in this Environment, the Job's registration creates
-   it and grants the Job `editor`. The namespace records the Job as its creating
-   workload. Later runs and new tables need nothing more. A provider whose tables
+   it, owned by the Job's code repository branch: every workload of the branch holds
+   `editor` on it, a recreated or renamed Job included. The namespace records the Job as
+   its creating workload. Later runs, new tables and recreated Jobs need nothing more;
+   nobody grants anything in MetaTables for the application to deploy. A provider whose tables
    declare several namespaces creates each missing one the same way.
 3. **The migration gives the branch's workloads their roles.** The provider declares
    `branch_access`, and after each finalization the Job gives those roles to every
@@ -214,13 +216,10 @@ workload by its Job or release name and grant it a role; from Python, pass its
 ResourceRelease. Such a grant names one workload User: a recreated Job or release needs
 it again. A grant takes effect on the next request, with no redeployment.
 
-**Optionally, a Team.** Grant the roles to a Team you belong to instead of to the
-workload Users, and add the workload Users to that Team: any person can create a Team
-and, as its owner, add workloads they can view. A recreated Job or release then needs
-only Team membership, not a new grant. One Team can hold the roles in every Environment:
-Teams are Organization-wide, and a workload reaches only its own Environment's
-MetaTables. People in the Team receive the same roles, so leave it once the workloads
-are in if you should not hold them yourself.
+**Not a Team.** Teams are for people. Do not add workload Users to a Team to give them
+roles: a recreated Job or release gets a new workload User that is in no Team, and a
+person has to add it again
+([Teams for people, branches for workloads](../security/ownership-and-sharing.md#teams-for-people-branches-for-workloads)).
 
 **A name that is already taken.** If the namespace already exists, created by another
 application, by a person or before this change, the first migration stops with
@@ -263,30 +262,31 @@ waited for. Within the same budget, the runtime-context request is retried
 while the API answers 502, 503 or 504, for example while it cannot yet verify
 callers; the final error keeps the API's last detail.
 
-Team membership takes effect on the workload's next request, in the catalog and in
+A grant to a branch takes effect on its workloads' next request, in the catalog and in
 the database.
 
 ### When registration is refused
 
 - **`namespace_access_required`**: the namespace already exists, but the
   `caller_user_uid` the error names lacks `tables.create` on it. The error lists the
-  namespace's owners when the caller can see the namespace. One of them, or a manager
-  of the workload that created the namespace, grants it `editor`. A recreated Job gets
-  this too: its new workload User has no role yet.
+  namespace's owners when the caller can see the namespace. When another application's
+  branch owns it, the error names that branch as `owning_branch_uid`: use a namespace of
+  your own, or have an owner share this one with your branch (`caller_branch_uid`). A
+  namespace your own branch owns never refuses your Jobs, a recreated one included. An
+  older namespace that MetaTables' deployment could not give an owner is listed, with the
+  reason, under `namespace_owners` in the security check's record.
 - **`namespace_required`**: a workload tried to create a table outside any namespace.
   Set the table's namespace.
 - **`table_not_editable`**: the table already exists and the caller lacks
-  `tables.update` on it. An owner of the table or of one of its namespaces grants
-  `editor`.
+  `tables.update` on it. An owner of the table or of one of its namespaces grants the
+  caller's branch (`caller_branch_uid`) `editor`.
 - **`last_namespace`**: the code no longer declares the only namespace the table is
   in. Keep one namespace on the model, or grant a person or Team `owner` on the table.
 
 A refused namespace on an existing table fails that table's finalization and leaves its
 namespaces as they were; the other tables are finalized.
 
-After the grant, or after adding the workload User to a Team that holds the role,
-re-run the Job. A refusal is rechecked against current Team membership before it
-stands, so the re-run needs no wait. Do not run the Job as an Organization admin
+After the grant, re-run the Job; it needs no wait. Do not run the Job as an Organization admin
 or change physical names to get around a refusal.
 
 ## What the Job guarantees
@@ -300,7 +300,7 @@ or change physical names to get around a refusal.
 - The Job finds the Environment's MetaTables API the same way any client does
   ([installation and connection](installation-and-connection.md)). That API must
   be deployed with its system migrations applied; otherwise the Job fails. Its
-  workload User needs `editor`, directly or through a Team, on every existing
+  workload User needs `editor`, through its branch, on every existing
   namespace the provider creates tables in; a namespace it creates gives it `editor`.
 
 ## Keep each release compatible with the previous one

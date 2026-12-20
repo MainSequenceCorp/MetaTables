@@ -144,13 +144,20 @@ the platform grants it on push. It:
    database or ownership of the `metatables` schema, and `CREATE` on the default schema;
 2. applies the system migrations;
 3. registers the runtime DataSource, or updates its connection if the declaration changed;
-4. sets up database access as far as the new release needs: the owner role, login
+4. gives each namespace without an owner the one code repository branch whose workloads
+   registered its tables, read from the platform by UID as the Job; a namespace that
+   does not resolve to one branch is left as it is
+   ([ADR 0029](../adr/api/0029-roles-for-a-branchs-workloads.md));
+5. sets up database access as far as the new release needs: the owner role, login
    passwords again after a rotation (per-User role passwords derive from the login
    password), and pending changes. It runs the full security check only on first setup
    or after system migrations; the daily security check covers the rest.
 
 Any failure blocks the rollout. The Job prints `status` (`initialized`, `upgraded`
-or `up_to_date`), `previous_revisions`, `revisions` and `data_source_uid`. A new
+or `up_to_date`), `previous_revisions`, `revisions`, `data_source_uid` and
+`namespace_owners`: how many namespaces are owned, those it resolved, and each one left
+unowned with its reason (`several_branches`, `workloads_without_branch`, `no_workload`
+or `platform_read_failed`). A new
 runtime DataSource is recorded as created by the Job's SDK user.
 
 A failed run names its cause. The error line gives the exception type, plus the
@@ -167,7 +174,9 @@ The `check-security` Job (`jobs/check_security.py`, exactly
 and the Secret like the migration Job, waits for a running migration, and skips while
 the database still awaits its image's system migrations. It compares everything
 MetaTables secures with the catalog's grants, repairs what differs, and records the
-outcome, which the Admin's Database permissions panel shows. Caller SQL keeps running.
+outcome, which the Admin's Database permissions panel shows. Its record also lists the
+namespaces that still have no owning branch, under `namespace_owners`, read the same way
+as the deployment without recording anything. Caller SQL keeps running.
 A failed check fails the Job run, changes nothing, and is recorded with its error code.
 
 Run it from the Admin with **Run security check now**:

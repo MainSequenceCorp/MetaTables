@@ -47,6 +47,27 @@ def is_workload(actor: TrustedActorFacts) -> bool:
     return actor.check_workload is not None and actor.check_workload()
 
 
+def editor_grantee(actor: TrustedActorFacts) -> tuple[str, str, UUID | None]:
+    """Whom a refusal says to grant, how, and the caller's branch when it has one (#182).
+
+    Teams are for people and branches for workloads: a workload's role comes from its
+    code repository branch, so it survives the workload being recreated. A workload with
+    no branch is named itself. The branch is asked of the platform; when that read fails
+    the refusal still stands and names the caller.
+    """
+    caller = str(actor.user_uid)
+    if not is_workload(actor):
+        return caller, ", directly or through a Team", None
+    try:
+        branch = own_branch(actor)
+    except Exception:
+        branch = None
+    if branch is None:
+        return caller, "", None
+    return (f"branch {branch}",
+            " (principal kind 'branch'); the role then covers every workload of that branch", branch)
+
+
 def allowing(actor: TrustedActorFacts,
              allowed: Callable[[TrustedActorFacts], bool]) -> TrustedActorFacts | None:
     """The actor ``allowed`` accepts, or None. Before refusing, asks the platform for the

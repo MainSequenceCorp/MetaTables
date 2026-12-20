@@ -73,7 +73,9 @@ table-level bindings.
 
 Principals: every role can be granted to people, workload Users, Teams and code
 repository branches, except `owner`, which goes to people and Teams only. A branch's role
-applies to every workload declared on it. A principal holds at most one role on an
+applies to every workload declared on it. Give workloads their roles through their
+branch and people theirs through a Team
+([Teams for people, branches for workloads](ownership-and-sharing.md#teams-for-people-branches-for-workloads)). A principal holds at most one role on an
 object; its access is the strongest of its own, its Teams', its branch's and its
 namespaces' roles.
 Without any binding there is no access.

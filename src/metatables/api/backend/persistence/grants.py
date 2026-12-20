@@ -23,6 +23,16 @@ from metatables.api.backend.persistence.models import (
 
 PrincipalKind = Literal["user", "team", "branch"]
 PRINCIPAL_KINDS = ("user", "team", "branch")
+# The binding of the branch that owns a namespace (ADR 0029, #182): its workloads hold
+# ``editor`` because they own it. Nothing but ownership writes, changes or removes it.
+OWNING = "owning"
+OWNING_ROLE = "editor"
+
+
+def owning_branch(session: Session, namespace_uid) -> UUID | None:
+    """The code repository branch that owns the namespace, or None."""
+    return session.scalar(select(NamespaceGrant.principal_uid).where(
+        NamespaceGrant.namespace_uid == namespace_uid, NamespaceGrant.source == OWNING))
 
 
 def principal_predicate(model, actor):
@@ -69,6 +79,8 @@ class GrantRepository:
                           principal_uid=principal_uid, access_level=role, granted_by_user_uid=granted_by_user_uid,
                           source=source)
             self.session.add(grant)
+        elif grant.source == OWNING and source != OWNING:
+            raise CatalogInvariantError("The branch that owns the namespace keeps editor; its binding cannot change.")
         elif previous != role or grant.source != source:
             # A person's change makes a declared binding explicit: finalization leaves it alone.
             grant.access_level, grant.granted_by_user_uid, grant.source = role, granted_by_user_uid, source
@@ -90,6 +102,8 @@ class GrantRepository:
             model.principal_kind == principal_kind, model.principal_uid == principal_uid).with_for_update())
         if grant is None:
             return False
+        if grant.source == OWNING:
+            raise CatalogInvariantError("The branch that owns the namespace keeps editor; its binding cannot be revoked.")
         self.session.add(GrantAudit(target_kind=kind, target_uid=uid, principal_kind=principal_kind,
             principal_uid=principal_uid, previous_access=grant.access_level, new_access=None, actor_user_uid=actor_user_uid))
         self.session.delete(grant)
@@ -108,6 +122,18 @@ class GrantRepository:
         grant = self._set("namespace", namespace_uid, principal_kind, principal_uid, role, granted_by_user_uid, source)
         return grant, self.session.scalar(select(func.count()).select_from(MetaTableNamespace).where(
             MetaTableNamespace.namespace_uid == namespace_uid))
+
+    def set_owning_branch(self, *, namespace_uid, branch_uid, granted_by_user_uid=None):
+        """Record ``branch_uid`` as the namespace's owner. A binding the branch already has
+        there becomes the owning one; a namespace has at most one owner."""
+        lock_catalog(self.session)
+        owner = owning_branch(self.session, namespace_uid)
+        if owner is not None and owner != branch_uid:
+            raise CatalogInvariantError("The namespace is already owned by another branch.")
+        grant, _ = self.set_namespace_grant(namespace_uid=namespace_uid, principal_kind="branch",
+                                            principal_uid=branch_uid, role=OWNING_ROLE,
+                                            granted_by_user_uid=granted_by_user_uid, source=OWNING)
+        return grant
 
     def revoke_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, actor_user_uid=None):
         return self._revoke("namespace", namespace_uid, principal_kind, principal_uid, actor_user_uid)

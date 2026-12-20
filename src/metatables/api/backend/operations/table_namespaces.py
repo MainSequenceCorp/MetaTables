@@ -10,7 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
-from metatables.api.backend.domain.permission_rules import TrustedActorFacts, allowing
+from metatables.api.backend.domain.permission_rules import (
+    TrustedActorFacts,
+    allowing,
+    editor_grantee,
+)
 from metatables.api.backend.operations.register_catalog import (
     admit_namespaces,
     declared_namespaces,
@@ -45,11 +49,13 @@ def _require_table_update(session, actor, table) -> TrustedActorFacts:
         table_uid=table.uid, actor=candidate, action="tables.update"))
     if current is None:
         caller = str(actor.user_uid)
+        grantee, how, branch = editor_grantee(actor)
         raise CatalogAccessError(
             "table_access_required",
             f"Caller {caller} lacks tables.update on the table. Ask an owner of the table or of one "
-            f"of its namespaces to grant {caller} editor, directly or through a Team.",
-            caller_user_uid=caller, action="tables.update")
+            f"of its namespaces to grant {grantee} editor{how}.",
+            caller_user_uid=caller, action="tables.update",
+            **({"caller_branch_uid": str(branch)} if branch is not None else {}))
     return current
 
 
@@ -58,13 +64,15 @@ def _require_namespace_create(session, actor, namespace) -> TrustedActorFacts:
         namespace_uid=namespace.uid, actor=candidate, action="tables.create"))
     if current is None:
         caller = str(actor.user_uid)
+        grantee, how, branch = editor_grantee(actor)
         raise CatalogAccessError(
             "namespace_access_required",
             f"Caller {caller} lacks tables.create on namespace {namespace.name!r}. Ask an owner of "
-            f"the namespace, or a manager of the workload that created it, to grant {caller} editor "
-            "on it, directly or through a Team.",
+            f"the namespace, or a manager of the workload that created it, to grant {grantee} editor "
+            f"on it{how}.",
             caller_user_uid=caller, namespace=namespace.name, action="tables.create",
-            owners=namespace_owners(session, namespace, actor))
+            owners=namespace_owners(session, namespace, actor),
+            **({"caller_branch_uid": str(branch)} if branch is not None else {}))
     return current
 
 

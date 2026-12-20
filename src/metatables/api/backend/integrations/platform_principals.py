@@ -48,6 +48,30 @@ def caller_identity(uid):
     return is_workload(user), workload_branch(user)
 
 
+def recorded_branch(uid):
+    """Whether User ``uid`` is a workload, and the branch it is or was declared on.
+
+    Unlike ``caller_identity`` it answers for an inactive User too: the platform keeps a
+    deleted workload's branch on its row, and any workload may read it by UID. The list
+    route answers workload callers nothing, so this reads one User.
+
+    The platform resolves every workload User by UID for any caller of the same platform
+    tenant, and answers "not found" for a person the caller cannot see. So "not found" is
+    never a workload: it is read as a person. Any other failed read raises and is never
+    read as "no branch".
+    """
+    from mainsequence.client.utils import DoesNotExist
+    try:
+        user = DirectoryUser.get_by_uid(str(uid), **as_caller())
+        if UUID(str(user.uid)) != UUID(str(uid)):
+            raise ValueError
+    except DoesNotExist:
+        return False, None
+    except Exception as exc:
+        raise PrincipalUnavailable("User is unavailable in the platform directory.") from exc
+    return is_workload(user), workload_branch(user)
+
+
 def as_caller():
     """The read option of a hosted request, ``as_caller=True``; none elsewhere."""
     from mainsequence.client import RequestIdentityError
@@ -71,11 +95,13 @@ def validate_principal(kind, uid):
 
 
 def workloads_managed_by_caller(uids):
-    """Which of workload Users ``uids`` the caller manages, active or not, in one read.
+    """Which of workload Users ``uids`` the caller manages, active or not: one list read, then
+    one read by UID for each workload the list leaves out.
 
-    The platform answers ``managed_by_caller`` on workload rows read as the caller. A
-    workload the caller cannot see is not managed, and a failed read answers none: this
-    only ever adds access.
+    The platform answers ``managed_by_caller`` on workload rows read as the caller, also for a
+    deleted workload, which people with edit on its branch keep managing. A workload the
+    platform does not return is not managed, and a failed read answers none: this only ever
+    adds access.
     """
     uids = sorted({str(uid) for uid in uids})
     if not uids:
@@ -84,7 +110,16 @@ def workloads_managed_by_caller(uids):
         rows = list(User.iter_filter(uid__in=uids, identity_type="workload", **as_caller()))
     except Exception:
         logger.exception("Platform workload lookup failed")
-        return frozenset()
+        rows = []
+    # The list holds only workloads the caller can view, so not a deleted one, whose
+    # managers are the people with edit on its branch: those are read by UID (#182).
+    listed = {str(row.uid) for row in rows}
+    for uid in uids:
+        if uid not in listed:
+            try:
+                rows.append(User.get_by_uid(uid, **as_caller()))
+            except Exception:
+                logger.exception("Platform workload lookup failed")
     return frozenset(UUID(str(row.uid)) for row in rows
                      if is_workload(row) and getattr(row, "managed_by_caller", None) is True)
 
