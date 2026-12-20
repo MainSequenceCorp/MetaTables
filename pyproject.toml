@@ -9,7 +9,7 @@ description = "Main Sequence MetaTables Python client and standalone API"
 readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "Main Sequence GmbH", email = "dev@main-sequence.io" }]
-license = "MIT"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
 license-files = ["LICENSE"]
 classifiers = [
   "Programming Language :: Python :: 3",
