@@ -1,15 +1,31 @@
 # MetaTables documentation
 
-MetaTables combines a governed table catalog, a database API, and a Python client
-for application data. Start with the concepts, then choose the client or API
-journey that matches your role.
+When teams build apps independently, a field called `price` might mean the
+last trade in one app and the daily closing price in another. Connecting the
+databases still leaves every team guessing which price to use.
 
-Local and hosted deployments use the same Python client, HTTP API and table
-workflows. One runtime binding keeps the API's catalog and table storage together
-in one DataSource: workspace SQLite locally, or the PostgreSQL, TimescaleDB, MySQL or
-SQL Server database a hosted deployment declares. Local initializes through explicit
-Alembic in Settings; a hosted deployment's migration Job does so before each rollout. The [architecture diagram](concepts/architecture.md) shows
-this shared path and the two complete runtime configurations.
+**MetaTables is a shared, storage-agnostic data layer for applications.**
+A team can publish a table of closing prices with its definition, units and
+source. Other apps can find and reuse that table with the right permissions.
+Teams can trace where the data came from and see which apps depend on it.
+
+MetaTables integrates with [Main Sequence Software Factory](https://www.main-sequence.io/).
+When you build an app with a coding agent, it can look up existing tables
+and their definitions before creating new ones.
+
+## How it works
+
+Use the [Python client](client/installation-and-connection.md) to
+[register an existing table](client/register-existing-tables.md) or
+[define a new one](client/define-and-migrate-tables.md). The catalog describes
+each table. The [API](api/overview.md) checks permissions and runs queries
+against the database that holds the rows.
+
+The client interface stays the same across supported databases. Each deployment
+uses one [DataSource](concepts/data-sources.md) for the catalog and table data.
+For local development, initialize SQLite in Settings. Hosted deployments
+initialize their database before rollout. The [architecture diagram](concepts/architecture.md)
+shows both configurations.
 
 ## Concepts
 

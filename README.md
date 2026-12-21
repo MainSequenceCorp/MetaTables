@@ -11,26 +11,22 @@
 
 # MetaTables
 
-MetaTables is a Python client and API for describing, registering, querying, and
-updating database tables through a governed catalog.
+Two apps can read the same orders and report different sales totals. One
+subtracts refunds. The other doesn't. When every team builds its own tables
+and pipelines, those differences multiply.
 
-Its PyPI distribution is `mainsequence-metatable`; imports and the command are
-named `metatables`. See [publishing](docs/contributing/releasing.md) for the
-release process and the current published SDK prerequisite.
+**MetaTables is a shared, storage-agnostic data layer for applications.**
+With its Python client and API, Finance can publish net sales once. Forecasts,
+dashboards and alerts can reuse that result and trace it back to its source.
 
-The **Python client** provides SQLAlchemy table definitions, application-table
-migrations, query objects, time-index readers and update processes,
-and the `metatables` command. The **MetaTables API** stores table identities,
-contracts, permissions, and update history, and executes authorized operations on
-physical databases.
-
-A catalog record describes a table; the table's rows live in its DataSource.
-The Main Sequence SDK supplies platform authentication, identity, repository
-context, and platform Secrets. MetaTables owns its table behavior and storage
-adapters. Local development runs the same API with one SQLite database for system metadata and table rows. Initialize it explicitly
-through Settings; startup never runs Alembic.
+MetaTables integrates with [Main Sequence Software Factory](https://www.main-sequence.io/)
+so you and your coding agent can build new apps on data your team already shares.
 
 ## Start here
+
+Install `mainsequence-metatable` from PyPI. The Python import and CLI are both
+named `metatables`. See [publishing](docs/contributing/releasing.md) for SDK
+requirements and releases.
 
 - [Install and connect](docs/client/installation-and-connection.md), including the complete local CLI workflow.
 - [Understand the concepts](docs/concepts/architecture.md) and [identity and scope](docs/concepts/identity-and-scope.md).
