@@ -2,16 +2,17 @@
 
 Date: 2026-12-21
 
-Status: Proposed.
+Status: Accepted (2026-12-21).
 
-Implementation status: not implemented. The Auto Ontology facts below come from reading
+Implementation status: the gateway (status, search, terms, deep search), the description
+connector and the removal of ADR 0018's search are implemented on development against
+a stand-in Auto Ontology. The metrics route, the Admin's Ontology section and the
+`ontology_steward` role are not. The Auto Ontology facts below come from reading
 its source at commit `77a3412`; nothing here has been run against it.
 
 Owner: MetaTables API. The Analyst and the Admin use what the API exposes.
 
-Would supersede [ADR 0018](0018-table-search.md) (table search). Depends on
-[ADR 0037](0037-a-renamed-table-keeps-its-metatable.md) (a renamed table keeps its uid).
-Related: [ADR 0007](0007-database-enforced-table-access.md),
+Supersedes [ADR 0018](0018-table-search.md) (table search). Related: [ADR 0007](0007-database-enforced-table-access.md),
 [ADR 0020](../agent/0020-analyst-reads-as-its-requester.md),
 [ADR 0021](../agent/0021-api-serves-the-analyst-tools-over-mcp.md),
 [ADR 0024](0024-namespace-and-table-access-roles.md).
@@ -48,7 +49,7 @@ part of installing `metatables`.**
 | A deployment of the API | The API service and its runtime database | Optional. The deployment runs Auto Ontology's services beside the API and gives the API their address and a credential. |
 | A consumer application | Its own code and `metatables` | Never. It configures nothing. |
 
-![MetaTables owns tables, contracts, uids, access, SQL execution and authored descriptions. Auto Ontology owns terms, synonyms, metrics, inferred joins, embeddings, search and SQL writing. Tables and change events flow out through a connector; search results and generated SQL flow back through a gateway that filters by uid and runs SQL as the caller. The two are separate deployments joined only by HTTP.](0038-auto-ontology-boundary.svg)
+![MetaTables owns tables, contracts, uids, access, SQL execution and authored descriptions. Auto Ontology owns terms, synonyms, metrics, inferred joins, embeddings, search and SQL writing, and reads the database itself. Authored descriptions flow out through a connector; search results and generated SQL flow back through a gateway that maps them by physical name, filters by visibility and runs SQL as the caller. The two are separate deployments joined only by HTTP.](0038-auto-ontology-boundary.svg)
 
 ### The boundary
 
@@ -79,10 +80,13 @@ MetaTables has no search of its own.
 
 ### The three parts MetaTables adds
 
-1. **Connector.** After a table is finalized, patched, renamed or deleted, MetaTables
-   sends that table to Auto Ontology's model import. Each object carries the MetaTables
-   uid as its `id`, which Auto Ontology stores as `imported_id`, so a later send updates
-   the same object and every result maps back to a uid.
+1. **Connector.** Auto Ontology fills its own catalog by reading the database, as it is
+   built to. MetaTables sends it only what an author wrote: after a table is finalized
+   or patched, the connector sets the description of that table and its columns on
+   Auto Ontology's catalog node (`PATCH /api/nodes/{id}`), marked certified so it is not
+   generated over. MetaTables does not use Auto Ontology's model import: with `replace`
+   it deletes every term and metric the document does not mention, and without it an
+   existing row is never updated.
 2. **Gateway.** Routes under `/ontology/` in the MetaTables API forward to Auto
    Ontology's public API with one service identity. The gateway is where access is
    applied; see below.
@@ -92,16 +96,26 @@ MetaTables has no search of its own.
 The Analyst's `deep_search` calls the gateway. The hosted API keeps serving the tools
 over `/mcp` as in ADR 0021.
 
+### Identity is the physical name
+
+A result from Auto Ontology names a database, a schema and a table. The gateway maps it
+to the MetaTable with that physical schema and table name. A name that matches no
+MetaTable, or more than one, is dropped. Auto Ontology returns no identifier of ours:
+its search results carry its own ids only.
+
 ### Access stays in MetaTables
 
-- **What Auto Ontology may see.** It is one principal. A namespace owner grants it
-  `metadata_viewer`, and `data_viewer` where sampling and query checks are wanted. The
-  connector sends only tables that principal can see.
-- **What a caller may see.** The gateway keeps a result only when its uid is visible to
-  the caller.
-- **Rows.** The gateway never returns rows or prose that Auto Ontology produced. It takes
-  the SQL the agent wrote and runs it through `/meta-tables/run-query/` as the caller,
-  so ADR 0007 decides what comes back.
+- **What Auto Ontology may see.** It is one principal with one database login. A
+  namespace owner grants it `metadata_viewer`, and `data_viewer` where sampling and
+  query checks are wanted. The database refuses everything else.
+- **What a caller may see.** The gateway keeps a result only when the MetaTable it maps
+  to is visible to the caller.
+- **Rows.** The gateway never returns rows or prose that Auto Ontology produced. Deep
+  search returns the SQL the agent wrote and the visible tables it reads; the caller
+  runs it through `/meta-tables/run-query/`, so ADR 0007 decides what comes back. SQL
+  that names a table the caller cannot see is withheld. No SQL is parsed for this:
+  every identifier in the text is compared with the physical table names in the
+  catalog, so a column that shares a hidden table's name also withholds it.
 
 ### Where access is enforced, and its limits
 
@@ -124,17 +138,87 @@ How the role reaches Auto Ontology's sign-in is not verified.
 ### Code layout
 
 All knowledge of Auto Ontology lives in one package, `metatables.api.ontology`. Deleting
-that folder and one line in `main.py` removes the integration.
+that folder and its four lines in `main.py` removes the integration.
 
 ```text
 src/metatables/api/ontology/
-    __init__.py     register(service): the one entry point; without an address every route answers ontology_not_deployed
+    __init__.py     register(service) adds the routes; start(service, sessions) starts the connector
     settings.py     address and service credential
     client.py       HTTP calls to Auto Ontology; its routes and field names appear only here
-    documents.py    a MetaTable as an import document, uid as id
-    connector.py    listens for table changes; sends, deletes, and re-sends everything on request
-    access.py       the visibility rules for results, terms, metrics and generated text
-    routes.py       /ontology/search, /ontology/deep-search, /ontology/terms, /ontology/metrics
+    connector.py    listens for table changes; sends authored descriptions
+    access.py       maps results to MetaTables by physical name and applies visibility
+    routes.py       /ontology/status, /ontology/search, /ontology/terms, /ontology/deep-search
+```
+
+The core knows nothing about the package. It raises one generic event,
+`persistence.table_events`, after a commit that changed a table or its columns; the
+connector listens to it. The package uses the core's request identity, visibility
+predicate and table projection like any route module.
+
+Rules, checked by the boundary guard:
+
+- only `api/app/main.py` imports `metatables.api.ontology`;
+- only `ontology/client.py` may import an HTTP client, and Auto Ontology's routes and
+  field names appear only there;
+- the package adds no catalog table and no system migration. Setting a description is
+  idempotent, so a failed send is repaired by the next change, with no stored queue;
+- `fastembed` and `py-rust-stemmers` may not return to `pyproject.toml`.
+
+The Analyst's `deep_search` calls the gateway. The hosted API keeps serving the tools
+over `/mcp` as in ADR 0021.
+
+### Identity is the physical name
+
+A result from Auto Ontology names a database, a schema and a table. The gateway maps it
+to the MetaTable with that physical schema and table name. A name that matches no
+MetaTable, or more than one, is dropped. Auto Ontology returns no identifier of ours:
+its search results carry its own ids only.
+
+### Access stays in MetaTables
+
+- **What Auto Ontology may see.** It is one principal with one database login. A
+  namespace owner grants it `metadata_viewer`, and `data_viewer` where sampling and
+  query checks are wanted. The database refuses everything else.
+- **What a caller may see.** The gateway keeps a result only when the MetaTable it maps
+  to is visible to the caller.
+- **Rows.** The gateway never returns rows or prose that Auto Ontology produced. Deep
+  search returns the SQL the agent wrote and the visible tables it reads; the caller
+  runs it through `/meta-tables/run-query/`, so ADR 0007 decides what comes back. SQL
+  that names a table the caller cannot see is withheld. No SQL is parsed for this:
+  every identifier in the text is compared with the physical table names in the
+  catalog, so a column that shares a hidden table's name also withholds it.
+
+### Where access is enforced, and its limits
+
+Everything a caller receives passes the three rules above, so access through MetaTables
+is unchanged. Three limits remain:
+
+- **Auto Ontology's own UI.** Inside it a person sees everything Auto Ontology holds,
+  because its zones are not applied to search or chat. Its address is therefore never
+  public. It is reached only through MetaTables by holders of one deployment-wide
+  role, `ontology_steward`, which an administrator grants. The role is deployment-wide
+  on purpose: it cannot be narrowed to a namespace until Auto Ontology enforces zones.
+  Its API tokens and MCP server are not exposed.
+- **Text derived from rows.** Generated descriptions and sample values come from reading
+  data. The gateway passes them only to a caller who holds `data_viewer` on that table.
+- **Metrics.** A metric is shown only when every table its SQL reads is visible to the
+  caller. A term lists only its visible tables.
+
+How the role reaches Auto Ontology's sign-in is not verified.
+
+### Code layout
+
+All knowledge of Auto Ontology lives in one package, `metatables.api.ontology`. Deleting
+that folder and its four lines in `main.py` removes the integration.
+
+```text
+src/metatables/api/ontology/
+    __init__.py     register(service) adds the routes; start(service, sessions) starts the connector
+    settings.py     address and service credential
+    client.py       HTTP calls to Auto Ontology; its routes and field names appear only here
+    connector.py    listens for table changes; sends authored descriptions
+    access.py       maps results to MetaTables by physical name and applies visibility
+    routes.py       /ontology/status, /ontology/search, /ontology/terms, /ontology/deep-search
 ```
 
 The core gives the package four things and knows nothing about it:
@@ -150,11 +234,12 @@ Rules, checked by the boundary guard:
 - only `api/app/main.py` imports `metatables.api.ontology`;
 - the package imports nothing from the core beyond the four things above;
 - the words "ontology" and "auto_ontology" appear in no other source module;
-- the package adds no catalog table and no system migration. Sends are idempotent by id,
-  so a failed send is repaired by sending again, with no stored queue;
+- the package adds no catalog table and no system migration. Setting a description is
+  idempotent, so a failed send is repaired by the next change, with no stored queue;
 - `pyproject.toml` gains no dependency.
 
-The Analyst's `deep_search` calls `/ontology/deep-search` like any other route. The Admin
+The Analyst's `deep_search` calls `/ontology/search/` for each phrase and
+`/ontology/deep-search/` for a question, like any other route. The Admin
 shows its Ontology section when the API reports that Auto Ontology is deployed.
 
 ### Descriptions have one source each
@@ -179,9 +264,11 @@ shows its Ontology section when the API reports that Auto Ontology is deployed.
 
 ### What MetaTables removes
 
-The `search/` backend package, the table and column search routes, the search document
-and vector tables (dropped by a new system migration), the embedding worker and the
-`METATABLES_SEARCH_EMBEDDINGS` setting.
+The `search/` backend package, the table search and search document routes, the client's
+`MetaTable.search` and the CLI's `search` command, the search document and vector
+tables (dropped by system migration 0022), the embedding worker and the
+`METATABLES_SEARCH_EMBEDDINGS` setting. Column search stays: it is a catalog filter on
+column names, not a ranker.
 
 ## Consequences
 
@@ -195,7 +282,10 @@ and vector tables (dropped by a new system migration), the embedding worker and 
   the tables out of that SQL.
 - Auto Ontology's agent runs exploratory queries with its own login while it writes SQL.
   Namespace owners decide that by granting or withholding `data_viewer`.
-- A rename must keep the uid, or the derived copy splits in two. ADR 0037 provides this.
+- A renamed table is a deleted table and a new one to Auto Ontology, so the terms and
+  metrics attached to it there are lost. MetaTables keeps the uid (ADR 0037) and its own
+  metadata. Auto Ontology tracks keeping edits across re-reads in its issues 258 and 259.
+- A table Auto Ontology has not read yet is not found by search.
 
 ## Open points
 
@@ -203,7 +293,6 @@ and vector tables (dropped by a new system migration), the embedding worker and 
 - [auto-ontology issue 1228](https://github.com/NVIDIA/auto-ontology/issues/1228) asks
   for SQL without execution. With it, Auto Ontology needs no `data_viewer` grant at all.
   This decision does not depend on it.
-- Auto Ontology re-reads a connection every 24 hours and deletes tables it no longer
-  finds. Whether the connector alone can keep its copy, without that introspection, is
-  not verified.
+- This first implementation has no metrics route, no Admin section and no steward
+  role; see Implementation status.
 - Which of its row-reading compile steps stay on is a setting of each deployment.

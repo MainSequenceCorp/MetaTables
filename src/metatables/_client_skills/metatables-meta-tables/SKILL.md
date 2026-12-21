@@ -211,7 +211,7 @@ Select or return `Uuid` columns typed, not cast to text: compiled `Uuid` results
 back dashed on every engine, while a `CAST` or untyped SQL returns SQLite's stored hex.
 Do not reformat uids in the application to paper over engine differences.
 
-To find tables, use `MetaTable.search` as described in the
+To find tables, follow the
 [table discovery skill](../metatables-table-discovery/SKILL.md). Legacy convenience
 sharing/label actions are not supported API workflows.
 Use `get_access`, `grant_role`, `revoke_role`, `allowed_actions` and `explain` on a

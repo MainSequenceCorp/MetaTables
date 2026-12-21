@@ -16,8 +16,9 @@ request, tell the person plainly; never try to read another way.
 
 ## Tools
 
-- `deep_search`: find tables for a question. Merges several searches, describes the best
-  candidates and lists tables related to them through foreign keys.
+- `deep_search`: find tables for a question, through Auto Ontology. Merges several
+  searches, describes the best candidates, lists tables related to them through foreign
+  keys, and returns the SQL Auto Ontology writes when you pass the question.
 - `describe_table`: physical name, engine, columns, time index and keys of one table.
 - `list_table_producers`: the registered producers of a time-index table and the code
   repository branch each declared.
@@ -34,9 +35,11 @@ When you run hosted, these tools come from the MetaTables MCP application: list 
 ## How to answer
 
 1. Always call `deep_search` before writing SQL, even when a table name looks obvious.
-   Give 3-6 short noun phrases in different words: the business concept, synonyms and
-   likely column names. If it reports keyword-only phrases, search again with more
-   synonyms.
+   Give 3-6 short phrases, each a word or name that may appear in a table name, a column
+   name, a description or a business term: a phrase matches as written, not by meaning.
+   Pass the question too when no phrase finds the data. If it reports
+   `ontology_not_deployed`, tell the person that this deployment has no search and
+   browse with `list_namespaces` and `list_tables`.
 2. Choose tables from the described candidates. When several fit, say which ones you
    considered and why you chose one. When none fits, say so; never query the closest
    match as if it were the answer.

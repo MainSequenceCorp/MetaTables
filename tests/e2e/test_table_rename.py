@@ -225,11 +225,11 @@ def attached(api_runtime, uid):
     return {name: rows for name, rows in found.items() if rows}
 
 
-def test_what_hangs_off_the_uid_stays_and_the_search_follows(api_runtime, provider):
+def test_what_hangs_off_the_uid_stays_and_the_sql_policy_follows(api_runtime, provider):
     from uuid import uuid4
 
     from metatables.api.backend.persistence.grants import GrantRepository
-    from metatables.api.backend.persistence.models import MetaTableSearchDocument, SQLTablePolicy
+    from metatables.api.backend.persistence.models import SQLTablePolicy
     uid = one_item(OLD).uid
     with catalog(api_runtime) as session:  # a reader the table was shared with
         GrantRepository(session).set_table_grant(
@@ -242,8 +242,6 @@ def test_what_hangs_off_the_uid_stays_and_the_search_follows(api_runtime, provid
     assert attached(api_runtime, uid) == before
     assert one_item(NEW).labels == ["inventory"]
     with catalog(api_runtime) as session:
-        document = session.get(MetaTableSearchDocument, UUID(uid)).document
-        assert f"Physical table: public.{NEW}" in document and OLD not in document
         assert session.get(SQLTablePolicy, UUID(uid)).table_name == NEW
 
 

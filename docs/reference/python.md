@@ -93,9 +93,6 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `SessionDataSource` | `metatables.models.data_source` | constant |
 | `TIMESTAMP_TZ` | `metatables` | constant |
 | `TableDependency` | `metatables.updaters.dependencies` | constant |
-| `TableMetaData` | `metatables.models.search` | class |
-| `TableSearchHit` | `metatables.models.search` | class |
-| `TableSearchResult` | `metatables.models.search` | class |
 | `TableUpdateNode` | `metatables.models.updates` | class |
 | `TableUpdateRun` | `metatables.models.updates` | class |
 | `TimeIndexMetaTable` | `metatables.models.time_index` | class |

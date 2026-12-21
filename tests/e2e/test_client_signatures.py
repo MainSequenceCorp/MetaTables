@@ -10,7 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BASELINE = PROJECT_ROOT / "tests/contracts/client_signatures.json"
 # The resource classes and their records, one module per concept (ADR 0030).
 CLIENT_MODELS = [PROJECT_ROOT / "src/metatables/models" / f"{name}.py" for name in (
-    "base", "payloads", "impact", "data_source", "namespace", "meta_table", "statistics", "time_index", "updates", "search")]
+    "base", "payloads", "impact", "data_source", "namespace", "meta_table", "statistics", "time_index", "updates")]
 
 
 def _declared_public_methods(source: str) -> dict[str, dict[str, str | None]]:

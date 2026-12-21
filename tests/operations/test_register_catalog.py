@@ -117,7 +117,7 @@ def test_register_catalog_entry_creates_time_index_specialization(tmp_path):
 def test_reregistration_updates_descriptions_without_erasing_them(tmp_path):
     from metatables.api.backend.operations.import_relations import keep_catalog_descriptions
     from metatables.api.backend.persistence.labels import LabelRepository
-    from metatables.api.backend.persistence.models import MetaTableColumn, MetaTableSearchDocument
+    from metatables.api.backend.persistence.models import MetaTableColumn
 
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
@@ -149,7 +149,6 @@ def test_reregistration_updates_descriptions_without_erasing_them(tmp_path):
         assert column.description == "Closing price in USD." and column.label == "Close"
         assert [label.name for label in LabelRepository(session).list_for_target(
             kind="meta_table", target_uid=table.uid)] == ["equities"]
-        assert "Closing price in USD." in session.get(MetaTableSearchDocument, table.uid).document
 
         register(payload(None, [], ""))
         register(payload("Ignored by imports.", ["ignored"], "Ignored."), update_metadata=False)

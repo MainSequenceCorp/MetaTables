@@ -500,41 +500,6 @@ class MetaTableForeignKey(Base):
     contract_fragment: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
 
-class MetaTableSearchDocument(Base):
-    """A table's search document, rewritten in every transaction that changes its metadata.
-
-    ``vector_document_hash`` names the document version the stored vectors embed;
-    vectors are usable only while it equals ``document_hash`` (ADR 0018).
-    """
-
-    __tablename__ = "meta_table_search_document"
-
-    meta_table_uid: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("meta_table.uid", ondelete="CASCADE"), primary_key=True
-    )
-    document: Mapped[str] = mapped_column(Text(), nullable=False)
-    document_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    vector_model: Mapped[str | None] = mapped_column(String(128))
-    vector_document_hash: Mapped[str | None] = mapped_column(String(64))
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
-
-
-class MetaTableSearchVector(Base):
-    """One float32 embedding per document chunk."""
-
-    __tablename__ = "meta_table_search_vector"
-
-    meta_table_uid: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("meta_table.uid", ondelete="CASCADE"), primary_key=True
-    )
-    chunk: Mapped[int] = mapped_column(Integer, primary_key=True)
-    model: Mapped[str] = mapped_column(String(128), nullable=False)
-    document_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    vector: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-
-
 class Label(Base):
     """Catalog-owned label with a public UID."""
 
@@ -738,6 +703,3 @@ class UpdateInvocationHead(Base):
         Uuid(as_uuid=True), ForeignKey("update_node.uid", ondelete="CASCADE"), primary_key=True
     )
 
-
-# Rewrite search documents in every catalog transaction that changes table metadata.
-from metatables.api.backend.search import index as _search_index  # noqa: E402,F401

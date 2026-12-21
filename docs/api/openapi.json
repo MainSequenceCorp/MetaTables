@@ -4298,19 +4298,6 @@
         "title": "TableDependencyRequest",
         "type": "object"
       },
-      "TableSearchDocumentResponse": {
-        "properties": {
-          "content": {
-            "title": "Content",
-            "type": "string"
-          }
-        },
-        "required": [
-          "content"
-        ],
-        "title": "TableSearchDocumentResponse",
-        "type": "object"
-      },
       "TimeIndexStatsResponse": {
         "properties": {
           "multi_index_column_stats": {
@@ -6393,30 +6380,6 @@
         ]
       }
     },
-    "/meta-tables/search/": {
-      "get": {
-        "description": "Merge keyword and meaning rankings over the caller's visible tables.",
-        "operationId": "search_meta_tables_search__get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Search Meta Tables Search  Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Search",
-        "tags": [
-          "MetaTables"
-        ]
-      }
-    },
     "/meta-tables/validate-contract": {
       "post": {
         "description": "Normalize a submitted contract without accessing catalog or physical data.",
@@ -7036,50 +6999,6 @@
           }
         },
         "summary": "Get Schema Graph",
-        "tags": [
-          "MetaTables"
-        ]
-      }
-    },
-    "/meta-tables/{table_uid}/search-document/": {
-      "get": {
-        "description": "The document search indexes; built from the table's own metadata, never other tables'.",
-        "operationId": "get_table_search_document_meta_tables__table_uid__search_document__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Table Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TableSearchDocumentResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Table Search Document",
         "tags": [
           "MetaTables"
         ]
@@ -8219,6 +8138,102 @@
         "summary": "Namespace Access Me",
         "tags": [
           "Security"
+        ]
+      }
+    },
+    "/ontology/deep-search/": {
+      "get": {
+        "description": "The SQL Auto Ontology writes for a question, and the visible tables it reads.\n\nRows and prose Auto Ontology produced are never returned: the caller runs the SQL\nthrough ``/meta-tables/run-query/`` with their own access. A statement that names\na table the caller cannot see is withheld.",
+        "operationId": "deep_search_ontology_deep_search__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Deep Search Ontology Deep Search  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Deep Search",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/ontology/search/": {
+      "get": {
+        "description": "Visible tables whose name, column, description, term or synonym contains ``q``.",
+        "operationId": "search_ontology_search__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Search Ontology Search  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Search",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/ontology/status/": {
+      "get": {
+        "description": "Whether this deployment of the API runs Auto Ontology.",
+        "operationId": "status_ontology_status__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Status Ontology Status  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Status",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/ontology/terms/": {
+      "get": {
+        "description": "Business terms whose name contains ``q``, each with its visible tables only.",
+        "operationId": "terms_ontology_terms__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Terms Ontology Terms  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Terms",
+        "tags": [
+          "Ontology"
         ]
       }
     },
@@ -9601,30 +9616,6 @@
         ]
       }
     },
-    "/time-index-meta-tables/search/": {
-      "get": {
-        "description": "Merge keyword and meaning rankings over the caller's visible tables.",
-        "operationId": "time_index_search_time_index_meta_tables_search__get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Time Index Search Time Index Meta Tables Search  Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Time Index Search",
-        "tags": [
-          "TimeIndexMetaTables"
-        ]
-      }
-    },
     "/time-index-meta-tables/validate-contract": {
       "post": {
         "description": "Normalize a submitted contract without accessing catalog or physical data.",
@@ -10404,50 +10395,6 @@
           }
         },
         "summary": "Time Index Get Schema Graph",
-        "tags": [
-          "TimeIndexMetaTables"
-        ]
-      }
-    },
-    "/time-index-meta-tables/{table_uid}/search-document/": {
-      "get": {
-        "description": "The document search indexes; built from the table's own metadata, never other tables'.",
-        "operationId": "time_index_get_table_search_document_time_index_meta_tables__table_uid__search_document__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Table Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TableSearchDocumentResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Time Index Get Table Search Document",
         "tags": [
           "TimeIndexMetaTables"
         ]

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="860" viewBox="0 0 1280 860" role="img" aria-labelledby="f38-title f38-desc">
   <title id="f38-title">The boundary between MetaTables and Auto Ontology</title>
-  <desc id="f38-desc">Two separate deployments joined only by HTTP. In the MetaTables API, migrations, contracts, the catalog with the table uid, roles and grants, and running SQL as the caller are kept. A connector and a gateway under /ontology are added. The search package, search routes, embedding worker and fastembed are removed, with the search document and vector tables. The connector sends each table with its descriptions and its uid as id. The gateway asks Auto Ontology for search, terms and questions, keeps only results the caller may see, drops rows Auto Ontology produced and runs the SQL as the caller. Auto Ontology runs its own web app, backend, ingestion, MCP server, PostgreSQL with pgvector and model endpoints, and reads the runtime database with its own login, limited to what namespace owners granted. Applications depend only on the metatables package; the API image depends on no Auto Ontology package.</desc>
+  <desc id="f38-desc">Two separate deployments joined only by HTTP. In the MetaTables API, migrations, contracts, the catalog with the table uid, roles and grants, and running SQL as the caller are kept. A connector and a gateway under /ontology are added. The search package, search routes, embedding worker and fastembed are removed, with the search document and vector tables. The connector sends the descriptions an author wrote for tables and columns. The gateway asks Auto Ontology for search, terms and questions, maps results to MetaTables by physical name, keeps only what the caller may see, drops rows Auto Ontology produced and runs the SQL as the caller. Auto Ontology runs its own web app, backend, ingestion, MCP server, PostgreSQL with pgvector and model endpoints, and reads the runtime database with its own login, limited to what namespace owners granted. Applications depend only on the metatables package; the API image depends on no Auto Ontology package.</desc>
   <style>
     .sans { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -66,12 +66,12 @@
 
     <rect x="290" y="220" width="243" height="62" rx="6" class="new"/>
     <text x="300" y="238" class="msg">Connector (new)</text>
-    <text x="300" y="254" class="note">sends a table after finalize,</text>
-    <text x="300" y="269" class="note">patch, rename or delete</text>
+    <text x="300" y="254" class="note">sends authored descriptions</text>
+    <text x="300" y="269" class="note">after finalize or patch</text>
     <rect x="290" y="296" width="243" height="130" rx="6" class="new"/>
     <text x="300" y="314" class="msg">Gateway /ontology/* (new)</text>
     <text x="300" y="336" class="note">one service identity</text>
-    <text x="300" y="352" class="note">keeps results the caller may see</text>
+    <text x="300" y="352" class="note">maps by name, keeps what is visible</text>
     <text x="300" y="368" class="note">drops their rows and prose</text>
     <text x="300" y="384" class="note">runs their SQL through run-query</text>
     <path d="M290,401 L275,401" class="line" marker-end="url(#f38-arrow)"/>
@@ -97,7 +97,7 @@
     <rect x="785" y="190" width="450" height="160" rx="6" class="theirs"/>
     <text x="797" y="210" class="msg">Web app :3000</text>
     <text x="797" y="228" class="note">public API /api/..., sign-in, API tokens</text>
-    <text x="797" y="244" class="note">model import and export</text>
+    <text x="797" y="244" class="note">set a node's description</text>
     <text x="797" y="322" class="note">steward UI: review terms, certify,</text>
     <text x="797" y="338" class="note">edit metrics and joins</text>
     <rect x="785" y="364" width="450" height="108" rx="6" class="theirs"/>
@@ -122,13 +122,13 @@
     <text x="1030" y="605" class="note">reasoning models</text>
 
     <!-- flows -->
-    <text x="659" y="212" text-anchor="middle" class="msg">table, columns, descriptions</text>
-    <text x="659" y="227" text-anchor="middle" class="msg">uid as id</text>
+    <text x="659" y="212" text-anchor="middle" class="msg">authored descriptions</text>
+    <text x="659" y="227" text-anchor="middle" class="msg">for tables and columns</text>
     <path d="M533,240 L783,240" class="line" marker-end="url(#f38-arrow)"/>
     <text x="659" y="300" text-anchor="middle" class="msg">search · terms · question</text>
     <path d="M533,310 L783,310" class="line" marker-end="url(#f38-arrow)"/>
     <path d="M785,335 L535,335" class="line" marker-end="url(#f38-arrow)"/>
-    <text x="659" y="353" text-anchor="middle" class="msg">results with the uid · SQL</text>
+    <text x="659" y="353" text-anchor="middle" class="msg">results by physical name · SQL</text>
 
     <path d="M785,455 L620,455 L620,583 L547,583" class="dash" marker-end="url(#f38-arrow)"/>
     <text x="632" y="490" class="note">reads with its own</text>

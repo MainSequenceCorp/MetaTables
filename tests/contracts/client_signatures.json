@@ -104,10 +104,6 @@
       "parameters": "self, sql: str, *, max_rows: int | None=None, statement_timeout_ms: int | None=None, timeout: int | None=None",
       "returns": "dict[str, Any]"
     },
-    "MetaTable.search": {
-      "parameters": "cls, q: str, *, limit: int=20, **filters",
-      "returns": "'TableSearchResult'"
-    },
     "MetaTable.validate_contract": {
       "parameters": "cls, request: MetaTableValidateContractRequest | Mapping[str, Any] | None=None, *, timeout: int | float | tuple[float, float] | None=None, **kwargs: Any",
       "returns": "dict[str, Any]"
