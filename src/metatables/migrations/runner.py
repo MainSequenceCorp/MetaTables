@@ -37,7 +37,8 @@ def _phase(migration, name):
 
 @contextmanager
 def prepared_migration(
-    migration, *, timeout=None, ttl_seconds=900, stdout=None, reserve_tables=True
+    migration, *, timeout=None, ttl_seconds=900, stdout=None, reserve_tables=True,
+    follow_renames=False,
 ):
     from . import PreparedAlembicMetaTableMigration, alembic_config_for_provider
 
@@ -52,7 +53,7 @@ def prepared_migration(
         with operation_data_source(runtime):
             registry = migration.ensure_alembic_registry(timeout=timeout)
             prepared = (
-                migration.prepare_for_alembic(timeout=timeout)
+                migration.prepare_for_alembic(timeout=timeout, follow_renames=follow_renames)
                 if reserve_tables
                 else PreparedAlembicMetaTableMigration(
                     data_source_uid=str(registry.data_source_uid), meta_table_uids=[]
@@ -70,7 +71,9 @@ def prepared_migration(
                 if str(connection.data_source_uid) != prepared.data_source_uid:
                     raise RuntimeError("Migration connection differs from the selected DataSource.")
                 current = set(prepared.meta_table_uids)
-                provider_uids = [str(uid) for uid in getattr(connection, "meta_table_uids", [])]
+                superseded = set(prepared.superseded_meta_table_uids)
+                provider_uids = [str(uid) for uid in getattr(connection, "meta_table_uids", [])
+                                 if str(uid) not in superseded]
                 prepared.meta_table_uids = list(dict.fromkeys([*prepared.meta_table_uids, *provider_uids]))
                 if reserve_tables:
                     # Provider tables that are no longer models were removed on purpose.
@@ -170,6 +173,7 @@ def run_migration(
             ttl_seconds=ttl_seconds,
             stdout=stdout,
             reserve_tables=operation != "current",
+            follow_renames=operation == "upgrade",
         ) as (prepared, config):
             connection_started = perf_counter()
             with migration_engine(config) as engine, engine.connect() as connection:
@@ -196,11 +200,17 @@ def run_migration(
                 with _phase(migration, "table presence after Alembic"):
                     presence = _model_presence(connection, migration, config)
                     dropped = present - _present_models(migration, prepared, presence)
-                prepared.removed_meta_table_uids = list(
-                    dict.fromkeys([*prepared.removed_meta_table_uids, *sorted(dropped)])
-                )
             # The physical connection is closed before HTTP finalization (SQLite
             # and catalog locks must not be held across this request).
+            with _phase(migration, "table renames"):
+                # A table this run renamed keeps its MetaTable under the new name (ADR 0037).
+                prepared.renamed_tables = migration.recognized_renames(
+                    prepared, heads=after, downgrade=operation == "downgrade", config=config
+                )
+            prepared.removed_meta_table_uids = list(dict.fromkeys([
+                *prepared.removed_meta_table_uids,
+                *sorted(dropped - set(prepared.renamed_tables)),
+            ]))
             actual_revision = ",".join(sorted(after)) or None
             with _phase(migration, "catalog finalization"):
                 result = migration.finalize_metatable_catalog(
@@ -215,5 +225,7 @@ def run_migration(
                 "revision": actual_revision,
                 "revisions": list(after),
                 "migrated": before != after,
+                "renamed_tables": {uid: {"from": old, "to": new}
+                                   for uid, (old, new) in prepared.renamed_tables.items()},
                 "meta_table_uids": prepared.meta_table_uids,
             }

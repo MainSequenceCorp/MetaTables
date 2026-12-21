@@ -301,6 +301,25 @@ only for a teardown the user confirmed, after
 also deletes the referencing tables, changes one runtime only and writes no revision.
 See "Retire a table" in [Define and migrate managed tables](https://potential-doodle-wn39mnm.pages.github.io/client/define-and-migrate-tables/).
 
+## Rename a table
+
+A renamed table keeps its MetaTable and uid (ADR 0037) only when a revision renames it:
+
+- Change the model's `__tablename__` and every `ForeignKey` that names it, then write
+  `op.rename_table("old", "new")` in a `--no-autogenerate` revision, with the reverse
+  rename in `downgrade()`. Never let autogenerate write it: a drop and a create lose the
+  rows and the uid.
+- `ALTER TABLE old RENAME TO new` in `op.execute` is followed too. Do not rename through
+  `op.get_bind()` or in a revision that cannot run without a database: the upgrade stops
+  before any DDL and names the tables.
+- The new name must be the model's `__tablename__` and free: a name no model declares,
+  or one another MetaTable has, stops the upgrade before any DDL.
+- A new table with the old name goes in a later release than the rename.
+- Renaming a column changes no MetaTable identity. A time-index table's index columns
+  are not renamed in its profile: do not rename them.
+
+See "Rename a table" in [Define and migrate managed tables](https://potential-doodle-wn39mnm.pages.github.io/client/define-and-migrate-tables/).
+
 ## Provider placement
 
 The application decides where its provider lives. The module name, however,

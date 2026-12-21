@@ -921,6 +921,17 @@
             "maxItems": 200,
             "title": "Removed Meta Table Uids",
             "type": "array"
+          },
+          "renamed_meta_tables": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PhysicalRename"
+            },
+            "maxProperties": 200,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Renamed Meta Tables",
+            "type": "object"
           }
         },
         "required": [
@@ -2307,6 +2318,30 @@
           "execution_uid"
         ],
         "title": "OpenInvocationRequest",
+        "type": "object"
+      },
+      "PhysicalRename": {
+        "additionalProperties": false,
+        "description": "A table a revision of this run renamed, in its schema (ADR 0037).",
+        "properties": {
+          "from_table_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "From Table Name",
+            "type": "string"
+          },
+          "table_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Table Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_table_name",
+          "table_name"
+        ],
+        "title": "PhysicalRename",
         "type": "object"
       },
       "PlanNode": {

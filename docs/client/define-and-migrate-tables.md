@@ -354,6 +354,35 @@ runtime it runs on and writes no revision. If the provider still declares the mo
 its next upgrade fails with `physical_table_missing` until the model is removed, and
 its revisions create the table again on a new database.
 
+## Rename a table
+
+A table keeps its MetaTable, with its uid, roles, namespaces, labels, updates, runs and
+the foreign keys that point at it, when a revision renames it
+([ADR 0037](../adr/api/0037-a-renamed-table-keeps-its-metatable.md)):
+
+1. Change the model's `__tablename__`, and every `ForeignKey` that names the table.
+2. Create a revision with `--no-autogenerate`. Write `op.rename_table("old", "new")`
+   in `upgrade()` and `op.rename_table("new", "old")` in `downgrade()`. Autogenerate
+   would write a drop and a create, which lose the rows and the uid; against a database
+   it stops with `Identifier ... is already in use` when the model keeps its identifier.
+3. Run `metatables migrations upgrade`. Finalization binds the MetaTable to the new
+   name once the new table exists and the old one does not.
+
+```python
+def upgrade():
+    op.rename_table("ledger__posting", "ledger__entry")
+
+
+def downgrade():
+    op.rename_table("ledger__entry", "ledger__posting")
+```
+
+`ALTER TABLE old RENAME TO new` in `op.execute` is followed too. A rename the migration
+cannot follow, such as SQL sent through `op.get_bind()`, stops the upgrade before any
+DDL when it could be a rename, and names the tables. So does a rename whose new name no
+model declares, and a rename to a name another MetaTable already has. A new table with
+the old name goes in a later release than the rename. The deployed release still reads the old name until the new one replaces it.
+
 ## Evolve and recover
 
 Add a new revision for every later schema change. Never rewrite revisions that
