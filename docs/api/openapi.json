@@ -922,6 +922,20 @@
             "title": "Removed Meta Table Uids",
             "type": "array"
           },
+          "renamed_columns": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "maxProperties": 200,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Renamed Columns",
+            "type": "object"
+          },
           "renamed_meta_tables": {
             "additionalProperties": {
               "$ref": "#/components/schemas/PhysicalRename"

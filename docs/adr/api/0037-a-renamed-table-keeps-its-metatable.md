@@ -88,10 +88,9 @@ failed finalization instead
 A **column rename** is not a table identity change. Column names, types and keys are
 reconciled from the database at every finalization, and descriptions, labels and
 encryption the model declares are sent again under the new name. What the catalog keeps
-by column name and no model declares does not follow: column metadata set only through
-the API or the Admin, and a time-index table's `time_index_name` and `index_names`,
-which finalization sets only when it creates the time-index profile. That needs its own
-decision and fix.
+by column name, a time-index table's profile and column metadata set only through the API
+or the Admin, follows a column rename by
+[ADR 0039](0039-a-renamed-column-keeps-what-the-catalog-holds-about-it.md).
 
 ## Verification
 

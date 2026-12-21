@@ -38,6 +38,8 @@ _TABLE_STATEMENT = re.compile(
     re.I,
 )
 _TABLE_RENAME = re.compile(rf"\bRENAME\s+TO\s+{_NAME}", re.I)
+_COLUMN = r'("[^"]+"|[\w$]+)'
+_COLUMN_RENAME = re.compile(rf"\bRENAME\s+(?:COLUMN\s+)?{_COLUMN}\s+TO\s+{_COLUMN}", re.I)
 _SCHEMA_MOVE = re.compile(r"\bSET\s+SCHEMA\b", re.I)
 _COLUMN_COMMENT = re.compile(rf"COMMENT\s+ON\s+COLUMN\s+{_NAME}", re.I)
 _INDEX_STATEMENT = re.compile(r"(?:CREATE\s+(?:UNIQUE\s+)?|ALTER\s+|DROP\s+)INDEX\b", re.I)
@@ -61,7 +63,9 @@ def schema_key(schema: str | None) -> str | None:
 class TableEvent:
     """What a revision did to a table's identity: renamed it, dropped it, or ``lost`` track.
 
-    ``lost`` means the replay cannot tell what the rest of that revision did to any table.
+    ``rename_column`` and ``drop_column`` name the table's ``column``; a renamed table or
+    column gets ``new_name``. ``lost`` means the replay cannot tell what the rest of that
+    revision did to any table.
     """
 
     revision: str
@@ -70,6 +74,7 @@ class TableEvent:
     name: str | None = None
     new_name: str | None = None
     reason: str | None = None
+    column: str | None = None
 
 
 def written_table(written: str) -> tuple[str | None, str]:
@@ -95,7 +100,8 @@ class RevisionHistory:
 
     ``revisions`` replays only those, in that order, and ``downgrade`` runs their
     ``downgrade()`` instead. ``table_events`` keeps every rename and drop of a table and every
-    point where the replay lost track, in the order the revisions make them (ADR 0037).
+    point where the replay lost track, in the order the revisions make them (ADR 0037), and
+    every rename and drop of a column.
     """
 
     def __init__(self, script: Any, target_metadata: Any = None, config: Any = None, *,
@@ -214,6 +220,8 @@ class RevisionHistory:
             self._event("rename", schema, operation.table_name, operation.new_table_name)
             self._rename_table(schema, operation.table_name, operation.new_table_name)
         elif isinstance(operation, ops.DropColumnOp):
+            self._event("drop_column", schema, operation.table_name,
+                        column=str(operation.column_name))
             self.columns.get((schema, operation.table_name), {}).pop(operation.column_name, None)
             self.altered_types.pop((schema, operation.table_name, operation.column_name), None)
         elif isinstance(operation, ops.AlterColumnOp):
@@ -282,6 +290,8 @@ class RevisionHistory:
 
     def _alter_column(self, schema: str | None, operation: ops.AlterColumnOp) -> None:
         if operation.modify_name and operation.modify_name != operation.column_name:
+            self._event("rename_column", schema, operation.table_name, str(operation.modify_name),
+                        column=str(operation.column_name))
             self._rename_indexed_column(schema, operation)
         table, new_name = operation.table_name, operation.modify_name or operation.column_name
         altered = self.altered_types.pop((schema, table, str(operation.column_name)), None)
@@ -375,6 +385,9 @@ class RevisionHistory:
                 elif renamed := _TABLE_RENAME.search(statement):
                     self._event("rename", schema, name, written_table(renamed[1])[1])
                     self._forget_table(renamed[1], reason)
+                elif renamed := _COLUMN_RENAME.search(statement):
+                    self._event("rename_column", schema, name, written_table(renamed[2])[1],
+                                column=written_table(renamed[1])[1])
                 elif _SCHEMA_MOVE.search(statement):
                     self._lose(f"revision {self._revision} moves {name} to another schema with SQL")
             elif column := _COLUMN_COMMENT.match(statement):
@@ -402,8 +415,10 @@ class RevisionHistory:
         for key in [key for key in self.altered_types if key[1].lower() == name]:
             del self.altered_types[key]
 
-    def _event(self, kind: str, schema: str | None, name: str, new_name: str | None = None) -> None:
-        self.table_events.append(TableEvent(self._revision, kind, schema_key(schema), name, new_name))
+    def _event(self, kind: str, schema: str | None, name: str, new_name: str | None = None, *,
+               column: str | None = None) -> None:
+        self.table_events.append(
+            TableEvent(self._revision, kind, schema_key(schema), name, new_name, column=column))
 
     def _lose(self, reason: str) -> None:
         self.table_events.append(TableEvent(self._revision, "lost", reason=reason))

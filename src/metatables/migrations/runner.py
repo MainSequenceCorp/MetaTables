@@ -204,7 +204,8 @@ def run_migration(
             # and catalog locks must not be held across this request).
             with _phase(migration, "table renames"):
                 # A table this run renamed keeps its MetaTable under the new name (ADR 0037).
-                prepared.renamed_tables = migration.recognized_renames(
+                # A renamed column keeps what the catalog holds about it (ADR 0039).
+                prepared.renamed_tables, prepared.renamed_columns = migration.recognized_renames(
                     prepared, heads=after, downgrade=operation == "downgrade", config=config
                 )
             prepared.removed_meta_table_uids = list(dict.fromkeys([
@@ -227,5 +228,6 @@ def run_migration(
                 "migrated": before != after,
                 "renamed_tables": {uid: {"from": old, "to": new}
                                    for uid, (old, new) in prepared.renamed_tables.items()},
+                "renamed_columns": prepared.renamed_columns,
                 "meta_table_uids": prepared.meta_table_uids,
             }

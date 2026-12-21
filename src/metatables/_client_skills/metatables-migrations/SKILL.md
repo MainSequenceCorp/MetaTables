@@ -315,10 +315,16 @@ A renamed table keeps its MetaTable and uid (ADR 0037) only when a revision rena
 - The new name must be the model's `__tablename__` and free: a name no model declares,
   or one another MetaTable has, stops the upgrade before any DDL.
 - A new table with the old name goes in a later release than the rename.
-- Renaming a column changes no MetaTable identity. A time-index table's index columns
-  are not renamed in its profile: do not rename them.
+- Renaming a column changes no MetaTable identity, and the column keeps what the catalog
+  holds about it (ADR 0039). Rename it with `op.alter_column(table, old,
+  new_column_name=new)` in a `--no-autogenerate` revision, with the reverse in
+  `downgrade()`; autogenerate writes a drop and an add. For a time-index table's time or
+  index column, change `__time_index_name__` or `__index_names__` in the same change:
+  the profile changes only by such a rename, and an upgrade whose models declare other
+  time or index columns than the revisions produce stops before any DDL. A different
+  grain is a new table.
 
-See "Rename a table" in [Define and migrate managed tables](https://potential-doodle-wn39mnm.pages.github.io/client/define-and-migrate-tables/).
+See "Rename a table" and "Rename a column" in [Define and migrate managed tables](https://potential-doodle-wn39mnm.pages.github.io/client/define-and-migrate-tables/).
 
 ## Provider placement
 

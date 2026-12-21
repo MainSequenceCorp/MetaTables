@@ -8,8 +8,8 @@ the fate of every table still alive at that point unknown, never guessed.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from .history import RevisionHistory, TableEvent, schema_key
@@ -17,11 +17,16 @@ from .history import RevisionHistory, TableEvent, schema_key
 
 @dataclass(frozen=True)
 class Fate:
-    """A table's name after some revisions: ``None`` once dropped, ``lost`` when unknown."""
+    """A table's name after some revisions: ``None`` once dropped, ``lost`` when unknown.
+
+    ``columns`` maps each of the table's columns those revisions renamed to its last name;
+    a column they drop, or one they add, is not in it.
+    """
 
     name: str | None
     lost: str | None = None
     revision: str | None = None  # the revision of the last rename or drop it went through
+    columns: Mapping[str, str] = field(default_factory=dict)
 
 
 def recorded_heads(revision: str | None) -> tuple[str, ...]:
@@ -91,6 +96,7 @@ def follow(events: Sequence[TableEvent], schema: str | None, name: str,
     if revisions is None:
         return Fate(name, lost="the catalog records a revision the provider's scripts do not have")
     key, last = schema_key(schema), None
+    columns: dict[str, str | None] = {}  # a column the table had -> its name now, None once dropped
     for event in events:
         if event.revision not in revisions:
             continue
@@ -99,8 +105,22 @@ def follow(events: Sequence[TableEvent], schema: str | None, name: str,
         if event.schema == key and event.name == name:
             if event.kind == "drop":
                 return Fate(None, revision=event.revision)
+            if event.kind in ("rename_column", "drop_column"):
+                original = _original_column(columns, str(event.column))
+                if original is not None:
+                    columns[original] = event.new_name if event.kind == "rename_column" else None
+                continue
             name, last = str(event.new_name), event.revision
-    return Fate(name, revision=last)
+    renamed = {old: new for old, new in columns.items() if new is not None and new != old}
+    return Fate(name, revision=last, columns=renamed)
+
+
+def _original_column(columns: Mapping[str, str | None], name: str) -> str | None:
+    """The column the table had that is now called ``name``; None for one added since."""
+    for original, current in columns.items():
+        if current == name:
+            return original
+    return None if name in columns else name
 
 
 def former_names(events: Sequence[TableEvent], schema: str | None, name: str) -> list[str]:

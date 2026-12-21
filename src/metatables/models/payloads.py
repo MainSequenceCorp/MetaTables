@@ -943,6 +943,14 @@ class ManagedMetaTableFinalizeRequest(BasePydanticModel):
             "one does not (ADR 0037)."
         ),
     )
+    renamed_columns: dict[str, dict[str, str]] | None = Field(
+        None,
+        description=(
+            "Requested MetaTables whose columns this run's revisions renamed, keyed by UID, "
+            "each mapping an old column name to its new one. The time-index profile and "
+            "what the catalog holds about each column follow the rename (ADR 0039)."
+        ),
+    )
 
 
 class ManagedMetaTableFinalizeTableResult(BasePydanticModel):
