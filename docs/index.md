@@ -13,6 +13,16 @@ MetaTables integrates with [Main Sequence Software Factory](https://www.main-seq
 When you build an app with a coding agent, it can look up existing tables
 and their definitions before creating new ones.
 
+<video controls playsinline preload="none" width="1280" height="720"
+       style="width: 100%; height: auto; aspect-ratio: 16 / 9;"
+       aria-label="MetaTables — One shared language (3 minutes, 59 seconds)"
+       poster="assets/video/metatables.jpg">
+  <source src="https://github.com/user-attachments/assets/0433a17b-0053-40bb-9f82-9303ba496831" type="video/mp4">
+  <track kind="captions" src="assets/video/metatables.en.vtt" srclang="en" label="English">
+</video>
+
+[Watch MetaTables in action (3:59)](https://github.com/user-attachments/assets/0433a17b-0053-40bb-9f82-9303ba496831) · [English captions](assets/video/metatables.en.vtt)
+
 ## How it works
 
 Use the [Python client](client/installation-and-connection.md) to

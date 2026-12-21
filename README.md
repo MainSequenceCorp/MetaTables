@@ -22,6 +22,12 @@ dashboards and alerts can reuse that result and trace it back to its source.
 MetaTables integrates with [Main Sequence Software Factory](https://www.main-sequence.io/)
 so you and your coding agent can build new apps on data your team already shares.
 
+### Watch MetaTables in action · 3:59
+
+https://github.com/user-attachments/assets/0433a17b-0053-40bb-9f82-9303ba496831
+
+[Open the video](https://github.com/user-attachments/assets/0433a17b-0053-40bb-9f82-9303ba496831) · [English captions](docs/assets/video/metatables.en.vtt)
+
 ## Start here
 
 Install `mainsequence-metatable` from PyPI. The Python import and CLI are both

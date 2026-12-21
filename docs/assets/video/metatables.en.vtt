@@ -1,0 +1,254 @@
+WEBVTT
+
+00:00.720 --> 00:02.681
+Who’s building software at your company?
+
+00:03.131 --> 00:06.105
+Listen to what people are
+asking their coding agents.
+
+00:06.420 --> 00:08.784
+Show me every order, store by store.
+
+00:09.060 --> 00:10.739
+Build me a refund tracker.
+
+00:11.020 --> 00:12.933
+Help me forecast next week’s sales.
+
+00:14.480 --> 00:17.066
+Now imagine a hundred
+people building at once.
+
+00:18.000 --> 00:20.350
+Your agent just created an orders table.
+
+00:20.580 --> 00:21.955
+So did seven others.
+
+00:23.440 --> 00:24.893
+Different databases.
+
+00:25.380 --> 00:26.728
+Different table names.
+
+00:27.310 --> 00:29.248
+Different columns for the same order.
+
+00:29.520 --> 00:33.053
+Even “amount” can mean dollars
+in one app and cents in another.
+
+00:34.380 --> 00:37.325
+Now connect those apps
+to the systems you already run.
+
+00:37.650 --> 00:38.727
+Four systems.
+
+00:39.000 --> 00:39.946
+Five apps.
+
+00:40.290 --> 00:42.159
+Twenty pipelines to maintain.
+
+00:42.520 --> 00:44.255
+Billing renames one column.
+
+00:44.690 --> 00:45.671
+What breaks?
+
+00:46.380 --> 00:49.851
+And even when every pipeline runs,
+the apps can disagree.
+
+00:50.071 --> 00:51.384
+Both call it sales.
+
+00:51.603 --> 00:53.474
+Only one subtracts refunds.
+
+00:54.440 --> 00:55.777
+Meet MetaTables.
+
+00:56.040 --> 00:58.490
+A shared, storage-agnostic data layer
+
+00:58.520 --> 01:02.903
+that lets independently built apps
+use the same tables and definitions.
+
+01:03.930 --> 01:07.996
+Finance brings those sources together
+and publishes net sales once.
+
+01:08.640 --> 01:10.204
+Five apps share the result.
+
+01:11.170 --> 01:13.529
+One team maintains the calculation.
+
+01:14.370 --> 01:16.310
+And with NVIDIA Auto-Ontology,
+
+01:16.340 --> 01:20.657
+MetaTables adds a shared semantic layer
+across your applications.
+
+01:21.000 --> 01:23.540
+It maps your business terms, relationships
+
+01:23.570 --> 01:25.943
+and calculations to the underlying data.
+
+01:26.650 --> 01:29.700
+Your agents can discover
+the right data across apps,
+
+01:29.730 --> 01:31.730
+understand how it fits together
+
+01:31.760 --> 01:34.619
+and answer questions using
+your team’s definitions.
+
+01:35.907 --> 01:37.321
+What does a price mean here?
+
+01:37.977 --> 01:39.048
+The last trade?
+
+01:39.747 --> 01:40.703
+An estimate?
+
+01:41.537 --> 01:45.477
+Here, it’s one closing price per
+instrument, per day, in dollars.
+
+01:46.367 --> 01:49.539
+The definition stays with the data,
+alongside its source.
+
+01:50.380 --> 01:52.334
+A portfolio holds instruments.
+
+01:52.620 --> 01:54.299
+Each instrument has a price.
+
+01:54.580 --> 01:56.510
+Define those relationships once,
+
+01:56.540 --> 01:58.650
+and the teams building risk tools,
+
+01:58.680 --> 02:01.485
+reports and dashboards
+share a common language.
+
+02:02.310 --> 02:04.444
+Where did this report get its prices?
+
+02:05.410 --> 02:06.990
+Follow them back to the source.
+
+02:08.240 --> 02:12.735
+If the feed runs late, MetaTables shows
+you which connected apps depend on it.
+
+02:14.390 --> 02:15.822
+People think in data.
+
+02:16.150 --> 02:17.935
+Orders. Refunds. Sales.
+
+02:18.470 --> 02:22.237
+MetaTables integrates with
+Main Sequence Software Factory.
+
+02:22.480 --> 02:26.542
+Build apps with your coding agent
+and share the data model across teams.
+
+02:28.450 --> 02:31.063
+Remember those eight
+copies of the orders table?
+
+02:32.250 --> 02:36.504
+Your agent can look for one the team
+already uses before building a ninth.
+
+02:38.430 --> 02:41.773
+The definition survives long
+after the original chat ends.
+
+02:43.420 --> 02:44.956
+Already have a database?
+
+02:45.730 --> 02:48.922
+Make your existing tables
+available right where they are.
+
+02:49.330 --> 02:51.649
+Choose the database
+that fits your business.
+
+02:52.640 --> 02:55.251
+Your apps use the same
+MetaTables interface.
+
+02:56.470 --> 02:59.340
+Does a forecasting app
+need every customer record?
+
+03:00.210 --> 03:01.533
+It needs the totals.
+
+03:02.320 --> 03:03.506
+Share just those.
+
+03:04.350 --> 03:07.644
+You decide which people and apps
+can see or change the data.
+
+03:09.620 --> 03:13.603
+Ask the MetaTables Analyst,
+“Which tables have daily prices?”
+
+03:14.980 --> 03:17.533
+It can point you to the sources
+you’re allowed to see.
+
+03:19.670 --> 03:22.640
+When your team changes
+how the database is organized,
+
+03:22.670 --> 03:25.381
+your project saves a record
+of each change.
+
+03:27.890 --> 03:31.019
+Six months later, you can still
+see what changed and when.
+
+03:33.510 --> 03:35.288
+Then someone opens a new chat.
+
+03:36.330 --> 03:39.822
+Let me know when net sales
+drop more than ten percent.
+
+03:42.680 --> 03:44.548
+The sales figure is already there.
+
+03:45.120 --> 03:49.017
+The new team can build the alert
+without reconnecting four systems.
+
+03:51.440 --> 03:53.506
+MetaTables, by Main Sequence.
+
+03:53.970 --> 03:55.026
+Think in data.
+
+03:55.490 --> 03:57.106
+Build on each other’s work.
