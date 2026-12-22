@@ -6,7 +6,7 @@
 > and removing it (`tables.create` on the namespace); `tables.update` no longer covers leaving
 > a namespace. Where this record says "its namespace", read "each namespace it is in".
 
-> Amendment (2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)): Teams are for people and branches are for workloads
+> Amendment (2026-12-19, [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182)): Teams are for people and branches are for workloads
 > ([ADR 0029](0029-roles-for-a-branchs-workloads.md)). Where this record grants a workload
 > User through a Team, or grants each workload User of an application by hand, read: the
 > application's migration declares its branch's role, and an owner grants another
@@ -42,7 +42,7 @@ tables it writes.
 
 Namespaces have no owner. Only an Organization admin can create a namespace or grant
 access to one. Since an application's tables belong to whoever holds Writer on their
-namespace ([MetaTables #43](https://github.com/mainsequence-projects/MetaTables/issues/43)),
+namespace ([MetaTables #43](https://github.com/MainSequenceCorp/MetaTables/issues/43)),
 an ordinary user cannot deploy a new application that uses MetaTables without an admin,
 in every Environment.
 

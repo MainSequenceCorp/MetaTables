@@ -10,7 +10,7 @@ new image, and a failure stops the rollout. API pods only open it. See
 
 The repository's `.mainsequence/workflows/metatables-api.yaml` declares the
 automatic FastAPI deployment at `api/metatables/main.py`, and the MetaTables Analyst
-Harness Agent at `api/tau/main.py`
+Harness Agent at `api/metatables_analyst/main.py`
 ([ADR 0019](../adr/agent/0019-metatables-analyst-agent.md)), which deploys after the API. This file imports
 `metatables.api.metatables.main:app`; the server and its deployment-specific
 `configuration.yaml` are installed under `metatables.api`. That configuration
@@ -124,7 +124,7 @@ The login and the catalog schema are both named `metatables`, so the login's def
 search path (`"$user", public`) starts in the catalog. Application migration connections
 are therefore pinned to `public`, and a provider with tables in `metatables` is refused
 with `provider_tables_misplaced`
-([MetaTables #50](https://github.com/mainsequence-projects/MetaTables/issues/50)). Tables
+([MetaTables #50](https://github.com/MainSequenceCorp/MetaTables/issues/50)). Tables
 created before 2026-09-30 may still belong to a retired `ms_ds_*_migration_owner` role. When
 a migration reports `provider_tables_owner_unreachable`, a database administrator runs
 `REASSIGN OWNED BY <role> TO mt_owner;` in that database. Granting the login that role

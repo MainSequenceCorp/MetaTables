@@ -109,7 +109,7 @@ workload's binding. Revoking the last owner leaves the admins.
 ## Teams for people, branches for workloads
 
 One rule decides how a role is given
-([issue #182](https://github.com/mainsequence-projects/MetaTables/issues/182)):
+([issue #182](https://github.com/MainSequenceCorp/MetaTables/issues/182)):
 
 | Who needs access | How | Who acts |
 | --- | --- | --- |

@@ -9,7 +9,7 @@
 
 Date: 2026-09-30
 
-Amended 2026-10-03 ([MetaTables #13](https://github.com/mainsequence-projects/MetaTables/issues/13)): the hosted runtime login's password comes from the
+Amended 2026-10-03 ([MetaTables #13](https://github.com/MainSequenceCorp/MetaTables/issues/13)): the hosted runtime login's password comes from the
 URI Secret that the deployment declares. See
 [Bootstrap, restart and lifecycle](#bootstrap-restart-and-lifecycle).
 

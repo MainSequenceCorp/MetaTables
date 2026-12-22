@@ -167,7 +167,7 @@ dialect.
 Before 0.1.75 a rebuild truncated `UUID`, date and time values, dropped expression
 indexes, triggers and the attributes above, rewrote a default or check such as
 `'{"a":1}'` to `'{"a"NULL}'`, and shortened some partial-index predicates
-([#135](https://github.com/mainsequence-projects/MetaTables/issues/135)). Values
+([#135](https://github.com/MainSequenceCorp/MetaTables/issues/135)). Values
 already truncated cannot be recovered from that database, and an index already lost
 has to be created again there.
 

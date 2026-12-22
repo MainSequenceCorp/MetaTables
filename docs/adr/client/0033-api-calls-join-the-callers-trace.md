@@ -55,7 +55,7 @@ ms-markets had the same gap
    (`METATABLES_API_URL` or the local launcher's token) gets no trace headers and no
    line, and neither does a URL outside the release's address.
 5. **The client keeps its own access.** Discovery, the wait through a rollout
-   ([MetaTables#108](https://github.com/mainsequence-projects/MetaTables/issues/108)),
+   ([MetaTables#108](https://github.com/MainSequenceCorp/MetaTables/issues/108)),
    the not-deployed error and the release credential stay as ADR 0003 describes.
    `ResourceRelease.call`, which ms-markets uses, also makes the span, but it takes
    the access from the SDK's own cache. When that access is cold, it asks the

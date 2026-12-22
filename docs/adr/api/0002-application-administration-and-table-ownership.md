@@ -365,7 +365,7 @@ Since platform ADR-0048 every Job, release and Agent runs as its own workload
 User. Each Environment, and each recreated Job, has a new one. A table's creator
 grant tied the table to the workload User that first registered it, so the next
 identity of the same application could not re-register its own tables
-([#43](https://github.com/mainsequence-projects/MetaTables/issues/43)).
+([#43](https://github.com/MainSequenceCorp/MetaTables/issues/43)).
 
 - **A Team owns an application's tables.** Before an application's first
   migration in an Environment, an Organization admin grants a platform Team Writer

@@ -30,16 +30,16 @@ resources:
           policy: value_reader
       # /runtime-context/ tells applications this branch's Analyst (ADR 0019).
       resources:
-        - key: metatables-analyst-agent
+        - key: metatables-analyst
           policy: viewer
         # The Admin's "Run security check now" starts the daily check (ADR 0023).
         - key: check-security
           policy: editor
 
-  - key: metatables-analyst-agent
+  - key: metatables-analyst
     kind: harness_agent
     spec:
-      source_path: api/tau/main.py
+      source_path: api/metatables_analyst/main.py
       command_center_icon:
         path: assets/agents/sequence/assets/metatables/neutral/idle.png
         rendering: color
@@ -122,7 +122,7 @@ execution:
       prepare_image: metatables
 
     agent_image:
-      prepare_image: metatables-analyst-agent
+      prepare_image: metatables-analyst
 
     migrate:
       run_job: migrate-system
@@ -135,6 +135,6 @@ execution:
       needs: [migrate]
 
     deploy_agent:
-      deploy: metatables-analyst-agent
+      deploy: metatables-analyst
       image_from: agent_image
       needs: [agent_image, deploy_api]

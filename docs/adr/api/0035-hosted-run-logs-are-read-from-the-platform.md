@@ -23,7 +23,7 @@ ADR 0005 made the hosted API the reader of a run's logs: it read the Job run and
 logs from the platform as its own workload User, and MetaTables table roles decided who
 could ask. The platform shows a workload only the Job runs it was given, and the API
 was given none, so every hosted read failed
-([MetaTables#176](https://github.com/mainsequence-projects/MetaTables/issues/176)).
+([MetaTables#176](https://github.com/MainSequenceCorp/MetaTables/issues/176)).
 
 Releases 0.1.89 and 0.1.90 answered that by telling each application to give the API's
 workload `reader` on its own branch. That was wrong and is withdrawn. It made the
@@ -93,7 +93,7 @@ assertion only on the User and Team directory reads; a Job run read refuses it.
 ## Decided by the same rule, not here
 
 - **Ending a run whose process stopped**
-  ([MetaTables#175](https://github.com/mainsequence-projects/MetaTables/issues/175),
+  ([MetaTables#175](https://github.com/MainSequenceCorp/MetaTables/issues/175),
   part 2). The API cannot ask the platform whether an application's Job run is alive.
   The run that waits for the update can, and does:
   [ADR 0036](../client/0036-a-waiting-run-ends-a-holder-whose-job-run-stopped.md).
