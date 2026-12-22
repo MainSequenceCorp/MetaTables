@@ -31,6 +31,18 @@ class TrustedActorFacts:
     check_branch: Callable[[bool], UUID | None] | None = field(default=None, compare=False, repr=False)
 
     @property
+    def counted_team_uids(self) -> frozenset[UUID]:
+        """The caller's Teams whose bindings apply to it. Teams are for people and branches
+        for workloads (#182): a workload's Teams count for nothing. Whether the caller is a
+        workload is asked only when it is in a Team a binding names."""
+        return counted_teams(self, self.active_team_uids)
+
+    @property
+    def uncounted_team_uids(self) -> frozenset[UUID]:
+        """The caller's Teams whose bindings do not apply to it, shown by ``explain``."""
+        return self.active_team_uids - self.counted_team_uids
+
+    @property
     def branch_uid(self) -> UUID | None:
         """The caller's branch for access checks: its branch bindings apply to it, as a
         Team's do to members."""
@@ -45,6 +57,11 @@ def own_branch(actor: TrustedActorFacts) -> UUID | None:
 def is_workload(actor: TrustedActorFacts) -> bool:
     """Workloads use access but never manage it (ADR 0024); asked only where that matters."""
     return actor.check_workload is not None and actor.check_workload()
+
+
+def counted_teams(actor: TrustedActorFacts, teams: frozenset[UUID]) -> frozenset[UUID]:
+    """Of ``teams`` the caller is in, those whose bindings apply to it: none for a workload."""
+    return frozenset() if teams and is_workload(actor) else teams
 
 
 def editor_grantee(actor: TrustedActorFacts) -> tuple[str, str, UUID | None]:

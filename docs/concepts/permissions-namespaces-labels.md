@@ -21,9 +21,9 @@ A role is held by one of three kinds of principal, and each kind is for one thin
 | Team | a group of people, kept by people in the platform | people who share access |
 | Branch | every Job, release and Agent declared on a code repository branch in this Environment | an application's workloads |
 
-**Teams are for people and branches are for workloads.** A workload is never put in a
-Team to give it access: the platform gives a recreated workload a new User, which is in
-no Team, while its branch stays the same. An application's migration declares its own
+**Teams are for people and branches are for workloads.** A Team binding gives its
+workload members no role. A branch survives what a Team would not: the platform gives a
+recreated workload a new User, which is in no Team, while its branch stays the same. An application's migration declares its own
 branch's roles; a namespace's owner grants another repository's branch. See
 [Teams for people, branches for workloads](../security/ownership-and-sharing.md#teams-for-people-branches-for-workloads).
 

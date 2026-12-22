@@ -178,6 +178,36 @@ def test_explain_names_bound_teams_the_caller_cannot_see(security, monkeypatch):
     assert response.json()["allowed"] is False and response.json()["unreadable_team_uids"] == [str(f.team)]
 
 
+def test_a_team_binding_is_not_counted_for_a_workload_and_explain_says_so(security, monkeypatch):
+    """Teams are for people and branches for workloads (#182)."""
+    f = security
+    worker, path = uuid4(), f"/meta-tables/{f.uid}"
+    f.caller[0] = AdmittedCaller(f.writer, active_team_uids=frozenset({f.team}))
+    assert change(f, path, grant=[("team", f.team, "data_writer"), ("user", worker, "data_viewer")]).status_code == 200
+    monkeypatch.setattr("metatables.api.app.routes.security.team_member_uids",
+                        lambda uids: ({f.team: {str(worker), str(f.stranger)}}, []))
+    kinds = {worker: "workload", f.stranger: None}
+    monkeypatch.setattr("metatables.api.app.routes.security.validate_principal", lambda kind, uid:
+                        SimpleNamespace(uid=str(uid), is_active=True, identity_type=kinds[uid]))
+
+    def explained(user_uid):
+        response = f.http.get(f"{path}/access/explain/", params={"user_uid": str(user_uid), "action": "tables.update_data"})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    workload = explained(worker)
+    assert workload["allowed"] is False and workload["role"] == "data_viewer"
+    assert [(b["principal_kind"], b["principal_uid"], b["role"]) for b in workload["not_counted"]] == [
+        ("team", str(f.team), "data_writer")]
+    assert "branch" in workload["not_counted"][0]["reason"]
+    person = explained(f.stranger)
+    assert person["allowed"] is True and person["not_counted"] == []
+    # The workload's own access/me says the same.
+    f.caller[0] = AdmittedCaller(worker, active_team_uids=frozenset({f.team}), check_workload=lambda: True)
+    me = f.http.get(f"{path}/access/me/").json()
+    assert me["role"] == "data_viewer" and [b["principal_uid"] for b in me["not_counted"]] == [str(f.team)]
+
+
 def test_a_workloads_manager_grants_it_up_to_their_own_role(security, monkeypatch):
     """A manager need not be an owner to give their own workload a role they hold."""
     f = security
