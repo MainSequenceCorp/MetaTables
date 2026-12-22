@@ -104,8 +104,12 @@ def check(project: Path = PROJECT) -> list[str]:
                     errors.append(f'{name}:{node.lineno}: removed database adapter is not supported')
                 if is_client and module.split('.')[0] in {'sqlite3', 'psycopg2'}:
                     errors.append(f'{name}:{node.lineno}: ordinary client code must not open databases')
+                if module.startswith('metatables.api.ontology') and not name.startswith('src/metatables/api/ontology/') and name != 'src/metatables/api/app/main.py':
+                    errors.append(f'{name}:{node.lineno}: only main.py may import the Auto Ontology package (ADR 0038)')
                 if is_api:
-                    if module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request':
+                    # One module calls Auto Ontology, a service that is not the platform (ADR 0038).
+                    calls_auto_ontology = name == 'src/metatables/api/ontology/client.py' and module.split('.')[0] == 'httpx'
+                    if (module.split('.')[0] in {'jwt', 'httpx', 'requests'} or module == 'urllib.request') and not calls_auto_ontology:
                         errors.append(f'{name}:{node.lineno}: platform HTTP/authentication belongs to SDK')
                     shared = module in SHARED_MODULES or module in SHARED_PACKAGES or module.startswith(tuple(p + '.' for p in SHARED_PACKAGES))
                     if module.startswith('metatables') and not module.startswith('metatables.api') and not shared:
@@ -132,6 +136,8 @@ def check(project: Path = PROJECT) -> list[str]:
         optional = [item for values in project_config.get('optional-dependencies', {}).values() for item in values]
         if any(item.lower().startswith(('duckdb', 'pyarrow')) for item in dependencies + optional):
             errors.append('pyproject.toml: removed storage dependencies must not return')
+        if any(item.lower().startswith(('fastembed', 'py-rust-stemmers')) for item in dependencies + optional):
+            errors.append('pyproject.toml: MetaTables has no search of its own (ADR 0038)')
         if any('git+' in value for value in dependencies):
             errors.append('pyproject.toml: mutable VCS dependencies are not supported')
         # cryptography is API-owned local credential protection (ADR 0009),

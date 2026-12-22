@@ -1,5 +1,12 @@
 # ADR 0013: Application-owned migrations through the client
 
+> Amendment (2026-12-20, [MetaTables #192](https://github.com/mainsequence-projects/MetaTables/issues/192)):
+> [ADR 0037](0037-a-renamed-table-keeps-its-metatable.md) has reservation (step 2) follow
+> table renames in the revisions the catalog has not seen, so a renamed table reuses its
+> MetaTable, and finalization (step 5) move that binding to the new name once the new
+> table exists and the old one does not. A rename it cannot tell from a drop and a create
+> fails before any DDL.
+
 > Amendment (2026-11-26, [MetaTables #169](https://github.com/mainsequence-projects/MetaTables/issues/169)):
 > Lifecycle step 6 retries a transient answer to the release (429, 502, 503, 504 or a lost
 > connection), since releasing a lease twice answers the same. A release that still fails is

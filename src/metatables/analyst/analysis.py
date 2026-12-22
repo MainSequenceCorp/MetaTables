@@ -72,18 +72,20 @@ def list_tables(api: Api, namespace: str | None = None, *, limit: int = 200) -> 
 
 def deep_search(
     api: Api,
-    phrases: list[str],
+    phrases: list[str] | None = None,
     *,
-    namespace: str | None = None,
+    question: str | None = None,
     per_phrase: int = 10,
     describe: int = 5,
 ) -> dict[str, Any]:
-    """Search with several phrasings, merge the hits and describe the best candidates.
+    """Find tables through Auto Ontology, merge the hits and describe the best candidates.
 
-    Each phrase is one table search. A table keeps its best rank, every phrase
-    that found it and every matched column. The top ``describe`` candidates are
+    Each phrase is one search: it finds tables whose name, column, description, business
+    term or synonym contains the phrase. ``question`` asks Auto Ontology to write SQL
+    for a plain-language question; the tables that SQL reads join the candidates and
+    the SQL is returned to run with ``run_sql``. The top ``describe`` candidates are
     described in full, and the tables their foreign keys connect to are listed as
-    ``related`` so join partners surface even when no phrase matched them.
+    ``related``. A deployment without Auto Ontology answers with an error that says so.
     """
     unique: dict[str, str] = {}
     for phrase in phrases or []:
@@ -91,49 +93,60 @@ def deep_search(
         if phrase:
             unique.setdefault(phrase.lower(), phrase)
     cleaned = list(unique.values())
-    if not cleaned:
-        raise ValueError("Give at least one search phrase.")
+    question = " ".join(str(question or "").split())
+    if not cleaned and not question:
+        raise ValueError("Give at least one search phrase or a question.")
     if len(cleaned) > MAX_PHRASES:
         raise ValueError(f"Give at most {MAX_PHRASES} search phrases.")
     per_phrase = _bounded(per_phrase, "per_phrase", 20)
     describe = _bounded(describe, "describe", 10)
-    filters = {"namespace": namespace} if namespace else {}
 
     merged: dict[str, dict[str, Any]] = {}
-    keyword_only = []
+
+    def candidate(table: dict[str, Any], rank: int) -> dict[str, Any]:
+        entry = merged.setdefault(table["uid"], {
+            **_summary(table), "best_rank": rank, "phrases": [], "matched_columns": [], "terms": [],
+        })
+        entry["best_rank"] = min(entry["best_rank"], rank)
+        return entry
+
     for phrase in cleaned:
         try:
-            result = api("GET", "/meta-tables/search/", params={"q": phrase, "limit": per_phrase, **filters})
+            result = api("GET", "/ontology/search/", params={"q": phrase, "limit": per_phrase})
         except Exception as exc:
             return _error(exc, phrase=phrase)
-        if not result.get("semantic"):
-            keyword_only.append(phrase)
         for rank, hit in enumerate(result["results"], 1):
-            entry = merged.setdefault(hit["table"]["uid"], {
-                **_summary(hit["table"]), "best_rank": rank, "score": hit["score"],
-                "phrases": [], "matched_columns": [],
-            })
-            entry["best_rank"] = min(entry["best_rank"], rank)
-            entry["score"] = max(entry["score"], hit["score"])
+            entry = candidate(hit["table"], rank)
             entry["phrases"].append(phrase)
             entry["matched_columns"] += [c for c in hit["matched_columns"] if c not in entry["matched_columns"]]
+            entry["terms"] += [term["name"] for term in hit["terms"] if term["name"] not in entry["terms"]]
 
-    candidates = sorted(merged.values(), key=lambda c: (c["best_rank"], -len(c["phrases"]), -c["score"]))
+    answer = None
+    if question:
+        try:
+            answer = api("GET", "/ontology/deep-search/", params={"question": question})
+        except Exception as exc:
+            return _error(exc, question=question)
+        for table in answer["tables"]:
+            candidate(table, 1)["from_question"] = True
+
+    candidates = sorted(merged.values(), key=lambda c: (c["best_rank"], -len(c["phrases"])))
     described, related = [], {}
-    for candidate in candidates[:describe]:
-        detail = describe_table(api, candidate["uid"])
+    for entry in candidates[:describe]:
+        detail = describe_table(api, entry["uid"])
         if "error" in detail:
-            candidate["describe_error"] = detail["error"]
+            entry["describe_error"] = detail["error"]
             continue
         described.append(detail)
         for link in detail["foreign_keys"] + detail["referenced_by"]:
             uid = link.get("table_uid")
             if uid and uid not in merged and uid not in related:
-                related[uid] = {"table_uid": uid, "table": link.get("table"), "via": candidate["uid"]}
+                related[uid] = {"table_uid": uid, "table": link.get("table"), "via": entry["uid"]}
 
     return {
         "phrases": cleaned,
-        "keyword_only_phrases": keyword_only,
+        "question": question or None,
+        "sql": answer["sql"] if answer else None,
         "candidates": candidates,
         "described": described,
         "related": list(related.values()),
@@ -283,19 +296,22 @@ _NAMESPACE = {"type": "string", "description": "Restrict to one namespace."}
 TOOLS: tuple[Tool, ...] = (
     Tool(
         "deep_search", "Deep search",
-        "Find the tables that answer a question. Give 3-6 short English noun phrases that "
-        "describe the data in different words (synonyms, column-level terms, the business "
-        "concept). Returns merged candidates with matched columns, full descriptions of the "
-        "best ones, and tables related to them through foreign keys. Call it before any SQL.",
+        "Find the tables that answer a question, through Auto Ontology. Give 3-6 short "
+        "phrases, each a word or name that may appear in a table name, a column name, a "
+        "description or a business term (a phrase matches as written, not by meaning). "
+        "Add the question in plain language to get the SQL Auto Ontology writes for it, "
+        "which takes tens of seconds. Returns merged candidates with matched columns and "
+        "terms, full descriptions of the best ones, tables related through foreign keys, "
+        "and that SQL to run with run_sql. Call it before any SQL. If it reports "
+        "ontology_not_deployed, tell the person and browse with list_tables.",
         {
             "type": "object",
             "properties": {
-                "phrases": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 6},
-                "namespace": _NAMESPACE,
+                "phrases": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+                "question": {"type": "string", "description": "The question in plain language."},
                 "per_phrase": {"type": "integer", "minimum": 1, "maximum": 20, "default": 10},
                 "describe": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
             },
-            "required": ["phrases"],
             "additionalProperties": False,
         },
         deep_search,

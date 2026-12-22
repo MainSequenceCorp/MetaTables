@@ -29,7 +29,6 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/import-from-data-source/` | Import Source | 200 |
 | POST | `/meta-tables/register/` | Register | 200 |
 | POST | `/meta-tables/run-query/` | Run Query | 200 |
-| GET | `/meta-tables/search/` | Search | 200 |
 | POST | `/meta-tables/validate-contract` | Validate Contract | 200 |
 | DELETE | `/meta-tables/{table_uid}/` | Destroy Meta Table | 204 |
 | GET | `/meta-tables/{table_uid}/` | Retrieve Table | 200 |
@@ -41,7 +40,6 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/meta-tables/{table_uid}/namespaces/changes/` | Change Meta Table Namespaces | 200 |
 | POST | `/meta-tables/{table_uid}/read/` | Read Rows | 200 |
 | GET | `/meta-tables/{table_uid}/schema-graph` | Get Schema Graph | 200 |
-| GET | `/meta-tables/{table_uid}/search-document/` | Get Table Search Document | 200 |
 | GET | `/meta-tables/{table_uid}/stats` | Get Time Index Stats | 200 |
 | GET | `/meta-tables/{table_uid}/timescale-policies/` | Get Timescale Policies | 200 |
 | PUT | `/meta-tables/{table_uid}/timescale-policies/` | Put Timescale Policies | 200 |
@@ -64,6 +62,10 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/namespaces/{uid}/access/changes/` | Change Namespace Access | 200 |
 | GET | `/namespaces/{uid}/access/explain/` | Explain Namespace Access | 200 |
 | GET | `/namespaces/{uid}/access/me/` | Namespace Access Me | 200 |
+| GET | `/ontology/deep-search/` | Deep Search | 200 |
+| GET | `/ontology/search/` | Search | 200 |
+| GET | `/ontology/status/` | Status | 200 |
+| GET | `/ontology/terms/` | Terms | 200 |
 | POST | `/runtime-bootstrap/activate/` | Activate | 200 |
 | POST | `/runtime-bootstrap/configure/` | Configure | 200 |
 | POST | `/runtime-bootstrap/destroy-local/` | Destroy Local | 200 |
@@ -92,7 +94,6 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/time-index-meta-tables/get-or-create/` | Register Time Index | 200 |
 | POST | `/time-index-meta-tables/register/` | Register Time Index | 200 |
 | POST | `/time-index-meta-tables/run-query/` | Time Index Run Query | 200 |
-| GET | `/time-index-meta-tables/search/` | Time Index Search | 200 |
 | POST | `/time-index-meta-tables/validate-contract` | Time Index Validate Contract | 200 |
 | DELETE | `/time-index-meta-tables/{table_uid}/` | Time Index Destroy Meta Table | 204 |
 | GET | `/time-index-meta-tables/{table_uid}/` | Retrieve Table | 200 |
@@ -107,7 +108,6 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | POST | `/time-index-meta-tables/{table_uid}/migration-connection/` | Time Index Migration Connection | 200 |
 | POST | `/time-index-meta-tables/{table_uid}/namespaces/changes/` | Time Index Change Meta Table Namespaces | 200 |
 | GET | `/time-index-meta-tables/{table_uid}/schema-graph` | Time Index Get Schema Graph | 200 |
-| GET | `/time-index-meta-tables/{table_uid}/search-document/` | Time Index Get Table Search Document | 200 |
 | GET | `/time-index-meta-tables/{table_uid}/updates` | List Table Updates | 200 |
 | POST | `/time-index-meta-tables/{table_uid}/validate-contract` | Time Index Validate Existing Contract | 200 |
 | GET | `/time-index-table-update-constants` | Get Update Constants | 200 |

@@ -23,16 +23,66 @@ def foreign_key_target_names(snapshot: Mapping[str, Any]) -> set[str]:
     }
 
 
+def renamed_keys(values: Mapping[str, Any], renames: Mapping[str, str]) -> dict[str, Any]:
+    """``values`` keyed by column name, under the names ``renames`` (old -> new) gives them.
+
+    A name a rename took over no longer holds what was kept under it; it was another column.
+    """
+    targets = set(renames.values())
+    return {renames.get(name, name): value for name, value in values.items()
+            if name in renames or name not in targets}
+
+
+def rename_storage_layout(layout: Any, renames: Mapping[str, str]) -> Any:
+    """A time-index storage layout, authored or normalized, under its columns' new names."""
+    if not isinstance(layout, Mapping) or not renames:
+        return layout
+
+    def names(values: Any) -> Any:
+        return [renames.get(name, name) for name in values] if isinstance(values, list) else values
+
+    renamed = dict(layout)
+    for key, field in (("time_index", "name"), ("index_progress", "grain"),
+                       ("uniqueness", "columns"), ("tail_delete", "scope_dimensions")):
+        if isinstance(renamed.get(key), Mapping) and field in renamed[key]:
+            value = renamed[key][field]
+            renamed[key] = {**renamed[key], field: renames.get(value, value)
+                            if isinstance(value, str) else names(value)}
+    if "identity_dimensions" in renamed:
+        renamed["identity_dimensions"] = names(renamed["identity_dimensions"])
+    if isinstance(renamed.get("secondary_indexes"), list):
+        renamed["secondary_indexes"] = [
+            {**index, "columns": names(index.get("columns"))} if isinstance(index, Mapping) else index
+            for index in renamed["secondary_indexes"]]
+    return renamed
+
+
+def rename_time_index_profile(profile: Mapping[str, Any], renames: Mapping[str, str]) -> dict[str, Any]:
+    """A time-index profile's time column, index columns and layout under their new names."""
+    renamed = dict(profile)
+    if isinstance(renamed.get("time_index_name"), str):
+        renamed["time_index_name"] = renames.get(renamed["time_index_name"], renamed["time_index_name"])
+    if isinstance(renamed.get("index_names"), (list, tuple)):
+        renamed["index_names"] = [renames.get(name, name) for name in renamed["index_names"]]
+    if renamed.get("storage_layout") is not None:
+        renamed["storage_layout"] = rename_storage_layout(renamed["storage_layout"], renames)
+    return renamed
+
+
 def contract_from_physical_snapshot(
     *, session: Session, table: MetaTable, snapshot: Mapping[str, Any],
     authored_metadata: Mapping[str, Any] | None = None,
     registered: Mapping[str, list[MetaTable]] | None = None,
+    renamed_columns: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Use physical column, index, and FK facts; preserve declared semantic metadata.
 
     ``registered`` holds the DataSource's MetaTables by physical name, read once for
-    a batch; without it each foreign key's target is read here.
+    a batch; without it each foreign key's target is read here. A column in
+    ``renamed_columns`` (old -> new) keeps what the catalog holds about it under its new
+    name, and so does the time-index profile that names it (ADR 0039).
     """
+    renamed_columns = renamed_columns or {}
     schema = str(snapshot.get("schema_name") or table.physical_schema or "").strip()
     name = str(snapshot.get("table_name") or table.physical_table_name or "").strip()
     if name != table.physical_table_name or (table.physical_schema and schema != table.physical_schema):
@@ -49,10 +99,10 @@ def contract_from_physical_snapshot(
         if item.get("constraint_type") == "u" and len(item.get("source_columns") or ()) == 1
     }
     existing = table.table_contract if isinstance(table.table_contract, dict) else {}
-    prior_columns = {
+    prior_columns = renamed_keys({
         item.get("name"): item for item in existing.get("columns") or ()
         if isinstance(item, Mapping)
-    }
+    }, renamed_columns)
     authored_columns = {column["name"]: column for column in
                         (authored_metadata or {}).get("columns") or ()}
     columns = []
@@ -131,6 +181,10 @@ def contract_from_physical_snapshot(
         })
     authoring = existing.get("authoring")
     profile = authoring.get("time_indexed") if isinstance(authoring, Mapping) else None
+    if isinstance(profile, Mapping) and renamed_columns:
+        profile = rename_time_index_profile(profile, renamed_columns)
+        existing = {**existing, "authoring": {**authoring, "time_indexed": profile}}
+        authoring = existing["authoring"]
     if isinstance(profile, Mapping) and "cadence" in (authored_metadata or {}):
         # The contract's authored copy follows the declaration too; none drops the key (#131).
         profile = {key: value for key, value in profile.items() if key != "cadence"}

@@ -6,7 +6,7 @@ import pathlib
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from mainsequence.client.exceptions import ConflictError
 
@@ -56,6 +56,9 @@ from .scaffold import (
     scaffold_migration_package,
 )
 
+if TYPE_CHECKING:
+    from .renames import Revisions
+
 DEFAULT_ALEMBIC_VERSION_IDENTIFIER = "alembic_version"
 DEFAULT_ALEMBIC_VERSION_NAMESPACE = "mainsequence.migrations"
 DEFAULT_ALEMBIC_VERSION_TABLE_NAME = "alembic_version"
@@ -75,6 +78,13 @@ class PreparedAlembicMetaTableMigration:
     owner_role_name: str | None = None
     # Tables whose absence finalization may accept: removed models and tables this run dropped.
     removed_meta_table_uids: list[str] = field(default_factory=list)
+    # Tables this run's revisions renamed: uid -> (catalog name, new name) (ADR 0037).
+    renamed_tables: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # Columns this run's revisions renamed: uid -> {old name: new name}.
+    renamed_columns: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Reserved, never finalized MetaTables of a new name that a rename now gives to the
+    # old table; finalization deletes them, so they are neither finalized nor removed.
+    superseded_meta_table_uids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -687,11 +697,14 @@ class AlembicMetaTableMigration:
                 "Alembic registry root. Reserve the registry before finalization."
             )
         removed = set(prepared.removed_meta_table_uids)
-        # Removed tables go right after the root: until its row is gone, a dropped
-        # table is still active in the catalog for every other batch (MetaTables #109).
+        renamed = prepared.renamed_tables
+        # Removed and renamed tables go right after the root: until then a dropped table
+        # is still active, and a renamed one still has its old name, for every other
+        # batch (MetaTables #109 and #192).
         finalize_meta_table_uids = list(dict.fromkeys([
             str(registry_uid),
             *(uid for uid in prepared.meta_table_uids if uid in removed),
+            *(uid for uid in prepared.meta_table_uids if uid in renamed),
             *prepared.meta_table_uids,
         ]))
         # Existing bindings bypass reservation. Carry their current descriptive
@@ -715,7 +728,8 @@ class AlembicMetaTableMigration:
             }
             if hasattr(request, "cadence"):  # only a time-index model declares one
                 metadata["cadence"] = request.cadence
-            changes = _changed_authored_metadata(_bound_meta_table_for_model(model), metadata)
+            changes = _changed_authored_metadata(
+                _bound_meta_table_for_model(model), metadata, prepared.renamed_columns.get(str(uid)))
             if changes:
                 authored_metadata[str(uid)] = changes
         response = _finalize_in_batches(
@@ -729,6 +743,12 @@ class AlembicMetaTableMigration:
                     alembic_version_meta_table_uid=str(registry_uid),
                     alembic_revision=alembic_revision,
                     removed_meta_table_uids=[uid for uid in batch if uid in removed] or None,
+                    renamed_meta_tables={
+                        uid: {"from_table_name": renamed[uid][0], "table_name": renamed[uid][1]}
+                        for uid in batch if uid in renamed
+                    } or None,
+                    renamed_columns={uid: prepared.renamed_columns[uid] for uid in batch
+                                     if uid in prepared.renamed_columns} or None,
                     authored_metadata={uid: authored_metadata[uid] for uid in batch
                                        if uid in authored_metadata} or None,
                 ),
@@ -860,7 +880,13 @@ class AlembicMetaTableMigration:
         | None = None,
         on_metatable_reservation_status: Callable[[str], Any] | None = None,
         on_metatable_reserved: Callable[[type[Any], Any], Any] | None = None,
+        follow_renames: bool = False,
     ) -> PreparedAlembicMetaTableMigration:
+        """Reserve or reuse each model's MetaTable before Alembic runs.
+
+        With ``follow_renames``, a model whose table a pending revision renames reuses the
+        MetaTable the table had under its former name (ADR 0037).
+        """
         with operation_data_source():
             data_source_uid = self._resolve_provider_data_source_uid()
             _validate_provider_runtime_data_source(data_source_uid=data_source_uid)
@@ -885,6 +911,15 @@ class AlembicMetaTableMigration:
                     "Found existing MetaTables by physical identity "
                     f"count={len(existing_by_identity)}."
                 )
+            existing_by_model = {
+                model: existing_by_identity.get(target_identities[model]) for model in ordered_models
+            }
+            superseded: list[str] = []
+            if follow_renames:
+                existing_by_model, superseded = self._follow_table_renames(
+                    existing_by_model, target_identities, data_source_uid=data_source_uid,
+                    timeout=timeout, on_status=on_metatable_reservation_status,
+                )
             pending_by_resource: dict[
                 type[MetaTable],
                 list[tuple[type[Any], dict[str, Any]]],
@@ -892,7 +927,7 @@ class AlembicMetaTableMigration:
             for model in ordered_models:
                 table_name = target_table_names[model]
                 physical_identity = target_identities[model]
-                existing_meta_table = existing_by_identity.get(physical_identity)
+                existing_meta_table = existing_by_model.get(model)
                 if existing_meta_table is not None:
                     _validate_metatable_runtime_data_source(
                         existing_meta_table, data_source_uid=data_source_uid
@@ -994,7 +1029,226 @@ class AlembicMetaTableMigration:
             meta_table_uids=list(dict.fromkeys(meta_table_uids)),
             reserved_tables=reserved_tables,
             owner_role_name=owner_role_name,
+            superseded_meta_table_uids=superseded,
         )
+
+    def revisions(self, config: Any | None = None) -> Revisions:
+        """The provider's revision scripts; only their files are read, never a database."""
+        from alembic.script import ScriptDirectory
+
+        from .renames import Revisions
+
+        config = config or alembic_config_for_provider(self, sqlalchemy_url="sqlite://")
+        return Revisions(ScriptDirectory.from_config(config), self.target_metadata, config)
+
+    def _owns(self, meta_table: MetaTable) -> bool:
+        return (meta_table.migration_provider_key == self.migration_provider_key
+                and str(meta_table.alembic_version_meta_table_uid or "")
+                == str(self.alembic_registry.get_meta_table_uid() or ""))
+
+    def _follow_table_renames(
+        self,
+        existing: dict[type[Any], MetaTable | None],
+        identities: Mapping[type[Any], tuple[str, str, str]],
+        *,
+        data_source_uid: str,
+        timeout: int | float | tuple[float, float] | None = None,
+        on_status: Callable[[str], Any] | None = None,
+    ) -> tuple[dict[type[Any], MetaTable | None], list[str]]:
+        """Each model's MetaTable once the revisions the catalog has not seen have run (ADR 0037).
+
+        The catalog's MetaTable of a table renamed by such a revision belongs to the model
+        that declares the new name. Raises before any DDL when a revision renames a table
+        to a name no model declares, or when the replay cannot tell whether a table the
+        models no longer declare was renamed to one they newly declare.
+
+        Also returns the reserved, never finalized MetaTables of new names that a rename
+        gives to an existing table, as authoring against a database reserves them.
+        """
+        from .history import schema_key as _schema_key
+        from .renames import follow, former_names, unfollowed
+        from .renames import recorded_heads as _recorded
+
+        revisions = self.revisions()
+        heads = revisions.heads
+        registry = self.alembic_registry.get_meta_table()
+        recorded = {_recorded(getattr(registry, "alembic_revision", None))}
+        recorded |= {_recorded(row.alembic_revision) for row in existing.values() if row is not None}
+        if all(row is not None for row in existing.values()) and recorded == {heads}:
+            self._check_time_index_columns(existing)
+            return existing, []  # every table finalized at the heads: nothing is pending
+        events = revisions.events(revisions.applied(heads) or ())
+        if not events:
+            self._check_time_index_columns(existing)
+            return existing, []
+        model_by_name = {(_schema_key(schema), name): model
+                         for model, (_source, schema, name) in identities.items()}
+
+        def fate(row: MetaTable, schema: str | None):
+            return follow(events, schema, str(row.physical_table_name),
+                          revisions.between(row.alembic_revision, heads))
+
+        claimed, superseded = dict(existing), []
+        for model, row in existing.items():
+            if row is None or not self._owns(row):
+                continue
+            _source, schema, name = identities[model]
+            later = fate(row, schema)
+            if later.lost is None and later.name not in (None, name):
+                other = model_by_name.get((_schema_key(schema), later.name))
+                raise ValueError(
+                    f"Revision {later.revision} renames {name} to {later.name}, but the provider "
+                    f"{self.migration_provider_key} still declares a model for {name}. "
+                    + ("A renamed table keeps its MetaTable, so a new table with the old name must "
+                       "be released after the rename." if other is not None else
+                       f"Rename the model's table to {later.name} as well.")
+                )
+        former: dict[type[MetaTable], list[tuple[str, str, str]]] = {}
+        for model, (_source, schema, name) in identities.items():
+            for old in former_names(events, schema, name):
+                former.setdefault(_metatable_resource_class_for_model(model), []).append(
+                    (data_source_uid, schema, old))
+        for meta_table_cls, former_identities in former.items():
+            found = _get_metatables_by_physical_identity(
+                former_identities, timeout=timeout, meta_table_cls=meta_table_cls)
+            for (_source, schema, old), row in found.items():
+                if not self._owns(row):
+                    continue
+                later = fate(row, schema)
+                model = model_by_name.get((_schema_key(schema), later.name))
+                if later.lost is not None or model is None:
+                    continue
+                holder = claimed[model]
+                if holder is not None and str(holder.uid) != str(row.uid):
+                    # Only this provider's own reservation gives way; finalization refuses
+                    # any other, and by then the rename has run.
+                    if _meta_table_provisioning_status(holder) != "reserved" or not self._owns(holder):
+                        raise ValueError(
+                            f"Revision {later.revision} renames {old} to {later.name}, which "
+                            f"MetaTable {holder.uid} already names. Drop or rename that table in "
+                            "a release before the rename."
+                        )
+                    superseded.append(str(holder.uid))  # reserved, so nothing is attached yet
+                claimed[model] = row
+                if on_status is not None:
+                    on_status(f"Revision {later.revision} renames {old} to {later.name}; "
+                              f"MetaTable {row.uid} keeps its uid.")
+        new = [identities[model][2] for model, row in claimed.items() if row is None]
+        renames = any(event.kind == "rename" for event in events)
+        if renames or (new and unfollowed(events)):
+            bound = {str(row.uid) for row in claimed.values() if row is not None}
+            bound |= {str(self.alembic_registry.get_meta_table_uid()), *superseded}
+            unknown = []
+            for row in MetaTable.filter_by_body(
+                timeout=timeout, data_source__uid__in=[data_source_uid],
+                migration_provider_key=self.migration_provider_key, limit=5000,
+            ):
+                if str(row.uid) in bound or not self._owns(row):
+                    continue
+                later = fate(row, row.physical_schema)
+                declared = (_schema_key(row.physical_schema), later.name) in model_by_name
+                if not declared and later.lost is None and later.name not in (
+                        None, row.physical_table_name):
+                    # Finalization would delete it as a removed table while its rows live on
+                    # under a name no model declares.
+                    raise ValueError(
+                        f"Revision {later.revision} renames {row.physical_table_name} to "
+                        f"{later.name}, but the provider {self.migration_provider_key} declares no "
+                        f"model for {later.name}. Rename the model's table to {later.name}, or drop "
+                        "the table with op.drop_table. Nothing was migrated."
+                    )
+                if new and later.lost is not None and not declared:
+                    unknown.append((row.physical_table_name, later))
+            if unknown:
+                old = ", ".join(sorted(str(name) for name, _later in unknown))
+                reasons = "; ".join(sorted({str(later.lost) for _name, later in unknown}))
+                raise ValueError(
+                    f"Cannot tell whether provider {self.migration_provider_key} renames {old} "
+                    f"to {', '.join(sorted(new))}: {reasons}. A renamed table keeps its MetaTable "
+                    "only when its revision renames it with op.rename_table or ALTER TABLE ... "
+                    "RENAME TO; a table that is not renamed is dropped with op.drop_table before "
+                    "that point. Nothing was migrated."
+                )
+        self._check_time_index_columns(claimed, fate)
+        return claimed, superseded
+
+    def _check_time_index_columns(self, claimed: Mapping[type[Any], MetaTable | None],
+                                  fate: Callable[[MetaTable, str | None], Any] | None = None) -> None:
+        """Refuse, before any DDL, a time-index model whose time and index columns are not
+        the table's once the pending revisions have run.
+
+        A table's time and index columns change only when a revision renames them, as
+        ``op.alter_column(..., new_column_name=...)`` does; finalization renames them in the
+        table's profile (ADR 0039).
+        """
+        for model, row in claimed.items():
+            profile = getattr(row, "time_indexed_profile", None)
+            if (profile is None or not self._owns(row)
+                    or not _is_platform_time_index_metatable_model(model)):
+                continue
+            declared = _declared_index_names(model)
+            stored = [str(name) for name in profile.index_names or ()]
+            later = fate(row, row.physical_schema) if fate is not None else None
+            if later is not None and later.lost is not None:
+                if declared != stored:
+                    raise ValueError(
+                        f"Cannot tell whether provider {self.migration_provider_key} renames the "
+                        f"time-index columns {stored} of {row.physical_table_name} to {declared}: "
+                        f"{later.lost}. Nothing was migrated."
+                    )
+                continue
+            renames = later.columns if later is not None else {}
+            expected = [renames.get(name, name) for name in stored]
+            if declared != expected:
+                model_name = getattr(model, "__qualname__", repr(model))
+                raise ValueError(
+                    f"Model {model_name} declares the time-index columns {declared}, but "
+                    f"{row.physical_table_name} has {expected} once the pending revisions have "
+                    "run. A time-index table's time and index columns change only by renaming "
+                    "them in a revision with op.alter_column(table, old, new_column_name=new); "
+                    "a different grain is a new table. Nothing was migrated."
+                )
+
+    def recognized_renames(
+        self,
+        prepared: PreparedAlembicMetaTableMigration,
+        *,
+        heads: Sequence[str],
+        downgrade: bool = False,
+        config: Any | None = None,
+    ) -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, str]]]:
+        """The bound MetaTables whose tables, and whose columns, this run renamed.
+
+        Returns uid -> (old name, new name) and uid -> {old column: new column}. An upgrade
+        binds a renamed table's MetaTable to its model before Alembic runs; a downgrade
+        that reverts a rename gives the MetaTable, or the column, its earlier name back.
+        """
+        from .renames import follow
+
+        revisions = None
+        events: dict[frozenset[str], list[Any]] = {}
+        renamed: dict[str, tuple[str, str]] = {}
+        columns: dict[str, dict[str, str]] = {}
+        for model in dict.fromkeys(self.metatable_models):
+            row = _bound_meta_table_for_model(model)
+            uid = _meta_table_uid(row) if row is not None else None
+            if uid in (None, "") or str(uid) not in prepared.meta_table_uids:
+                continue
+            name = str(row.physical_table_name)
+            revisions = revisions or self.revisions(config)
+            between = revisions.between(row.alembic_revision, heads, downgrade=downgrade)
+            if not between:
+                continue
+            if between not in events:
+                events[between] = revisions.events(between, downgrade=downgrade)
+            later = follow(events[between], row.physical_schema, name, between)
+            if later.lost is not None or later.name is None:
+                continue
+            if later.name != name:
+                renamed[str(uid)] = (name, str(later.name))
+            if later.columns:
+                columns[str(uid)] = dict(later.columns)
+        return renamed, columns
 
     def _resolve_provider_data_source_uid(self) -> str:
         # Unbound models resolve to the operation's source; an explicit binding
@@ -1203,11 +1457,13 @@ def _namespace_key(name: str) -> str:
     return str(name).strip().casefold()
 
 
-def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]) -> dict[str, Any]:
+def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any],
+                               renamed_columns: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Compare with the fresh reservation lookup, never a cached prior deployment.
 
     Omit equal or empty values so unchanged upgrades need no extra metadata/label
-    reconciliation. Finalization still inspects physical shape and projections.
+    reconciliation. Finalization still inspects physical shape and projections. A column
+    this run renames is compared with what the catalog holds under its old name.
     """
     if table is None:
         return metadata
@@ -1224,7 +1480,13 @@ def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]
     labels = [" ".join(label.split()) for label in metadata.get("labels") or [] if label.strip()]
     if labels and set(labels) != set(table.labels):
         changes["labels"] = labels
-    current = {column["name"]: column for column in table.table_contract.get("columns") or []}
+    renamed_columns = renamed_columns or {}
+    current = {}
+    for column in table.table_contract.get("columns") or []:
+        name = renamed_columns.get(column["name"], column["name"])
+        if column["name"] not in renamed_columns.values() or column["name"] in renamed_columns:
+            # A name a rename took over no longer holds what the catalog kept under it.
+            current[name] = column
     columns = []
     for column in metadata.get("columns") or []:
         # Encryption is sent even when cleared, so the catalog can drop it (ADR 0025).
@@ -1864,6 +2126,13 @@ def _is_platform_managed_metatable_model(model: Any) -> bool:
 
 def _is_platform_time_index_metatable_model(model: Any) -> bool:
     return isinstance(model, type) and issubclass(model, PlatformTimeIndexMetaTable)
+
+
+def _declared_index_names(model: type[Any]) -> list[str]:
+    """The time and index columns a time-index model declares, time column first."""
+    time_index_name = _resolve_time_index_name(model)
+    return [str(name) for name in
+            _resolve_time_index_names(model, time_index_name=time_index_name)]
 
 
 __all__ = [

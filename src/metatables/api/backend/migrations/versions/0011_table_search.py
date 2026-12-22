@@ -1,4 +1,7 @@
-"""Per-table search documents and their vectors (ADR 0018)."""
+"""Per-table search documents and their vectors (ADR 0018).
+
+Revision 0022 drops both tables (ADR 0038); the documents are no longer built here.
+"""
 
 import sqlalchemy as sa
 from alembic import op
@@ -12,7 +15,7 @@ depends_on = None
 
 
 def upgrade():
-    document = op.create_table(
+    op.create_table(
         "meta_table_search_document",
         sa.Column("meta_table_uid", sa.Uuid(), sa.ForeignKey("meta_table.uid", ondelete="CASCADE"),
                   primary_key=True),
@@ -31,19 +34,6 @@ def upgrade():
         sa.Column("document_hash", catalog_string(64), nullable=False),
         sa.Column("vector", sa.LargeBinary(), nullable=False),
     )
-    # Existing tables become searchable at once; their vectors follow in the API.
-    from datetime import datetime, timezone
-
-    from metatables.api.backend.persistence.models import MetaTable
-    from metatables.api.backend.search.documents import build_documents, document_hash
-
-    connection = op.get_bind()
-    now = datetime.now(timezone.utc)
-    table_uids = list(connection.execute(sa.select(MetaTable.uid)).scalars())
-    rows = [dict(meta_table_uid=uid, document=text, document_hash=document_hash(text), updated_at=now)
-            for uid, text in build_documents(connection, table_uids).items()]
-    if rows:
-        op.bulk_insert(document, rows)
 
 
 def downgrade():

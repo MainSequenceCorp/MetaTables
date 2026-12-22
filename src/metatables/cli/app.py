@@ -476,54 +476,17 @@ def delete_time_index_table(
     ))
 
 
-def _search(model: type, q: str, mode: str, limit: int, data_source_uid: str | None,
-            filter_entries: list[str] | None, show_filters: bool) -> None:
-    if mode not in {"search", "column"}:
-        raise typer.BadParameter("Use search or column.", param_hint="--mode")
-    parsed = _filters(model, filter_entries, show_filters, data_source_uid)
-    if mode == "column":
-        _execute(lambda: model.column_search(q, **parsed))
-        return
-    try:
-        with _client_transport():
-            result = model.search(q, limit=limit, **parsed)
-    except Exception as exc:
-        typer.echo(f"MetaTables: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    if not result.semantic:
-        typer.echo("MetaTables: ranked by keywords only; the embedding model is not loaded.", err=True)
-    if _json_output:
-        _print(result)
-        return
-    if not result.hits:
-        typer.echo("No results.")
-    for hit in result.hits:
-        matched = ", ".join(hit.matched_columns) or "-"
-        typer.echo(f"{hit.score:.4f}  {hit.table.uid}  {hit.table.identifier or '-'}  "
-                   f"{hit.table.physical_table_name}  columns: {matched}")
-
-
 def _search_command(group: typer.Typer, model: type) -> None:
-    @group.command("search")
-    def search(
-        q: str = typer.Argument(..., help="Short English noun phrase, e.g. 'bond prices'."),
-        mode: str = typer.Option("search", "--mode", help="search (meaning and columns) or column."),
-        limit: int = typer.Option(20, "--limit", min=1, max=100),
-        data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
-        filter_entries: list[str] | None = typer.Option(None, "--filter"),
-        show_filters: bool = typer.Option(False, "--show-filters"),
-    ) -> None:
-        """Rank the tables you can read by meaning and columns."""
-        _search(model, q, mode, limit, data_source_uid, filter_entries, show_filters)
-
-    @group.command("column-search", hidden=True)
+    @group.command("column-search")
     def column_search(
-        q: str = typer.Argument(...),
+        q: str = typer.Argument(..., help="Part of a column name."),
         data_source_uid: str | None = typer.Option(None, "--data-source-uid"),
         filter_entries: list[str] | None = typer.Option(None, "--filter"),
         show_filters: bool = typer.Option(False, "--show-filters"),
     ) -> None:
-        _search(model, q, "column", 20, data_source_uid, filter_entries, show_filters)
+        """List the tables you can read that have a column whose name contains the text."""
+        parsed = _filters(model, filter_entries, show_filters, data_source_uid)
+        _execute(lambda: model.column_search(q, **parsed))
 
 
 _search_command(meta_table, MetaTable)

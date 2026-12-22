@@ -8,10 +8,13 @@ description: Find, list and explain the MetaTables that hold some data, with the
 Input: a question or topic, optionally a namespace. Output: the tables that fit, why
 they fit, and how they join.
 
-1. Call `deep_search` with 3-6 short noun phrases that describe the data in different
-   words: the business concept, synonyms and likely column names. Search again with
-   more synonyms when phrases come back keyword-only.
-2. Read the described candidates: description, matched columns, time index and covered
+1. Call `deep_search` with 3-6 short phrases, each a word or name that may appear in a
+   table name, a column name, a description or a business term. A phrase matches as
+   written, not by meaning, so try synonyms and single words. Pass the `question` when
+   no phrase finds the data: Auto Ontology then writes SQL for it, and the tables that
+   SQL reads join the candidates. If the tool reports `ontology_not_deployed`, say that
+   this deployment has no search and go to step 3.
+2. Read the described candidates: description, matched columns and terms, time index and covered
    range, and foreign keys. Use `describe_table` for any table you name that was not
    described, including `related` tables that supply join keys.
 3. To show what data exists, use `list_namespaces` for the data areas and their table

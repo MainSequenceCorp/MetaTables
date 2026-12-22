@@ -74,7 +74,6 @@ This inventory records the support status of public resource methods and CLI com
 | `MetaTable.request_to_datetime` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `MetaTable.revoke_role` | tested | `GET /meta-tables/{uid}/access/me/`<br>`POST /meta-tables/{uid}/access/changes/` | Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_role_roundtrip` |
 | `MetaTable.run_query` | tested | `POST /meta-tables/run-query/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
-| `MetaTable.search` | tested | `GET /meta-tables/search/` | Ranks visible tables by BM25 keywords and the local embedding model, merged by rank, with matched columns (ADR 0018). Tests: `tests/e2e/test_table_search_api.py::test_client_search_returns_ranked_tables` |
 | `MetaTable.serialize_for_json` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `MetaTable.validate_contract` | tested | `POST /meta-tables/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_client_api_contract.py::test_public_client_uses_real_http_transport_to_fastapi` |
 | `MetaTable.validate_existing_contract` | tested | `POST /meta-tables/{table_uid}/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_local_actor_client_api.py::test_client_detail_validation_uses_platform_membership_and_revocation` |
@@ -156,7 +155,6 @@ This inventory records the support status of public resource methods and CLI com
 | `TimeIndexMetaTable.request_to_datetime` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexMetaTable.revoke_role` | tested | `GET /meta-tables/{uid}/access/me/`<br>`POST /meta-tables/{uid}/access/changes/` | Roles on namespaces and tables (ADR 0024) through the access API; changes need set_access or a workload's manager, with revision conflict checks. Tests: `tests/permissions/test_security_api.py::test_public_client_role_roundtrip` |
 | `TimeIndexMetaTable.run_query` | tested | `POST /time-index-meta-tables/run-query/` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope` |
-| `TimeIndexMetaTable.search` | tested | `GET /time-index-meta-tables/search/` | Ranks visible tables by BM25 keywords and the local embedding model, merged by rank, with matched columns (ADR 0018). Tests: `tests/e2e/test_table_search_api.py::test_client_search_returns_ranked_tables` |
 | `TimeIndexMetaTable.serialize_for_json` | internal |  | Transport, serialization, or model lifecycle helper; not a separate API operation. |
 | `TimeIndexMetaTable.set_timescale_policies` | tested | `PUT /meta-tables/{table_uid}/timescale-policies/` | Client/API behavior covered with an isolated catalog and a fake TimescaleDB adapter; live Timescale checks run in the container suite. Tests: `tests/e2e/test_timescale_policies_client_api.py::test_writer_sets_policies_through_the_client_and_the_change_is_journaled` |
 | `TimeIndexMetaTable.validate_contract` | tested | `POST /time-index-meta-tables/validate-contract` | Client/API behavior covered with isolated catalog and adapters; live storage checks are separate. Tests: `tests/e2e/test_client_api_contract.py::test_public_client_uses_real_http_transport_to_fastapi` |
@@ -221,8 +219,7 @@ This inventory records the support status of public resource methods and CLI com
 | --- | --- | --- | --- |
 | `copy-metatables-skills` | tested | visible | Offline client skill copying delegated to the SDK scaffold helper; copies the packaged skills unchanged, supports dry-run and global JSON output, and records the installed version. |
 | `code-repository time-index-table-updates list` | implemented | visible | Lists updates in the active API scope; repository UID overrides are rejected. |
-| `meta-table column-search` | implemented | hidden | Uses the client/runtime workflow described in the CLI reference. |
-| `meta-table search` | implemented | visible | Table search by default; --mode column keeps column search. |
+| `meta-table column-search` | implemented | visible | Lists tables with a column whose name contains the text. |
 | `meta-table add-label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta-table add_label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta-table add_team_to_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |
@@ -242,7 +239,6 @@ This inventory records the support status of public resource methods and CLI com
 | `meta-table remove_team_from_view` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta-table run_query` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
 | `meta_table column-search` | implemented | hidden | Uses the client/runtime workflow described in the CLI reference. |
-| `meta_table search` | implemented | hidden | Uses the client/runtime workflow described in the CLI reference. |
 | `meta_table add-label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta_table add_label` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `meta_table add_team_to_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |
@@ -274,7 +270,7 @@ This inventory records the support status of public resource methods and CLI com
 | `time-index-table add_to_view` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table can_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table can_view` | unsupported | hidden | No public action endpoint; command fails before transport. |
-| `time-index-table column-search` | implemented | hidden | Uses the client/runtime workflow described in the CLI reference. |
+| `time-index-table column-search` | tested | visible | Lists tables with a column whose name contains the text. |
 | `time-index-table delete` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
 | `time-index-table detail` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
 | `time-index-table list` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
@@ -284,7 +280,6 @@ This inventory records the support status of public resource methods and CLI com
 | `time-index-table remove_team_from_edit` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table remove_team_from_view` | unsupported | hidden | No public action endpoint; command fails before transport. |
 | `time-index-table run_query` | implemented | visible | Uses the client/runtime workflow described in the CLI reference. |
-| `time-index-table search` | tested | visible | Table search by default; --mode column keeps column search. |
 | `credentials initialize` | implemented | visible | Admin-only API-owned local key provisioning after catalog migration. |
 | `credentials rotate-key` | implemented | visible | Resumable local encryption-key rotation; stable credential UUIDs. |
 | `credentials import-sdk` | implemented | visible | Explicit local import of SDK references, preserving Secrets and UUIDs. |

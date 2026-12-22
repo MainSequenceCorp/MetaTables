@@ -109,7 +109,6 @@ def test_unsupported_cli_actions_fail_before_any_transport(monkeypatch):
     runner = CliRunner()
     for args, message in (
         (['meta-table', 'can_view', 'table-uid'], 'no public API endpoint'),
-        (['time-index-table', 'search', 'balance', '--mode', 'description'], 'Use search or column'),
     ):
         result = runner.invoke(app, args)
         assert result.exit_code == 2
@@ -119,31 +118,18 @@ def test_unsupported_cli_actions_fail_before_any_transport(monkeypatch):
         assert runner.invoke(app, args).exit_code == 2
 
 
-def test_cli_search_ranks_by_meaning_and_keeps_column_mode(monkeypatch):
-    from metatables import TableSearchHit, TableSearchResult
+def test_cli_has_column_search_and_no_search_of_its_own(monkeypatch):
     from metatables.cli import app as cli_module
 
     calls = []
     monkeypatch.setattr(cli_module, '_execute', lambda operation: calls.append(operation()))
     monkeypatch.setattr(TimeIndexMetaTable, 'column_search', lambda q, **kwargs: {'columns': [q]})
-    table = TimeIndexMetaTable.model_construct(uid='table-uid', identifier='ledger.balance',
-                                               physical_table_name='ledger__balance')
-    searched = []
-
-    def search(q, *, limit, **filters):
-        searched.append((q, limit, filters))
-        return TableSearchResult(q=q, semantic=False, hits=[
-            TableSearchHit.model_construct(table=table, score=0.03, matched_columns=['balance'])])
-
-    monkeypatch.setattr(TimeIndexMetaTable, 'search', search)
-    result = CliRunner().invoke(app, ['time-index-table', 'search', 'account balances', '--limit', '5'])
-    assert result.exit_code == 0, result.output
-    assert searched == [('account balances', 5, {})]
-    assert 'ledger.balance' in result.output and 'columns: balance' in result.output
-    assert 'keywords only' in result.output
-    result = CliRunner().invoke(app, ['time-index-table', 'search', 'balance', '--mode', 'column'])
+    result = CliRunner().invoke(app, ['time-index-table', 'column-search', 'balance'])
     assert result.exit_code == 0, result.output
     assert calls == [{'columns': ['balance']}]
+    # MetaTables has no search of its own (ADR 0038).
+    assert CliRunner().invoke(app, ['time-index-table', 'search', 'account balances']).exit_code == 2
+    assert not hasattr(TimeIndexMetaTable, 'search')
 
 
 def test_client_has_no_database_storage_factories():

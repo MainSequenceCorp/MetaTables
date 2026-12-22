@@ -40,6 +40,8 @@ from metatables.api.backend.integrations.runtime_data_sources import DataSourceI
 from metatables.api.backend.operations.finalize_managed import (
     contract_from_physical_snapshot,
     foreign_key_target_names,
+    rename_storage_layout,
+    renamed_keys,
 )
 from metatables.api.backend.operations.register_catalog import time_index_spec_from_contract
 from metatables.api.backend.operations.table_namespaces import (
@@ -101,6 +103,15 @@ class AuthoredTableMetadata(BaseModel):
         return [normalize_label_name(label) for label in labels if label.strip()]
 
 
+class PhysicalRename(BaseModel):
+    """A table a revision of this run renamed, in its schema (ADR 0037)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_table_name: str = Field(min_length=1, max_length=255)
+    table_name: str = Field(min_length=1, max_length=255)
+
+
 class FinalizeManagedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -113,8 +124,31 @@ class FinalizeManagedRequest(BaseModel):
     # Tables the client removed from its models or dropped in this run. Only
     # these may lose their binding when absent; absence alone is never removal.
     removed_meta_table_uids: list[UUID] = Field(default_factory=list, max_length=200)
+    # Tables this run's revisions renamed. Each keeps its MetaTable, bound to the new
+    # name once the new table exists and the old one does not.
+    renamed_meta_tables: dict[UUID, PhysicalRename] = Field(default_factory=dict, max_length=200)
+    # Columns this run's revisions renamed, old name -> new name. The time-index profile
+    # and what the catalog holds about each column follow the rename (ADR 0039).
+    renamed_columns: dict[UUID, dict[str, str]] = Field(default_factory=dict, max_length=200)
+
+    @field_validator("renamed_columns")
+    @classmethod
+    def valid_column_renames(cls, renamed_columns):
+        for renames in renamed_columns.values():
+            names = [*renames, *renames.values()]
+            if len(renames) > 1600 or any(not name or len(name) > 128 for name in names) or (
+                    len(set(renames.values())) != len(renames)):
+                raise ValueError("Each column is renamed once, to a distinct name of 1 to 128 characters.")
+        return renamed_columns
     code_repository_context: dict[str, Any] | None = None
     authored_metadata: dict[UUID, AuthoredTableMetadata] | None = None
+
+
+def _renamed_column_stats(stats: Any, renames: dict[str, str]) -> Any:
+    """Index statistics whose per-column bounds are kept under the columns' new names."""
+    if not isinstance(stats, dict) or not isinstance(stats.get("multi_index_column_stats"), dict):
+        return stats
+    return {**stats, "multi_index_column_stats": renamed_keys(stats["multi_index_column_stats"], renames)}
 
 
 def physical_hypertable_converter() -> Callable[..., None]:
@@ -181,6 +215,14 @@ def finalize_managed(
     if set(payload.authored_metadata or {}) - set(requested):
         raise HTTPException(status_code=422, detail="Authored metadata must name requested MetaTables.")
     removed = set(payload.removed_meta_table_uids)
+    renames = payload.renamed_meta_tables
+    if set(renames) - set(requested) or set(renames) & removed or (
+            payload.alembic_version_meta_table_uid in renames):
+        raise HTTPException(status_code=422, detail=(
+            "Renamed MetaTables must be requested, not removed, and not the version table."))
+    if set(payload.renamed_columns) - set(requested) or set(payload.renamed_columns) & removed:
+        raise HTTPException(status_code=422, detail=(
+            "MetaTables with renamed columns must be requested and not removed."))
     lock_catalog(session)
     guards = {
         "migration_package": payload.migration_package,
@@ -229,6 +271,38 @@ def finalize_managed(
                              error={"code": "provider_mismatch", "detail": "MetaTable belongs to another Alembic provider."}))
             continue
         eligible.append((uid, table, previous, specialization))
+    # A rename is checked against the catalog before the database: the row still has
+    # the old name, and no other MetaTable has the new one (ADR 0037).
+    renaming = {}
+    for uid, table, previous, specialization in list(eligible):
+        rename = renames.get(uid)
+        if rename is None or table.physical_table_name == rename.table_name:
+            continue  # nothing to rename, or a retry after the rename was recorded
+        error = None
+        holder = None if table.physical_table_name != rename.from_table_name else session.scalar(
+            select(MetaTable).where(
+                MetaTable.data_source_uid == table.data_source_uid,
+                MetaTable.physical_schema == table.physical_schema,
+                MetaTable.physical_table_name == rename.table_name,
+                MetaTable.uid != uid).limit(1))
+        if table.physical_table_name != rename.from_table_name:
+            error = {"code": "rename_mismatch", "detail": (
+                f"The MetaTable names {table.physical_table_name}, not {rename.from_table_name}.")}
+        elif holder is not None and not (
+                # A reservation of the new name, as authoring against a database makes, was
+                # never finalized and has nothing attached: the rename supersedes it.
+                holder.provisioning_status == "reserved"
+                and holder.alembic_version_meta_table_uid == table.alembic_version_meta_table_uid
+                and holder.uid not in tables
+                and GrantRepository(session).may_access_table(
+                    table_uid=holder.uid, actor=actor, action="tables.migrate")):
+            error = {"code": "rename_target_registered", "detail": (
+                f"Another MetaTable already names {rename.table_name}.")}
+        if error is not None:
+            eligible.remove((uid, table, previous, specialization))
+            rows.append(_row(table, uid, previous=previous, specialization=specialization, error=error))
+        else:
+            renaming[uid] = rename
     # Admit the entire batch before opening physical storage. No denied or
     # mismatched binding is passed to the physical inspector.
     snapshots = {}
@@ -239,7 +313,9 @@ def finalize_managed(
             snapshots = physical_introspect(
                 source=source,
                 physical_tables=[(table.physical_schema, table.physical_table_name)
-                                 for _, table, _, _ in eligible],
+                                 for _, table, _, _ in eligible] + [
+                    (tables[uid].physical_schema, rename.table_name)
+                    for uid, rename in renaming.items()],
             )
         except DataSourceAdmissionError as exc:
             session.rollback()
@@ -250,6 +326,35 @@ def finalize_managed(
         finally:
             logger.info("Managed finalization: physical inspection of %s tables took %.3fs",
                         len(eligible), perf_counter() - inspection_started)
+    for uid, table, previous, specialization in list(eligible):
+        if (rename := renaming.get(uid)) is None:
+            continue
+        old = snapshots.get((table.physical_schema, rename.from_table_name))
+        new = snapshots.get((table.physical_schema, rename.table_name))
+        error = None
+        if not (isinstance(old, PhysicalIntrospectionError) and old.code == "physical_table_not_found"):
+            error = {"code": "rename_source_present", "detail": (
+                f"{rename.from_table_name} still exists, so it was not renamed to {rename.table_name}.")}
+        elif not isinstance(new, dict):
+            error = {"code": "rename_target_missing", "detail": (
+                f"{rename.from_table_name} was renamed to {rename.table_name}, which does not exist.")}
+        if error is not None:
+            eligible.remove((uid, table, previous, specialization))
+            rows.append(_row(table, uid, previous=previous, specialization=specialization, error=error))
+            continue
+        # The uid, grants, namespaces, labels, updates and runs stay; only the binding moves.
+        for holder in session.scalars(select(MetaTable).where(
+                MetaTable.data_source_uid == table.data_source_uid,
+                MetaTable.physical_schema == table.physical_schema,
+                MetaTable.physical_table_name == rename.table_name,
+                MetaTable.provisioning_status == "reserved")):
+            session.delete(holder)
+        session.flush()
+        table.physical_table_name = rename.table_name
+        contract = table.table_contract if isinstance(table.table_contract, dict) else {}
+        if isinstance(contract.get("physical"), dict):
+            table.table_contract = {
+                **contract, "physical": {**contract["physical"], "table_name": rename.table_name}}
     projections = load_contract_projections(session, [uid for uid, *_ in eligible])
     # Foreign-key targets and their key columns are read once for the batch (#63).
     registered = defaultdict(list)
@@ -292,12 +397,21 @@ def finalize_managed(
                              error={"code": "physical_table_inaccessible",
                                     "detail": "The table's owner is a role the MetaTables login can't use."}))
             continue
+        column_renames = payload.renamed_columns.get(uid) or {}
+        physical_columns = {str(item.get("name")) for item in snapshot.get("columns") or ()
+                            if isinstance(item, dict)}
+        if missing := sorted(set(column_renames.values()) - physical_columns):
+            rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
+                             error={"code": "column_rename_target_missing", "detail": (
+                                 f"Columns were renamed to {', '.join(missing)}, which "
+                                 f"{table.physical_table_name} does not have.")}))
+            continue
         try:
             authored = (payload.authored_metadata or {}).get(uid)
             contract = contract_from_physical_snapshot(
                 session=session, table=table, snapshot=snapshot,
                 authored_metadata=authored.model_dump(exclude_unset=True, exclude={"namespaces"}) if authored else None,
-                registered=registered,
+                registered=registered, renamed_columns=column_renames,
             )
             targets = resolved_foreign_key_targets(
                 session, data_source_uid=table.data_source_uid, contract=contract,
@@ -321,6 +435,34 @@ def finalize_managed(
                 contract.get("table_kind") == "time_indexed"
                 or isinstance(authoring, dict) and isinstance(authoring.get("time_indexed"), dict)
             )
+            # The profile names the table's time and index columns; a revision renames them
+            # only with the columns (ADR 0039). One naming a column the table lacks is refused.
+            profile_changes = {}
+            if specialization is not None and column_renames:
+                profile_changes = {
+                    "time_index_name": column_renames.get(
+                        specialization.time_index_name, specialization.time_index_name),
+                    "index_names": [column_renames.get(name, name)
+                                    for name in specialization.index_names or ()],
+                    "storage_layout": rename_storage_layout(specialization.storage_layout, column_renames),
+                    "index_stats": _renamed_column_stats(specialization.index_stats, column_renames),
+                }
+                profile_changes = {field: value for field, value in profile_changes.items()
+                                   if getattr(specialization, field) != value}
+            if specialization is not None:
+                profile_names = profile_changes.get("index_names", specialization.index_names)
+            elif has_time_profile and isinstance(authoring, dict):
+                profile_names = (authoring.get("time_indexed") or {}).get("index_names")
+            else:
+                profile_names = None
+            if lacking := [name for name in profile_names or () if name not in physical_columns]:
+                rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                                 exists=True, error={"code": "time_index_column_missing", "detail": (
+                                     f"The time-index profile names {', '.join(lacking)}, which "
+                                     f"{table.physical_table_name} does not have. A revision renames "
+                                     "a time or index column with op.alter_column(..., "
+                                     "new_column_name=...).")}))
+                continue
             new_specialization = None
             if specialization is None and has_time_profile:
                 spec = time_index_spec_from_contract({}, contract)
@@ -355,7 +497,7 @@ def finalize_managed(
                     "migration provider.")
             # Only a table with catalog writes needs a savepoint (two round trips).
             writes = bool(replace_projection or changes or labels or new_specialization is not None
-                          or namespaces is not None or cadence_changed)
+                          or namespaces is not None or cadence_changed or profile_changes)
             written += writes
             with session.begin_nested() if writes else nullcontext():
                 if replace_projection:
@@ -376,6 +518,8 @@ def finalize_managed(
                     session.add(specialization)
                 if cadence_changed:
                     specialization.cadence = authored.cadence
+                for field, value in profile_changes.items():
+                    setattr(specialization, field, value)
                 for field, value in changes.items():
                     setattr(table, field, value)
                 convert_time_index_table(source, table, specialization, convert=make_hypertable)
