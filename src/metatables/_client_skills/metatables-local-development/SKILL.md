@@ -13,8 +13,8 @@ intended environment as part of the requested workflow. Respect an explicitly
 requested target or backend-specific test scope.
 
 The `metatables/examples/` files named in this skill ship inside the installed package;
-`python -c "import metatables.examples as e; print(e.__path__[0])"` prints their folder. Read [Local runtime](https://potential-doodle-wn39mnm.pages.github.io/operations/local-runtime/) for runtime
-selection and persistence, and [Install and connect](https://potential-doodle-wn39mnm.pages.github.io/client/installation-and-connection/) when
+`python -c "import metatables.examples as e; print(e.__path__[0])"` prints their folder. Read [Local runtime](https://mainsequence-projects.github.io/MetaTables/operations/local-runtime/) for runtime
+selection and persistence, and [Install and connect](https://mainsequence-projects.github.io/MetaTables/client/installation-and-connection/) when
 installing or troubleshooting. `metatables/examples/local_app/README.md` provides a complete
 installed-package migration/write/read example.
 
@@ -164,7 +164,7 @@ unverified. Commit the reviewed application code and its migration revisions tog
 local rows, catalog UIDs, credentials and fixture data are never promoted.
 The application's deployment workflow applies those revisions to the hosted runtime
 before the code rolls out; see the [migrations skill](../metatables-migrations/SKILL.md)
-and [Migrate in the deployment workflow](https://potential-doodle-wn39mnm.pages.github.io/client/deploy-application-migrations/). Add the migration Job if the
+and [Migrate in the deployment workflow](https://mainsequence-projects.github.io/MetaTables/client/deploy-application-migrations/). Add the migration Job if the
 workflow lacks one.
 
 When returning to the environment is part of the requested workflow:

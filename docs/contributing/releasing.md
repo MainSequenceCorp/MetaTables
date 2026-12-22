@@ -157,9 +157,9 @@ must share history with `main` and accept the release workflow's automatic push.
 The `v*` tag rules restrict updates/deletion after creation. Enable GitHub Pages
 with GitHub Actions as its deployment source.
 
-The configured Pages site is private and uses
-`https://potential-doodle-wn39mnm.pages.github.io/`. Repository visibility and
-documentation access follow the existing GitHub organization settings.
+GitHub Pages publishes the [public documentation](https://mainsequence-projects.github.io/MetaTables/).
+Keep the Documentation URL in `pyproject.toml` and the links in the bundled
+client skills in sync with this address.
 
 ## Publishing a stable release
 
