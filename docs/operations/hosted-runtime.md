@@ -10,7 +10,7 @@ new image, and a failure stops the rollout. API pods only open it. See
 
 The repository's `.mainsequence/workflows/metatables-api.yaml` declares the
 automatic FastAPI deployment at `api/metatables/main.py`, and the MetaTables Analyst
-Harness Agent at `api/tau/main.py`
+Harness Agent at `api/metatables_analyst/main.py`
 ([ADR 0019](../adr/agent/0019-metatables-analyst-agent.md)), which deploys after the API. This file imports
 `metatables.api.metatables.main:app`; the server and its deployment-specific
 `configuration.yaml` are installed under `metatables.api`. That configuration

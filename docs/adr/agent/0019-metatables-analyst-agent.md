@@ -1,5 +1,12 @@
 # ADR 0019: MetaTables Analyst agent
 
+> Amendment (2026-12-22): The entry point moves from `api/tau/main.py` to
+> `api/metatables_analyst/main.py`, because the platform names a release after its
+> folder and the Analyst was listed as `tau`. The platform does not accept another
+> source path under the same workflow key, so the key changes from
+> `metatables-analyst-agent` to `metatables-analyst`. Each branch gets a new Agent and
+> release, and the previous ones are deleted with their sessions.
+>
 > Amendment (2026-10-27): ms-tau-sdk 2.0.26 (its ADR 0025) gives a deployed Agent only
 > `.tau/`: skills from `.tau/skills/`, no `AGENTS.md` and nothing under `.agents/`.
 > `discover-tables` and `analyze-with-sql` move to `.tau/skills/`, beside the vendored
@@ -171,7 +178,7 @@ agent's questions to a third party.
 ### Deployment
 
 `.mainsequence/workflows/metatables-api.yaml`, the API's workflow, declares one
-`harness_agent` (`metatables-analyst-agent`) with `source_path: api/tau/main.py`, a thin
+`harness_agent` (`metatables-analyst`) with `source_path: api/metatables_analyst/main.py`, a thin
 `create_app()` module, and sets `TAU_EXCLUDE_BASE_TOOLS` and
 `TAU_EXCLUDE_MAINSEQUENCE_MCP` to `true`. Its execution graph prepares the agent's image
 alongside the API's and deploys the agent after the API, so the agent never runs

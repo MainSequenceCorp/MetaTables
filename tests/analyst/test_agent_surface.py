@@ -67,28 +67,28 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     for row in workflow["resources"]:
         by_kind.setdefault(row["kind"], []).append(row)
     [api], [resource] = by_kind["fastapi"], by_kind["harness_agent"]
-    assert api["key"] == "metatables" and resource["key"] == "metatables-analyst-agent"
+    assert api["key"] == "metatables" and resource["key"] == "metatables-analyst"
     # The API serves the read tools over MCP and the hosted agent uses them as the person
     # each turn serves (ADR 0020, ADR 0021).
     assert api["spec"]["mcp_enabled"] is True
     # The API sees its branch's Analyst, to name it in /runtime-context/ (ADR 0019), and
     # starts the daily security check from the Admin (ADR 0023).
-    assert api["access"]["resources"] == [{"key": "metatables-analyst-agent", "policy": "viewer"},
+    assert api["access"]["resources"] == [{"key": "metatables-analyst", "policy": "viewer"},
                                           {"key": "check-security", "policy": "editor"}]
     assert resource["spec"]["mcp_applications"] == [{"resource": "metatables"}]
     assert resource["acts_for_requester"] is True
     steps = workflow["execution"]["steps"]
-    assert steps["agent_image"] == {"prepare_image": "metatables-analyst-agent"}
-    assert steps["deploy_agent"] == {"deploy": "metatables-analyst-agent", "image_from": "agent_image",
+    assert steps["agent_image"] == {"prepare_image": "metatables-analyst"}
+    assert steps["deploy_agent"] == {"deploy": "metatables-analyst", "image_from": "agent_image",
                                      "needs": ["agent_image", "deploy_api"]}
     # The agent never reads Secrets.
     assert resource["access"] == {"branch": "reader"}
     spec = resource["spec"]
-    assert spec["source_path"] == "api/tau/main.py"
+    assert spec["source_path"] == "api/metatables_analyst/main.py"
     assert (spec["llm_provider"], spec["llm_model"], spec["llm_thinking"]) == ("openai-codex", "gpt-5.6-luna", "medium")
     assert {e["name"]: e["value"] for e in spec["env_vars"]} == {
         "TAU_EXCLUDE_BASE_TOOLS": "true", "TAU_EXCLUDE_MAINSEQUENCE_MCP": "true"}
-    assert "create_app()" in (ROOT / "api/tau/main.py").read_text()
+    assert "create_app()" in (ROOT / "api/metatables_analyst/main.py").read_text()
     assert (ROOT / ".tau/SYSTEM.md").read_text().count("deep_search") >= 3
     assert (ROOT / "AGENTS.md").read_text().count("## CodeRepository-Specific Instructions") == 1
 
