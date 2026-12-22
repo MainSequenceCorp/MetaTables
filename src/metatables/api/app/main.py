@@ -33,8 +33,6 @@ from metatables.api.app.routes.table_import import source_router as source_relat
 from metatables.api.app.routes.table_introspection import router as table_introspection_router
 from metatables.api.app.routes.table_patch import router as table_patch_router
 from metatables.api.app.routes.table_registration import router as table_registration_router
-from metatables.api.app.routes.table_search import router as table_search_router
-from metatables.api.app.routes.table_search_document import router as table_search_document_router
 from metatables.api.app.routes.table_sql import router as table_sql_router
 from metatables.api.app.routes.table_update_pipeline import router as table_update_pipeline_router
 from metatables.api.app.routes.time_index_delete import router as time_index_delete_router
@@ -159,9 +157,8 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         control = getattr(_app.state, "runtime_control", None)
         if control is not None:
             control.started()
-        from metatables.api.backend.search.worker import SearchIndexWorker
-        search_worker = SearchIndexWorker(lambda: active_catalog_factory(_app))
-        search_worker.start()
+        from metatables.api import ontology
+        stop_ontology = ontology.start(_app, lambda: active_catalog_factory(_app))
         counting = None
         if not (selected.local_mode or selected.developer_mode):
             import asyncio
@@ -174,7 +171,7 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
         finally:
             if counting is not None:
                 counting.cancel()
-            search_worker.stop()
+            stop_ontology()
             if bootstrap:
                 bootstrap.close()
             connection_pool.close_all()
@@ -250,8 +247,6 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(contract_validation_router)
     service.include_router(column_search_router)
     service.include_router(schema_graph_router)
-    service.include_router(table_search_router)
-    service.include_router(table_search_document_router)
     service.include_router(table_introspection_router)
     service.include_router(table_filter_router)
     service.include_router(table_patch_router)
@@ -281,13 +276,14 @@ def create_app(config: RuntimeConfig | None = None) -> FastAPI:
     service.include_router(table_registration_router)
     service.include_router(table_cascade_router)
     for inherited in (contract_validation_router, column_search_router, schema_graph_router,
-                      table_search_router, table_search_document_router,
                       table_introspection_router, table_filter_router, table_patch_router,
                       table_delete_router, managed_finalize_router, table_sql_router,
                       migration_connection_router, table_cascade_router):
         service.include_router(time_index_aliases(inherited))
     service.include_router(table_crud_router)
     service.include_router(update_crud_router)
+    from metatables.api import ontology
+    ontology.register(service)
 
     @service.get("/")
     async def hello() -> dict[str, str]:

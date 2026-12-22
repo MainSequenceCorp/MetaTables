@@ -1,6 +1,6 @@
 # ADR 0029: Roles for a branch's workloads
 
-> Amendment (2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)): the branch is the one way a workload gets its roles.
+> Amendment (2026-12-19, [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182)): the branch is the one way a workload gets its roles.
 > **Teams are for people and branches are for workloads.** An application's own Jobs,
 > releases and Agents get their roles from the declaration of section 3. Another
 > repository's workloads get theirs from a grant to their branch (section 5). A workload
@@ -15,7 +15,7 @@
 > counting it. Granting a Team stays as it is. Still to do: the Admin grants and names a
 > branch.
 
-> Amended 2026-12-19 for [#182](https://github.com/mainsequence-projects/MetaTables/issues/182):
+> Amended 2026-12-19 for [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182):
 > **an application owns its namespace through its branch.** An application's own CI/CD must
 > be enough: nobody grants anything in MetaTables for it to deploy. A namespace created by
 > a workload with a branch is owned by that branch: a `branch` binding with source
@@ -190,7 +190,9 @@ security step, looks at each namespace without an owning branch. It takes the di
 `created_by_user_uid` of its tables, and its creating workload, and reads each User from
 the platform by UID as the Job. That read answers any workload of the Organization, also
 for an inactive workload User, whose row keeps its branch; the list route answers workload
-callers nothing. It keeps the workloads that have a branch and ignores people. Exactly one
+callers nothing. It keeps the workloads that have a branch and ignores people. The Job cannot
+see people, so the platform answers "not found" for one; since every workload User of the
+Organization resolves by UID, "not found" is read as a person, never as a failed read. Exactly one
 branch becomes the owner. Otherwise the namespace is left as it is and reported in the
 Job's output under `namespace_owners`, with the reason `several_branches`,
 `workloads_without_branch`, `no_workload` or `platform_read_failed`. A failed read fails
@@ -332,7 +334,7 @@ role (see Consequences).
   through finalization.
 - Direct workload bindings and the creating-workload managers keep working unchanged.
   Team bindings keep working for people and give a workload caller no role (amendment of
-  2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)). A
+  2026-12-19, [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182)). A
   workload that held a role only through a Team loses it on the release that carries this.
   By then its application's branch owns its namespace, and MetaTables' deployment reports
   every namespace that has no owning branch (section 3b).

@@ -95,6 +95,25 @@ def test_boundary_guard_rejects_a_module_at_the_package_root(tmp_path):
         'src/metatables/helpers.py: a module belongs in a package, not at the package root']
 
 
+def test_boundary_guard_keeps_auto_ontology_in_its_package(tmp_path):
+    """ADR 0038: one package knows Auto Ontology, and only main.py imports it."""
+    api = tmp_path / 'src/metatables/api'
+    (api / 'ontology').mkdir(parents=True)
+    (api / 'app/routes').mkdir(parents=True)
+    (api / 'ontology/client.py').write_text('import httpx\n')
+    (api / 'ontology/routes.py').write_text('from metatables.api.ontology.client import OntologyClient\n')
+    (api / 'app/main.py').write_text('from metatables.api import ontology\nfrom metatables.api.ontology import register\n')
+    assert check_boundaries(tmp_path) == []
+    (api / 'ontology/routes.py').write_text('import httpx\n')
+    (api / 'app/routes/tables.py').write_text('from metatables.api.ontology.client import OntologyClient\n')
+    (tmp_path / 'pyproject.toml').write_text('[project]\ndependencies = ["fastembed>=0.8"]\n')
+    assert sorted(check_boundaries(tmp_path)) == [
+        'pyproject.toml: MetaTables has no search of its own (ADR 0038)',
+        'src/metatables/api/app/routes/tables.py:1: only main.py may import the Auto Ontology package (ADR 0038)',
+        'src/metatables/api/ontology/routes.py:1: platform HTTP/authentication belongs to SDK',
+    ]
+
+
 def test_documentation_guard_rejects_broken_links_and_invalid_examples(tmp_path):
     (tmp_path / 'README.md').write_text('[Missing](missing.md)\n```python\ndef (\n```\n')
     errors = check_docs(tmp_path)

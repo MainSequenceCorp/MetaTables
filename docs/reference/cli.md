@@ -19,11 +19,11 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables encryption re-encrypt` | --table, --batch-size, --dry-run | Rewrite every value under the active key; resumable, rewrites only rows under old keys. |
 | `metatables encryption rotate` | secret, --from-file, --key-id | Print the keyring with a new active key added; old keys stay for reads until re-encryption. |
 | `metatables init` | --local, --configuration | Enable local development in this application's Git checkout. |
+| `metatables meta-table column-search` | q, --data-source-uid, --filter, --show-filters | List the tables you can read that have a column whose name contains the text. |
 | `metatables meta-table delete` | uid, --timeout |  |
 | `metatables meta-table detail` | uid, --timeout |  |
 | `metatables meta-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |
 | `metatables meta-table run_query` | uid, sql, --timeout |  |
-| `metatables meta-table search` | q, --mode, --limit, --data-source-uid, --filter, --show-filters | Rank the tables you can read by meaning and columns. |
 | `metatables migrations current` | --provider, --verbose/-v, --timeout, --ttl-seconds | Show the application's current Alembic revisions on the selected database. |
 | `metatables migrations downgrade` | target_revision, --provider, --timeout, --ttl-seconds, --json | Run the application's Alembic downgrade and reconcile its catalog tables. |
 | `metatables migrations revision` | --message/-m, --autogenerate, --provider, --rev-id, --head, --timeout, --ttl-seconds, --sqlalchemy-url, --json | Create a normal Alembic revision for the selected provider. |
@@ -34,8 +34,8 @@ The list below contains visible leaf commands. Hidden aliases and unavailable co
 | `metatables runtime status` |  | Read bootstrap state and effective runtime, including before initialization. |
 | `metatables runtime upgrade` |  | Verify, migrate and register the runtime database this deployment declares, before a rollout. |
 | `metatables serve` | --local, --port, --configuration, --admin, --admin-path, --admin-port, --open-browser, --sdk-session-source | Launch the installed API and optionally the reusable local Admin. |
+| `metatables time-index-table column-search` | q, --data-source-uid, --filter, --show-filters | List the tables you can read that have a column whose name contains the text. |
 | `metatables time-index-table delete` | uid, --full-delete-selected, --full-delete-downstream-tables, --delete-with-no-table, --override-protection, --timeout |  |
 | `metatables time-index-table detail` | uid, --timeout |  |
 | `metatables time-index-table list` | --data-source-uid, --filter, --show-filters, --timeout |  |
 | `metatables time-index-table run_query` | uid, sql, --timeout |  |
-| `metatables time-index-table search` | q, --mode, --limit, --data-source-uid, --filter, --show-filters | Rank the tables you can read by meaning and columns. |

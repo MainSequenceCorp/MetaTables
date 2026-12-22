@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from metatables import TimeIndexMetaTable, upgrade_application
 from metatables.analyst.analysis import describe_table
-from metatables.api.backend.persistence.models import MetaTableSearchDocument
 from metatables.models.meta_table import MetaTable
 from metatables.models.payloads import ManagedMetaTableFinalizeRequest
 from tests.e2e.test_application_owned_migrations import author, forget, scaffold_provider
@@ -62,10 +61,6 @@ def assert_cadence(api_runtime, expected):
         return table.model_dump(mode="json")
 
     assert describe_table(api, str(table.uid))["time_index"]["cadence"] == expected
-    with Session(api_runtime.app.state.runtime.bootstrap.engine) as session:
-        document = session.get(MetaTableSearchDocument, UUID(table.uid)).document
-    suffix = f", cadence {expected}" if expected else ""
-    assert f"Time index: time_index{suffix}" in document.splitlines()
     return table
 
 

@@ -47,9 +47,6 @@ from metatables.models.payloads import (
     MetaTableValidateContractRequest,
 )
 
-if TYPE_CHECKING:
-    from metatables.models.search import TableSearchResult
-
 
 class MetaTable(
     _AccessRoles, BasePydanticModel, LabelableObjectMixin, _MetaTablesBaseObjectOrm,
@@ -882,51 +879,6 @@ class MetaTable(
             raise_for_response(response, payload=payload)
 
         return cls._deserialize_search_response(response.json())
-
-    @classmethod
-    @pin_api_endpoint
-    def search(cls, q: str, *, limit: int = 20, **filters) -> "TableSearchResult":
-        """Rank the tables you can read by meaning and columns.
-
-        ``q`` is a short English noun phrase such as ``"bond prices"``. ``filters``
-        are the list filters (``namespace``, ``labels__in`` and so on). Each hit
-        carries the table, its fused score and the columns whose words matched;
-        ``semantic`` is false while the API's embedding model is unavailable.
-        """
-        from metatables.models.search import TableSearchHit, TableSearchResult
-
-        q = (q or "").strip()
-        if not q:
-            raise ValueError("q is required")
-        operation = f"{cls.__name__}.search"
-        cls._reject_sdk_context_overrides(filters, operation=operation)
-        payload = {
-            "params": serialize_to_json(
-                {"q": q, "limit": limit, **filters, **cls._sdk_owned_query_context(operation)}
-            )
-        }
-        response = base.make_request(
-            s=cls.build_session(),
-            loaders=cls.LOADERS,
-            r_type="GET",
-            url=f"{cls.get_object_url().rstrip('/')}/search/",
-            payload=payload,
-        )
-        if response.status_code != 200:
-            raise_for_response(response, payload=payload)
-        data = response.json()
-        return TableSearchResult(
-            q=data["q"],
-            semantic=data["semantic"],
-            hits=[
-                TableSearchHit(
-                    table=cls(**item["table"]),
-                    score=item["score"],
-                    matched_columns=item["matched_columns"],
-                )
-                for item in data["results"]
-            ],
-        )
 
     @classmethod
     def execute_transaction(

@@ -71,7 +71,9 @@ def _source_ready(destination: Path, spec: dict) -> bool:
         return False
     state = _read(destination / '.metatables-source.json')
     hashes = state.get('files', {})
-    valid = state.get('spec') == spec and hashes and _tree_digest(hashes) == spec['tree_sha256'] and all(
+    # The revision and digest identify the source; the repository only says where it was downloaded from.
+    same_source = state.get('spec', {}).get('revision') == spec['revision']
+    valid = same_source and hashes and _tree_digest(hashes) == spec['tree_sha256'] and all(
         not (destination / name).is_symlink() and (destination / name).is_file()
         and _digest(destination / name) == digest for name, digest in hashes.items()
         # npm postinstall syncs the SDK skill provenance; it is not frontend code.

@@ -6,7 +6,7 @@
 > removing write from such callers. Both are withdrawn with that rule
 > ([ADR 0007](0007-database-enforced-table-access.md), amended 2026-10-03).
 
-> Amendment (2026-11-12, [MetaTables #105](https://github.com/mainsequence-projects/MetaTables/issues/105)):
+> Amendment (2026-11-12, [MetaTables #105](https://github.com/MainSequenceCorp/MetaTables/issues/105)):
 > Local SQLite runtimes no longer refuse a delete or key update on a referenced
 > table when the caller lacks access to a referencing table: their authorizer
 > allows foreign-key enforcement ([ADR 0007](0007-database-enforced-table-access.md#sqlite)).

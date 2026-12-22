@@ -3,7 +3,7 @@
 Date: 2026-10-02
 
 Status: Accepted. Implemented on `development`; hosted verification pending.
-Amended 2026-10-03 ([MetaTables #13](https://github.com/mainsequence-projects/MetaTables/issues/13)): the Job reads the declared runtime database itself
+Amended 2026-10-03 ([MetaTables #13](https://github.com/MainSequenceCorp/MetaTables/issues/13)): the Job reads the declared runtime database itself
 and initializes it on the first deployment.
 
 Owners: MetaTables API. Main Sequence owns Job execution, images, deployment and
@@ -74,7 +74,7 @@ resolve declaration and Secret
 ```
 
 The bootstrap lock is a session lock held on its own connection (amended
-2026-10-15, [MetaTables #65](https://github.com/mainsequence-projects/MetaTables/issues/65)).
+2026-10-15, [MetaTables #65](https://github.com/MainSequenceCorp/MetaTables/issues/65)).
 A heartbeat queries that connection every 30 seconds so a tunnel or NAT does not
 drop it as idle. The registration commit happens only while the lock is held: if
 the connection was lost, the bootstrap fails before committing. A connection
@@ -96,7 +96,7 @@ of unknown outcomes. A completed journal records its original execution; a
 source-code change without new revisions does not reset that history. Schema
 drift still blocks deployment and is not silently repaired by replaying Alembic.
 
-On PostgreSQL/TimescaleDB (amended 2026-10-15, [MetaTables #66](https://github.com/mainsequence-projects/MetaTables/issues/66)),
+On PostgreSQL/TimescaleDB (amended 2026-10-15, [MetaTables #66](https://github.com/MainSequenceCorp/MetaTables/issues/66)),
 initialization reads what MetaTables' roles actually hold in one query: their
 attributes, memberships, and grants on the database, on schemas and on the
 relations the login owns or the plan names. It compares that with the plan and

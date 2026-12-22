@@ -3,7 +3,7 @@
 ## Catalog reads and metadata
 
 Collection filtering returns a grant-filtered page. Detail retrieval, contract
-validation, schema graphs, table search and column search apply the same visibility boundary.
+validation, schema graphs and column search apply the same visibility boundary.
 Schema graphs include only visible endpoints, preventing a visible table from
 revealing hidden related tables. Supported metadata PATCH fields update catalog
 state; label replacement is separate from currently unavailable add/remove-label
@@ -31,39 +31,36 @@ validation requires visibility. Introspection requires appropriate access and a
 capable current DataSource; it reflects columns, indexes, constraints, and physical
 binding back into catalog projections.
 
-## Table search
+## Search
 
-`GET /meta-tables/search/?q=&limit=` ranks the tables the caller can read
-([ADR 0018](../adr/api/0018-table-search.md)). It accepts the list filters and is
-also served under `/time-index-meta-tables/search/`, which returns time-index
-tables only. The response carries `semantic` and up to `limit` (default 20,
-at most 100) results, each with the normal table projection, a fused `score` and
-the `matched_columns` whose name or logical name contains a query word.
+MetaTables has no search of its own ([ADR 0038](../adr/api/0038-auto-ontology-deployed-with-the-api.md)).
+`GET /meta-tables/column-search/?q=` lists the visible tables that have a column
+whose name contains `q`, and the list filters narrow by name, namespace and label.
 
-Each table has one search document built only from its own metadata: identifier,
-physical name, description, labels, time index and cadence, every namespace it is in
-with its description, and every column's name, type, logical name, label and description.
-It never names another table. The document is rewritten in every catalog
-transaction that changes that metadata, so keyword ranking (BM25 over split and
-stemmed words) is never stale. The API embeds documents in the background with the
-local `BAAI/bge-small-en-v1.5` model and merges the meaning ranking with reciprocal
-rank fusion. Until the model is available, or while a table's vectors embed an
-older document, ranking uses keywords only; `semantic` is false while the model is
-unavailable. Set `METATABLES_SEARCH_EMBEDDINGS=off` to keep the model from loading.
+A deployment of the API can run [Auto Ontology](https://github.com/NVIDIA/auto-ontology)
+beside it. The API then reaches it at `METATABLES_ONTOLOGY_URL` with the API token in
+`METATABLES_ONTOLOGY_TOKEN`, and serves these routes:
 
-`GET /meta-tables/{uid}/search-document/` returns that document as
-`{"content": "..."}` and serves the Admin's Description tab. It requires
-`tables.get` and does not query physical rows or change catalog state. The
-inherited `/time-index-meta-tables/{uid}/search-document/` route accepts
-time-index tables only. Both spellings also work without the trailing slash,
-without redirecting.
+| Route | Returns |
+| --- | --- |
+| `GET /ontology/status/` | `{"deployed": true}` or `false`. Always answers. |
+| `GET /ontology/search/?q=&limit=` | Visible tables whose name, column, description, business term or synonym contains `q`, each with `matched_columns` and `terms`. A substring match, not a ranking by meaning. |
+| `GET /ontology/terms/?q=&limit=` | Business terms whose name contains `q`, each with the tables the caller can see. A term with no visible table is not shown. |
+| `GET /ontology/deep-search/?question=` | The SQL Auto Ontology writes for a question and the visible tables it reads. Takes tens of seconds. |
 
-`PATCH /namespaces/{uid}/` with `{"description": ...}` sets a namespace's
-description; it requires `namespaces.update` (`editor` or `owner`).
+In a deployment without Auto Ontology the last three answer `501` with
+`{"code": "ontology_not_deployed"}`. When Auto Ontology does not answer they return
+`502` with `{"code": "ontology_unavailable"}`.
 
-`POST /namespaces/` with `{"name": ..., "description": ...}` creates a namespace
-whose name is free; any person can, and becomes its `owner`. A taken name answers 409
-with the namespace's owners when the caller can see them.
+Access is applied by MetaTables. A result is mapped to a MetaTable by its physical
+schema and table name and kept only when the caller can see that table. Deep search
+never returns rows or prose from Auto Ontology: run its SQL through
+`/meta-tables/run-query/`, which runs it with the caller's own access. SQL that names a
+table the caller cannot see is withheld (`"answered": false`).
+
+After a table's metadata is committed, the API sets the description of the table and
+of its columns on Auto Ontology's catalog. A table Auto Ontology has not read yet is
+skipped until its next change.
 
 ## Import and bounded relation reads
 

@@ -61,7 +61,7 @@ and application-owned migrations also need supported client commands.
 ## Decision
 
 The Python CLI owns local setup and process orchestration. It downloads the
-[MetaTables Admin repository](https://github.com/mainsequence-projects/MetaTablesAdmin)
+[MetaTables Admin repository](https://github.com/MainSequenceCorp/MetaTablesAdmin)
 at a compatible, immutable revision **only when that source installation is
 missing**, installs its Node dependencies when needed, and runs the existing
 Vite development server.

@@ -21,7 +21,7 @@ end. A process that is killed reports nothing: memory exhaustion, a lost node, a
 calculation that does not return to Python inside the 30 seconds the platform gives.
 The update then stays held. Every later run waits 30 minutes for it and fails, until a
 person ends the stuck run by hand
-([MetaTables#175](https://github.com/mainsequence-projects/MetaTables/issues/175)).
+([MetaTables#175](https://github.com/MainSequenceCorp/MetaTables/issues/175)).
 
 The API cannot ask the platform whether the holder's Job run is alive. That read needs
 access to an application's Job, and no MetaTables workload holds any (ADR 0035).

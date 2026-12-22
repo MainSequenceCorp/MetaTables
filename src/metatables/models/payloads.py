@@ -934,6 +934,23 @@ class ManagedMetaTableFinalizeRequest(BasePydanticModel):
             "physical table is absent; any other missing table fails finalization."
         ),
     )
+    renamed_meta_tables: dict[str, dict[str, str]] | None = Field(
+        None,
+        description=(
+            "Requested MetaTables whose tables this run's revisions renamed, keyed by UID, "
+            "each with its `from_table_name` and new `table_name`. Finalization keeps the "
+            "MetaTable and binds it to the new name once the new table exists and the old "
+            "one does not (ADR 0037)."
+        ),
+    )
+    renamed_columns: dict[str, dict[str, str]] | None = Field(
+        None,
+        description=(
+            "Requested MetaTables whose columns this run's revisions renamed, keyed by UID, "
+            "each mapping an old column name to its new one. The time-index profile and "
+            "what the catalog holds about each column follow the rename (ADR 0039)."
+        ),
+    )
 
 
 class ManagedMetaTableFinalizeTableResult(BasePydanticModel):

@@ -38,7 +38,7 @@ declaration. MetaTables verified caller assertions itself, in its admission
 dependency, and never installed the integration. Every hosted revision after
 0.1.13 therefore stopped at startup with "Application request identity is not
 installed" while traffic stayed on the 0.1.13 revision
-([#34](https://github.com/mainsequence-projects/MetaTables/issues/34)).
+([#34](https://github.com/MainSequenceCorp/MetaTables/issues/34)).
 
 ## Decision
 
@@ -102,7 +102,7 @@ installed" while traffic stayed on the 0.1.13 revision
 Since platform ADR-0048, applications and Jobs run as their own workload User.
 `User.get_by_uid` lists people and the requester's own row only, so admission's
 User lookup failed for every workload caller and the request was refused with 503
-([#37](https://github.com/mainsequence-projects/MetaTables/issues/37)).
+([#37](https://github.com/MainSequenceCorp/MetaTables/issues/37)).
 
 - The platform signs the caller's active Team UIDs and Organization-admin flag into
   every caller assertion. SDK 9.0.9 verifies them and exposes them on

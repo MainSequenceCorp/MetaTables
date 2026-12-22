@@ -1,5 +1,5 @@
 site_name: MetaTables
-site_description: Governed database tables, a Python client, and a standalone API.
+site_description: MetaTables gives applications a shared, storage-agnostic data layer to reuse tables, definitions and data sources across teams.
 theme:
   name: mkdocs
 strict: true

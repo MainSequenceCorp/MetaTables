@@ -535,7 +535,7 @@ hold the roles that branch's migrations declare (ADR 0029).
   their nodes, nothing more is started, and the invocation stays unfinished. Its
   starter closes it with the existing close request once no node is running.
 - **A person cancels the orchestrator** (amended 2026-12-01,
-  [MetaTables#175](https://github.com/mainsequence-projects/MetaTables/issues/175)).
+  [MetaTables#175](https://github.com/MainSequenceCorp/MetaTables/issues/175)).
   The run then ends together. The platform records `ABORTED` for a cancel only, so when
   the stop signal arrives the orchestrator reads its own Job run. If it is `ABORTED`,
   the orchestrator stops every node Job run still going with the SDK's

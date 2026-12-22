@@ -177,13 +177,12 @@ permission model; `operation="select"` alone does not establish that boundary.
 ## Metadata and search
 
 `MetaTable.filter_by_body(...)` supports catalog filtering and pagination.
-`MetaTable.search("bond prices")` ranks the tables you can read by meaning and
-columns and returns a `TableSearchResult`: `semantic` and `hits`, each hit with
-`table`, `score` and `matched_columns`. `TimeIndexMetaTable.search(...)` returns
-time-index tables only. Both accept `limit` and the list filters. The CLI's
-`meta-table search` and `time-index-table search` use it; `--mode column` runs
-`MetaTable.column_search(...)`, which matches column metadata only. Search quality
-depends on descriptions: follow the table discovery skill when writing them.
+`MetaTable.column_search("price")` lists the tables you can read that have a column
+whose name contains the text; the CLI's `meta-table column-search` uses it. MetaTables
+has no search of its own: search by name, description, business term and question is
+served by the API's [`/ontology/` routes](../api/tables-and-migrations.md#search) in a
+deployment that runs Auto Ontology, and the Analyst uses them. Descriptions are sent
+there, so follow the table discovery skill when writing them.
 
 `table.patch(labels=[...], description=...)` updates supported metadata. The
 inherited separate add/remove-label and grant-action methods have no public route.

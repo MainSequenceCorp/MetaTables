@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from metatables.analyst import analysis
 from metatables.api.backend.persistence.updates import UpdateRepository
-from tests.e2e.test_table_search_api import search_api  # noqa: F401  (fixture)
+from tests.e2e.test_ontology_api import ontology_api  # noqa: F401  (fixture)
 
 ACCEPT = {"accept": "application/json, text/event-stream"}
 
@@ -24,45 +24,45 @@ def call(http, headers, name, arguments):
     return json.loads(result["content"][0]["text"]), result["isError"]
 
 
-def test_mcp_serves_the_read_tools_through_the_rest_routes(platform_caller_assertions, search_api):  # noqa: F811
-    headers = platform_caller_assertions.headers(search_api.user_uid)
+def test_mcp_serves_the_read_tools_through_the_rest_routes(platform_caller_assertions, ontology_api):  # noqa: F811
+    headers = platform_caller_assertions.headers(ontology_api.user_uid)
 
-    listed = rpc(search_api.http, headers, "tools/list")["tools"]
+    listed = rpc(ontology_api.http, headers, "tools/list")["tools"]
     assert [tool["name"] for tool in listed] == [tool.name for tool in analysis.TOOLS]
     assert [tool["inputSchema"] for tool in listed] == [tool.parameters for tool in analysis.TOOLS]
 
-    found, failed = call(search_api.http, headers, "deep_search", {"phrases": ["bond prices"], "describe": 1})
+    found, failed = call(ontology_api.http, headers, "deep_search", {"phrases": ["price"], "describe": 1})
     identifiers = [candidate["identifier"] for candidate in found["candidates"]]
     assert not failed and identifiers[0] == "valmer_mx_sovereign_eod"
     assert "secret_bond_prices" not in identifiers
     assert found["described"][0]["time_index"]["name"] == "valuation_date"
-    namespaces, _ = call(search_api.http, headers, "list_namespaces", {})
+    namespaces, _ = call(ontology_api.http, headers, "list_namespaces", {})
     assert {namespace["name"] for namespace in namespaces["namespaces"]} == {"valmer", "markets", "ledger"}
 
-    hidden, failed = call(search_api.http, headers, "describe_table",
-                          {"table_uid": str(search_api.uids["secret_bond_prices"])})
+    hidden, failed = call(ontology_api.http, headers, "describe_table",
+                          {"table_uid": str(ontology_api.uids["secret_bond_prices"])})
     assert failed and hidden["error"].startswith("HTTP 404")
-    invalid, failed = call(search_api.http, headers, "deep_search", {"phrases": [" "]})
+    invalid, failed = call(ontology_api.http, headers, "deep_search", {"phrases": [" "]})
     assert failed and "phrase" in invalid["error"]
 
 
 def test_mcp_lists_producers_with_declared_branches_of_visible_time_index_tables(
-        platform_caller_assertions, search_api):  # noqa: F811
+        platform_caller_assertions, ontology_api):  # noqa: F811
     branch = uuid4()
     config = {"configuration_schema_version": 2,
               "table_updater_class_import_path": {"module": "example", "qualname": "Producer"}}
-    with search_api.factory() as session:
+    with ontology_api.factory() as session:
         for name, update_hash, declared in (("valmer_mx_sovereign_eod", "declared", branch),
                                             ("valmer_mx_sovereign_eod", "undeclared", None),
                                             ("secret_bond_prices", "hidden", branch)):
             UpdateRepository(session).register_update(
-                output_table_uid=search_api.uids[name], update_hash=update_hash,
+                output_table_uid=ontology_api.uids[name], update_hash=update_hash,
                 build_configuration=config, code_repository_branch_uid=declared)
         session.commit()
-    headers = platform_caller_assertions.headers(search_api.user_uid)
+    headers = platform_caller_assertions.headers(ontology_api.user_uid)
 
     def producers(name):
-        return call(search_api.http, headers, "list_table_producers", {"table_uid": str(search_api.uids[name])})
+        return call(ontology_api.http, headers, "list_table_producers", {"table_uid": str(ontology_api.uids[name])})
 
     listed, failed = producers("valmer_mx_sovereign_eod")
     assert not failed and listed["supported"] and (listed["count"], listed["truncated"]) == (2, False)
@@ -77,19 +77,19 @@ def test_mcp_lists_producers_with_declared_branches_of_visible_time_index_tables
     assert failed and hidden["error"].startswith("HTTP 404")
 
 
-def test_mcp_requires_a_verified_caller(platform_caller_assertions, search_api):  # noqa: F811
+def test_mcp_requires_a_verified_caller(platform_caller_assertions, ontology_api):  # noqa: F811
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-    assert search_api.http.post("/mcp", headers=ACCEPT, json=body).status_code == 401
-    assert search_api.http.get("/mcp", headers=platform_caller_assertions.headers(search_api.user_uid)).status_code == 405
+    assert ontology_api.http.post("/mcp", headers=ACCEPT, json=body).status_code == 401
+    assert ontology_api.http.get("/mcp", headers=platform_caller_assertions.headers(ontology_api.user_uid)).status_code == 405
 
 
-def test_each_tool_declares_how_long_an_agent_should_wait(platform_caller_assertions, search_api):  # noqa: F811
+def test_each_tool_declares_how_long_an_agent_should_wait(platform_caller_assertions, ontology_api):  # noqa: F811
     # ms-tau-sdk reads a tool's limit from its `_meta`; an undeclared tool would get 60 s.
     from mcp import types
     from ms_tau_sdk.tools.mcp_connection import declared_timeout
 
-    headers = platform_caller_assertions.headers(search_api.user_uid)
-    listed = rpc(search_api.http, headers, "tools/list")["tools"]
+    headers = platform_caller_assertions.headers(ontology_api.user_uid)
+    listed = rpc(ontology_api.http, headers, "tools/list")["tools"]
     declared = {tool["name"]: declared_timeout(types.Tool.model_validate(tool), invalid_event="invalid")
                 for tool in listed}
     assert declared == {tool.name: float(tool.timeout_seconds) for tool in analysis.TOOLS}

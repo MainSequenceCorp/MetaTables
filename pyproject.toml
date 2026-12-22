@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mainsequence-metatable"
-version = "0.1.93"
+version = "0.1.96"
 description = "Main Sequence MetaTables Python client and standalone API"
 readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "Main Sequence GmbH", email = "dev@main-sequence.io" }]
-license = "MIT"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
 license-files = ["LICENSE"]
 classifiers = [
   "Programming Language :: Python :: 3",
@@ -24,7 +24,6 @@ dependencies = [
   "cachetools",
   "cryptography>=46,<51",
   "fastapi>=0.110,<1",
-  "fastembed>=0.8.1,<0.9",
   "httpx>=0.28,<1",
   "keyring>=25,<26",
   "numpy",
@@ -35,7 +34,6 @@ dependencies = [
   "psutil",
   "platformdirs>=4,<5",
   "psycopg2-binary>=2.9,<3",
-  "py-rust-stemmers>=0.1.5,<0.2",
   "pyodbc>=5,<6",
   "pydantic>=2.11,<3",
   "pyyaml",
@@ -53,9 +51,9 @@ dependencies = [
 metatables = "metatables.cli.app:app"
 
 [project.urls]
-Homepage = "https://github.com/mainsequence-projects/MetaTables"
-Issues = "https://github.com/mainsequence-projects/MetaTables/issues"
-Documentation = "https://potential-doodle-wn39mnm.pages.github.io/"
+Homepage = "https://github.com/MainSequenceCorp/MetaTables"
+Issues = "https://github.com/MainSequenceCorp/MetaTables/issues"
+Documentation = "https://mainsequencecorp.github.io/MetaTables/"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.14", "build>=1,<2", "packaging>=24.2", "twine>=6,<7"]

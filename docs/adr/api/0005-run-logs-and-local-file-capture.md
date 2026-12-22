@@ -77,7 +77,7 @@ endpoint, queue service or direct client access to SQLite.
 `dependency_name` as typed fields of the row, null on any other line. The row's
 `context` kept only the fields of this table, so the spans of
 [client ADR 0033](../client/0033-api-calls-join-the-callers-trace.md) reached readers
-without them ([MetaTables#174](https://github.com/mainsequence-projects/MetaTables/issues/174)).
+without them ([MetaTables#174](https://github.com/MainSequenceCorp/MetaTables/issues/174)).
 
 Business fields live under `data.metatables` so the platform can preserve them
 through its generic structured-data contract. Merge existing `data` members rather
@@ -163,7 +163,7 @@ SDK/platform contract decisions and implementation belong in their repositories.
 [ADR 0035](0035-hosted-run-logs-are-read-from-the-platform.md) replaces the hosted
 read of this ADR. The API read a Job run and its logs as its own workload User, which
 the platform shows no application's Job runs, so no hosted read ever succeeded
-([MetaTables#176](https://github.com/mainsequence-projects/MetaTables/issues/176)).
+([MetaTables#176](https://github.com/MainSequenceCorp/MetaTables/issues/176)).
 MetaTables' workloads hold no policy on an application's objects, so the Admin and the
 Python client read hosted logs from the platform with the asking person's own access,
 and the API returns only the run's reference.

@@ -88,9 +88,6 @@
     "SessionDataSource",
     "TIMESTAMP_TZ",
     "TableDependency",
-    "TableMetaData",
-    "TableSearchHit",
-    "TableSearchResult",
     "TableUpdateNode",
     "TableUpdateRun",
     "TimeIndexMetaTable",
@@ -1036,22 +1033,6 @@
       ],
       "tests": [
         "tests/e2e/test_remaining_client_routes.py::test_public_sql_and_migration_connection_check_local_scope"
-      ]
-    },
-    {
-      "model": "MetaTable",
-      "method": "search",
-      "defined_by": "MetaTable",
-      "status": "tested",
-      "note": "Ranks visible tables by BM25 keywords and the local embedding model, merged by rank, with matched columns (ADR 0018).",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "/meta-tables/search/"
-        }
-      ],
-      "tests": [
-        "tests/e2e/test_table_search_api.py::test_client_search_returns_ranked_tables"
       ]
     },
     {
@@ -2147,22 +2128,6 @@
     },
     {
       "model": "TimeIndexMetaTable",
-      "method": "search",
-      "defined_by": "MetaTable",
-      "status": "tested",
-      "note": "Ranks visible tables by BM25 keywords and the local embedding model, merged by rank, with matched columns (ADR 0018).",
-      "routes": [
-        {
-          "method": "GET",
-          "path": "/time-index-meta-tables/search/"
-        }
-      ],
-      "tests": [
-        "tests/e2e/test_table_search_api.py::test_client_search_returns_ranked_tables"
-      ]
-    },
-    {
-      "model": "TimeIndexMetaTable",
       "method": "serialize_for_json",
       "defined_by": "BaseObjectOrm",
       "status": "internal",
@@ -2899,16 +2864,9 @@
     },
     {
       "command": "meta-table column-search",
-      "hidden": true,
-      "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
-      "tests": []
-    },
-    {
-      "command": "meta-table search",
       "hidden": false,
       "status": "implemented",
-      "note": "Table search by default; --mode column keeps column search.",
+      "note": "Lists tables with a column whose name contains the text.",
       "tests": []
     },
     {
@@ -3041,13 +2999,6 @@
     },
     {
       "command": "meta_table column-search",
-      "hidden": true,
-      "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
-      "tests": []
-    },
-    {
-      "command": "meta_table search",
       "hidden": true,
       "status": "implemented",
       "note": "Uses the client/runtime workflow described in the CLI reference.",
@@ -3282,10 +3233,12 @@
     },
     {
       "command": "time-index-table column-search",
-      "hidden": true,
-      "status": "implemented",
-      "note": "Uses the client/runtime workflow described in the CLI reference.",
-      "tests": []
+      "hidden": false,
+      "status": "tested",
+      "note": "Lists tables with a column whose name contains the text.",
+      "tests": [
+        "tests/e2e/test_client_package.py::test_cli_has_column_search_and_no_search_of_its_own"
+      ]
     },
     {
       "command": "time-index-table delete",
@@ -3349,15 +3302,6 @@
       "status": "implemented",
       "note": "Uses the client/runtime workflow described in the CLI reference.",
       "tests": []
-    },
-    {
-      "command": "time-index-table search",
-      "hidden": false,
-      "status": "tested",
-      "note": "Table search by default; --mode column keeps column search.",
-      "tests": [
-        "tests/e2e/test_client_package.py::test_cli_search_ranks_by_meaning_and_keeps_column_mode"
-      ]
     },
     {
       "command": "credentials initialize",

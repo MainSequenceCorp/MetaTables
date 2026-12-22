@@ -350,6 +350,14 @@ def register_catalog_entry(
                                          if name not in current_names))
     if not allow_new:
         raise CatalogInvariantError("New MetaTable registration is not authorized")
+    identifier = payload.get("identifier")
+    if identifier and session.scalar(select(MetaTable.uid).where(MetaTable.identifier == identifier)):
+        # Not a 503 from the unique index: the caller can act on it (MetaTables #192).
+        raise CatalogInvariantError(
+            f"Identifier {identifier} is already in use."
+            + (" A table renamed in a revision keeps its MetaTable when the revision renames it "
+               "with op.rename_table; autogenerate writes a drop and a create instead (ADR 0037)."
+               if schema_mode == "alembic_managed" else ""))
     repository = CatalogRepository(session)
     caller = str(actor.user_uid)
     names = declared_namespaces(payload.get("namespaces"))

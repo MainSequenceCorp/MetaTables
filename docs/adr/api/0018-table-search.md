@@ -6,7 +6,8 @@
 
 Date: 2026-10-04
 
-Status: Accepted.
+Status: Superseded by [ADR 0038](0038-auto-ontology-deployed-with-the-api.md) (2026-12-21): MetaTables has
+no search of its own. This record is history.
 
 Implementation status: implemented. Tests cover documents, rankings, visibility,
 freshness and the client against isolated SQLite catalogs, with a fake embedder for

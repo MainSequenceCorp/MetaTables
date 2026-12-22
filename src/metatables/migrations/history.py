@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import re
 from contextlib import contextmanager
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
@@ -37,6 +38,9 @@ _TABLE_STATEMENT = re.compile(
     re.I,
 )
 _TABLE_RENAME = re.compile(rf"\bRENAME\s+TO\s+{_NAME}", re.I)
+_COLUMN = r'("[^"]+"|[\w$]+)'
+_COLUMN_RENAME = re.compile(rf"\bRENAME\s+(?:COLUMN\s+)?{_COLUMN}\s+TO\s+{_COLUMN}", re.I)
+_SCHEMA_MOVE = re.compile(r"\bSET\s+SCHEMA\b", re.I)
 _COLUMN_COMMENT = re.compile(rf"COMMENT\s+ON\s+COLUMN\s+{_NAME}", re.I)
 _INDEX_STATEMENT = re.compile(r"(?:CREATE\s+(?:UNIQUE\s+)?|ALTER\s+|DROP\s+)INDEX\b", re.I)
 # Statements that change rows, access or objects other than tables, never a column's shape.
@@ -55,6 +59,34 @@ def schema_key(schema: str | None) -> str | None:
     return None if schema in (None, "", "public", "main") else str(schema)
 
 
+@dataclass(frozen=True)
+class TableEvent:
+    """What a revision did to a table's identity: renamed it, dropped it, or ``lost`` track.
+
+    ``rename_column`` and ``drop_column`` name the table's ``column``; a renamed table or
+    column gets ``new_name``. ``lost`` means the replay cannot tell what the rest of that
+    revision did to any table.
+    """
+
+    revision: str
+    kind: str
+    schema: str | None = None
+    name: str | None = None
+    new_name: str | None = None
+    reason: str | None = None
+    column: str | None = None
+
+
+def written_table(written: str) -> tuple[str | None, str]:
+    """The schema and name of a table as SQL writes it; unquoted names fold to lower case."""
+    schema, _dot, name = written.rpartition(".")
+
+    def unquote(part: str) -> str:
+        return part[1:-1] if part.startswith('"') else part.lower()
+
+    return (schema_key(unquote(schema)) if schema else None), unquote(name)
+
+
 def postgresql_sql(expression: Any) -> str:
     return str(
         expression.compile(
@@ -64,9 +96,17 @@ def postgresql_sql(expression: Any) -> str:
 
 
 class RevisionHistory:
-    """The columns, indexes and named unique constraints at the script heads."""
+    """The columns, indexes and named unique constraints at the script heads.
 
-    def __init__(self, script: Any, target_metadata: Any = None, config: Any = None) -> None:
+    ``revisions`` replays only those, in that order, and ``downgrade`` runs their
+    ``downgrade()`` instead. ``table_events`` keeps every rename and drop of a table and every
+    point where the replay lost track, in the order the revisions make them (ADR 0037), and
+    every rename and drop of a column.
+    """
+
+    def __init__(self, script: Any, target_metadata: Any = None, config: Any = None, *,
+                 revisions: list[Any] | None = None, downgrade: bool = False) -> None:
+        self.table_events: list[TableEvent] = []
         self.columns: dict[tuple[str | None, str], dict[str, sa.Column]] = {}
         self.indexes: dict[tuple[str | None, str], ops.CreateIndexOp] = {}
         self.uniques: dict[tuple[str | None, str, str], ops.CreateUniqueConstraintOp] = {}
@@ -76,7 +116,7 @@ class RevisionHistory:
         self._reason: str | None = None
         self._revision = ""
         if script is not None:
-            self._replay(script, target_metadata, config or Config())
+            self._replay(script, target_metadata, config or Config(), revisions, downgrade)
 
     def column(self, schema: str | None, table: str, name: str) -> sa.Column | None:
         return self.columns.get((schema_key(schema), table), {}).get(name)
@@ -98,8 +138,10 @@ class RevisionHistory:
             or "no revision of this provider declares it through Alembic operations"
         )
 
-    def _replay(self, script: Any, target_metadata: Any, config: Any) -> None:
-        revisions = list(reversed(list(script.walk_revisions())))
+    def _replay(self, script: Any, target_metadata: Any, config: Any,
+                revisions: list[Any] | None = None, downgrade: bool = False) -> None:
+        if revisions is None:
+            revisions = list(reversed(list(script.walk_revisions())))
         if not revisions:
             return
         options = {"as_sql": True, "output_buffer": io.StringIO()}
@@ -134,11 +176,11 @@ class RevisionHistory:
         try:
             for revision in revisions:
                 self._revision = revision.revision
-                upgrade = getattr(revision.module, "upgrade", None)
-                if upgrade is None:
+                step = getattr(revision.module, "downgrade" if downgrade else "upgrade", None)
+                if step is None:
                     continue
                 try:
-                    upgrade()
+                    step()
                 except Exception as exc:
                     # What it did before or after that point cannot be told.
                     self._forget_everything(
@@ -172,10 +214,14 @@ class RevisionHistory:
             ).to_table(context)
             self._declare(schema, table)
         elif isinstance(operation, ops.DropTableOp):
+            self._event("drop", schema, operation.table_name)
             self._drop_table(schema, operation.table_name)
         elif isinstance(operation, ops.RenameTableOp):
+            self._event("rename", schema, operation.table_name, operation.new_table_name)
             self._rename_table(schema, operation.table_name, operation.new_table_name)
         elif isinstance(operation, ops.DropColumnOp):
+            self._event("drop_column", schema, operation.table_name,
+                        column=str(operation.column_name))
             self.columns.get((schema, operation.table_name), {}).pop(operation.column_name, None)
             self.altered_types.pop((schema, operation.table_name, operation.column_name), None)
         elif isinstance(operation, ops.AlterColumnOp):
@@ -244,6 +290,8 @@ class RevisionHistory:
 
     def _alter_column(self, schema: str | None, operation: ops.AlterColumnOp) -> None:
         if operation.modify_name and operation.modify_name != operation.column_name:
+            self._event("rename_column", schema, operation.table_name, str(operation.modify_name),
+                        column=str(operation.column_name))
             self._rename_indexed_column(schema, operation)
         table, new_name = operation.table_name, operation.modify_name or operation.column_name
         altered = self.altered_types.pop((schema, table, str(operation.column_name)), None)
@@ -331,8 +379,17 @@ class RevisionHistory:
                     self._forget_everything(reason)
                     continue
                 self._forget_table(table[1], reason)
-                if renamed := _TABLE_RENAME.search(statement):
+                schema, name = written_table(table[1])
+                if statement[:4].upper() == "DROP":
+                    self._event("drop", schema, name)
+                elif renamed := _TABLE_RENAME.search(statement):
+                    self._event("rename", schema, name, written_table(renamed[1])[1])
                     self._forget_table(renamed[1], reason)
+                elif renamed := _COLUMN_RENAME.search(statement):
+                    self._event("rename_column", schema, name, written_table(renamed[2])[1],
+                                column=written_table(renamed[1])[1])
+                elif _SCHEMA_MOVE.search(statement):
+                    self._lose(f"revision {self._revision} moves {name} to another schema with SQL")
             elif column := _COLUMN_COMMENT.match(statement):
                 self._forget_table(column[1].rpartition(".")[0], reason)
             elif _INDEX_STATEMENT.match(statement):
@@ -358,7 +415,16 @@ class RevisionHistory:
         for key in [key for key in self.altered_types if key[1].lower() == name]:
             del self.altered_types[key]
 
+    def _event(self, kind: str, schema: str | None, name: str, new_name: str | None = None, *,
+               column: str | None = None) -> None:
+        self.table_events.append(
+            TableEvent(self._revision, kind, schema_key(schema), name, new_name, column=column))
+
+    def _lose(self, reason: str) -> None:
+        self.table_events.append(TableEvent(self._revision, "lost", reason=reason))
+
     def _forget_everything(self, reason: str) -> None:
+        self._lose(reason)
         self.columns.clear()
         self.indexes.clear()
         self.uniques.clear()

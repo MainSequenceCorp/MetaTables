@@ -2,7 +2,7 @@
 
 Grid is the MetaTables Analyst's Command Center character: a purple-to-blue table body with white grid lines, white eyes in the top cells and a cyan magnifying lens; it never shows writing props because the Analyst is read-only. These
 five transparent PNGs are owned by this repository and declared by
-`metatables-analyst-agent` in `.mainsequence/workflows/metatables-api.yaml`.
+`metatables-analyst` in `.mainsequence/workflows/metatables-api.yaml`.
 
 | Asset | SDK selection | Pose |
 | --- | --- | --- |

@@ -71,10 +71,16 @@ def catalog():
     def api(method, path, *, params=None, json=None):
         calls.append((method, path, params, json))
         parts = path.strip("/").split("/")
-        if path == "/meta-tables/search/":
-            return {"q": params["q"], "semantic": params["q"] != "sovereign debt", "results": [
-                {"table": TABLES[uid], "score": 1.0 / rank, "matched_columns": columns}
-                for rank, (uid, columns) in enumerate(HITS.get(params["q"], []), 1)]}
+        if path == "/ontology/search/":
+            if params["q"] == "not deployed":
+                raise RuntimeError("501 ontology_not_deployed")
+            return {"q": params["q"], "results": [
+                {"table": TABLES[uid], "matched_columns": columns,
+                 "terms": [{"name": "Sovereign Valuation", "synonyms": []}] if uid == "t-bonds" else []}
+                for uid, columns in HITS.get(params["q"], [])]}
+        if path == "/ontology/deep-search/":
+            return {"question": params["question"], "answered": True,
+                    "sql": "SELECT price FROM bond_prices", "tables": [TABLES["t-quotes"]]}
         if path.startswith("/meta-tables/?") or path == "/meta-tables/":
             offset = int(parse_qs(urlsplit(path).query).get("offset", ["0"])[0])
             rows = list(TABLES.values())[offset:offset + 2]
@@ -101,12 +107,12 @@ def catalog():
 
 def test_deep_search_merges_phrases_and_describes_the_best_candidates(catalog):
     result = analysis.deep_search(catalog.api, ["bond prices", " sovereign  debt ", "Bond Prices", "SOVEREIGN DEBT"],
-                                  namespace="markets", describe=2)
+                                  describe=2)
 
     assert result["phrases"] == ["bond prices", "sovereign debt"]
-    searches = [params for _, path, params, _ in catalog.calls if path == "/meta-tables/search/"]
-    assert searches == [{"q": phrase, "limit": 10, "namespace": "markets"} for phrase in result["phrases"]]
-    assert result["keyword_only_phrases"] == ["sovereign debt"]
+    searches = [params for _, path, params, _ in catalog.calls if path == "/ontology/search/"]
+    assert searches == [{"q": phrase, "limit": 10} for phrase in result["phrases"]]
+    assert result["sql"] is None and result["question"] is None
     candidates = {c["uid"]: c for c in result["candidates"]}
     assert [c["uid"] for c in result["candidates"]][:2] == ["t-prices", "t-bonds"]
     assert candidates["t-prices"]["phrases"] == ["bond prices", "sovereign debt"]
@@ -116,6 +122,21 @@ def test_deep_search_merges_phrases_and_describes_the_best_candidates(catalog):
         {"table_uid": "t-issuers", "table": "public.issuers", "via": "t-prices"},
         {"table_uid": "t-trades", "table": "public.trades", "via": "t-prices"},
     ]
+
+
+def test_deep_search_asks_a_question_and_returns_the_sql_to_run(catalog):
+    result = analysis.deep_search(catalog.api, ["bond prices"], question="What is the latest bond price?")
+
+    assert result["sql"] == "SELECT price FROM bond_prices"
+    by_uid = {c["uid"]: c for c in result["candidates"]}
+    assert by_uid["t-quotes"]["from_question"] is True
+    assert ("GET", "/ontology/deep-search/", {"question": "What is the latest bond price?"}, None) in catalog.calls
+
+
+def test_deep_search_reports_a_deployment_without_auto_ontology(catalog):
+    result = analysis.deep_search(catalog.api, ["not deployed"])
+
+    assert result == {"error": "501 ontology_not_deployed", "phrase": "not deployed"}
 
 
 def test_deep_search_requires_one_to_six_phrases(catalog):

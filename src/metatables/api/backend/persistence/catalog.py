@@ -90,8 +90,6 @@ class CatalogRepository:
                     MetaTableNamespace.namespace_uid == namespace_uid)
             )
         )
-        from metatables.api.backend.search.index import mark_search_documents
-        mark_search_documents(self.session, assigned)
         assigned_count = len(assigned)
         self.session.delete(namespace)
         self.session.flush()

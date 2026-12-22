@@ -1,4 +1,4 @@
-"""The local Analyst's tools run through the client against the real API (ADR 0018, ADR 0021)."""
+"""The local Analyst's tools run through the client against the real API (ADR 0021, ADR 0038)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from metatables import MetaTable
 from metatables.analyst import analysis
 from metatables.analyst.local import local_api
 from metatables.models import base
-from tests.e2e.test_table_search_api import search_api  # noqa: F401  (fixture)
+from tests.e2e.test_ontology_api import ontology_api  # noqa: F401  (fixture)
 
 
 def route_client(monkeypatch, http):
@@ -25,27 +25,37 @@ def route_client(monkeypatch, http):
     monkeypatch.setattr(sdk_base, "make_request", request)
 
 
-def test_deep_search_finds_only_visible_tables_and_describes_them(search_api, monkeypatch):  # noqa: F811
-    route_client(monkeypatch, search_api.http)
+def test_deep_search_finds_only_visible_tables_and_describes_them(ontology_api, monkeypatch):  # noqa: F811
+    route_client(monkeypatch, ontology_api.http)
 
-    result = analysis.deep_search(local_api, ["bond prices", "government debt valuations"], describe=2)
+    result = analysis.deep_search(local_api, ["price", "govvies"], question="latest clean prices", describe=2)
 
     found = [c["identifier"] for c in result["candidates"]]
     assert found[0] == "valmer_mx_sovereign_eod"
     assert "secret_bond_prices" not in found
-    assert result["keyword_only_phrases"] == ["bond prices", "government debt valuations"]
     best = result["candidates"][0]
-    assert best["matched_columns"][:2] == ["clean_price", "dirty_price"]
+    assert best["matched_columns"] == ["clean_price", "dirty_price"]
+    assert best["terms"] == ["Sovereign Valuation"] and best["from_question"] is True
+    assert result["sql"] == "SELECT isin, clean_price FROM valmer_mx_sovereign_eod"
     described = result["described"][0]
-    assert described["uid"] == str(search_api.uids["valmer_mx_sovereign_eod"])
+    assert described["uid"] == str(ontology_api.uids["valmer_mx_sovereign_eod"])
     assert described["time_index"]["name"] == "valuation_date"
     assert described["time_index"]["cadence"] == "1d"
     assert {c["name"] for c in described["columns"]} >= {"isin", "clean_price"}
-    assert analysis.describe_table(local_api, search_api.uids["secret_bond_prices"]).get("error")
+    assert analysis.describe_table(local_api, ontology_api.uids["secret_bond_prices"]).get("error")
 
 
-def test_list_namespaces_counts_only_readable_tables(search_api, monkeypatch):  # noqa: F811
-    route_client(monkeypatch, search_api.http)
+def test_deep_search_says_when_auto_ontology_is_not_deployed(ontology_api, monkeypatch):  # noqa: F811
+    route_client(monkeypatch, ontology_api.http)
+    ontology_api.app.state.ontology_client = None
+
+    result = analysis.deep_search(local_api, ["price"])
+
+    assert "ontology_not_deployed" in result["error"] and "Auto Ontology" in result["error"]
+
+
+def test_list_namespaces_counts_only_readable_tables(ontology_api, monkeypatch):  # noqa: F811
+    route_client(monkeypatch, ontology_api.http)
 
     result = analysis.list_namespaces(local_api)
 
