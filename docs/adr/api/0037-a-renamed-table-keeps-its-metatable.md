@@ -23,7 +23,7 @@ So a revision with `op.rename_table("a", "b")`, and a model whose `__tablename__
 declared and its table was gone, so finalization deleted it as a removed table, with
 its roles, namespaces, labels, updates and runs; a table whose foreign key pointed at it
 failed finalization instead
-([MetaTables #192](https://github.com/mainsequence-projects/MetaTables/issues/192)).
+([MetaTables #192](https://github.com/MainSequenceCorp/MetaTables/issues/192)).
 
 ## Decision
 

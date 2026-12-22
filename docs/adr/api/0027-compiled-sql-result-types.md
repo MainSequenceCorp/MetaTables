@@ -10,7 +10,7 @@ Owner: MetaTables API, with the Python client.
 Related decisions: [ADR 0007](0007-database-enforced-table-access.md) (the API runs
 caller SQL as it is and does not parse it) and
 [ADR 0026](0026-atomic-statement-lists.md) (statement lists).
-Issue: [MetaTables#103](https://github.com/mainsequence-projects/MetaTables/issues/103).
+Issue: [MetaTables#103](https://github.com/MainSequenceCorp/MetaTables/issues/103).
 
 ## Context
 

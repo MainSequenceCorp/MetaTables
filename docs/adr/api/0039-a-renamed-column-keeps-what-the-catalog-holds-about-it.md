@@ -24,7 +24,7 @@ So a revision with `op.alter_column("prices", "key", new_column_name="symbol")` 
 model that declares `symbol` upgraded with `ok`, and the profile still named `key`. Every
 read and write of the table then failed with `invalid_time_index_identity`, and the next
 upgrade answered `ok` again. A description a person had given `key` was gone
-([MetaTables #193](https://github.com/mainsequence-projects/MetaTables/issues/193)).
+([MetaTables #193](https://github.com/MainSequenceCorp/MetaTables/issues/193)).
 
 ## Decision
 

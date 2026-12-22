@@ -1,6 +1,6 @@
 # ADR 0029: Roles for a branch's workloads
 
-> Amendment (2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)): the branch is the one way a workload gets its roles.
+> Amendment (2026-12-19, [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182)): the branch is the one way a workload gets its roles.
 > **Teams are for people and branches are for workloads.** An application's own Jobs,
 > releases and Agents get their roles from the declaration of section 3. Another
 > repository's workloads get theirs from a grant to their branch (section 5). A workload
@@ -11,7 +11,7 @@
 > binding stops contributing to a workload caller's access. Until that last step a Team
 > binding still matches its workload members.
 
-> Amended 2026-12-19 for [#182](https://github.com/mainsequence-projects/MetaTables/issues/182):
+> Amended 2026-12-19 for [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182):
 > **an application owns its namespace through its branch.** An application's own CI/CD must
 > be enough: nobody grants anything in MetaTables for it to deploy. A namespace created by
 > a workload with a branch is owned by that branch: a `branch` binding with source
@@ -326,7 +326,7 @@ role (see Consequences).
 - Direct workload bindings and the creating-workload managers keep working unchanged.
   Team bindings keep working for people. For workloads they are no longer a documented
   way to grant, and stop matching a workload caller once applications have moved
-  (amendment of 2026-12-19, [#182](https://github.com/mainsequence-projects/MetaTables/issues/182)).
+  (amendment of 2026-12-19, [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182)).
 - An application's own namespace needs nobody: its branch owns it. A cross-repository
   role still needs a person once per Environment.
 - The Admin shows branch bindings with their source and lets an owner remove them. A

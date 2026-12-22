@@ -100,7 +100,7 @@ API requirement. The guides and examples describe the implemented shared path.
 
 ### The deployment declares the hosted runtime database (amended 2026-10-03)
 
-Implemented 2026-10-03 for [MetaTables #13](https://github.com/mainsequence-projects/MetaTables/issues/13) in the API, the migration Job and the Admin.
+Implemented 2026-10-03 for [MetaTables #13](https://github.com/MainSequenceCorp/MetaTables/issues/13) in the API, the migration Job and the Admin.
 The PostgreSQL transition test and the container suite were updated but not run;
 hosted verification is pending.
 
@@ -133,7 +133,7 @@ hosted runtime database is now declared by the deployment:
 - **API.** Every pod reads the same declaration and Secret at startup and takes
   the runtime row from the catalog. It never runs DDL and writes no pointer, so
   restarts and additional pods agree and report the same instance identity
-  ([MetaTables #14](https://github.com/mainsequence-projects/MetaTables/issues/14)).
+  ([MetaTables #14](https://github.com/MainSequenceCorp/MetaTables/issues/14)).
   A pod that starts on an unprepared database reports `migration_required` or
   `registration_required` and serves no application operations. A Secret change
   therefore takes effect on deployment.
@@ -358,7 +358,7 @@ instance identity. Admin requests carry that identity so requests made against a
 previous runtime are rejected. During transition the UI blocks work, reloads runtime
 context and remounts cached views.
 
-Amended 2026-10-03 for [MetaTables #14](https://github.com/mainsequence-projects/MetaTables/issues/14):
+Amended 2026-10-03 for [MetaTables #14](https://github.com/MainSequenceCorp/MetaTables/issues/14):
 the instance identity names the runtime binding, not the process. It is derived
 from the mode, the runtime database's public configuration, the runtime
 DataSource UID, its activation and the catalog revision. Every process and pod

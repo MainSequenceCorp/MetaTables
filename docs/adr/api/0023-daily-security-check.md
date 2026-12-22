@@ -1,6 +1,6 @@
 # ADR 0023: A daily security check instead of a sweep in every deployment
 
-> Amended 2026-12-19 for [#182](https://github.com/mainsequence-projects/MetaTables/issues/182):
+> Amended 2026-12-19 for [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182):
 > the hosted check's record also lists, under `namespace_owners`, the namespaces that have no
 > owning branch and why ([ADR 0029](0029-roles-for-a-branchs-workloads.md) section 3b). The
 > check reads their creators from the platform as its own Job and records no owner; the
@@ -25,7 +25,7 @@ membership, grant, table policy and routine MetaTables secures with the catalog'
 opened a fresh connection for every login role, and repaired what differed. It held the
 security-state lock throughout, so callers' SQL waited. In development it took 135 s of
 a 147 s migration step; in one run
-([MetaTables #66](https://github.com/mainsequence-projects/MetaTables/issues/66)) it
+([MetaTables #66](https://github.com/MainSequenceCorp/MetaTables/issues/66)) it
 took 25 minutes, close to the Job's 30-minute limit.
 
 Most of that work repairs grants changed outside MetaTables. A deployment neither causes

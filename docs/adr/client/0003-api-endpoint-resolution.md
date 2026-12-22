@@ -12,7 +12,7 @@ Related decision: [API ADR 0001: One API execution path with SQLite for local de
 The client implements this decision using the SDK's Environment context,
 exact-name release filter, owning-branch metadata and release-access operation.
 
-Amended 2026-10-01 ([MetaTables #11](https://github.com/mainsequence-projects/MetaTables/issues/11)):
+Amended 2026-10-01 ([MetaTables #11](https://github.com/MainSequenceCorp/MetaTables/issues/11)):
 hosted discovery must select the caller's resolved Organization Environment.
 The previous visibility-only lookup and hosted URL workaround violated that
 contract. `METATABLES_API_URL` is reserved for loopback development APIs. Identical
@@ -147,7 +147,7 @@ mechanism, credential type, account-binding policy or Organization policy.
 
 While a new revision rolls out, the platform can answer `unavailable` although
 the active revision keeps serving
-([MetaTables#108](https://github.com/mainsequence-projects/MetaTables/issues/108)).
+([MetaTables#108](https://github.com/MainSequenceCorp/MetaTables/issues/108)).
 Discovery therefore waits on an `unavailable` answer whose runtime presence is
 `redeploying` as it waits on `waking`, within the same budget.
 Any other `unavailable` answer, including presence `failed`, fails at once; a
@@ -185,7 +185,7 @@ silently select another deployment or replay a mutation against a different API.
 
 ### 4. Keep endpoint discovery separate from runtime state
 
-Amended 2026-10-01 ([MetaTables #9](https://github.com/mainsequence-projects/MetaTables/issues/9)):
+Amended 2026-10-01 ([MetaTables #9](https://github.com/MainSequenceCorp/MetaTables/issues/9)):
 the compiler's default is Environment → API deployment → fresh `/runtime-context/`
 → selected DataSource UID and SQL dialect. Consuming applications configure none
 of these values. Runtime bootstrap and Settings remain operator responsibilities.
@@ -222,7 +222,7 @@ local storage, selecting another DataSource or restarting the API can change
 runtime state without changing its address. The endpoint cache must not hide
 those changes or introduce client database access.
 
-Amended 2026-11-12 ([MetaTables #106](https://github.com/mainsequence-projects/MetaTables/issues/106)):
+Amended 2026-11-12 ([MetaTables #106](https://github.com/MainSequenceCorp/MetaTables/issues/106)):
 asking before every operation doubled the cost of each row operation against a
 hosted API. The client keeps a hosted endpoint's descriptor (DataSource, dialect,
 transfer limits) for the process, keyed by that endpoint, so a new endpoint, an

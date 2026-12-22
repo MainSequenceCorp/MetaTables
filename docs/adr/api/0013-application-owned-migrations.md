@@ -1,13 +1,13 @@
 # ADR 0013: Application-owned migrations through the client
 
-> Amendment (2026-12-20, [MetaTables #192](https://github.com/mainsequence-projects/MetaTables/issues/192)):
+> Amendment (2026-12-20, [MetaTables #192](https://github.com/MainSequenceCorp/MetaTables/issues/192)):
 > [ADR 0037](0037-a-renamed-table-keeps-its-metatable.md) has reservation (step 2) follow
 > table renames in the revisions the catalog has not seen, so a renamed table reuses its
 > MetaTable, and finalization (step 5) move that binding to the new name once the new
 > table exists and the old one does not. A rename it cannot tell from a drop and a create
 > fails before any DDL.
 
-> Amendment (2026-11-26, [MetaTables #169](https://github.com/mainsequence-projects/MetaTables/issues/169)):
+> Amendment (2026-11-26, [MetaTables #169](https://github.com/MainSequenceCorp/MetaTables/issues/169)):
 > Lifecycle step 6 retries a transient answer to the release (429, 502, 503, 504 or a lost
 > connection), since releasing a lease twice answers the same. A release that still fails is
 > logged as a warning. It never fails the migration and never replaces the migration's
@@ -19,8 +19,8 @@
 > the namespaces each model declares. The table's provider adds and removes its declared
 > memberships; a namespace needs no revision, folder or provider of its own.
 
-> Amendment (2026-10-09, [MetaTables #50](https://github.com/mainsequence-projects/MetaTables/issues/50)
-> and [#51](https://github.com/mainsequence-projects/MetaTables/issues/51)): The configured login is
+> Amendment (2026-10-09, [MetaTables #50](https://github.com/MainSequenceCorp/MetaTables/issues/50)
+> and [#51](https://github.com/MainSequenceCorp/MetaTables/issues/51)): The configured login is
 > named `metatables`, so its default `"$user", public` search path starts in the catalog schema.
 >
 > - The migration connection carries `search_path=public`, the only default schema hosted
@@ -193,7 +193,7 @@ flowchart TD
 The public migration runner sends current authored table descriptions, labels and
 column descriptions, labels and logical names in each finalization batch, including
 when Alembic is already at the requested revision. Reusing an existing binding at
-reservation time must not suppress metadata refresh ([#57](https://github.com/mainsequence-projects/MetaTables/issues/57)).
+reservation time must not suppress metadata refresh ([#57](https://github.com/MainSequenceCorp/MetaTables/issues/57)).
 The runner compares authored values with the fresh reservation lookup and sends
 only changed, non-empty metadata; it never caches equality across deployments.
 
@@ -210,7 +210,7 @@ Security dependency reflection uses the backend's physical schema normalization.
 SQLite maps logical provider schemas and physical `main` cascade targets to the
 same physical namespace, rather than querying `PRAGMA public.foreign_key_list`.
 This keeps per-batch checks scoped when a downgrade has dropped tables belonging
-to later batches ([#58](https://github.com/mainsequence-projects/MetaTables/issues/58)).
+to later batches ([#58](https://github.com/MainSequenceCorp/MetaTables/issues/58)).
 The conservative full policy sweep on a genuine reflection failure remains, and
 unexpected missing tables still fail without losing their catalog bindings. Only
 explicitly removed, freshly confirmed absent tables may lose bindings.

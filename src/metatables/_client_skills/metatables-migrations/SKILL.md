@@ -20,8 +20,8 @@ For application development and mutation tests, use the
 verify local SQLite before writing, then return to the intended environment after
 verification within the requested scope.
 
-Read [Define and migrate managed tables](https://mainsequence-projects.github.io/MetaTables/client/define-and-migrate-tables/),
-[Table contracts and lifecycle](https://mainsequence-projects.github.io/MetaTables/concepts/table-contracts-and-lifecycle/), and the tested
+Read [Define and migrate managed tables](https://mainsequencecorp.github.io/MetaTables/client/define-and-migrate-tables/),
+[Table contracts and lifecycle](https://mainsequencecorp.github.io/MetaTables/concepts/table-contracts-and-lifecycle/), and the tested
 `metatables/examples/tables.py`. Managed authoring is migration-first: define SQLAlchemy
 models, select a provider, author and apply a revision with the client, then
 finalize catalog bindings through the API. Use the
@@ -30,10 +30,10 @@ sync in `metatables migrations upgrade` also copies changed table descriptions,
 labels and column metadata to existing tables; a metadata-only change needs no
 revision (see the [table discovery skill](../metatables-table-discovery/SKILL.md)).
 
-Check [Supported capabilities](https://mainsequence-projects.github.io/MetaTables/reference/capabilities/) and `metatables migrations --help` before
+Check [Supported capabilities](https://mainsequencecorp.github.io/MetaTables/reference/capabilities/) and `metatables migrations --help` before
 promising a command. The API's own catalog migrations are a separate history: a
 hosted API's deployment applies them before it rolls out, and Local mode runs them
-from Settings; see [Initialize and upgrade the runtime database](https://mainsequence-projects.github.io/MetaTables/operations/catalog-migrations/). They are not
+from Settings; see [Initialize and upgrade the runtime database](https://mainsequencecorp.github.io/MetaTables/operations/catalog-migrations/). They are not
 application-provider revisions.
 
 ## Access rule: Teams for people, branches for workloads
@@ -62,7 +62,7 @@ repair or explain access:
 ## Recommended workflow
 
 Follow this sequence, which mirrors how the MetaTables API deploys its own system
-migrations. Read [Migrate in the deployment workflow](https://mainsequence-projects.github.io/MetaTables/client/deploy-application-migrations/).
+migrations. Read [Migrate in the deployment workflow](https://mainsequencecorp.github.io/MetaTables/client/deploy-application-migrations/).
 
 1. **Develop locally.** Author the revision and apply it to verified local SQLite
    with the [local development skill](../metatables-local-development/SKILL.md).
@@ -121,7 +121,7 @@ migrations. Read [Migrate in the deployment workflow](https://mainsequence-proje
 
 5. **Grant an owner, and anyone outside the branch.** This is a person's action in
    MetaTables, in each Environment; follow "Give the Job access" in
-   [Migrate in the deployment workflow](https://mainsequence-projects.github.io/MetaTables/client/deploy-application-migrations/). A person who manages the Job in the
+   [Migrate in the deployment workflow](https://mainsequencecorp.github.io/MetaTables/client/deploy-application-migrations/). A person who manages the Job in the
    platform manages the namespace's access, and keeps managing it after the Job is
    deleted through edit on its branch. The application needs no grant of its own: its
    branch owns the namespace its migration Job creates, recreated Jobs included. Managing the Job gives no access to the
@@ -138,7 +138,7 @@ migrations. Read [Migrate in the deployment workflow](https://mainsequence-proje
    application uses another namespace. A namespace created before ADR 0024 has no
    owner until an Organization admin grants one. Recommend one namespace per
    application; it is not required (see "Namespaces and applications" in
-   [Ownership, roles, and inheritance](https://mainsequence-projects.github.io/MetaTables/security/ownership-and-sharing/)). To share part of the application's
+   [Ownership, roles, and inheritance](https://mainsequencecorp.github.io/MetaTables/security/ownership-and-sharing/)). To share part of the application's
    tables, add a namespace to those tables; see
    [Namespaces of a table](#namespaces-of-a-table).
 
@@ -215,7 +215,7 @@ table in it; a table's role for a caller is the strongest across its namespaces.
 - Git source facts come from the current checkout through the SDK. Do not ask the
   user to choose a branch or environment for a migration.
 - An explicit `METATABLES_API_URL` selects an API endpoint, not a branch or a
-  storage binding. See [Install and connect](https://mainsequence-projects.github.io/MetaTables/client/installation-and-connection/).
+  storage binding. See [Install and connect](https://mainsequencecorp.github.io/MetaTables/client/installation-and-connection/).
 - Provider references resolve in the application process, for example
   `ledger.migrations:migration`. The API needs no provider code or allowlist.
 
@@ -299,7 +299,7 @@ provider: remove the model from the registry and the metadata, write the
 only for a teardown the user confirmed, after
 `get_impact(action="drop_table", override_schema_management_protection=True)`: it
 also deletes the referencing tables, changes one runtime only and writes no revision.
-See "Retire a table" in [Define and migrate managed tables](https://mainsequence-projects.github.io/MetaTables/client/define-and-migrate-tables/).
+See "Retire a table" in [Define and migrate managed tables](https://mainsequencecorp.github.io/MetaTables/client/define-and-migrate-tables/).
 
 ## Rename a table
 
@@ -324,7 +324,7 @@ A renamed table keeps its MetaTable and uid (ADR 0037) only when a revision rena
   time or index columns than the revisions produce stops before any DDL. A different
   grain is a new table.
 
-See "Rename a table" and "Rename a column" in [Define and migrate managed tables](https://mainsequence-projects.github.io/MetaTables/client/define-and-migrate-tables/).
+See "Rename a table" and "Rename a column" in [Define and migrate managed tables](https://mainsequencecorp.github.io/MetaTables/client/define-and-migrate-tables/).
 
 ## Provider placement
 
@@ -392,7 +392,7 @@ With client 0.1.74 or earlier, do not upgrade a local SQLite database that holds
 worth keeping: a batch rebuild destroys `UUID` values and drops indexes and constraints.
 Upgrade the client first.
 
-See "Autogenerate on SQLite" in [Define and migrate managed tables](https://mainsequence-projects.github.io/MetaTables/client/define-and-migrate-tables/).
+See "Autogenerate on SQLite" in [Define and migrate managed tables](https://mainsequencecorp.github.io/MetaTables/client/define-and-migrate-tables/).
 
 The client imports and executes application revisions, using the connection
 resolved for the selected environment. Environment operators supply the database
@@ -426,7 +426,7 @@ only on `migrated=False` or equal revision heads: missing/unreadable tables must
 still fail, and only explicit removals may delete a catalog binding.
 
 For a slow migration, read the "Migration timings" section in
-[Migrate in the deployment workflow](https://mainsequence-projects.github.io/MetaTables/client/deploy-application-migrations/). Enable INFO logging for
+[Migrate in the deployment workflow](https://mainsequencecorp.github.io/MetaTables/client/deploy-application-migrations/). Enable INFO logging for
 `metatables.migrations.runner` to see preparation, database setup, table checks,
 Alembic, finalization and total duration. The API logs inspection and total time
 per finalization batch. Measure these separately from platform job scheduling
@@ -448,7 +448,7 @@ This command copies guidance; Python imports alone do not refresh it.
   that registry.
 - Physical identity is DataSource UID + physical schema + physical table name.
   A logical identifier or contract hash does not replace it. See
-  [Identity and scope](https://mainsequence-projects.github.io/MetaTables/concepts/identity-and-scope/).
+  [Identity and scope](https://mainsequencecorp.github.io/MetaTables/concepts/identity-and-scope/).
 - Repeated setup reuses compatible bindings and applied revision history.
 - `.register()` is lifecycle plumbing, not the ordinary way to create an
   application table. External registration cannot stand in for a managed
@@ -456,7 +456,7 @@ This command copies guidance; Python imports alone do not refresh it.
 
 ## Failure handling
 
-Read [Recovery, deletion, and observability](https://mainsequence-projects.github.io/MetaTables/operations/recovery-and-observability/).
+Read [Recovery, deletion, and observability](https://mainsequencecorp.github.io/MetaTables/operations/recovery-and-observability/).
 
 - If provider loading fails, verify the import path, model registry, metadata,
   version-table binding, and installed `metatables` version.

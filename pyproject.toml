@@ -51,9 +51,9 @@ dependencies = [
 metatables = "metatables.cli.app:app"
 
 [project.urls]
-Homepage = "https://github.com/mainsequence-projects/MetaTables"
-Issues = "https://github.com/mainsequence-projects/MetaTables/issues"
-Documentation = "https://mainsequence-projects.github.io/MetaTables/"
+Homepage = "https://github.com/MainSequenceCorp/MetaTables"
+Issues = "https://github.com/MainSequenceCorp/MetaTables/issues"
+Documentation = "https://mainsequencecorp.github.io/MetaTables/"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.14", "build>=1,<2", "packaging>=24.2", "twine>=6,<7"]

@@ -19,7 +19,7 @@ Related decisions: [ADR 0007](0007-database-enforced-table-access.md) (the datab
 enforces table access; one statement per request),
 [ADR 0012](0012-bounded-data-transfer-and-safe-retries.md) (bounded transfers) and
 [ADR 0022](0022-concurrent-requests-and-connection-reuse.md) (connection reuse).
-Issue: [MetaTables#98](https://github.com/mainsequence-projects/MetaTables/issues/98).
+Issue: [MetaTables#98](https://github.com/MainSequenceCorp/MetaTables/issues/98).
 
 ## Context
 
@@ -126,7 +126,7 @@ object, so the error comes at compile time instead of a syntax error from the da
 
 ### Writes keep time-index statistics (amended 2026-11-19)
 
-Issue: [MetaTables#117](https://github.com/mainsequence-projects/MetaTables/issues/117).
+Issue: [MetaTables#117](https://github.com/MainSequenceCorp/MetaTables/issues/117).
 
 A time-index table's stored statistics (`index_stats`) tell its updaters where to
 resume: each coordinate's latest time. The chunk insert and `delete-after-date`
@@ -189,7 +189,7 @@ A table left unchanged is corrected by its next rebuild: a chunk insert, a
 
 ### SQLite statements bind by position (amended 2026-11-19)
 
-Issue: [MetaTables#121](https://github.com/mainsequence-projects/MetaTables/issues/121).
+Issue: [MetaTables#121](https://github.com/MainSequenceCorp/MetaTables/issues/121).
 
 A statement list near SQLite's 32,766-value limit ran past its deadline before it read a
 row. SQLite numbers each named parameter by searching the names before it, so preparing a
@@ -216,7 +216,7 @@ paramstyle with `compiled_sql_dialect_mismatch`.
 
 ### MySQL and SQL Server rebuild what the caller may write (amended 2026-11-23)
 
-Issue: [MetaTables#141](https://github.com/mainsequence-projects/MetaTables/issues/141).
+Issue: [MetaTables#141](https://github.com/MainSequenceCorp/MetaTables/issues/141).
 
 MySQL and SQL Server cannot report what a transaction wrote, so a compiled write there
 left every table's statistics as they were: #117 on those engines. When an engine cannot

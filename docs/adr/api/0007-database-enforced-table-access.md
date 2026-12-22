@@ -1,12 +1,12 @@
 # ADR 0007: Enforce table grants in the database
 
-> Amendment (2026-11-12, [MetaTables #105](https://github.com/mainsequence-projects/MetaTables/issues/105)):
+> Amendment (2026-11-12, [MetaTables #105](https://github.com/MainSequenceCorp/MetaTables/issues/105)):
 > SQLite follows the 2026-10-03 rule too. A write needs only the written table's
 > grants; SQLite's reads and writes to enforce foreign keys, at any depth, need no
 > access to the tables they reach. The statement's own access is still checked
 > exactly as before. See [SQLite](#sqlite).
 
-> Amendment (2026-11-10, [MetaTables #98](https://github.com/mainsequence-projects/MetaTables/issues/98)):
+> Amendment (2026-11-10, [MetaTables #98](https://github.com/MainSequenceCorp/MetaTables/issues/98)):
 > [ADR 0026](0026-atomic-statement-lists.md) lets a write carry an ordered list of
 > statements that the API runs in one transaction. One statement per request still holds
 > for each statement: each goes to the driver alone, and after each one the driver must
@@ -82,7 +82,7 @@
 > full repair. An explicit admin repair remains a full sweep. A routine catalog
 > update must not establish a new native baseline for unverified outside drift.
 
-> Amendment (2026-10-15, [MetaTables #66](https://github.com/mainsequence-projects/MetaTables/issues/66)):
+> Amendment (2026-10-15, [MetaTables #66](https://github.com/MainSequenceCorp/MetaTables/issues/66)):
 > On PostgreSQL/TimescaleDB, deployment and the admin repair compare what
 > MetaTables' roles actually hold with the plan and change only what differs. One
 > query reads those roles' attributes, memberships and grants on the database,
@@ -106,7 +106,7 @@
 > reuses login-role connections within a pod, only by the login role that opened them
 > and never through `SET ROLE`; no session state carries over from one use to the next.
 
-> Amendment (2026-10-09, [MetaTables #50](https://github.com/mainsequence-projects/MetaTables/issues/50)):
+> Amendment (2026-10-09, [MetaTables #50](https://github.com/MainSequenceCorp/MetaTables/issues/50)):
 > Application migrations use the shared `metatables` login ([ADR 0013](0013-application-owned-migrations.md)),
 > whose `"$user"` schema is the catalog. The invariant that they cannot accidentally create
 > tables in the catalog therefore rests on the migration connection, not on a separate login:

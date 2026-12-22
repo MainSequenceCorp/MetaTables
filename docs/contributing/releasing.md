@@ -58,7 +58,7 @@ The next MetaTables stable release is `0.1.95`; its supported SDK range is
 0.1.21 is the first release whose hosted API installs the SDK request identity.
 Since 2026-09-28 the platform's FastAPI launcher refuses an app without it, so a new
 hosted API revision needs 0.1.21
-([#34](https://github.com/mainsequence-projects/MetaTables/issues/34),
+([#34](https://github.com/MainSequenceCorp/MetaTables/issues/34),
 [ADR 0017](../adr/api/0017-hosted-request-identity.md)).
 SDK 9.0.14 is the first with the User `search` filter, `managed_by_caller`,
 `workload_name`, Team members that may be workload Users, and caller reads, which
@@ -85,7 +85,7 @@ Analyst (ADR 0019). SDK 9.0.26 is the first whose request identity asks Team mem
 demand with `in_teams()` (SDK #225); caller assertions stop carrying Team UIDs.
 SDK 9.0.9 is the first whose request identity exposes the caller's signed Team UIDs
 and admin flag; hosted admission needs them to admit workload Users
-([#37](https://github.com/mainsequence-projects/MetaTables/issues/37)). SDK 9.0.4 is the first
+([#37](https://github.com/MainSequenceCorp/MetaTables/issues/37)). SDK 9.0.4 is the first
 whose caller-assertion verifier accepts the platform's EdDSA (Ed25519) caller
 assertions; earlier SDKs verify only RS256, so a hosted API built with them cannot
 authenticate platform callers. SDK 9.0.6 ships the verifier's dependencies in the
@@ -121,7 +121,7 @@ services or run these tests, including during publication.
 
 ## GitHub and PyPI setup
 
-The repository is `mainsequence-projects/MetaTables`. Configure these GitHub
+The repository is `MainSequenceCorp/MetaTables`. Configure these GitHub
 environments and their allowed deployment branches:
 
 | Environment | Allowed branch | Workflow |
@@ -132,7 +132,7 @@ environments and their allowed deployment branches:
 
 In the PyPI account's [Publishing settings](https://pypi.org/manage/account/publishing/),
 both pending trusted publishers for `mainsequence-metatable` are registered
-under `JoseMS`, with owner `mainsequence-projects` and repository `MetaTables`:
+under `JoseMS`, with owner `MainSequenceCorp` and repository `MetaTables`:
 
 | Workflow | Environment |
 | --- | --- |
@@ -157,7 +157,7 @@ must share history with `main` and accept the release workflow's automatic push.
 The `v*` tag rules restrict updates/deletion after creation. Enable GitHub Pages
 with GitHub Actions as its deployment source.
 
-GitHub Pages publishes the [public documentation](https://mainsequence-projects.github.io/MetaTables/).
+GitHub Pages publishes the [public documentation](https://mainsequencecorp.github.io/MetaTables/).
 Keep the Documentation URL in `pyproject.toml` and the links in the bundled
 client skills in sync with this address.
 

@@ -57,6 +57,17 @@ def test_first_install_then_reuse_and_missing_dependencies(prepared):
     assert calls == ['download', 'npm', 'npm']
 
 
+def test_moved_repository_reuses_the_installed_source(prepared, monkeypatch):
+    destination, calls = prepared
+    with install.admin_installation():
+        pass
+    moved = {**install.source_spec(), 'repository': 'new-owner/admin'}
+    monkeypatch.setattr(install, 'source_spec', lambda: moved)
+    with install.admin_installation() as reused:
+        assert reused == destination
+    assert calls == ['download', 'npm']
+
+
 def test_interrupted_dependencies_reuse_complete_source(prepared, monkeypatch):
     destination, calls = prepared
     npm = install.subprocess.run
