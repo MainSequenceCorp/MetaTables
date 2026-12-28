@@ -54,7 +54,13 @@ provide ordinary `Secret.get_by_uid`, independent Git source context,
 `mainsequence.server.fastapi.install_request_identity` and `User.get_logged_user`.
 
 The next MetaTables stable release is `0.1.96`; its supported SDK range is
-`mainsequence>=9.0.49,<10`. Development builds use `0.1.96.devN`.
+`mainsequence>=9.0.54,<10`. Development builds use `0.1.96.devN`.
+The repository requires SDK 9.0.54, the first whose
+`install_request_identity(app)` also answers the platform's deployment health path,
+adds the CORS headers and writes the request log. Until now the platform's FastAPI
+launcher added them around the app; the platform is removing that launcher, and a
+hosted API revision deployed afterwards is not ready without them. For the same
+reason the Analyst's Tau SDK is 3.0.11, the first that answers the health path itself.
 0.1.21 is the first release whose hosted API installs the SDK request identity.
 Since 2026-09-28 the platform's FastAPI launcher refuses an app without it, so a new
 hosted API revision needs 0.1.21
@@ -66,7 +72,7 @@ SDK 9.0.14 is the first with the User `search` filter, `managed_by_caller`,
 caller and to name workloads
 ([ADR 0002](../adr/api/0002-application-administration-and-table-ownership.md)).
 SDK 9.0.10 is the first whose `User` reads workload User rows.
-The repository requires SDK 9.0.49, the first with `JobRun.abort_by_uid`, which a
+SDK 9.0.49 is the first with `JobRun.abort_by_uid`, which a
 cancelled orchestrator of Job mode uses to stop its node Job runs
 ([ADR 0032](../adr/client/0032-updater-nodes-run-as-job-runs.md)).
 SDK 9.0.48 is the first that declares the platform's `own_workload`
