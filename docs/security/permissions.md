@@ -26,7 +26,8 @@ Organization admin status comes from the platform through the SDK.
 Workload Users are not `member`s: they never create tables outside a namespace and
 never grant or revoke roles through the access routes. A workload creates a namespace
 only by registering a table into a free name, and then holds `editor` on it. They use
-the roles granted to them, their Teams and their code repository branch. A migration
+the roles granted to them and to their code repository branch; a Team they are in gives
+them no role. A migration
 Job changes only its own branch's `declared` bindings, through finalization
 ([ADR 0029](../adr/api/0029-roles-for-a-branchs-workloads.md)).
 
@@ -74,10 +75,10 @@ table-level bindings.
 Principals: every role can be granted to people, workload Users, Teams and code
 repository branches, except `owner`, which goes to people and Teams only. A branch's role
 applies to every workload declared on it. Give workloads their roles through their
-branch and people theirs through a Team
-([Teams for people, branches for workloads](ownership-and-sharing.md#teams-for-people-branches-for-workloads)). A principal holds at most one role on an
-object; its access is the strongest of its own, its Teams', its branch's and its
-namespaces' roles.
+branch and people theirs through a Team; a Team binding gives its workload members no
+role ([Teams for people, branches for workloads](ownership-and-sharing.md#teams-for-people-branches-for-workloads)). A principal holds at most one role on an
+object; its access is the strongest of its own, its Teams' (for a person), its branch's
+(for a workload) and its namespaces' roles.
 Without any binding there is no access.
 
 ## Operations involving several resources

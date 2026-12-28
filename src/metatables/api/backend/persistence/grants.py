@@ -36,10 +36,11 @@ def owning_branch(session: Session, namespace_uid) -> UUID | None:
 
 
 def principal_predicate(model, actor):
-    """SQL: the binding names the actor, one of its Teams, or its branch (ADR 0029)."""
+    """SQL: the binding names the actor, one of its Teams, or its branch (ADR 0029). A
+    workload's Teams never match (#182)."""
     clauses = [
         and_(model.principal_kind == "user", model.principal_uid == actor.user_uid),
-        and_(model.principal_kind == "team", model.principal_uid.in_(actor.active_team_uids)),
+        and_(model.principal_kind == "team", model.principal_uid.in_(actor.counted_team_uids)),
     ]
     branch = actor.branch_uid
     if branch is not None:
