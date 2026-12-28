@@ -115,8 +115,12 @@ keyring==25.7.0
     #   mainsequence-metatable
 linkify-it-py==2.2.0
     # via markdown-it-py
-mainsequence==9.0.49
+mainsequence==9.0.54
     # via mainsequence-metatable
+mainsequence-runtime==0.1.0
+    # via
+    #   mainsequence
+    #   ms-tau-sdk
 mako==1.4.3
     # via alembic
 markdown-it-py==4.2.0
@@ -140,7 +144,7 @@ more-itertools==11.1.0
     # via
     #   jaraco-classes
     #   jaraco-functools
-ms-tau-sdk==3.0.5
+ms-tau-sdk==3.0.11
     # via mainsequence-metatable
 numpy==2.5.3
     # via
@@ -301,12 +305,14 @@ sse-starlette==3.5.0
 starlette==1.7.0
     # via
     #   fastapi
+    #   mainsequence-runtime
     #   mcp
     #   sse-starlette
 structlog==26.1.0
     # via
     #   mainsequence
     #   mainsequence-metatable
+    #   mainsequence-runtime
     #   ms-tau-sdk
 tau-ai==0.4.2
     # via ms-tau-sdk
