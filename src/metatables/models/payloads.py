@@ -951,6 +951,15 @@ class ManagedMetaTableFinalizeRequest(BasePydanticModel):
             "what the catalog holds about each column follow the rename (ADR 0039)."
         ),
     )
+    time_index_profiles: dict[str, dict[str, Any]] | None = Field(
+        None,
+        description=(
+            "The `time_index_name`, `index_names` and optional `storage_layout` the models of "
+            "requested time-index MetaTables declare, keyed by UID, where the stored profile "
+            "is stale. Finalization corrects the profile when the table has a unique key over "
+            "the declared columns and none over the stored ones (ADR 0039)."
+        ),
+    )
 
 
 class ManagedMetaTableFinalizeTableResult(BasePydanticModel):

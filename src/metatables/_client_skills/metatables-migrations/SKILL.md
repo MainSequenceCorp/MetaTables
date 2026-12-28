@@ -323,6 +323,11 @@ A renamed table keeps its MetaTable and uid (ADR 0037) only when a revision rena
   the profile changes only by such a rename, and an upgrade whose models declare other
   time or index columns than the revisions produce stops before any DDL. A different
   grain is a new table.
+- A provider that changed a time-index table's key before 0.1.94 is refused with
+  `declares the time-index columns` or `time_index_column_missing`, though nothing is
+  pending. Do not write a revision for it: upgrade the API, then the client, to 0.1.97 or
+  later and run the upgrade again. It corrects the profile when the table has a unique key
+  over the declared columns and lists it in `corrected_time_indexes`.
 
 See "Rename a table" and "Rename a column" in [Define and migrate managed tables](https://mainsequencecorp.github.io/MetaTables/client/define-and-migrate-tables/).
 
