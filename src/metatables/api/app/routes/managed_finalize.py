@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from contextlib import nullcontext
 from time import perf_counter
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -23,13 +23,16 @@ from metatables.api.backend.backends.access import check_table_security_on_commi
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
     PhysicalIntrospectionError,
+    caller_table_source,
     introspect_physical_tables,
+    rebuild_index_statistics,
 )
 from metatables.api.backend.backends.timescale import (
     TimescaleError,
     convert_time_index_table,
     ensure_hypertable,
 )
+from metatables.api.backend.contracts.storage_layouts import StorageLayoutValidationError
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
 from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
@@ -39,6 +42,7 @@ from metatables.api.backend.integrations.data_source_provider import DataSourceP
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
 from metatables.api.backend.operations.finalize_managed import (
     contract_from_physical_snapshot,
+    corrected_time_index_profile,
     foreign_key_target_names,
     rename_storage_layout,
     renamed_keys,
@@ -65,6 +69,8 @@ from metatables.api.backend.persistence.projections import (
     resolved_foreign_key_targets,
     same_contract_state,
 )
+from metatables.api.backend.persistence.table_queries import TableQueryRepository
+from metatables.contracts.time_index_profile import profile_is_stale
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +118,17 @@ class PhysicalRename(BaseModel):
     table_name: str = Field(min_length=1, max_length=255)
 
 
+class DeclaredTimeIndex(BaseModel):
+    """The time-index profile a model declares, to correct a stale one (ADR 0039)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    time_index_name: str = Field(min_length=1, max_length=63)
+    index_names: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        min_length=1, max_length=64)
+    storage_layout: dict[str, Any] | None = None
+
+
 class FinalizeManagedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -130,6 +147,9 @@ class FinalizeManagedRequest(BaseModel):
     # Columns this run's revisions renamed, old name -> new name. The time-index profile
     # and what the catalog holds about each column follow the rename (ADR 0039).
     renamed_columns: dict[UUID, dict[str, str]] = Field(default_factory=dict, max_length=200)
+    # What the models declare where the stored time-index profile is stale. It corrects the
+    # profile only when the table is keyed by it and no longer by the stored one (#197).
+    time_index_profiles: dict[UUID, DeclaredTimeIndex] = Field(default_factory=dict, max_length=200)
 
     @field_validator("renamed_columns")
     @classmethod
@@ -149,6 +169,33 @@ def _renamed_column_stats(stats: Any, renames: dict[str, str]) -> Any:
     if not isinstance(stats, dict) or not isinstance(stats.get("multi_index_column_stats"), dict):
         return stats
     return {**stats, "multi_index_column_stats": renamed_keys(stats["multi_index_column_stats"], renames)}
+
+
+def _rebuild_statistics(session: Session, sources: DataSourceProvider, source_uid: UUID,
+                        actor: TrustedActorFacts, uid: UUID) -> None:
+    """Store the statistics of a table whose profile was corrected, read from its rows.
+
+    The correction has committed without any, so an updater never resumes from progress
+    kept for the old columns. A rebuild that fails leaves them empty, as for a table no
+    chunk was written to, and the next chunk insert builds them.
+    """
+    try:
+        source = caller_table_source(sources.get(source_uid), session, actor, table_uid=uid, finalize=True)
+        table, specialization = session.get(MetaTable, uid), session.get(TimeIndexTable, uid)
+        names = tuple(specialization.index_names)
+        stats = rebuild_index_statistics(
+            source=source,
+            physical_schema=table.physical_schema,
+            physical_table_name=table.physical_table_name,
+            time_index_name=specialization.time_index_name,
+            identity_dimensions=names[1:],
+            column_types=TableQueryRepository(session).column_types(table_uid=uid, names=names),
+        )
+        specialization.index_stats = stats if stats["_GLOBAL_"]["max"] is not None else {}
+        session.commit()
+    except Exception:
+        session.rollback()
+        logger.warning("Time-index statistics were not rebuilt after a profile correction", exc_info=True)
 
 
 def physical_hypertable_converter() -> Callable[..., None]:
@@ -223,6 +270,9 @@ def finalize_managed(
     if set(payload.renamed_columns) - set(requested) or set(payload.renamed_columns) & removed:
         raise HTTPException(status_code=422, detail=(
             "MetaTables with renamed columns must be requested and not removed."))
+    if set(payload.time_index_profiles) - set(requested) or set(payload.time_index_profiles) & removed:
+        raise HTTPException(status_code=422, detail=(
+            "MetaTables with a declared time-index profile must be requested and not removed."))
     lock_catalog(session)
     guards = {
         "migration_package": payload.migration_package,
@@ -364,7 +414,7 @@ def finalize_managed(
         for target in session.scalars(select(MetaTable).where(
                 MetaTable.data_source_uid == source_uid, MetaTable.physical_table_name.in_(names))):
             registered[target.physical_table_name].append(target)
-    shapes = {}
+    shapes, corrected = {}, []
     reconcile_started, written = perf_counter(), 0
     for uid, table, previous, specialization in eligible:
         try:
@@ -413,6 +463,35 @@ def finalize_managed(
                 authored_metadata=authored.model_dump(exclude_unset=True, exclude={"namespaces"}) if authored else None,
                 registered=registered, renamed_columns=column_renames,
             )
+            # The profile names the table's time and index columns; a revision renames them
+            # only with the columns (ADR 0039). One naming a column the table lacks is refused.
+            profile_changes = {}
+            if specialization is not None and column_renames:
+                profile_changes = {
+                    "time_index_name": column_renames.get(
+                        specialization.time_index_name, specialization.time_index_name),
+                    "index_names": [column_renames.get(name, name)
+                                    for name in specialization.index_names or ()],
+                    "storage_layout": rename_storage_layout(specialization.storage_layout, column_renames),
+                    "index_stats": _renamed_column_stats(specialization.index_stats, column_renames),
+                }
+                profile_changes = {field: value for field, value in profile_changes.items()
+                                   if getattr(specialization, field) != value}
+            declared = payload.time_index_profiles.get(uid)
+            stored_names = profile_changes.get("index_names", getattr(specialization, "index_names", None))
+            if specialization is not None and declared is not None and declared.index_names != stored_names:
+                if not profile_is_stale(contract, stored_names or (), declared.index_names):
+                    rows.append(_row(table, uid, previous=previous, specialization=specialization,
+                                     exists=True, error={"code": "time_index_key_missing", "detail": (
+                                         f"The model declares the time-index columns "
+                                         f"{', '.join(declared.index_names)}, and the profile names "
+                                         f"{', '.join(stored_names or ())}. The profile is corrected only "
+                                         f"when {table.physical_table_name} has a unique key over the "
+                                         "declared columns and none over the others.")}))
+                    continue
+                contract, profile_changes = corrected_time_index_profile(
+                    contract, specialization, declared.model_dump(exclude_none=True))
+                corrected.append(uid)
             targets = resolved_foreign_key_targets(
                 session, data_source_uid=table.data_source_uid, contract=contract,
                 source_table_uid=uid, shapes=shapes,
@@ -435,20 +514,6 @@ def finalize_managed(
                 contract.get("table_kind") == "time_indexed"
                 or isinstance(authoring, dict) and isinstance(authoring.get("time_indexed"), dict)
             )
-            # The profile names the table's time and index columns; a revision renames them
-            # only with the columns (ADR 0039). One naming a column the table lacks is refused.
-            profile_changes = {}
-            if specialization is not None and column_renames:
-                profile_changes = {
-                    "time_index_name": column_renames.get(
-                        specialization.time_index_name, specialization.time_index_name),
-                    "index_names": [column_renames.get(name, name)
-                                    for name in specialization.index_names or ()],
-                    "storage_layout": rename_storage_layout(specialization.storage_layout, column_renames),
-                    "index_stats": _renamed_column_stats(specialization.index_stats, column_renames),
-                }
-                profile_changes = {field: value for field, value in profile_changes.items()
-                                   if getattr(specialization, field) != value}
             if specialization is not None:
                 profile_names = profile_changes.get("index_names", specialization.index_names)
             elif has_time_profile and isinstance(authoring, dict):
@@ -461,7 +526,9 @@ def finalize_managed(
                                      f"The time-index profile names {', '.join(lacking)}, which "
                                      f"{table.physical_table_name} does not have. A revision renames "
                                      "a time or index column with op.alter_column(..., "
-                                     "new_column_name=...).")}))
+                                     "new_column_name=...). If an upgrade before 0.1.94 changed "
+                                     "the table's key, upgrade with client 0.1.97 or later, "
+                                     "which corrects the profile.")}))
                 continue
             new_specialization = None
             if specialization is None and has_time_profile:
@@ -539,7 +606,8 @@ def finalize_managed(
             rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
                              error={"code": exc.code, "detail": str(exc)}))
             continue
-        except (CatalogInvariantError, ContractValidationError, LabelInvariantError, IntegrityError) as exc:
+        except (CatalogInvariantError, ContractValidationError, StorageLayoutValidationError,
+                LabelInvariantError, IntegrityError) as exc:
             logger.warning("Physical table contract could not be reconciled", exc_info=True)
             rows.append(_row(
                 table, uid, previous=previous, specialization=specialization, exists=True,
@@ -571,6 +639,9 @@ def finalize_managed(
         logger.info("Managed finalization: commit and security refresh took %.3fs",
                     perf_counter() - commit_started)
     by_uid = {row["meta_table_uid"]: row for row in rows}
+    for uid in corrected:
+        if by_uid[str(uid)]["error"] is None:
+            _rebuild_statistics(session, sources, source_uid, actor, uid)
     rows = [by_uid[str(uid)] for uid in requested]
     finalized_count = sum(row["finalized"] for row in rows)
     active_count = sum(row["provisioning_status"] == "active" for row in rows)

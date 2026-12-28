@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from mainsequence.client.exceptions import ConflictError
 
+from metatables.contracts.time_index_profile import profile_is_stale
 from metatables.models.data_source import DataSource, get_session_data_source, operation_data_source
 from metatables.models.meta_table import MetaTable
 from metatables.models.namespace import Namespace
@@ -82,6 +83,9 @@ class PreparedAlembicMetaTableMigration:
     renamed_tables: dict[str, tuple[str, str]] = field(default_factory=dict)
     # Columns this run's revisions renamed: uid -> {old name: new name}.
     renamed_columns: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Stale time-index profiles finalization corrects: uid -> the time and index columns
+    # the profile names, under their names after this run, and the model's (ADR 0039).
+    corrected_time_indexes: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     # Reserved, never finalized MetaTables of a new name that a rename now gives to the
     # old table; finalization deletes them, so they are neither finalized nor removed.
     superseded_meta_table_uids: list[str] = field(default_factory=list)
@@ -710,12 +714,18 @@ class AlembicMetaTableMigration:
         # Existing bindings bypass reservation. Carry their current descriptive
         # metadata to finalization without trusting models for physical shape.
         authored_metadata = {}
+        time_index_profiles = {}
         for model in self.metatable_models:
             uid = model.get_meta_table_uid()
             if uid in (None, "") or str(uid) in removed:
                 continue
             request = model.build_registration_request(data_source_uid=prepared.data_source_uid)
             contract = _collection_create_table_contract_payload(request.table_contract)
+            if str(uid) in prepared.corrected_time_indexes:
+                profile = contract["authoring"]["time_indexed"]
+                time_index_profiles[str(uid)] = {
+                    key: profile[key] for key in ("time_index_name", "index_names", "storage_layout")
+                    if key in profile}
             metadata = {
                 "description": request.description,
                 "labels": list(request.labels or []),
@@ -749,6 +759,9 @@ class AlembicMetaTableMigration:
                     } or None,
                     renamed_columns={uid: prepared.renamed_columns[uid] for uid in batch
                                      if uid in prepared.renamed_columns} or None,
+                    # Sent only to correct a stale profile: an API before 0.1.97 refuses it.
+                    time_index_profiles={uid: time_index_profiles[uid] for uid in batch
+                                         if uid in time_index_profiles} or None,
                     authored_metadata={uid: authored_metadata[uid] for uid in batch
                                        if uid in authored_metadata} or None,
                 ),
@@ -915,8 +928,9 @@ class AlembicMetaTableMigration:
                 model: existing_by_identity.get(target_identities[model]) for model in ordered_models
             }
             superseded: list[str] = []
+            corrected: dict[str, dict[str, list[str]]] = {}
             if follow_renames:
-                existing_by_model, superseded = self._follow_table_renames(
+                existing_by_model, superseded, corrected = self._follow_table_renames(
                     existing_by_model, target_identities, data_source_uid=data_source_uid,
                     timeout=timeout, on_status=on_metatable_reservation_status,
                 )
@@ -1030,6 +1044,7 @@ class AlembicMetaTableMigration:
             reserved_tables=reserved_tables,
             owner_role_name=owner_role_name,
             superseded_meta_table_uids=superseded,
+            corrected_time_indexes=corrected,
         )
 
     def revisions(self, config: Any | None = None) -> Revisions:
@@ -1054,7 +1069,7 @@ class AlembicMetaTableMigration:
         data_source_uid: str,
         timeout: int | float | tuple[float, float] | None = None,
         on_status: Callable[[str], Any] | None = None,
-    ) -> tuple[dict[type[Any], MetaTable | None], list[str]]:
+    ) -> tuple[dict[type[Any], MetaTable | None], list[str], dict[str, dict[str, list[str]]]]:
         """Each model's MetaTable once the revisions the catalog has not seen have run (ADR 0037).
 
         The catalog's MetaTable of a table renamed by such a revision belongs to the model
@@ -1063,7 +1078,8 @@ class AlembicMetaTableMigration:
         models no longer declare was renamed to one they newly declare.
 
         Also returns the reserved, never finalized MetaTables of new names that a rename
-        gives to an existing table, as authoring against a database reserves them.
+        gives to an existing table, as authoring against a database reserves them, and the
+        stale time-index profiles finalization is to correct.
         """
         from .history import schema_key as _schema_key
         from .renames import follow, former_names, unfollowed
@@ -1075,12 +1091,11 @@ class AlembicMetaTableMigration:
         recorded = {_recorded(getattr(registry, "alembic_revision", None))}
         recorded |= {_recorded(row.alembic_revision) for row in existing.values() if row is not None}
         if all(row is not None for row in existing.values()) and recorded == {heads}:
-            self._check_time_index_columns(existing)
-            return existing, []  # every table finalized at the heads: nothing is pending
+            # Every table finalized at the heads: nothing is pending.
+            return existing, [], self._check_time_index_columns(existing)
         events = revisions.events(revisions.applied(heads) or ())
         if not events:
-            self._check_time_index_columns(existing)
-            return existing, []
+            return existing, [], self._check_time_index_columns(existing)
         model_by_name = {(_schema_key(schema), name): model
                          for model, (_source, schema, name) in identities.items()}
 
@@ -1169,18 +1184,20 @@ class AlembicMetaTableMigration:
                     "RENAME TO; a table that is not renamed is dropped with op.drop_table before "
                     "that point. Nothing was migrated."
                 )
-        self._check_time_index_columns(claimed, fate)
-        return claimed, superseded
+        return claimed, superseded, self._check_time_index_columns(claimed, fate)
 
     def _check_time_index_columns(self, claimed: Mapping[type[Any], MetaTable | None],
-                                  fate: Callable[[MetaTable, str | None], Any] | None = None) -> None:
+                                  fate: Callable[[MetaTable, str | None], Any] | None = None,
+                                  ) -> dict[str, dict[str, list[str]]]:
         """Refuse, before any DDL, a time-index model whose time and index columns are not
         the table's once the pending revisions have run.
 
         A table's time and index columns change only when a revision renames them, as
         ``op.alter_column(..., new_column_name=...)`` does; finalization renames them in the
-        table's profile (ADR 0039).
+        table's profile (ADR 0039). A profile that was stale before this run is not refused
+        but returned, for finalization to correct (MetaTables #197).
         """
+        stale: dict[str, dict[str, list[str]]] = {}
         for model, row in claimed.items():
             profile = getattr(row, "time_indexed_profile", None)
             if (profile is None or not self._owns(row)
@@ -1189,25 +1206,31 @@ class AlembicMetaTableMigration:
             declared = _declared_index_names(model)
             stored = [str(name) for name in profile.index_names or ()]
             later = fate(row, row.physical_schema) if fate is not None else None
-            if later is not None and later.lost is not None:
-                if declared != stored:
-                    raise ValueError(
-                        f"Cannot tell whether provider {self.migration_provider_key} renames the "
-                        f"time-index columns {stored} of {row.physical_table_name} to {declared}: "
-                        f"{later.lost}. Nothing was migrated."
-                    )
-                continue
             renames = later.columns if later is not None else {}
             expected = [renames.get(name, name) for name in stored]
-            if declared != expected:
-                model_name = getattr(model, "__qualname__", repr(model))
+            if declared == expected:
+                continue
+            former = {new: old for old, new in renames.items()}
+            if profile_is_stale(row.table_contract, stored, [former.get(name, name) for name in declared]):
+                # The table had the declared key before this run, whatever the pending
+                # revisions do; finalization looks for it again in the table itself.
+                stale[str(_meta_table_uid(row))] = {"from": expected, "to": declared}
+                continue
+            if later is not None and later.lost is not None:
                 raise ValueError(
-                    f"Model {model_name} declares the time-index columns {declared}, but "
-                    f"{row.physical_table_name} has {expected} once the pending revisions have "
-                    "run. A time-index table's time and index columns change only by renaming "
-                    "them in a revision with op.alter_column(table, old, new_column_name=new); "
-                    "a different grain is a new table. Nothing was migrated."
+                    f"Cannot tell whether provider {self.migration_provider_key} renames the "
+                    f"time-index columns {stored} of {row.physical_table_name} to {declared}: "
+                    f"{later.lost}. Nothing was migrated."
                 )
+            model_name = getattr(model, "__qualname__", repr(model))
+            raise ValueError(
+                f"Model {model_name} declares the time-index columns {declared}, but "
+                f"{row.physical_table_name} has {expected} once the pending revisions have "
+                "run. A time-index table's time and index columns change only by renaming "
+                "them in a revision with op.alter_column(table, old, new_column_name=new); "
+                "a different grain is a new table. Nothing was migrated."
+            )
+        return stale
 
     def recognized_renames(
         self,
