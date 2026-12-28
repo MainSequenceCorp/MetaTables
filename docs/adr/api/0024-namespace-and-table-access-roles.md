@@ -10,8 +10,9 @@
 > ([ADR 0029](0029-roles-for-a-branchs-workloads.md)). Where this record grants a workload
 > User through a Team, or grants each workload User of an application by hand, read: the
 > application's migration declares its branch's role, and an owner grants another
-> repository's branch. A workload User is not put in a Team to get table access. The roles'
-> principal lists below still say what the API accepts today.
+> repository's branch. A Team binding gives a workload User no role, even when it is a
+> member. The roles' principal lists below say what the API accepts: a Team can still be
+> granted, and its bindings apply to its people only.
 
 Status: Accepted.
 
@@ -243,8 +244,8 @@ to the namespace's tables, no `namespaces.update` and no table-level bindings.
 
 - A workload User is never granted `owner`, never grants or revokes a role and never
   creates a table outside a namespace. It creates a namespace only by registering a
-  table into a free name, and then holds `editor`. A Team holding `owner` gives its
-  workload members no access management.
+  table into a free name, and then holds `editor`. A Team binding gives its workload
+  members no role, `owner` included (amendment of 2026-12-19).
 - A non-admin grants roles only to Teams they belong to, checked with the platform at
   that moment, and to people and workload Users they can find in their own platform
   directory.

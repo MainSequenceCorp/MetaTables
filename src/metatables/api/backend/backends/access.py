@@ -423,7 +423,9 @@ class DatabaseAccess:
             for write in (False, True):
                 login = role("login", principal.user_uid, write, login=principal.user_uid)
                 memberships.add((login, role("user", principal.user_uid, write)))
-                for team in principal.teams:
+                # A login with a branch is a workload's: its Teams give it no role (#182),
+                # including Teams stored before it was last admitted.
+                for team in principal.teams if principal.branch_uid is None else ():
                     memberships.add((login, role("team", team, write)))
                 if principal.branch_uid is not None:
                     # A workload's login is a member of its branch's role (ADR 0029).
@@ -494,11 +496,13 @@ class DatabaseAccess:
                 else "sqlite-authorizer"
             ).encode()
         ).hexdigest()
-        teams = sorted(str(t) for t in actor.active_team_uids)
+        from metatables.api.backend.domain.permission_rules import counted_teams
+        # A workload's login is never a member of a Team's role (#182).
+        teams = sorted(str(t) for t in actor.counted_team_uids)
         if actor.check_teams is not None and (principal is None or principal.teams != teams):
             # A login's stored teams change only from a fresh answer, so pods holding
             # answers of different ages cannot flip its database roles back and forth.
-            teams = sorted(str(t) for t in actor.check_teams(0))
+            teams = sorted(str(t) for t in counted_teams(actor, actor.check_teams(0)))
         # The platform signs admin status on every request; a demoted admin loses the admin
         # role at their next statement.
         admin = bool(actor.is_admin)
