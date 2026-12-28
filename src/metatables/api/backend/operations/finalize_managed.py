@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from metatables.api.backend.contracts.table_contracts import normalize_table_contract
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
-from metatables.api.backend.persistence.models import MetaTable
+from metatables.api.backend.operations.register_catalog import time_index_spec_from_contract
+from metatables.api.backend.persistence.models import MetaTable, TimeIndexTable
 
 
 def foreign_key_target_names(snapshot: Mapping[str, Any]) -> set[str]:
@@ -67,6 +68,30 @@ def rename_time_index_profile(profile: Mapping[str, Any], renames: Mapping[str, 
     if renamed.get("storage_layout") is not None:
         renamed["storage_layout"] = rename_storage_layout(renamed["storage_layout"], renames)
     return renamed
+
+
+def corrected_time_index_profile(
+    contract: Mapping[str, Any], specialization: TimeIndexTable, declared: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``contract`` and the profile's changes once a stale profile names what a model declares.
+
+    The stored statistics are keyed by the old columns' values, so none is kept. The
+    partitioning stays as stored: a correction never makes the table a hypertable.
+    """
+    authoring = contract.get("authoring") or {}
+    prior = authoring.get("time_indexed") or {}
+    authored = {**{key: value for key, value in prior.items() if key != "storage_layout"}, **declared}
+    corrected = {**contract, "authoring": {**authoring, "time_indexed": authored}}
+    spec = time_index_spec_from_contract({}, corrected)
+    layout = spec.normalized_layout()
+    if partitioning := (specialization.storage_layout or {}).get("partitioning"):
+        layout["partitioning"] = partitioning
+    return corrected, {
+        "time_index_name": spec.time_index_name,
+        "index_names": list(spec.index_names),
+        "storage_layout": layout,
+        "index_stats": {},
+    }
 
 
 def contract_from_physical_snapshot(

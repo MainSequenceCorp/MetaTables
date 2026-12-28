@@ -415,6 +415,20 @@ or a different grain, which is a new table. A rename the migration cannot see, s
 SQL sent through `op.get_bind()`, fails finalization with `time_index_column_missing`
 once the DDL has run; a revision that renames the column back repairs it.
 
+### A key changed before 0.1.94
+
+Upgrades before MetaTables 0.1.94 accepted a revision that gave a time-index table another
+key, and left the profile naming the old columns. From 0.1.94 on, every upgrade of such a
+provider is refused, with `declares the time-index columns` or `time_index_column_missing`.
+
+Upgrade the MetaTables API to 0.1.97 or later, then the application's `mainsequence-metatable`,
+and run `metatables migrations upgrade` again. It needs no new revision. The upgrade corrects
+the profile when the table has a unique key over the columns the model declares and none over
+the stored ones, and rebuilds the table's index statistics from its rows. The result's
+`corrected_time_indexes` lists each corrected table with its old and new columns. The table
+keeps its uid, roles, updates and rows. `time_index_key_missing` means the table has no such
+key.
+
 ## Evolve and recover
 
 Add a new revision for every later schema change. Never rewrite revisions that

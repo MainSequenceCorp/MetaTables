@@ -596,6 +596,47 @@
         "title": "DataSourceSummary",
         "type": "object"
       },
+      "DeclaredTimeIndex": {
+        "additionalProperties": false,
+        "description": "The time-index profile a model declares, to correct a stale one (ADR 0039).",
+        "properties": {
+          "index_names": {
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Index Names",
+            "type": "array"
+          },
+          "storage_layout": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Layout"
+          },
+          "time_index_name": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Time Index Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time_index_name",
+          "index_names"
+        ],
+        "title": "DeclaredTimeIndex",
+        "type": "object"
+      },
       "DeleteAfterDateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -945,6 +986,17 @@
               "format": "uuid"
             },
             "title": "Renamed Meta Tables",
+            "type": "object"
+          },
+          "time_index_profiles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DeclaredTimeIndex"
+            },
+            "maxProperties": 200,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Time Index Profiles",
             "type": "object"
           }
         },

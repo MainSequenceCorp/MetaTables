@@ -229,5 +229,6 @@ def run_migration(
                 "renamed_tables": {uid: {"from": old, "to": new}
                                    for uid, (old, new) in prepared.renamed_tables.items()},
                 "renamed_columns": prepared.renamed_columns,
+                "corrected_time_indexes": prepared.corrected_time_indexes,
                 "meta_table_uids": prepared.meta_table_uids,
             }
