@@ -11,7 +11,7 @@ require running another service locally.
 Install in your application's Python environment on macOS or Linux:
 
 ```bash
-python -m pip install "mainsequence-metatable==0.1.99" "mainsequence==9.0.54"
+python -m pip install "mainsequence-metatable==0.1.99" "mainsequence==9.0.58"
 mainsequence login
 metatables init --local
 metatables serve --local --admin
@@ -19,11 +19,11 @@ metatables serve --local --admin
 
 Run from an application Git checkout with a commit and an `origin` remote. Python
 3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. The package
-requires published `mainsequence>=9.0.54,<10`; no SDK checkout is needed.
-The next stable release is MetaTables 0.1.99, paired with published SDK 9.0.54.
-The pinned command above applies after that stable release is published; before
-then, install the exact `0.1.99.devN` artifact produced by the development publishing
-workflow alongside `mainsequence==9.0.54`. SDK 8 is outside this release's
+requires `mainsequence>=9.0.58.dev133,<10` for streamed release requests.
+The next stable release is MetaTables 0.1.99, paired with SDK 9.0.58.
+Use the pinned command above once both are published. For development,
+install the exact `0.1.99.devN` artifact from the development workflow
+alongside `mainsequence==9.0.58.dev133`. SDK 8 is outside this release's
 dependency range. MetaTables 0.1.87 and earlier accept SDK 9.0.47, but their API does
 not start with it; install them with `mainsequence<9.0.47`.
 `python -m metatables.contracts.sdk` checks the required SDK interfaces without network
@@ -182,23 +182,21 @@ Main Sequence SDK to wake MetaTables and wait before dispatch, including after
 an idle period. Skip startup pings, runtime checks before calls and keep-alive
 loops. A library can simply return the result and let its caller handle errors.
 
-For example, a service with an existing `prices` table can give a read eight
-seconds of SDK time. Choose a budget that leaves time to respond to the caller.
+Existing applications need no per-call deadline wrapper. For example, with
+an existing `prices` table the ordinary read stays the same.
 
 ```python
-from mainsequence.client import request_deadline
-from metatables import MetaTable
-
-
-def read_prices(prices: MetaTable):
-    with request_deadline(8):
-        return prices.read_rows(columns=["symbol", "price"], limit=100)
+page = prices.read_rows(columns=["symbol", "price"], limit=100)
 ```
 
-The SDK honors an earlier incoming deadline. Readiness allows up to five
-minutes by default, subject to the remaining request and transfer budgets.
-To limit readiness separately, nest `with api_endpoint_scope(discovery_timeout=3):`
-inside the deadline using `api_endpoint_scope` from `metatables`.
+MetaTables sends hosted catalog calls and data transfers through
+`ResourceRelease.request()`. The SDK handles readiness, credentials and
+tracing. Data transfers use `stream=True` so MetaTables can enforce size
+limits while reading. The SDK honors a verified incoming deadline. Initial
+discovery allows up to five minutes by default. A shorter remaining caller
+or transfer budget takes precedence. If a service has its own shorter
+budget, it can set `mainsequence.client.request_deadline(seconds)` once
+around the whole operation.
 
 While there is time, let the client follow the platform's retry hints. When
 it stops, handle the exception at your application boundary.

@@ -161,6 +161,34 @@ def test_a_call_outside_any_trace_starts_one(api, events):
     assert line["parent_span_id"] is None
 
 
+def test_catalog_and_streamed_data_use_one_sdk_request_path(api, monkeypatch):
+    from mainsequence.client import ResourceRelease
+
+    from metatables.client import transfer
+    from metatables.contracts.transfer import TransferLimitError
+
+    calls = []
+    sdk_request = ResourceRelease.request
+
+    def capture(self, method, path, **kwargs):
+        calls.append((self.uid, method, path, kwargs["stream"], kwargs["expected_rpc_url"]))
+        return sdk_request(self, method, path, **kwargs)
+
+    monkeypatch.setattr(ResourceRelease, "request", capture)
+    session = release_session(ApiEndpoint(api.url, RELEASE_UID))
+    assert session.get(api.url + "/namespaces/", params={"limit": 1}).json() == {"ok": True}
+    monkeypatch.setattr(transfer, "DEFAULT_LIMITS", transfer.DEFAULT_LIMITS.model_copy(
+        update={"max_response_bytes": 4}))
+    with pytest.raises(TransferLimitError, match="transfer_response_too_large"):
+        data_request(s=session, loaders=None, r_type="POST", url=api.url + "/read/",
+                     payload={"json": {"limit": 1}}, retry_safe=True)
+    assert calls == [
+        (RELEASE_UID, "GET", "/namespaces/?limit=1", False, api.url),
+        (RELEASE_UID, "POST", "/read/", True, api.url),
+    ]
+    assert len(api.received) == 2
+
+
 @pytest.mark.parametrize("send", ["resource", "data"])
 @pytest.mark.parametrize("target", ["local API", "outside the release address"])
 def test_only_the_release_address_gets_the_trace_context(api, caller, events, send, target):

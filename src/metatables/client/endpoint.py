@@ -15,9 +15,11 @@ from functools import wraps
 from importlib.resources import files
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
+from typing import ClassVar
 from urllib.parse import urlsplit
 
 import yaml
+from mainsequence.client import ResourceRelease
 
 
 class ApiResolutionError(RuntimeError):
@@ -175,97 +177,73 @@ def _budget(seconds: float) -> float:
     return remaining_seconds(seconds)
 
 
-def _release_access(release, *, timeout: float, endpoint: ApiEndpoint | None = None):
-    """Use the SDK's shared grant, wake and retry policy, including after a second idle period."""
+class ApiRelease(ResourceRelease):
+    """Validate the API target and normalize old platform replies before the SDK caches them."""
+
+    CLASS_NAME: ClassVar[str] = "ResourceRelease"
+
+    def resolve_runtime_access(self, **kwargs):
+        result = super().resolve_runtime_access(**kwargs)
+        if str(result.resource_release_uid) != str(self.uid) or result.release_kind != "fastapi":
+            raise ApiResolutionError("SDK runtime access returned a different deployment target.")
+        admission = result.runtime_access
+        if admission.can_request:
+            if admission.state != "ready" or result.routing.state != "routable":
+                raise ApiResolutionError("MetaTables received inconsistent runtime admission.")
+            access = result.access
+            if (not isinstance(access, dict) or not isinstance(access.get("rpc_url"), str)
+                    or access.get("mode") != "token" or not access.get("token")):
+                raise ApiResolutionError("MetaTables deployment returned no usable API endpoint.")
+            _validate_url(access["rpc_url"])
+        elif result.routing.active_revision_uid is None:
+            raise ApiNotDeployedError("The MetaTables API has not been deployed in this Environment yet.")
+        elif admission.retry_after_ms is None and (
+            admission.state == "waking" or
+            (admission.state == "unavailable" and result.runtime_presence.phase == "redeploying")
+        ):
+            # Older platforms omit the retry hint during an active rollout (#108).
+            result = copy(result)
+            result.runtime_access = copy(admission)
+            result.runtime_access.retry_after_ms = 2000
+        return result
+
+
+@contextmanager
+def release_errors(timeout):
+    """Translate only pre-dispatch failures. A sent write can have an unknown outcome."""
     from mainsequence.client import (
         ReleaseDeadlineTooShortError,
         ReleaseNotDeployedError,
         ReleaseReadinessTimeoutError,
         ReleaseUnavailableError,
-        release_runtime_cache,
-        request_deadline,
     )
     from mainsequence.client.exceptions import TransportError
-    from mainsequence.client.release_calls import wait_for_release
 
-    uid = str(release.uid)
     deadline = time.monotonic() + timeout
-    state, phase, hint = None, None, None
-
-    def expired():
+    try:
+        yield
+    except (ReleaseDeadlineTooShortError, ReleaseReadinessTimeoutError) as exc:
+        state, phase = exc.runtime_state, exc.runtime_phase
         last = f"{state} ({phase})" if state else "no answer"
         error = ApiStartingError if state == "waking" else ApiReadinessTimeout
-        return error(
+        raise error(
             "MetaTables deployment did not become available before the discovery timeout "
-            f"({timeout:g} s; last state: {last}).", phase=phase, retry_after_ms=hint,
-        )
-
-    def resolve(seconds):
-        nonlocal state, phase, hint
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise expired()
-        result = release.resolve_runtime_access(timeout=min(seconds, remaining))
-        if str(result.resource_release_uid) != uid or result.release_kind != "fastapi":
-            raise ApiResolutionError("SDK runtime access returned a different deployment target.")
-        admission = result.runtime_access
-        state, phase, hint = admission.state, result.runtime_presence.phase, admission.retry_after_ms
-        if admission.can_request:
-            if state != "ready" or result.routing.state != "routable":
-                raise ApiResolutionError("MetaTables received inconsistent runtime admission.")
-            access = result.access
-            if not isinstance(access, dict) or not isinstance(access.get("rpc_url"), str):
-                raise ApiResolutionError("MetaTables deployment returned no usable API endpoint.")
-            _validate_url(access["rpc_url"])
-        elif result.routing.active_revision_uid is None:
-            raise ApiNotDeployedError("The MetaTables API has not been deployed in this Environment yet.")
-        elif hint is None and (state == "waking" or (state == "unavailable" and phase == "redeploying")):
-            # Older platforms omit the retry hint during an active rollout (#108).
-            hint = 2000
-            result = copy(result)
-            result.runtime_access = copy(admission)
-            result.runtime_access.retry_after_ms = hint
-        return result
-
-    # Discovery always verifies a fresh target. Subsequent sends may reuse an
-    # unexpired grant only as long as the SDK has recent evidence of service.
-    grant = release_runtime_cache.warm_access(uid) if endpoint else None
-    if grant is None:
-        with release_runtime_cache.starting(uid, timeout):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise expired()
-            grant = release_runtime_cache.warm_access(uid) if endpoint else None
-            if grant is None:
-                try:
-                    with request_deadline(remaining):
-                        _, grant = wait_for_release(
-                            release, ready_timeout=remaining, cache=release_runtime_cache, resolve=resolve,
-                        )
-                except (ReleaseDeadlineTooShortError, ReleaseReadinessTimeoutError) as exc:
-                    raise expired() from exc
-                except ReleaseNotDeployedError as exc:
-                    raise ApiNotDeployedError("The MetaTables API has not been deployed in this Environment yet.") from exc
-                except ReleaseUnavailableError as exc:
-                    raise ApiResolutionError(
-                        f"MetaTables deployment is unavailable ({phase}): {exc} Check its deployment status."
-                    ) from exc
-                except TransportError as exc:
-                    if time.monotonic() >= deadline:
-                        raise expired() from exc
-                    raise ApiResolutionError("Could not check MetaTables runtime access.") from exc
-    if grant is None:
-        raise ApiResolutionError("The SDK returned no usable access credential for the MetaTables release.")
-    if endpoint and _validate_url(grant.rpc_url) != endpoint.url:
-        release_runtime_cache.invalidate(uid)
-        raise ApiResolutionError("The deployment endpoint changed; reset API discovery before starting a new operation.")
-    if time.monotonic() >= deadline:
-        raise expired()
-    return grant
+            f"({timeout:g} s; last state: {last}).", phase=phase, retry_after_ms=exc.retry_after_ms,
+        ) from exc
+    except ReleaseNotDeployedError as exc:
+        raise ApiNotDeployedError("The MetaTables API has not been deployed in this Environment yet.") from exc
+    except ReleaseUnavailableError as exc:
+        raise ApiResolutionError(
+            f"MetaTables deployment is unavailable ({exc.runtime_phase}): {exc} Check its deployment status."
+        ) from exc
+    except TransportError as exc:
+        if time.monotonic() >= deadline:
+            raise ApiReadinessTimeout("Timed out checking MetaTables runtime access.") from exc
+        raise ApiResolutionError("Could not check MetaTables runtime access.") from exc
 
 
 def _discover(generation: int, environment_uid: str, discovery_timeout: float) -> ApiEndpoint:
-    from mainsequence.client import CodeRepositoryBranch, ResourceRelease
+    from mainsequence.client import CodeRepositoryBranch, request_deadline
 
     deadline = time.monotonic() + discovery_timeout
 
@@ -303,8 +281,13 @@ def _discover(generation: int, environment_uid: str, discovery_timeout: float) -
     if len(matches) != 1:
         raise ApiResolutionError(f"More than one visible FastAPI deployment named {name!r} in Environment {environment_uid!r}; remove duplicate deployments in that Environment.")
     release = matches[0]
-    grant = _release_access(release, timeout=remaining())
-    return ApiEndpoint(_validate_url(grant.rpc_url), str(release.uid), name, generation)
+    # The public endpoint and ORM URL builders need the address once. The SDK
+    # retains the grant so the first request can use it without another lookup.
+    timeout = remaining()
+    with release_errors(timeout), request_deadline(timeout):
+        result = ApiRelease.by_uid(release.uid).wait_for_runtime_access(wait_timeout_seconds=timeout)
+    remaining()
+    return ApiEndpoint(_validate_url(result.access["rpc_url"]), str(release.uid), name, generation)
 
 
 def resolve_api_endpoint() -> ApiEndpoint:
@@ -318,7 +301,6 @@ def resolve_api_endpoint() -> ApiEndpoint:
         explicit = _local_url(explicit)
         selected_key = ("explicit", explicit)
     else:
-        from mainsequence.client import ResourceRelease
         from mainsequence.code_repository_context import resolve_organization_environment_uid
 
         environment_uid = resolve_organization_environment_uid("MetaTables API discovery")
@@ -352,6 +334,15 @@ def resolve_api_endpoint() -> ApiEndpoint:
     if operation is not None:
         operation.endpoint = endpoint
     return endpoint
+
+
+def selected_local_url() -> str | None:
+    """Identify a local transport without triggering hosted discovery."""
+    operation = _operation.get()
+    if operation is not None and operation.endpoint is not None:
+        return operation.endpoint.url if operation.endpoint.release_uid is None else None
+    explicit = os.environ.get("METATABLES_API_URL", "").strip()
+    return _local_url(explicit) if explicit else None
 
 
 def get_api_url() -> str:

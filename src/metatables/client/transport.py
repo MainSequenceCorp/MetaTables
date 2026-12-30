@@ -3,21 +3,24 @@
 import os
 import threading
 import time
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 import requests
+from mainsequence.client import (
+    ReleaseColdStartTimeoutError,
+    ReleaseRequestTimeoutError,
+    request_deadline,
+)
 from urllib3.util import Timeout
 
 from metatables.client.endpoint import (
-    ApiReadinessTimeout,
-    ApiResolutionError,
+    ApiRelease,
     _budget,
-    _release_access,
     discovery_budget,
-    resolve_api_endpoint,
+    release_errors,
+    selected_local_url,
 )
 
 _sessions = threading.local()
@@ -33,98 +36,70 @@ if hasattr(os, "register_at_fork"):
 
 
 class ApiLoaders:
-    @property
-    def auth_headers(self):
-        return self.refresh_headers()
+    """Only explicit local sessions can use the SDK platform credential loader."""
 
-    def refresh_headers(self, force=False, session=None):
-        from mainsequence.client import ResourceRelease, release_runtime_cache
+    def __get__(self, instance, owner):
         from mainsequence.client.utils import loaders
 
-        endpoint = resolve_api_endpoint()
-        target = urlsplit(endpoint.url)
+        local = selected_local_url()
+        if local is None:
+            # ResourceRelease.request authenticates and handles a stale credential once.
+            # Returning None also disables make_request's separate 401 retry.
+            return None
+        target = urlsplit(local)
         if os.environ.get("METATABLES_LOCAL_TOKEN") and target.scheme == "http" and target.hostname == "127.0.0.1":
-            return {}
-        if endpoint.release_uid is None:
-            return loaders.refresh_headers(force=force, session=session)
-        if force:
-            release_runtime_cache.invalidate(endpoint.release_uid)
-        if session is not None:
-            # ReleaseCall authenticates each individual send. Never store a
-            # hosted credential on a session that can outlive the replica.
-            return {}
-        release = ResourceRelease.by_uid(endpoint.release_uid)
-        grant = _release_access(release, timeout=_budget(discovery_budget()), endpoint=endpoint)
-        return {"Authorization": f"Bearer {grant.token}"}
+            return None
+        return loaders
 
 
 api_loaders = ApiLoaders()
 
 
-@contextmanager
-def api_call(endpoint, method, url, seconds):
-    """Prepare a single hosted send. Never replay a business operation here."""
-    if (endpoint is None or endpoint.release_uid is None
-            or not (url == endpoint.url or url.startswith(endpoint.url + "/"))):
-        yield None
-        return
+def _is_hosted(endpoint, url):
+    return (endpoint is not None and endpoint.release_uid is not None
+            and (url == endpoint.url or url.startswith(endpoint.url + "/")))
 
-    from mainsequence.client import ResourceRelease, release_runtime_cache, request_deadline
 
-    release = ResourceRelease.by_uid(endpoint.release_uid)
+def _hosted_request(endpoint, method, url, seconds, **kwargs):
+    """Send every hosted catalog and data request through the SDK."""
     path = url[len(endpoint.url):] or "/"
-    limit = _budget(seconds)
-    deadline = time.monotonic() + limit
-    with request_deadline(limit):
-        _release_access(release, timeout=min(discovery_budget(), limit), endpoint=endpoint)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ApiReadinessTimeout("MetaTables admission deadline elapsed before dispatch.")
-        with release.call(method, path, timeout=remaining, ready_timeout=remaining) as call:
-            if call.url != endpoint.url + path:
-                raise ApiResolutionError("The deployment endpoint changed before dispatch.")
-            yield call
-            if call.status_code in (401, 502, 503, 504):
-                # Refresh evidence on the next attempt, even if the token
-                # remains valid. The transfer policy alone decides on retries.
-                release_runtime_cache.invalidate(endpoint.release_uid)
+    release = ApiRelease.by_uid(endpoint.release_uid)
+    ready = min(discovery_budget(), seconds)
+    with release_errors(ready), request_deadline(seconds):
+        return release.request(
+            method, path, timeout=seconds, ready_timeout=ready,
+            expected_rpc_url=endpoint.url, **kwargs,
+        )
 
 
 class _ReleaseSession(requests.Session):
-    """SDK resource calls and ordinary catalog requests use the same release policy."""
+    """Bridge the SDK ORM's prepared catalog requests to the release transport."""
 
     endpoint = None
 
     def send(self, request, **kwargs):
+        if not _is_hosted(self.endpoint, request.url):
+            return super().send(request, **kwargs)
         timeout = kwargs.get("timeout")
         if isinstance(timeout, Timeout):
-            seconds = timeout.total
+            timeout = timeout.total
         elif isinstance(timeout, tuple):
-            seconds = sum(timeout)
-        else:
-            seconds = timeout
-        with api_call(self.endpoint, request.method, request.url, seconds or discovery_budget()) as call:
-            if call is not None:
-                request.headers.update(call.headers)
-                if isinstance(timeout, Timeout):
-                    kwargs["timeout"] = Timeout(total=call.timeout, connect=timeout.connect_timeout,
-                                                read=timeout.read_timeout)
-                else:
-                    kwargs["timeout"] = call.timeout
-            response = super().send(request, **kwargs)
-            if call is not None:
-                call.record(response)
-            return response
+            timeout = sum(timeout)
+        response = _hosted_request(
+            self.endpoint, request.method, request.url, _budget(timeout or discovery_budget()),
+            headers=dict(request.headers), data=request.body, stream=kwargs.get("stream", False),
+        )
+        return requests.hooks.dispatch_hook("response", request.hooks, response, **kwargs)
 
 
 def release_session(endpoint):
     # Keep release Bearer headers out of the SDK's shared platform session and
     # keep concurrently executing client requests from changing each other's headers.
-    if not hasattr(_sessions, "session"):
+    if getattr(_sessions, "session", None) is None or _sessions.session.endpoint != endpoint:
         session = _ReleaseSession()
+        session.endpoint = endpoint
         session.hooks["response"].append(lambda response, *args, **kwargs: note_runtime_signal(response))
         _sessions.session = session
-    _sessions.session.endpoint = endpoint
     return _sessions.session
 
 
@@ -165,7 +140,8 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
     started = time.monotonic()
     # Retry sleeps and streaming must also finish before the calling service
     # stops waiting, even if the API returns Retry-After on the first attempt.
-    if endpoint is not None and endpoint.release_uid is not None:
+    hosted = _is_hosted(endpoint, url)
+    if hosted:
         limit = _budget(limit)
     deadline = started + remaining_seconds(limit)
     # The deadline a failure reports: a paged read's whole collection when that is what bounds
@@ -174,7 +150,7 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
     window = (started, deadline) if began is None else (began, operation_deadline.get())
     refreshed = False
     failure = None  # the last attempt's client-side error, chained into a deadline error
-    session = _data_session(s)
+    session = None if hosted else _data_session(s)
     attempts = 0
     while True:
         remaining = deadline - time.monotonic()
@@ -182,39 +158,34 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
             if failure is not None:
                 raise TransferDeadlineError(_client_failure_message(failure, url, payload, window)) from failure
             raise TransferDeadlineError("transfer_deadline_exceeded")
-        if loaders is not None:
+        if not hosted and loaders is not None:
             session.headers.update(loaders.refresh_headers(session=session))
         attempts += 1
         request = dict(payload or {})
         # One attempt is one span, open until its body is read (ADR 0033).
         try:
-            with api_call(endpoint, r_type, url, deadline - time.monotonic()) as call:
-                if call is not None:
-                    request["headers"] = {**(request.get("headers") or {}), **call.headers}
-                    remaining = min(call.timeout, deadline - time.monotonic())
-                    if remaining <= 0:
-                        raise ApiReadinessTimeout("MetaTables transfer deadline elapsed before dispatch.")
+            if hosted:
+                response = _hosted_request(endpoint, r_type, url, remaining, stream=True, **request)
+            else:
                 response = session.request(
                     r_type, url, **request, timeout=Timeout(connect=min(5, remaining), read=remaining, total=remaining),
                     stream=True, allow_redirects=False,
                 )
-                if call is not None:
-                    call.record(response)
-                # Bound bytes while receiving, including chunked responses.
-                body = bytearray()
-                with response:
-                    for part in response.iter_content(chunk_size=64 * 1024):
-                        if time.monotonic() >= deadline:
-                            raise requests.Timeout("Data response deadline exceeded")
-                        if len(body) + len(part) > DEFAULT_LIMITS.max_response_bytes:
-                            if not retry_safe:
-                                raise TransferOutcomeUnknown("Response exceeded the transfer budget; confirm the write outcome.",
-                                    operation_id=operation_id, chunk_key=chunk_key)
-                            raise TransferLimitError("transfer_response_too_large")
-                        body.extend(part)
+            # Count decoded bytes as they arrive, including chunked responses.
+            body = bytearray()
+            with response:
+                for part in response.iter_content(chunk_size=64 * 1024):
+                    if time.monotonic() >= deadline:
+                        raise requests.Timeout("Data response deadline exceeded")
+                    if len(body) + len(part) > DEFAULT_LIMITS.max_response_bytes:
+                        if not retry_safe:
+                            raise TransferOutcomeUnknown("Response exceeded the transfer budget; confirm the write outcome.",
+                                operation_id=operation_id, chunk_key=chunk_key)
+                        raise TransferLimitError("transfer_response_too_large")
+                    body.extend(part)
             response._content = bytes(body)
             response._content_consumed = True
-        except requests.RequestException as exc:
+        except (requests.RequestException, ReleaseColdStartTimeoutError, ReleaseRequestTimeoutError) as exc:
             if not retry_safe:
                 raise TransferOutcomeUnknown(
                     "Request outcome is unknown; inspect its receipt before resubmitting.",
@@ -226,7 +197,7 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
         if response is not None:
             failure = None
             note_runtime_signal(response)
-            if response.status_code == 401 and not refreshed and loaders is not None:
+            if not hosted and response.status_code == 401 and not refreshed and loaders is not None:
                 session.headers.update(loaders.refresh_headers(force=True, session=session))
                 refreshed = True
                 continue
@@ -266,7 +237,7 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
 
 
 def _data_session(s):
-    """This thread's session for data requests, carrying only the caller session's state.
+    """This thread's session for local data requests, carrying only the caller session's state.
 
     It is kept so its connections are reused between requests (MetaTables #149). It is a
     plain session: do not copy SDK adapters, they may retry POST, PUT and DELETE internally.
@@ -297,7 +268,7 @@ def _request_label(url, payload):
 
 def _client_failure_message(failure, url, payload, window):
     """What ran out when a request failed on the client and its deadline left no time to retry."""
-    what = "timed out" if isinstance(failure, requests.Timeout) else "failed"
+    what = "timed out" if isinstance(failure, (requests.Timeout, TimeoutError)) else "failed"
     began, deadline = window
     return (f"Request to {_request_label(url, payload)} {what} on the client "
             f"({type(failure).__name__}); {time.monotonic() - began:.1f} s of the "

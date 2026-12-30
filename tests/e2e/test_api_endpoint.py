@@ -272,29 +272,46 @@ def test_operation_is_pinned_but_next_operation_observes_override(platform, monk
     assert endpoint.get_api_url() == "http://127.0.0.1:18473"
 
 
-def test_ready_url_does_not_cache_runtime_state_or_expired_credentials(platform):
+def test_ready_url_does_not_cache_runtime_state_or_expired_credentials(platform, monkeypatch):
     from mainsequence.client import Secret
-
-    from metatables.client.transport import api_loaders
+    from mainsequence.client.utils import make_request
+    from requests import Response
+    from requests.adapters import HTTPAdapter
 
     platform_headers = dict(Secret.build_session().headers)
     target = endpoint.resolve_api_endpoint()
     assert not hasattr(target, "token") and not hasattr(target, "data_source")
-    assert api_loaders.refresh_headers()["Authorization"] == "Bearer release-credential"
-    assert MetaTable.build_session() is not Secret.build_session()
-    platform.access.access["token"] = "renewed-release-credential"
-    assert api_loaders.refresh_headers(force=True)["Authorization"] == "Bearer renewed-release-credential"
+    session = MetaTable.build_session()
+    assert session is not Secret.build_session()
+    sent = []
+
+    def reject(adapter, request, **kwargs):
+        sent.append(request.headers["Authorization"])
+        platform.access.access["token"] = "renewed-release-credential"
+        response = Response()
+        response.status_code, response.url, response.request = 401, request.url, request
+        response._content, response._content_consumed = b"{}", True
+        return response
+
+    monkeypatch.setattr(HTTPAdapter, "send", reject)
+    response = make_request(s=session, loaders=MetaTable.LOADERS, r_type="GET", url=target.url + "/meta-tables/")
+    assert response.status_code == 401
+    assert sent == ["Bearer release-credential", "Bearer renewed-release-credential"]
+    assert "Authorization" not in session.headers
     assert dict(Secret.build_session().headers) == platform_headers
     assert [name for name, _ in platform.calls] == ["lookup", "access", "access"]
 
 
-def test_access_cannot_retarget_existing_endpoint(platform):
-    from metatables.client.transport import api_loaders
+def test_access_cannot_retarget_existing_endpoint(platform, monkeypatch):
+    from mainsequence.client import release_runtime_cache
+    from requests.adapters import HTTPAdapter
 
-    endpoint.resolve_api_endpoint()
+    target = endpoint.resolve_api_endpoint()
+    release_runtime_cache.invalidate(target.release_uid)
+    monkeypatch.setattr(HTTPAdapter, "send", lambda *a, **kw: pytest.fail("Business request sent"))
     platform.access.access["rpc_url"] = "https://another.test/"
     with pytest.raises(endpoint.ApiResolutionError, match="endpoint changed"):
-        api_loaders.refresh_headers(force=True)
+        MetaTable.build_session().get(target.url + "/meta-tables/")
     assert endpoint.get_api_url() == "https://release.test/api"
 
 
@@ -476,7 +493,10 @@ def test_migration_waits_for_a_slow_wake_inside_an_enclosing_scope(platform, mon
 
 def test_ordinary_operations_wait_out_a_cold_start(platform, monkeypatch):
     now = _waking_until(platform, monkeypatch, ready_at=107)
-    assert endpoint.get_api_url() == 'https://release.test/api'
+    sent = _api_answers(monkeypatch, lambda method, path: (200, {"rows": [{"price": 7}]}))
+    prices = MetaTable(uid="prices-uid", management_mode="platform_managed", physical_table_name="prices")
+    assert prices.read_rows(columns=["price"])["rows"] == [{"price": 7}]
+    assert sent == ["POST /api/meta-tables/prices-uid/read/"]
     assert 107 <= now[0] <= 110
 
 
@@ -502,7 +522,7 @@ def test_hosted_read_shares_the_caller_deadline_without_a_preflight(platform, mo
         return answer
 
     monkeypatch.setattr(HTTPAdapter, "send", send)
-    with request_deadline(caller_seconds), request_deadline(8):
+    with request_deadline(caller_seconds):
         if caller_seconds == 2:
             with pytest.raises(ApiStartingError):
                 prices.read_rows(columns=["symbol", "price"], limit=100)
@@ -639,14 +659,17 @@ def test_temporary_evidence_gap_uses_platform_retry_hint(platform, monkeypatch):
 
 
 def test_credential_refresh_honors_the_shorter_outer_budget(platform, monkeypatch):
-    from metatables.client.transport import api_loaders
+    from mainsequence.client import release_runtime_cache
+
     from metatables.migrations.runner import MIGRATION_DISCOVERY_TIMEOUT
 
     with endpoint.api_endpoint_scope(discovery_timeout=30), endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
-        endpoint.get_api_url()
+        target = endpoint.resolve_api_endpoint()
+        release_runtime_cache.invalidate(target.release_uid)
         now = _waking_until(platform, monkeypatch, ready_at=1000)
-        with pytest.raises(endpoint.ApiStartingError, match='30 s'):
-            api_loaders.refresh_headers(force=True)
+        with pytest.raises(endpoint.ApiStartingError, match='30 s') as error:
+            MetaTable.build_session().get(target.url + "/meta-tables/")
+    assert error.value.retry_after_ms == 2000
     assert now[0] < 60
 
 

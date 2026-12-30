@@ -8,10 +8,8 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
         from mainsequence.client import (
             ResourceRelease,
             Secret,
-            release_runtime_cache,
             request_deadline,
         )
-        from mainsequence.client.release_calls import wait_for_release
         from mainsequence.code_repository_context import (
             get_git_source_context,
             validate_git_source_context,
@@ -20,12 +18,13 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             raise ImportError("Independent SDK Git source context is unavailable")
         if not callable(getattr(Secret, "get_by_uid", None)):
             raise ImportError("Platform Secret retrieval is unavailable")
-        if not (callable(getattr(ResourceRelease, "call", None)) and callable(request_deadline)
-                and callable(wait_for_release) and callable(getattr(release_runtime_cache, "warm_access", None))):
-            raise ImportError("SDK release readiness and request deadlines are unavailable")
         import inspect
 
         from mainsequence.client.models_helpers import Job
+        if not (callable(request_deadline) and callable(getattr(ResourceRelease, "wait_for_runtime_access", None))
+                and callable(getattr(ResourceRelease, "request", None))
+                and {"stream", "expected_rpc_url"} <= inspect.signature(ResourceRelease.request).parameters.keys()):
+            raise ImportError("SDK release requests require streaming and endpoint pinning")
         if "cpu_request" not in inspect.signature(Job.run_job).parameters:
             raise ImportError("SDK Job.run_job cannot give one run its own CPU and memory")
         if server:

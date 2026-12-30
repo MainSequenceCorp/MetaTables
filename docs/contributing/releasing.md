@@ -54,8 +54,13 @@ provide ordinary `Secret.get_by_uid`, independent Git source context,
 `mainsequence.server.fastapi.install_request_identity` and `User.get_logged_user`.
 
 The next MetaTables stable release is `0.1.99`; its supported SDK range is
-`mainsequence>=9.0.54,<10`. Development builds use `0.1.99.devN`.
-The repository requires SDK 9.0.54, the first whose
+`mainsequence>=9.0.58.dev133,<10`. Development builds use `0.1.99.devN`.
+SDK 9.0.58.dev133 adds streaming and endpoint pinning to
+`ResourceRelease.request()`. Publish SDK 9.0.58 before the corresponding
+stable MetaTables release and refresh the development pin in the lockfile
+and deployment requirements.
+
+SDK 9.0.54 was the first whose
 `install_request_identity(app)` also answers the platform's deployment health path,
 adds the CORS headers and writes the request log. Until now the platform's FastAPI
 launcher added them around the app; the platform is removing that launcher, and a

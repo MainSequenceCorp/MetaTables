@@ -11,7 +11,9 @@ Call the public `metatables` method that does the work. If the application
 already has a table, call `table.read_rows(...)` directly. Use the same
 pattern for catalog lookups, queries, uploads and updates. Leave hosted URL selection, credentials
 and readiness to the installed client and the Main Sequence SDK. They check
-again after idle periods, even in a long-lived process.
+again after idle periods, even in a long-lived process. The client already
+uses the SDK's `ResourceRelease.request()` for hosted catalog and data calls.
+Existing calls need no wrapper.
 
 Remove application wake loops, health or runtime probes before calls, startup
 pings and scheduled keep-alives. Do not call release discovery yourself, build
@@ -23,30 +25,28 @@ application health checks independent of MetaTables.
 - In a library, preserve the caller's SDK deadline and let typed errors reach
   the caller. A verified incoming SDK deadline applies automatically when the
   service uses Main Sequence request identity middleware.
-- At an API or Job boundary, use `request_deadline(seconds)` for the work that
-  shares one budget. Choose a value that leaves time to answer the caller.
-  An earlier deadline wins. Keep page iteration inside the scope.
+- Only if the service has an additional time limit, set
+  `mainsequence.client.request_deadline(seconds)` once around the whole
+  operation, including page iteration. An earlier deadline wins.
 - Readiness can wait up to five minutes by default. A shorter remaining request
   or transfer budget wins. Use `api_endpoint_scope(discovery_timeout=...)` from
   `metatables` only to cap readiness separately. A database statement timeout
   alone cannot bound the wait for startup.
 
-For example, a FastAPI service already has a `prices` table for this caller.
-Call this synchronous helper from the route. It gives the read up to eight
-seconds of SDK time and reports readiness and transfer timeouts separately.
+If a FastAPI route needs to present distinct errors to its caller, the
+following example maps them at the service boundary. The read itself is
+unchanged.
 
 ```python
 from math import ceil
 
 from fastapi import HTTPException
-from mainsequence.client import request_deadline
 from metatables import ApiReadinessTimeout, MetaTable, TransferDeadlineError
 
 
 def read_prices(prices: MetaTable):
     try:
-        with request_deadline(8):
-            return prices.read_rows(columns=["symbol", "price"], limit=100)
+        return prices.read_rows(columns=["symbol", "price"], limit=100)
     except ApiReadinessTimeout as error:
         headers = {}
         if error.retry_after_ms is not None:

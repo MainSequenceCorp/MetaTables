@@ -72,11 +72,16 @@ wait now asks again whenever the platform's answer carries `retry_after_ms`, ret
 failed ask, and raises `ReleaseNotDeployedError` for a release with no active revision.
 Moving the client onto `ResourceRelease.call` is now possible and is a separate change.
 
+**Amendment 2026-12-30.** SDK ADR 0044 adds streamed responses to
+`ResourceRelease.request()`. This supersedes the manual span and credential
+handling in points 1 and 5. The SDK sends catalog requests and data transfers,
+keeps the span open while the caller reads the response, and passes the
+remaining deadline to the API. MetaTables still checks decoded byte limits.
+
 ## Consequences
 
 - An updater run, a Markets request or an Analyst turn that calls MetaTables now
   continues into the API: the API's gateway and request lines carry the caller's
   `trace_id`, and the caller's logs have one `dependency.call.*` line for each send.
 - The client writes one extra log line for each API call it makes.
-- The client does not yet pass the caller's remaining deadline to the API
-  (`Mainsequence-Request-Timeout-Ms`). That is a separate decision.
+- The SDK supplies `Mainsequence-Request-Timeout-Ms` on each hosted send.

@@ -214,13 +214,15 @@ and credential refresh remain governed by existing SDK behavior.
 
 The release-access response supplies the existing release Bearer credential.
 The SDK release cache keeps it separately from the endpoint and platform session.
-Use `wait_for_release` with a target-validating resolver for admission, then
-`ResourceRelease.call` for one authenticated, traced send. This applies to
-catalog requests and bounded transfers even after a second idle period in the
-same process. Reject a changed URL. A refused token invalidates the kept grant.
-The existing HTTP and transfer policies decide which operations can repeat.
-An unknown write outcome must be reconciled. Local development transports retain
-their existing SDK session behavior.
+Resolve the address once with `wait_for_runtime_access()` for the public URL
+and ORM builders. Use `ResourceRelease.request()` for every hosted catalog and
+data send, including after another idle period. The SDK owns the wait, refresh
+of a rejected cached credential and the caller deadline. Pass `expected_rpc_url`
+so a grant that changes the selected address fails before dispatch. MetaTables
+validates the target and supplies a missing rollout hint for older platforms.
+Data calls use `stream=True` and count bytes as they arrive. Only the transfer
+contract identifies safe read retries. Reconcile an unknown write outcome.
+Local development keeps its existing session and loopback token handling.
 
 The API's `/runtime-context/` response remains fresh under API ADR 0001. Resetting
 local storage, selecting another DataSource or restarting the API can change
