@@ -30,8 +30,11 @@ Read [Architecture and glossary](https://mainsequencecorp.github.io/MetaTables/c
 
 For actual endpoint support, consult [Supported capabilities](https://mainsequencecorp.github.io/MetaTables/reference/capabilities/). Do not
 infer API support from the presence of an inherited client method. Platform
-identity and Git source facts use SDK imports. Table operations use the client's automatic hosted discovery or an explicit
-`METATABLES_API_URL`; the API selects the effective DataSource. See
+identity and Git source facts use SDK imports. Send the actual table operation
+directly. Follow [hosted requests](../metatables-hosted-requests/SKILL.md) for
+automatic wake, caller deadlines and timeout handling. Never probe for readiness
+first. Hosted discovery is automatic. An explicit `METATABLES_API_URL` is only
+for loopback development. The API selects the effective DataSource. See
 [Install and connect](https://mainsequencecorp.github.io/MetaTables/client/installation-and-connection/). Local development runs the same API
 with SQLite behind it; ordinary clients never open local table files. Local
 workspaces use one persistent SQLite database for system and user tables per
@@ -280,9 +283,10 @@ resubmitting; do not assign a fresh key to bypass uncertainty. Administrator
 reconciliation requires verified physical evidence. This workflow uses the Main
 Sequence API and has no Artifact or temporary-URL dependency.
 
-A 429 `transfer_capacity_exceeded` or 503 `database_connections_busy` means the
-API was at capacity and nothing ran. Retry after `Retry-After`, including SQL and
-writes; it is not an uncertain outcome.
+Only an explicit capacity refusal (`transfer_capacity_exceeded` or
+`database_connections_busy`) confirms that capacity blocked execution.
+Respect `Retry-After` and the remaining budget. Never infer that a write is
+safe to repeat from HTTP 503 alone or from `TransferOutcomeUnknown`.
 
 To see where a slow or failed call went, read its `dependency.call.completed` or
 `dependency.call.failed` line in the caller's logs, then search the API release's logs

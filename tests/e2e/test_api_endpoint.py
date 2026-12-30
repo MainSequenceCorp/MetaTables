@@ -480,6 +480,40 @@ def test_ordinary_operations_wait_out_a_cold_start(platform, monkeypatch):
     assert 107 <= now[0] <= 110
 
 
+@pytest.mark.parametrize("caller_seconds", [2, 8])
+def test_hosted_read_shares_the_caller_deadline_without_a_preflight(platform, monkeypatch, caller_seconds):
+    from mainsequence.client import request_deadline
+    from requests import Response
+    from requests.adapters import HTTPAdapter
+
+    from metatables import ApiStartingError
+
+    prices = MetaTable(uid="prices-uid", management_mode="platform_managed", physical_table_name="prices")
+    now, _ = _rolling_out(platform, monkeypatch, until=3, waking_until=3)
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        assert platform.access.runtime_access.can_request
+        sent.append((request.method, request.url))
+        assert 0 < int(request.headers["Mainsequence-Request-Timeout-Ms"]) <= (caller_seconds - now[0]) * 1000
+        answer = Response()
+        answer.status_code, answer.url, answer.request = 200, request.url, request
+        answer._content, answer._content_consumed = b'{"rows":[{"symbol":"A","price":3}]}', True
+        return answer
+
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    with request_deadline(caller_seconds), request_deadline(8):
+        if caller_seconds == 2:
+            with pytest.raises(ApiStartingError):
+                prices.read_rows(columns=["symbol", "price"], limit=100)
+            assert sent == []
+        else:
+            page = prices.read_rows(columns=["symbol", "price"], limit=100)
+            assert page["rows"] == [{"symbol": "A", "price": 3}]
+            assert sent == [("POST", "https://release.test/api/meta-tables/prices-uid/read/")]
+    assert now[0] <= caller_seconds
+
+
 @pytest.mark.parametrize("channel", ["catalog", "transfer"])
 def test_second_wake_with_same_endpoint_and_valid_token(platform, monkeypatch, channel):
     from mainsequence.client import request_deadline

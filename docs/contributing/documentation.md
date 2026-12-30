@@ -54,6 +54,7 @@ belong to their component documentation and project instructions.
 
 | Skill path | Client workflow |
 | --- | --- |
+| `src/metatables/_client_skills/metatables-hosted-requests/SKILL.md` | Hosted client calls, automatic wake, caller deadlines, readiness errors and safe recovery. |
 | `src/metatables/_client_skills/metatables-local-development/SKILL.md` | Local-first application development, runtime/DataSource checks, isolated verification and explicit return to the environment. |
 | `src/metatables/_client_skills/metatables-meta-tables/SKILL.md` | SQLAlchemy contracts, external registration, governed queries and client access operations. |
 | `src/metatables/_client_skills/metatables-migrations/SKILL.md` | Application-owned Alembic providers, offline revisions, shared migration execution, timing diagnostics and recovery for managed application tables. |

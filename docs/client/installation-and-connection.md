@@ -89,8 +89,8 @@ metatables --json copy-metatables-skills --path /path/to/application
 `metatables` does not copy skills.
 
 The destination is `<application>/.agents/skills/metatables/`. It contains the
-local development, table, application migration, table discovery and time-index
-updater skills, copied unchanged from the installed package. They link guides on
+hosted request, local development, table, application migration, table discovery
+and time-index updater skills, copied unchanged from the installed package. They link guides on
 the documentation site and name examples by their installed path,
 `metatables/examples/...`. The installed client version is recorded in
 `PINNED_FROM.txt`. Skills for API implementation or
@@ -105,6 +105,10 @@ Running the command again replaces the whole `metatables` namespace: folders the
 installed client does not ship, including any added there, are removed. Keep the
 application's own skills in another `.agents/skills/` namespace; the copy never
 changes it.
+
+Use `metatables-hosted-requests` when connecting an API, Job or library to
+MetaTables. It includes a [cold start example](#when-a-hosted-api-is-asleep)
+and shows how to report a timeout without polling or replaying writes.
 
 Use `metatables-local-development` to guide application work from local setup
 through verification and an explicit return to the intended environment. It
@@ -173,34 +177,48 @@ cannot replace that proof with an unsigned user UID.
 
 ### When a hosted API is asleep
 
-Ordinary calls automatically wake MetaTables through the Main Sequence SDK.
-The client waits for admission before sending your operation. It checks again
-after an idle period, even if the process already knows the API address.
-Applications using the updated client need no startup probe or keep-alive loop.
+Send the operation you need directly through the Python client. It uses the
+Main Sequence SDK to wake MetaTables and wait before dispatch, including after
+an idle period. Skip startup pings, runtime checks before calls and keep-alive
+loops. A library can simply return the result and let its caller handle errors.
 
-Readiness allows up to five minutes by default. A shorter SDK caller deadline,
-explicit discovery limit or transfer budget takes precedence. For a service with
-an eight-second request budget you can bound the wait explicitly.
+For example, a service with an existing `prices` table can give a read eight
+seconds of SDK time. Choose a budget that leaves time to respond to the caller.
 
 ```python
 from mainsequence.client import request_deadline
-from metatables import ApiStartingError, api_endpoint_scope, get_runtime_context
+from metatables import MetaTable
 
-try:
-    with request_deadline(8), api_endpoint_scope(discovery_timeout=3):
-        context = get_runtime_context(refresh=True)
-except ApiStartingError as error:
-    print(f"MetaTables is starting. Check again in {error.retry_after_ms} ms.")
-    raise
+
+def read_prices(prices: MetaTable):
+    with request_deadline(8):
+        return prices.read_rows(columns=["symbol", "price"], limit=100)
 ```
 
-An API serving a read can translate `ApiStartingError` to HTTP 503 with
-`code=dependency_starting` and `Retry-After` rounded up to whole seconds.
-`ApiReadinessTimeout` also covers an inconclusive availability check.
-Both are `ApiResolutionError` subclasses. Their `dispatched=False` refers only
-to the pending MetaTables call. Earlier steps in a larger operation may have
-completed. A lost write acknowledgement raises `TransferOutcomeUnknown` on
-the data transport. Check its receipt before resubmitting.
+The SDK honors an earlier incoming deadline. Readiness allows up to five
+minutes by default, subject to the remaining request and transfer budgets.
+To limit readiness separately, nest `with api_endpoint_scope(discovery_timeout=3):`
+inside the deadline using `api_endpoint_scope` from `metatables`.
+
+While there is time, let the client follow the platform's retry hints. When
+it stops, handle the exception at your application boundary.
+
+| What the client reports | What to tell the caller |
+| --- | --- |
+| `ApiStartingError` | MetaTables is starting. The platform confirmed a wake (`dependency_starting`). |
+| Other `ApiReadinessTimeout` | The client could not confirm readiness in time (`dependency_checking`). |
+| Other `ApiResolutionError` | Report the deployment or configuration issue. A longer wait may not help. |
+| `TransferDeadlineError` on a read | Report a read timeout. This error alone does not establish a cold start. |
+
+For reads, a service can catch `ApiReadinessTimeout` (which includes
+`ApiStartingError`) and return HTTP 503 with the exception's `code`. If
+`retry_after_ms` is present, round it up to whole seconds for `Retry-After`.
+The copied `metatables-hosted-requests` skill includes a FastAPI example.
+
+Both readiness errors report `dispatched=False` for the pending request only.
+Earlier steps may have completed. Never replay a whole workflow automatically.
+If the data transport raises `TransferOutcomeUnknown`, [reconcile the write](bounded-transfers.md)
+before resubmitting.
 
 ### Local connection
 

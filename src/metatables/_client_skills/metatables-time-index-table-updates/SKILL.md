@@ -20,6 +20,11 @@ For application development and mutation tests, use the
 verify local SQLite before writing, then return to the intended environment after
 verification within the requested scope.
 
+Call the reader or updater directly. Follow [hosted requests](../metatables-hosted-requests/SKILL.md)
+for SDK deadlines and cold starts. Waiting for another producer to finish is
+separate from API readiness. Never poll MetaTables to wake it or restart a
+producer graph on a readiness timeout.
+
 Read [Build an updater](https://mainsequencecorp.github.io/MetaTables/client/build-an-updater/),
 [Time-index tables and updates](https://mainsequencecorp.github.io/MetaTables/concepts/time-index-tables-and-updates/), and the tested
 `metatables/examples/updater.py`. Use [Read existing time-index tables](https://mainsequencecorp.github.io/MetaTables/client/read-existing-time-index-tables/) and
@@ -356,6 +361,7 @@ resubmitting; do not assign a fresh key to bypass uncertainty. Administrator
 reconciliation requires verified physical evidence. This workflow uses the Main
 Sequence API and has no Artifact or temporary-URL dependency.
 
-A 429 `transfer_capacity_exceeded` or 503 `database_connections_busy` means the
-API was at capacity and nothing ran. Retry after `Retry-After`, an upload with the
-same operation UUID; it is not an uncertain outcome.
+For an explicit capacity refusal (`transfer_capacity_exceeded` or
+`database_connections_busy`), respect `Retry-After` and the remaining budget.
+Keep the same upload UUID. A bare HTTP 503 or `TransferOutcomeUnknown` gives
+no guarantee that the chunk was rejected.
