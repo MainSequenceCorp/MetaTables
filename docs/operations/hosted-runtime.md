@@ -185,6 +185,11 @@ namespaces that still have no owning branch, under `namespace_owners`, read the 
 as the deployment without recording anything. Caller SQL keeps running.
 A failed check fails the Job run, changes nothing, and is recorded with its error code.
 
+The check also asks the platform about every stored caller. It forgets those whose User is
+inactive, such as a deleted Job's, and drops the database roles they leave. The record
+lists them under `callers` and `retired_roles`
+([ADR 0023](../adr/api/0023-daily-security-check.md#deleted-callers-and-unused-roles)).
+
 Run it from the Admin with **Run security check now**:
 
 - after deploying a release whose notes list access rule changes;

@@ -145,8 +145,7 @@ def _refresh_one(session, backend, identity, uid, keys):
         return None  # The table changed after the write; that change owns its statistics.
     if not specialization.index_stats:
         return None  # Nothing stored can be stale; the first chunk insert builds them.
-    policy = session.get(SQLTablePolicy, uid)
-    if policy is None or (policy.schema_name or "main", policy.table_name) not in identity.readable:
+    if not backend.access.may_read(session, identity, uid):
         # Only a foreign key's action can write a table its caller cannot read.
         return NOT_READABLE
     dimensions = tuple(specialization.index_names[1:])
