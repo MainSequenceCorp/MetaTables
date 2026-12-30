@@ -12,12 +12,13 @@ from hashlib import sha256
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
 from metatables.api.backend.persistence.models import (
     DataSource,
+    GrantAudit,
     MetaTable,
     MetaTableGrant,
     MetaTableNamespace,
@@ -37,11 +38,14 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ExecutionIdentity:
+    """``readable`` and ``writable`` are the caller's tables where MetaTables itself needs
+    them. They are None on PostgreSQL, whose roles alone enforce access (#203)."""
+
     user_uid: object
     role: str
     password: str | None = field(repr=False)
-    readable: frozenset[tuple[str, str]]
-    writable: frozenset[tuple[str, str]]
+    readable: frozenset[tuple[str, str]] | None
+    writable: frozenset[tuple[str, str]] | None
 
 
 @dataclass(frozen=True)
@@ -104,12 +108,33 @@ def manifest_changes(previous, desired):
     )
 
 
+def granted_tables(manifest, role):
+    """The (schema, table) pairs ``role`` may read and may write by an applied manifest."""
+    reachable = {role}
+    while True:
+        expanded = reachable | {
+            parent for member, parent in manifest.get("memberships", ()) if member in reachable
+        }
+        if expanded == reachable:
+            break
+        reachable = expanded
+    held = [row for row in manifest.get("privileges", ()) if row[0] in reachable]
+    return (frozenset((schema, table) for _, schema, table, _ in held),
+            frozenset((schema, table) for _, schema, table, write in held if write))
+
+
+def retired_roles(previous, desired):
+    """Roles the plan no longer has. They hold nothing, and stay in the database until the
+    daily check drops them (#204)."""
+    return sorted((set(previous.get("roles", {})) | set(previous.get("retired_roles", ())))
+                  - set(desired["roles"]))
+
+
 class SecurityStateRow(NamedTuple):
     """The security state as ``guard_shared`` read it: compared, never changed."""
 
     ready: bool
     pending: bool
-    manifest: dict
 
 
 class PrincipalRow(NamedTuple):
@@ -127,6 +152,8 @@ class DatabaseAccess:
     # A catalog change applies only what it changed; the full sweep stays for
     # the first setup and the daily security check (ADRs 0007 and 0023).
     incremental = False
+    # Whether callers have roles in the database; SQLite has none.
+    database_roles = True
 
     def __init__(self, backend):
         self.backend = backend
@@ -369,9 +396,9 @@ class DatabaseAccess:
             )
         }
 
-        def role(kind, uid, write=False, login=None):
+        def role(kind, uid, write=False):
             name = self.role(kind, uid, write)
-            roles[name] = dict(login=str(login) if login else None, write=write)
+            roles[name] = dict(login=None, write=write)
             return name
 
         def privilege(name, table, write):
@@ -420,19 +447,34 @@ class DatabaseAccess:
                         write and grant.allows("tables.update_data"),
                     )
         for principal in session.scalars(select(SQLPrincipal)):
-            for write in (False, True):
-                login = role("login", principal.user_uid, write, login=principal.user_uid)
-                memberships.add((login, role("user", principal.user_uid, write)))
-                # A login with a branch is a workload's: its Teams give it no role (#182),
-                # including Teams stored before it was last admitted.
-                for team in principal.teams if principal.branch_uid is None else ():
-                    memberships.add((login, role("team", team, write)))
-                if principal.branch_uid is not None:
-                    # A workload's login is a member of its branch's role (ADR 0029).
-                    memberships.add((login, role("branch", principal.branch_uid, write)))
-                if principal.is_admin:
-                    memberships.add((login, role("admins", ADMINS, write)))
+            caller_roles, caller_memberships = self.caller_plan(principal)
+            roles.update(caller_roles)
+            memberships |= caller_memberships
         return dict(roles=roles, memberships=sorted(memberships), privileges=sorted(privileges))
+
+    def caller_plan(self, principal):
+        """One stored caller's part of the plan: its logins, the roles they are members of,
+        and those memberships. What the other roles may read is not the caller's."""
+        roles, memberships = {}, set()
+
+        def role(kind, uid, write, login=None):
+            name = self.role(kind, uid, write)
+            roles[name] = dict(login=str(login) if login else None, write=write)
+            return name
+
+        for write in (False, True):
+            login = role("login", principal.user_uid, write, login=principal.user_uid)
+            memberships.add((login, role("user", principal.user_uid, write)))
+            # A login with a branch is a workload's: its Teams give it no role (#182),
+            # including Teams stored before it was last admitted.
+            for team in principal.teams if principal.branch_uid is None else ():
+                memberships.add((login, role("team", team, write)))
+            if principal.branch_uid is not None:
+                # A workload's login is a member of its branch's role (ADR 0029).
+                memberships.add((login, role("branch", principal.branch_uid, write)))
+            if principal.is_admin:
+                memberships.add((login, role("admins", ADMINS, write)))
+        return roles, memberships
 
     def reconcile(self, session, *, inspect_objects=False, tables=None, full=None):
         """Mirror the catalog into database grants.
@@ -456,7 +498,57 @@ class DatabaseAccess:
         desired = self.plan(session)
         full = inspect_objects if full is None else full
         self.apply(session, desired, state.manifest, full=full)
+        if self.database_roles and (retired := retired_roles(state.manifest or {}, desired)):
+            desired["retired_roles"] = retired
         self.save_manifest(session, state, desired)
+
+    def forget_callers(self, session, user_uids):
+        """Delete stored callers in this transaction; the full check that follows in it
+        takes everything their roles hold, and restores them if it fails (#204).
+
+        A caller that comes back is stored and given its roles again, like a new one.
+        """
+        for start in range(0, len(user_uids), 500):
+            session.execute(delete(SQLPrincipal).where(SQLPrincipal.user_uid.in_(user_uids[start:start + 500])))
+
+    def past_roles(self, session):
+        """Role names of everyone and every namespace the grant history names.
+
+        They are computed, never found by their prefix: another runtime on the same
+        database server names its roles the same way.
+        """
+        named = {("namespace" if kind == "ns" else kind, uid) for kind, uid in session.execute(
+            select(GrantAudit.principal_kind, GrantAudit.principal_uid).distinct())}
+        named |= {("namespace", uid) for uid in session.scalars(
+            select(GrantAudit.target_uid).where(GrantAudit.target_kind == "namespace").distinct())}
+        return {self.role(kind, uid, write) for kind, uid in named for write in (False, True)}
+
+    def drop_retired_roles(self, session):
+        """Drop the roles that left the plan; returns those dropped and those still needed.
+
+        A role some object still depends on is kept, and tried again by the next check.
+        """
+        if not self.database_roles:
+            return [], []
+        self.backend.catalog.lock(session)
+        state = session.get(SQLSecurityState, 1, populate_existing=True)
+        if state is None or state.pending:
+            session.rollback()
+            return [], []
+        manifest = state.manifest or {}
+        planned = set(manifest.get("roles", {})) | set(self.plan(session)["roles"])
+        retired = (set(manifest.get("retired_roles", ())) | self.past_roles(session)) - planned
+        dropped, kept = self.drop_roles(session.connection(), sorted(retired)) if retired else ([], [])
+        if kept != manifest.get("retired_roles", []):
+            state.manifest = {key: value for key, value in manifest.items() if key != "retired_roles"} | (
+                {"retired_roles": kept} if kept else {})
+        session.commit()
+        return dropped, kept
+
+    def drop_roles(self, connection, names):
+        """Drop those of the named roles that exist and nothing depends on; returns the
+        names dropped and the names kept, both sorted."""
+        raise NotImplementedError
 
     def save_manifest(self, session, state, desired):
         """Persist the complete backend manifest once, only if it changed."""
@@ -477,13 +569,32 @@ class DatabaseAccess:
     def apply(self, session, desired, previous, *, full=True):
         raise NotImplementedError
 
+    def security_state(self, session):
+        """The security state an admission reads and may change."""
+        return session.get(SQLSecurityState, 1)
+
+    def admitted_tables(self, state, role):
+        """The tables ``role`` may read and may write, for an ``ExecutionIdentity``."""
+        return granted_tables(state.manifest, role)
+
+    def may_read(self, session, identity, table_uid):
+        """Whether an admitted caller may read a registered table."""
+        policy = session.get(SQLTablePolicy, table_uid)
+        return policy is not None and (policy.schema_name or "main", policy.table_name) in identity.readable
+
+    def reconcile_caller(self, session, state, principal):
+        """Apply one caller's stored facts, just added or changed, under the catalog lock."""
+        state.pending = True
+        session.flush()
+        self.reconcile(session)
+
     def admit(self, session, actor, *, write, reconcile=True, rows=None):
         """``rows`` are the state and principal ``guard_shared`` already read for an
         admission that only compares (``reconcile=False``)."""
         if not actor.user_active:
             raise SQLExecutionError(code="sql_caller_inactive")
         require_data_source_access(self.source, access='write' if write else 'read')
-        state = session.get(SQLSecurityState, 1) if rows is None else rows[0]
+        state = self.security_state(session) if rows is None else rows[0]
         if state is None or not state.ready:
             raise SQLExecutionError(code="sql_security_not_initialized")
         principal = session.get(SQLPrincipal, actor.user_uid) if rows is None else rows[1]
@@ -520,41 +631,23 @@ class DatabaseAccess:
 
         if not reconcile and (state.pending or principal is None or stale(principal)):
             raise SQLExecutionError(code="sql_admission_refresh_required")
+        changed = principal is None or stale(principal)
         if principal is None:
             principal = SQLPrincipal(
                 user_uid=actor.user_uid, teams=teams, is_admin=admin, credential_revision=revision,
                 branch_uid=branch,
             )
             session.add(principal)
-            state.pending = True
-        elif stale(principal):
+        elif changed:
             principal.teams, principal.is_admin, principal.credential_revision = teams, admin, revision
             principal.branch_uid = branch or principal.branch_uid
-            state.pending = True
-        session.flush()
-        if state.pending:
+        if changed or state.pending:
             session.info["sql_admission_uncommitted"] = True
+        if changed:
+            self.reconcile_caller(session, state, principal)
+        elif state.pending:
             self.reconcile(session)
-        desired = state.manifest
-        reachable = {role}
-        while True:
-            expanded = reachable | {
-                parent for member, parent in desired.get("memberships", ()) if member in reachable
-            }
-            if expanded == reachable:
-                break
-            reachable = expanded
-        readable = frozenset(
-            (schema, table)
-            for name, schema, table, _ in desired.get("privileges", ())
-            if name in reachable
-        )
-        writable = frozenset(
-            (schema, table)
-            for name, schema, table, allowed in desired.get("privileges", ())
-            if name in reachable and allowed
-        )
-        return ExecutionIdentity(actor.user_uid, role, password, readable, writable)
+        return ExecutionIdentity(actor.user_uid, role, password, *self.admitted_tables(state, role))
 
     def admit_relation_read(self, session, actor, table, *, external):
         from metatables.api.backend.persistence.grants import GrantRepository

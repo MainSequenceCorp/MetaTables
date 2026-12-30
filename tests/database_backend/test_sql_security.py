@@ -1,5 +1,6 @@
 """Database-enforced access: identical caller scenarios on every real engine."""
 
+import json
 import os
 import socket
 import threading
@@ -11,12 +12,18 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from metatables.api.backend.backends.access import install_session_security
+from metatables.api.backend.backends.access import granted_tables, install_session_security
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.database import upgrade_catalog
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.models import MetaTable, MetaTableNamespace, Namespace
+from metatables.api.backend.persistence.models import (
+    MetaTable,
+    MetaTableNamespace,
+    Namespace,
+    SQLPrincipal,
+    SQLSecurityState,
+)
 
 
 @pytest.fixture
@@ -371,7 +378,8 @@ def test_tables_referencing_a_table_never_change_who_may_write_it(engine, backen
                 session, TrustedActorFacts(user, True, frozenset(teams)), write=True
             )
             session.commit()
-        return {table for _, table in identity.writable}
+            manifest = session.get(SQLSecurityState, 1).manifest
+        return {table for _, table in granted_tables(manifest, identity.role)[1]}
 
     # Neither caller can access the unregistered referencing tables.
     assert writable(secured.writer) == {"allowed"}
@@ -666,6 +674,138 @@ def test_database_access_follows_namespace_membership(engine, backend, secured):
     with pytest.raises(SQLExecutionError):
         read(subset_team)
     read(secured.team)
+
+
+def test_admitted_callers_are_stored_as_the_whole_plan_would_store_them(engine, backend, secured):
+    """PostgreSQL stores one caller's part of the manifest in place (#203)."""
+    for teams in ([], [secured.team], [uuid4()], []):
+        with Session(engine) as session:
+            backend.access.admit_committed(
+                session, TrustedActorFacts(secured.outsider, True, frozenset(teams)), write=False)
+            backend.access.admit_committed(
+                session, TrustedActorFacts(uuid4(), True, frozenset(teams), is_admin=not teams), write=True)
+            session.commit()
+        with Session(engine) as session:
+            planned = json.loads(json.dumps(backend.access.plan(session)))
+            manifest = session.get(SQLSecurityState, 1).manifest
+        assert manifest["memberships"] == planned["memberships"]
+        assert manifest["privileges"] == planned["privileges"]
+        assert planned["roles"].items() <= manifest["roles"].items()
+
+
+def test_the_api_knows_whether_an_admitted_caller_may_read_a_table(engine, backend, secured):
+    with Session(engine) as session:
+        for user, teams, readable in ((secured.reader, [], True), (secured.writer, [], True),
+                                      (secured.outsider, [], False), (secured.outsider, [secured.team], True)):
+            identity = backend.access.admit_committed(
+                session, TrustedActorFacts(user, True, frozenset(teams)), write=False)
+            assert backend.access.may_read(session, identity, secured.table_uid) is readable
+            assert backend.access.may_read(session, identity, uuid4()) is False
+            session.commit()
+
+
+def test_a_deleted_caller_loses_its_database_roles_and_may_come_back(engine, source, backend, secured):
+    """The hosted check forgets a deleted caller and drops its logins and user roles (#204)."""
+    from metatables.api.backend.backends import connection_pool
+    from metatables.api.backend.operations.security_check import run_security_check
+
+    def check(*deleted):
+        connection_pool.close_all()
+        with Session(engine) as session:
+            return run_security_check(session, backend.access, trigger="schedule",
+                                      caller_deleted=lambda uid: uid in deleted)
+
+    def read():
+        return secured.execute("SELECT COUNT(*) AS count FROM allowed", user=secured.outsider, teams=[secured.team])
+
+    assert read()["rows"] == [{"count": 2}]
+    secured.execute("SELECT * FROM allowed")
+    check()
+    record = check(secured.outsider)
+    assert record["callers"]["forgotten"] == [str(secured.outsider)]
+    dropped = 0 if source.class_type == "sqlite" else 4
+    assert record["retired_roles"] == {"dropped": dropped, "kept": []}
+    with Session(engine) as session:
+        assert session.get(SQLPrincipal, secured.outsider) is None
+        assert not session.get(SQLSecurityState, 1).manifest.get("retired_roles")
+    assert check()["retired_roles"] == {"dropped": 0, "kept": []}
+    # The caller comes back with the access its Team has, and nobody else lost any.
+    assert read()["rows"] == [{"count": 2}]
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+
+
+def test_a_role_that_something_still_depends_on_is_kept(engine, engine_kind, backend, secured):
+    """Dropping it would break what names it; the next checks still pass and try again (#204)."""
+    from metatables.api.backend.backends import connection_pool
+    from metatables.api.backend.operations.security_check import run_security_check
+
+    if engine_kind == "sqlite":
+        return  # SQLite has no roles.
+
+    def check(*deleted):
+        connection_pool.close_all()
+        with Session(engine) as session:
+            return run_security_check(session, backend.access, trigger="schedule",
+                                      caller_deleted=lambda uid: uid in deleted)["retired_roles"]
+
+    def admit(user):
+        with Session(engine) as session:
+            backend.access.admit_committed(session, TrustedActorFacts(user, True, frozenset()), write=False)
+
+    admit(secured.outsider)
+    role = backend.access.role("login" if engine.dialect.name == "postgresql" else "user", secured.outsider)
+    create, drop, database = {
+        "mysql": (f"CREATE DEFINER=`{role}`@`%%` VIEW needs_role AS SELECT 1 AS one", "DROP VIEW needs_role", None),
+        "mssql": (f"CREATE USER needs_role WITHOUT LOGIN; ALTER ROLE [{role}] ADD MEMBER needs_role",
+                  f"ALTER ROLE [{role}] DROP MEMBER needs_role; DROP USER needs_role", None),
+        # The check itself refuses a role that owns something in the catalog's database.
+    }.get(engine_kind, (f'CREATE SCHEMA needs_role AUTHORIZATION "{role}"', "DROP SCHEMA needs_role", "metatables_test"))
+    elsewhere = sa.create_engine(engine.url.set(database=database or engine.url.database))
+    try:
+        with elsewhere.begin() as connection:
+            connection.exec_driver_sql(create)
+        try:
+            assert check(secured.outsider) == {"dropped": 3, "kept": [role]}
+            admit(uuid4())
+            assert check() == {"dropped": 0, "kept": [role]}
+            assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
+        finally:
+            with elsewhere.begin() as connection:
+                connection.exec_driver_sql(drop)
+    finally:
+        elsewhere.dispose()
+    assert check() == {"dropped": 1, "kept": []}
+
+
+def test_a_login_that_is_still_connected_stops_no_other_drop(engine, engine_kind, backend, secured):
+    """SQL Server refuses to drop a connected login; the others are dropped all the same (#204)."""
+    from metatables.api.backend.backends import connection_pool
+    from metatables.api.backend.operations.security_check import run_security_check
+
+    if engine_kind == "sqlite":
+        return  # SQLite has no roles.
+
+    def check(*deleted):
+        connection_pool.close_all()
+        with Session(engine) as session:
+            return run_security_check(session, backend.access, trigger="schedule",
+                                      caller_deleted=lambda uid: uid in deleted)["retired_roles"]
+
+    with Session(engine) as session:
+        # Its Team's grant is what lets a MySQL login open the database.
+        backend.access.admit_committed(
+            session, TrustedActorFacts(secured.outsider, True, frozenset([secured.team])), write=False)
+    login = backend.access.role("login", secured.outsider)
+    connected = sa.create_engine(engine.url.set(username=login, password=backend.access.password(login)),
+                                 poolclass=sa.pool.NullPool)
+    kept = [login] if engine_kind == "mssql" else []
+    try:
+        with connected.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+            assert check(secured.outsider) == {"dropped": 4 - len(kept), "kept": kept}
+    finally:
+        connected.dispose()
+    assert check() == {"dropped": len(kept), "kept": []}
 
 
 class CountingRelay:

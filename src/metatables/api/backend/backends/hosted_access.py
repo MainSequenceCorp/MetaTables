@@ -1,14 +1,27 @@
 """MySQL and SQL Server native permissions behind the same access facet."""
 
+import logging
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from metatables.api.backend.backends.access import DatabaseAccess, referential_action
+from metatables.api.backend.backends.access import (
+    DatabaseAccess,
+    referential_action,
+    retired_roles,
+)
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
+
+logger = logging.getLogger(__name__)
+
+
+# Every kind of MySQL object that runs as the account it names.
+MYSQL_DEFINERS = " UNION ALL ".join(
+    f"SELECT DEFINER FROM information_schema.{name}" for name in ("VIEWS", "ROUTINES", "TRIGGERS", "EVENTS"))
 
 
 def mysql_identifier(value):
@@ -142,10 +155,7 @@ class MySQLAccess(HostedAccess):
             self.refresh_policies(session)
         desired = self.plan(session)
         previous = state.manifest
-        desired["retired_roles"] = sorted(
-            (set(previous.get("roles", {})) | set(previous.get("retired_roles", ())))
-            - set(desired["roles"])
-        )
+        desired["retired_roles"] = retired_roles(previous, desired)
         state.manifest, state.pending = desired, True
         session.info["sql_deferred_access"] = self
         session.flush()
@@ -192,6 +202,14 @@ class MySQLAccess(HostedAccess):
                                 f"CREATE ROLE IF NOT EXISTS {account}",
                                 execution_options={"no_parameters": True},
                             )
+                    for name in desired.get("retired_roles", ()):
+                        # REVOKE fails on an account that is gone, which would keep admission
+                        # closed. One the check dropped but could not record is empty again
+                        # here, and the next check drops it.
+                        connection.exec_driver_sql(
+                            f"CREATE ROLE IF NOT EXISTS {q(name)}@'%'",
+                            execution_options={"no_parameters": True},
+                        )
                     for name in set(roles) | set(desired.get("retired_roles", ())):
                         account = f"{q(name)}@'%'"
                         connection.exec_driver_sql(
@@ -228,6 +246,34 @@ class MySQLAccess(HostedAccess):
                             )
             finally:
                 engine.dispose()
+
+    def drop_roles(self, connection, names):
+        # DROP USER commits implicitly, so it runs apart from the catalog's transaction, as
+        # grants do. MySQL refuses to drop the definer of a view, trigger, routine or event,
+        # but only warns a login that may leave one without its definer: look for them first.
+        q, dropped, kept = mysql_identifier, [], []
+        with ExitStack() as resources:
+            engine = self.backend.catalog.open_engine(self.source, resources)
+            try:
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as admin:
+                    definers = set(admin.exec_driver_sql(MYSQL_DEFINERS).scalars())
+                    for name in names:
+                        if f"{name}@%" in definers:
+                            kept.append(name)
+                            continue
+                        try:
+                            admin.exec_driver_sql(f"DROP USER IF EXISTS {q(name)}@'%'",
+                                                  execution_options={"no_parameters": True})
+                            # An account that was not there leaves note 3162; listing accounts
+                            # would need a privilege this login may lack.
+                            if all(code != 3162 for _, code, _ in admin.exec_driver_sql("SHOW WARNINGS").all()):
+                                dropped.append(name)
+                        except DBAPIError:
+                            logger.warning("Role %s could not be dropped", name, exc_info=True)
+                            kept.append(name)
+            finally:
+                engine.dispose()
+        return dropped, kept
 
     def configure(self, raw, *, write, timeout):
         with raw.cursor() as cursor:
@@ -380,6 +426,40 @@ class MSSQLAccess(HostedAccess):
             connection.exec_driver_sql(
                 f"GRANT {permissions} ON OBJECT::{q(schema)}.{q(table)} TO {q(name)}"
             )
+
+    def drop_roles(self, connection, names):
+        q, dropped, kept = ms_identifier, [], []
+        existing = {}
+        for name, kind in connection.exec_driver_sql(
+            "SELECT name, type FROM sys.database_principals WHERE name LIKE 'mt[_]%' "
+            "UNION ALL SELECT name, 'L' FROM sys.server_principals WHERE type='S' AND name LIKE 'mt[_]%'"
+        ):
+            existing.setdefault(name, set()).add(kind.strip())
+        for name in names:
+            if name not in existing:
+                continue
+            needed = connection.execute(
+                text(
+                    "SELECT 1 FROM sys.schemas WHERE principal_id=DATABASE_PRINCIPAL_ID(:name) UNION ALL SELECT 1 FROM sys.objects WHERE principal_id=DATABASE_PRINCIPAL_ID(:name) UNION ALL SELECT 1 FROM sys.database_principals WHERE owning_principal_id=DATABASE_PRINCIPAL_ID(:name) UNION ALL SELECT 1 FROM sys.database_role_members WHERE role_principal_id=DATABASE_PRINCIPAL_ID(:name)"
+                ),
+                {"name": name},
+            ).first()
+            if needed:
+                kept.append(name)
+                continue
+            try:
+                # SQL Server refuses to drop a login that is still connected. That one keeps
+                # its user too, and the others are dropped all the same.
+                with connection.begin_nested():
+                    for kind, statement in (("R", "ROLE"), ("S", "USER"), ("L", "LOGIN")):
+                        if kind in existing[name]:
+                            connection.exec_driver_sql(f"DROP {statement} {q(name)}")
+            except DBAPIError:
+                logger.warning("Role %s could not be dropped", name, exc_info=True)
+                kept.append(name)
+            else:
+                dropped.append(name)
+        return dropped, kept
 
     def configure(self, raw, *, write, timeout):
         raw.driver_connection.timeout = max(1, (timeout + 999) // 1000)

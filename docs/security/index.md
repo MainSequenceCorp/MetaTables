@@ -197,6 +197,9 @@ Queries keep running during a check, and a failed check changes nothing. The pag
 shows the last check: what started it, when, and whether it passed, repaired
 something or failed with an error code.
 
+A hosted check also forgets callers whose platform User is inactive and drops their
+database roles ([ADR 0023](../adr/api/0023-daily-security-check.md#deleted-callers-and-unused-roles)).
+
 Grants changed outside MetaTables are repaired within a day. A release that changes
 how MetaTables computes access reaches the database at the next check; its release
 notes say to run the check after deploying.

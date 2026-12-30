@@ -1,5 +1,21 @@
 # ADR 0007: Enforce table grants in the database
 
+> Amendment (2026-12-30, [MetaTables #203](https://github.com/MainSequenceCorp/MetaTables/issues/203)):
+> on PostgreSQL and TimescaleDB, an admission no longer reads the applied manifest, which
+> names every role and table of the runtime. The database's roles enforce access, so the
+> API does not compute the caller's tables. Where it needs one answer, whether a caller may
+> read a table whose time-index statistics it is about to rebuild, it asks the database
+> (`has_table_privilege`) in the statement that read the table's policy before.
+>
+> A caller that is new, or whose Teams, branch or admin role changed, gets only its own part
+> of the plan: its login roles, the roles they are members of and those memberships. The
+> API reads that part of the manifest, applies the difference as any catalog change is
+> applied, and replaces it where it is stored. It plans, inspects and compares nothing
+> else, so the work no longer grows with the tables, grants or callers of the runtime. The
+> database still rewrites the stored manifest when a caller's roles change. A pending
+> change, or a manifest no full check has written, still takes the whole plan, and the
+> daily check still compares everything. MySQL, SQL Server and SQLite are unchanged.
+
 > Amendment (2026-11-12, [MetaTables #105](https://github.com/MainSequenceCorp/MetaTables/issues/105)):
 > SQLite follows the 2026-10-03 rule too. A write needs only the written table's
 > grants; SQLite's reads and writes to enforce foreign keys, at any depth, need no
