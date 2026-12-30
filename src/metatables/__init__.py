@@ -13,6 +13,8 @@ _LAZY_IMPORTS = {
     "api_endpoint_scope": (".client.endpoint", "api_endpoint_scope"),
     "resolve_api_endpoint": (".client.endpoint", "resolve_api_endpoint"),
     "ApiResolutionError": (".client.endpoint", "ApiResolutionError"),
+    "ApiReadinessTimeout": (".client.endpoint", "ApiReadinessTimeout"),
+    "ApiStartingError": (".client.endpoint", "ApiStartingError"),
     "reset_api_endpoint": (".client.endpoint", "reset_api_endpoint"),
     "RuntimeContext": (".contracts.runtime", "RuntimeContext"),
     "get_runtime_context": (".client.runtime_context", "get_runtime_context"),

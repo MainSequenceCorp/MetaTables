@@ -150,9 +150,12 @@ the active revision keeps serving
 ([MetaTables#108](https://github.com/MainSequenceCorp/MetaTables/issues/108)).
 Discovery therefore waits on an `unavailable` answer whose runtime presence is
 `redeploying` as it waits on `waking`, within the same budget.
-Any other `unavailable` answer, including presence `failed`, fails at once; a
-release with no active revision is not deployed. The budget is 30 s, or 300 s
-for application migrations, so a rollout that outlasts it still fails the call.
+The SDK also honors a retry hint while the platform gathers runtime evidence.
+An unavailable deployment without a retry hint outside a rollout fails immediately.
+A release with no active revision is not deployed. Readiness defaults to 300 s
+and respects shorter caller and operation deadlines. Only a confirmed wake
+raises `ApiStartingError` on timeout. A timeout without that evidence raises
+`ApiReadinessTimeout`. Both retain the `ApiResolutionError` contract.
 
 ### 3. Cache the endpoint once per process
 
@@ -210,12 +213,14 @@ decisions, permission facts or the API's effective DataSource with it. SDK sessi
 and credential refresh remain governed by existing SDK behavior.
 
 The release-access response supplies the existing release Bearer credential.
-Keep it in a separate, memory-only SDK `SessionJWTAuthProvider`, outside the
-endpoint cache and shared platform session. The SDK request helper retries a
-401 once: reacquire access for the same release UID and reject a changed URL
-instead of retargeting the request. This does not repeat name discovery or add an
-authentication contract. Local development transports retain their existing
-SDK session behavior.
+The SDK release cache keeps it separately from the endpoint and platform session.
+Use `wait_for_release` with a target-validating resolver for admission, then
+`ResourceRelease.call` for one authenticated, traced send. This applies to
+catalog requests and bounded transfers even after a second idle period in the
+same process. Reject a changed URL. A refused token invalidates the kept grant.
+The existing HTTP and transfer policies decide which operations can repeat.
+An unknown write outcome must be reconciled. Local development transports retain
+their existing SDK session behavior.
 
 The API's `/runtime-context/` response remains fresh under API ADR 0001. Resetting
 local storage, selecting another DataSource or restarting the API can change

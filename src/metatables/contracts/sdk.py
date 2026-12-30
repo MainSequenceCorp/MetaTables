@@ -5,7 +5,13 @@ from importlib.metadata import version
 
 def require_sdk_capabilities(*, server: bool = False) -> None:
     try:
-        from mainsequence.client import Secret
+        from mainsequence.client import (
+            ResourceRelease,
+            Secret,
+            release_runtime_cache,
+            request_deadline,
+        )
+        from mainsequence.client.release_calls import wait_for_release
         from mainsequence.code_repository_context import (
             get_git_source_context,
             validate_git_source_context,
@@ -14,6 +20,9 @@ def require_sdk_capabilities(*, server: bool = False) -> None:
             raise ImportError("Independent SDK Git source context is unavailable")
         if not callable(getattr(Secret, "get_by_uid", None)):
             raise ImportError("Platform Secret retrieval is unavailable")
+        if not (callable(getattr(ResourceRelease, "call", None)) and callable(request_deadline)
+                and callable(wait_for_release) and callable(getattr(release_runtime_cache, "warm_access", None))):
+            raise ImportError("SDK release readiness and request deadlines are unavailable")
         import inspect
 
         from mainsequence.client.models_helpers import Job

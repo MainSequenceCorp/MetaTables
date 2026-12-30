@@ -171,6 +171,39 @@ retain the existing SDK session behavior. The
 platform ingress supplies the caller proof consumed by the API. Direct callers
 cannot replace that proof with an unsigned user UID.
 
+### When a hosted API is asleep
+
+Ordinary calls automatically wake MetaTables through the Main Sequence SDK.
+The client waits for admission before sending your operation. It checks again
+after an idle period, even if the process already knows the API address.
+Applications using the updated client need no startup probe or keep-alive loop.
+
+Readiness allows up to five minutes by default. A shorter SDK caller deadline,
+explicit discovery limit or transfer budget takes precedence. For a service with
+an eight-second request budget you can bound the wait explicitly.
+
+```python
+from mainsequence.client import request_deadline
+from metatables import ApiStartingError, api_endpoint_scope, get_runtime_context
+
+try:
+    with request_deadline(8), api_endpoint_scope(discovery_timeout=3):
+        context = get_runtime_context(refresh=True)
+except ApiStartingError as error:
+    print(f"MetaTables is starting. Check again in {error.retry_after_ms} ms.")
+    raise
+```
+
+An API serving a read can translate `ApiStartingError` to HTTP 503 with
+`code=dependency_starting` and `Retry-After` rounded up to whole seconds.
+`ApiReadinessTimeout` also covers an inconclusive availability check.
+Both are `ApiResolutionError` subclasses. Their `dispatched=False` refers only
+to the pending MetaTables call. Earlier steps in a larger operation may have
+completed. A lost write acknowledgement raises `TransferOutcomeUnknown` on
+the data transport. Check its receipt before resubmitting.
+
+### Local connection
+
 For a local API, use `metatables --local …` or `configure_local_client()` as shown
 above. The private token is sent only to the selected loopback HTTP target.
 Git source facts remain required; platform branch registration is unnecessary.

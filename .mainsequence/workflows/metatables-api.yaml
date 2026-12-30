@@ -13,7 +13,8 @@ resources:
       # connections as serving.concurrency (ADR 0022).
       cpu_request: "1"
       memory_request: 2Gi
-      min_scale: 2
+      # Each Environment owns its release minimum. Omission preserves the
+      # existing policy on deploy (development 0, production 2).
       # A pod runs serving.concurrency (20) requests at once, so the platform sends it no
       # more and queues the rest while it adds pods. Ten pods keep 3 × 20 × 10 connections
       # within the database budget (ADR 0022). The request timeout bounds deep_search,

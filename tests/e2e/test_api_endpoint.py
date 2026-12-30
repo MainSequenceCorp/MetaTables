@@ -44,10 +44,15 @@ def platform(monkeypatch):
                               code_repository_branch_uid="api-branch")
     context = SimpleNamespace(organization_environment_uid="development", repository_branch="application")
     branches = {"api-branch": "development"}
+    class Admission(SimpleNamespace):
+        @property
+        def can_request(self):
+            return self.state == "ready"
+
     access = SimpleNamespace(
         resource_release_uid=release.uid, release_kind="fastapi",
         routing=SimpleNamespace(state="routable", active_revision_uid="revision-uid"),
-        runtime_access=SimpleNamespace(state="ready", can_request=True, retry_after_ms=None, notice=None),
+        runtime_access=Admission(state="ready", retry_after_ms=None, notice=None),
         runtime_presence=SimpleNamespace(phase="serving", detail="The deployed runtime is ready."),
         access={"rpc_url": "https://release.test/api/", "mode": "token", "token": "release-credential"},
     )
@@ -284,13 +289,11 @@ def test_ready_url_does_not_cache_runtime_state_or_expired_credentials(platform)
 
 
 def test_access_cannot_retarget_existing_endpoint(platform):
-    from mainsequence.client.utils import AuthError
-
     from metatables.client.transport import api_loaders
 
     endpoint.resolve_api_endpoint()
     platform.access.access["rpc_url"] = "https://another.test/"
-    with pytest.raises(AuthError, match="endpoint changed"):
+    with pytest.raises(endpoint.ApiResolutionError, match="endpoint changed"):
         api_loaders.refresh_headers(force=True)
     assert endpoint.get_api_url() == "https://release.test/api"
 
@@ -345,12 +348,12 @@ def test_a_rollout_inside_the_budget_is_waited_for(platform, monkeypatch):
     with endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
         assert endpoint.get_api_url() == 'https://release.test/api'
     assert 78 <= now[0] < 82
-    assert set(delays) == {endpoint._REDEPLOYING_RETRY_DELAY}
+    assert set(delays) == {2}
 
 
 def test_a_rollout_longer_than_the_budget_fails_naming_it(platform, monkeypatch):
     now, _ = _rolling_out(platform, monkeypatch, until=1000)
-    with pytest.raises(endpoint.ApiResolutionError,
+    with endpoint.api_endpoint_scope(discovery_timeout=30), pytest.raises(endpoint.ApiReadinessTimeout,
                        match=r'timeout \(30 s; last state: unavailable \(redeploying\)\)'):
         endpoint.get_api_url()
     assert now[0] < 40
@@ -381,35 +384,21 @@ def test_waking_respects_retry_hint_and_does_not_repeat_name_lookup(platform, mo
 
 
 def test_starting_runtime_has_bounded_timeout(platform, monkeypatch):
-    platform.access.runtime_access.state = 'waking'
-    clock = iter([0, 1, 31, 31])
-    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: next(clock))
-    monkeypatch.setattr(endpoint.time, 'sleep', lambda _: None)
-    with pytest.raises(endpoint.ApiResolutionError, match='timeout'):
+    from mainsequence.client import request_deadline
+
+    from metatables import ApiStartingError
+
+    now = _waking_until(platform, monkeypatch, ready_at=100)
+    with request_deadline(8), pytest.raises(ApiStartingError) as error:
         endpoint.get_api_url()
-    # Nothing is sent once the budget is spent.
-    assert [kw for name, kw in platform.calls if name == 'access'] == [
-        {'timeout': endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT}]
-
-
-def test_slow_wake_never_shrinks_the_request_timeout(platform, monkeypatch):
-    # The platform answers in 3 s and the API wakes at 25 s of the 30 s budget.
-    now = [0.0]
-    def resolve(self, **kwargs):
-        platform.calls.append(('access', kwargs))
-        now[0] += 3
-        platform.access.runtime_access.state = 'ready' if now[0] >= 25 else 'waking'
-        return platform.access
-    def sleep(delay):
-        now[0] += delay
-    platform.access.runtime_access.retry_after_ms = 1000
-    monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
-    monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
-    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
-    assert endpoint.get_api_url() == 'https://release.test/api'
+    assert error.value.code == "dependency_starting"
+    assert error.value.dispatched is False
+    assert error.value.retry_after_ms == 2000
+    assert error.value.phase == "starting"
+    assert "last state: waking" in str(error.value)
     timeouts = [kw['timeout'] for name, kw in platform.calls if name == 'access']
-    assert len(timeouts) > 1
-    assert set(timeouts) == {endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT}
+    assert timeouts == pytest.approx([7.2, 2.2])
+    assert now[0] <= 8
 
 
 def test_timed_out_request_is_one_failed_attempt(platform, monkeypatch):
@@ -417,18 +406,18 @@ def test_timed_out_request_is_one_failed_attempt(platform, monkeypatch):
 
     now = [0.0]
     answers = iter([TransportError('Read timed out.'), platform.access])
+
     def resolve(self, **kwargs):
         platform.calls.append(('access', kwargs))
-        now[0] += endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT
+        now[0] += 1
         answer = next(answers)
         if isinstance(answer, Exception):
             raise answer
         return answer
-    def sleep(delay):
-        now[0] += delay
+
     monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
     monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
-    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
+    monkeypatch.setattr(endpoint.time, 'sleep', lambda delay: now.__setitem__(0, now[0] + delay))
     assert endpoint.get_api_url() == 'https://release.test/api'
     assert [name for name, _ in platform.calls] == ['lookup', 'access', 'access']
 
@@ -437,20 +426,21 @@ def test_failed_attempts_stop_at_the_discovery_deadline(platform, monkeypatch):
     from mainsequence.client.exceptions import TransportError
 
     now = [0.0]
+
     def resolve(self, **kwargs):
         platform.calls.append(('access', kwargs))
-        now[0] += endpoint._RUNTIME_ACCESS_REQUEST_TIMEOUT
-        raise TransportError('Read timed out.')
-    def sleep(delay):
-        now[0] += delay
+        now[0] += kwargs["timeout"]
+        raise TransportError("Read timed out.")
+
     monkeypatch.setattr(platform.cls, 'resolve_runtime_access', resolve)
     monkeypatch.setattr(endpoint.time, 'monotonic', lambda: now[0])
-    monkeypatch.setattr(endpoint.time, 'sleep', sleep)
-    with pytest.raises(endpoint.ApiResolutionError, match='timeout') as failure:
+    with endpoint.api_endpoint_scope(discovery_timeout=5), pytest.raises(endpoint.ApiReadinessTimeout) as failure:
         endpoint.get_api_url()
     assert isinstance(failure.value.__cause__, TransportError)
-    # 20 s per timed-out request inside a 30 s budget leaves room for two.
-    assert [name for name, _ in platform.calls] == ['lookup', 'access', 'access']
+    assert failure.value.code == "dependency_checking"
+    assert not isinstance(failure.value, endpoint.ApiStartingError)
+    assert [name for name, _ in platform.calls] == ['lookup', 'access']
+    assert now[0] == 5
 
 
 def _waking_until(platform, monkeypatch, ready_at):
@@ -458,7 +448,7 @@ def _waking_until(platform, monkeypatch, ready_at):
     now = [0.0]
     def resolve(self, **kwargs):
         platform.calls.append(('access', kwargs))
-        now[0] += 3
+        now[0] += min(3, kwargs["timeout"])
         platform.access.runtime_access.state = 'ready' if now[0] >= ready_at else 'waking'
         return platform.access
     def sleep(delay):
@@ -484,23 +474,144 @@ def test_migration_waits_for_a_slow_wake_inside_an_enclosing_scope(platform, mon
         assert endpoint.get_api_url() == 'https://release.test/api'
 
 
-def test_other_operations_keep_the_short_discovery_budget(platform, monkeypatch):
+def test_ordinary_operations_wait_out_a_cold_start(platform, monkeypatch):
     now = _waking_until(platform, monkeypatch, ready_at=107)
-    with pytest.raises(endpoint.ApiResolutionError, match=r'timeout \(30 s; last state: waking \(starting\)\)'):
-        endpoint.get_api_url()
-    assert now[0] < 60
+    assert endpoint.get_api_url() == 'https://release.test/api'
+    assert 107 <= now[0] <= 110
 
 
-def test_credential_refresh_keeps_the_short_budget_during_a_migration(platform, monkeypatch):
-    from mainsequence.client.utils import AuthError
+@pytest.mark.parametrize("channel", ["catalog", "transfer"])
+def test_second_wake_with_same_endpoint_and_valid_token(platform, monkeypatch, channel):
+    from mainsequence.client import request_deadline
+    from mainsequence.client.utils import make_request
+    from requests import Response
+    from requests.adapters import HTTPAdapter
 
+    from metatables.client.transport import data_request
+
+    now = [0.0]
+    monkeypatch.setattr(endpoint.time, "monotonic", lambda: now[0])
+    platform.access.access["expires_at"] = "2099-01-01T00:00:00Z"
+    target = endpoint.resolve_api_endpoint()
+    session = MetaTable.build_session()
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        assert platform.access.runtime_access.can_request
+        sent.append((request.headers["Authorization"], int(request.headers["Mainsequence-Request-Timeout-Ms"])))
+        answer = Response()
+        answer.status_code, answer.url, answer.request = 200, request.url, request
+        answer._content, answer._content_consumed = b"{}", True
+        return answer
+
+    def wake(delay):
+        assert len(sent) == 1
+        now[0] += delay
+        platform.access.runtime_access.state = "ready"
+        platform.access.access["token"] = "fresh-token"
+
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    monkeypatch.setattr(endpoint.time, "sleep", wake)
+    request = make_request if channel == "catalog" else data_request
+    options = dict(s=session, loaders=MetaTable.LOADERS, r_type="POST", url=target.url + "/meta-tables/")
+    assert request(**options).status_code == 200
+    now[0] += 360
+    platform.access.runtime_access.state = "waking"
+    platform.access.runtime_access.retry_after_ms = 2000
+    with request_deadline(10):
+        assert request(**options).status_code == 200
+    assert [h for h, _ in sent] == ["Bearer release-credential", "Bearer fresh-token"]
+    assert 0 < sent[-1][1] <= 7000
+    assert "Authorization" not in session.headers
+    assert endpoint.resolve_api_endpoint() is target
+    assert [name for name, _ in platform.calls] == ["lookup", "access", "access", "access"]
+
+
+def test_wake_timeout_does_not_dispatch_or_claim_a_write_was_sent(platform, monkeypatch):
+    from mainsequence.client import release_runtime_cache, request_deadline
+    from requests.adapters import HTTPAdapter
+
+    from metatables.client.transport import data_request
+
+    target = endpoint.resolve_api_endpoint()
+    release_runtime_cache.invalidate(target.release_uid)
+    monkeypatch.setattr(HTTPAdapter, "send", lambda *a, **kw: pytest.fail("Business request sent"))
+    now = _waking_until(platform, monkeypatch, ready_at=100)
+    with request_deadline(5), pytest.raises(endpoint.ApiStartingError) as error:
+        data_request(s=MetaTable.build_session(), loaders=MetaTable.LOADERS,
+                     r_type="POST", url=target.url + "/meta-tables/")
+    assert error.value.dispatched is False
+    assert now[0] < 5
+
+
+def test_ambiguous_write_after_wake_is_never_replayed(platform, monkeypatch):
+    import requests
+
+    from metatables import TransferOutcomeUnknown
+    from metatables.client.transport import data_request
+
+    sent = []
+    _waking_until(platform, monkeypatch, ready_at=8)
+    target = endpoint.resolve_api_endpoint()
+
+    def lost(adapter, request, **kwargs):
+        sent.append(request.method)
+        raise requests.Timeout("Lost acknowledgement")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", lost)
+    with pytest.raises(TransferOutcomeUnknown) as error:
+        data_request(s=MetaTable.build_session(), loaders=MetaTable.LOADERS, r_type="POST",
+                     url=target.url + "/meta-tables/", operation_id="one")
+    assert error.value.operation_id == "one"
+    assert sent == ["POST"]
+
+
+def test_short_waiter_does_not_cancel_shared_discovery(platform, monkeypatch):
+    from mainsequence.client import request_deadline
+
+    started, proceed = threading.Event(), threading.Event()
+    discover = endpoint._discover
+
+    def blocked(*args):
+        started.set()
+        assert proceed.wait(5)
+        return discover(*args)
+
+    monkeypatch.setattr(endpoint, "_discover", blocked)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        owner = pool.submit(endpoint.get_api_url)
+        assert started.wait(5)
+        try:
+            with request_deadline(0.05), pytest.raises(endpoint.ApiReadinessTimeout):
+                endpoint.get_api_url()
+        finally:
+            proceed.set()
+        assert owner.result() == endpoint.get_api_url()
+    assert [name for name, _ in platform.calls] == ["lookup", "access"]
+
+
+def test_temporary_evidence_gap_uses_platform_retry_hint(platform, monkeypatch):
+    platform.access.runtime_access.state = "unavailable"
+    platform.access.runtime_access.retry_after_ms = 350
+    platform.access.runtime_presence.phase = "observing"
+
+    def observe(delay):
+        assert delay == 0.35
+        platform.access.runtime_access.state = "ready"
+
+    monkeypatch.setattr(endpoint.time, "sleep", observe)
+    assert endpoint.get_api_url() == "https://release.test/api"
+    assert [name for name, _ in platform.calls] == ["lookup", "access", "access"]
+
+
+def test_credential_refresh_honors_the_shorter_outer_budget(platform, monkeypatch):
     from metatables.client.transport import api_loaders
     from metatables.migrations.runner import MIGRATION_DISCOVERY_TIMEOUT
 
-    with endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
+    with endpoint.api_endpoint_scope(discovery_timeout=30), endpoint.api_endpoint_scope(discovery_timeout=MIGRATION_DISCOVERY_TIMEOUT):
         endpoint.get_api_url()
         now = _waking_until(platform, monkeypatch, ready_at=1000)
-        with pytest.raises(AuthError, match='30 s'):
+        with pytest.raises(endpoint.ApiStartingError, match='30 s'):
             api_loaders.refresh_headers(force=True)
     assert now[0] < 60
 

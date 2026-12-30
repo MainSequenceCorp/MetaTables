@@ -18,6 +18,8 @@ def test_the_platform_sends_a_pod_no_more_requests_than_it_serves_and_waits_for_
     )
     # A pod runs serving.concurrency requests at once; the platform must not send more.
     assert spec["container_concurrency"] == configuration["serving"]["concurrency"]
-    assert 1 <= spec["min_scale"] <= spec["max_scale"]
+    # Never overwrite the Environment's floor from this shared workflow.
+    assert "min_scale" not in spec
+    assert spec["max_scale"] == 10
     # The release's request timeout must outlast every tool's declared limit.
     assert spec["timeout_seconds"] >= max(tool.timeout_seconds for tool in analysis.TOOLS)

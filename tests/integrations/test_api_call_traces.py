@@ -45,8 +45,22 @@ def events(monkeypatch):
     return recorder
 
 
+def _grant(monkeypatch, url):
+    from mainsequence.client import ResourceRelease, release_runtime_cache
+
+    release_runtime_cache.forget(RELEASE_UID)
+    access = SimpleNamespace(
+        resource_release_uid=RELEASE_UID, release_kind="fastapi",
+        routing=SimpleNamespace(state="routable", active_revision_uid="revision"),
+        runtime_presence=SimpleNamespace(phase="serving"),
+        runtime_access=SimpleNamespace(state="ready", can_request=True, retry_after_ms=None),
+        access={"mode": "token", "rpc_url": url, "token": "test-token"},
+    )
+    monkeypatch.setattr(ResourceRelease, "resolve_runtime_access", lambda self, **kw: access)
+
+
 @pytest.fixture
-def api():
+def api(monkeypatch):
     """A local HTTP/1.1 server standing in for the API's release; answers are queued statuses."""
     received, statuses = [], []
 
@@ -74,6 +88,7 @@ def api():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        _grant(monkeypatch, f"http://127.0.0.1:{server.server_port}/api")
         yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}/api", received=received,
                               statuses=statuses)
     finally:
@@ -104,6 +119,8 @@ def test_a_resource_call_is_a_span_of_the_callers_trace(api, caller, events):
 
     assert response.status_code == 200
     [headers] = api.received
+    assert headers["authorization"] == "Bearer test-token"
+    assert int(headers["mainsequence-request-timeout-ms"]) > 0
     [(event, line)] = events.calls()
     assert event == "dependency.call.completed"
     assert sent_span(headers) == (CALLER_TRACE, line["span_id"])
@@ -161,8 +178,9 @@ def test_only_the_release_address_gets_the_trace_context(api, caller, events, se
     assert events.calls() == []
 
 
-def test_a_call_that_gets_no_answer_is_a_failed_span(caller, events):
+def test_a_call_that_gets_no_answer_is_a_failed_span(caller, events, monkeypatch):
     with socket_bound_and_closed() as url:
+        _grant(monkeypatch, url)
         with pytest.raises(requests.ConnectionError):
             release_session(ApiEndpoint(url, RELEASE_UID)).get(f"{url}/namespaces/", timeout=2)
 

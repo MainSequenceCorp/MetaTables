@@ -10,6 +10,7 @@ from contextlib import contextmanager
 
 from metatables.client.endpoint import (
     ApiEndpoint,
+    _budget,
     discovery_budget,
     pin_api_endpoint,
     resolve_api_endpoint,
@@ -110,9 +111,9 @@ def _fetch() -> RuntimeContext:
     class RuntimeResource(_MetaTablesBaseObjectOrm):
         ENDPOINT = "runtime-context/"
 
-    # The GET is read-only; the discovery budget decides whether another one is
-    # sent, never how long one may take. The last answer keeps the server's detail.
-    deadline = time.monotonic() + discovery_budget()
+    # Keep the existing 30 s retry window for a failed descriptor GET. Cold
+    # activation has its own budget, before the application request.
+    deadline = time.monotonic() + _budget(discovery_budget(default=30))
     delay = _FIRST_RETRY_DELAY
     while True:
         response = make_request(
