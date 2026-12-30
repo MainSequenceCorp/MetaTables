@@ -95,7 +95,7 @@ deployment replaces them.
 | --- | --- | --- |
 | Pod CPU | 1 vCPU | One process uses one core. |
 | Pod memory | 2 GiB | About 160 MiB at idle, plus results in flight. |
-| Minimum pods | 0 in development, 2 in production | Development can sleep. Production can absorb a burst or a restart. |
+| Minimum pods | 0 in development and production | Both can release idle pods. The first call can wait for startup. |
 | T | 20 | At the current maximum of 10 pods: 3 × 20 × 10 = 600 connections. |
 | Idle timeout | 60 s | Long enough to reuse a role's connection across a session of requests. |
 | Maximum age | 30 min | Bounds a connection's life after a credential change. |

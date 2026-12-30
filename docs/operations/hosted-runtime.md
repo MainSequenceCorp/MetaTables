@@ -20,9 +20,8 @@ installing or debugging the Python client does not deploy the API.
 
 The FastAPI target requests 1 CPU and 2 GiB per pod. Each Environment owns its
 release's `min_scale`. The shared workflow omits this field so redeployment preserves
-the configured minimum. Development uses zero and production keeps two warm
-replicas. A newly created release defaults to zero. Set the intended minimum
-before routing production traffic to a new release.
+the configured minimum. Development and production both use zero. A newly
+created release also defaults to zero.
 
 The next successful deployment applies a changed minimum. Verify it on the active
 revision as well as the release. A minimum of zero permits the last pod to stop
@@ -263,9 +262,10 @@ capped connections, and about T per-call connections, which the pod's T threads 
 Each database server the API connects to has its own budget. At 10 pods and T = 20 that
 is 600 connections. Raise T only when the budget allows it; changing it is a configuration
 change and a deployment. The workflow requests 1 CPU per pod because one process uses
-one core and 2 GiB for results in flight. A production floor of two lets a burst
-land on two pods while more start. These are starting values until a load test against the development
-deployment replaces them.
+one core and 2 GiB for results in flight. After an idle period the first request
+can wait for a pod to start. Hosted clients use [SDK readiness and caller
+deadlines](../client/installation-and-connection.md#when-a-hosted-api-is-asleep).
+Size for bursts using load tests against the development deployment.
 
 ### Read the signals before changing T
 

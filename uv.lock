@@ -716,7 +716,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.58.dev133"
+version = "9.0.58"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -740,9 +740,9 @@ dependencies = [
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c7/63/a0d6df5ee34b49ab42c28095d1057b4b62e4c3535d65e7e6aadba94ee434/mainsequence-9.0.58.dev133.tar.gz", hash = "sha256:83210a7cacff60158a0016faa5e056dd531dcb4188266c3d89c83e95643ccdb6", size = 489769, upload-time = "2026-12-30T13:52:10.656Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c4/b4/5b3240a73c03312225ba91ee8a9ac6fc83ed0e61642ca91bc015789a512b/mainsequence-9.0.58.tar.gz", hash = "sha256:b2c7206127df6e33e7a206e94dff380a240df7b7e10bca7717e3971d6eeff909", size = 488989, upload-time = "2026-12-30T15:04:28.44Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0a/cc/b02a53ed443651a47602fa01e3f94b69e6310b1bc492f16778a121868907/mainsequence-9.0.58.dev133-py3-none-any.whl", hash = "sha256:d80fc749454ab9ad7e362dd1325db0eaa1f394d1d2449f1cbf8fb2e56348d953", size = 375546, upload-time = "2026-12-30T13:52:09.019Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/cf/6fda2d89e5049ab8bde5464fc65b58cf330e0c1d6e2bf8581879dac30d54/mainsequence-9.0.58-py3-none-any.whl", hash = "sha256:8afa7953c4181982f59d0577e522fb1c9c62d00350ad6ced8f423849c432de7d", size = 374422, upload-time = "2026-12-30T15:04:26.97Z" },
 ]
 
 [package.optional-dependencies]
@@ -812,7 +812,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.110,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "keyring", specifier = ">=25,<26" },
-    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.58.dev133,<10" },
+    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.58,<10" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "ms-tau-sdk", marker = "extra == 'agent'", specifier = "==3.0.11" },
     { name = "numpy" },

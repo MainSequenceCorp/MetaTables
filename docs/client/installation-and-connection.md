@@ -19,11 +19,11 @@ metatables serve --local --admin
 
 Run from an application Git checkout with a commit and an `origin` remote. Python
 3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. The package
-requires `mainsequence>=9.0.58.dev133,<10` for streamed release requests.
+requires `mainsequence>=9.0.58,<10` for streamed release requests.
 The next stable release is MetaTables 0.1.99, paired with SDK 9.0.58.
 Use the pinned command above once both are published. For development,
 install the exact `0.1.99.devN` artifact from the development workflow
-alongside `mainsequence==9.0.58.dev133`. SDK 8 is outside this release's
+alongside `mainsequence==9.0.58`. SDK 8 is outside this release's
 dependency range. MetaTables 0.1.87 and earlier accept SDK 9.0.47, but their API does
 not start with it; install them with `mainsequence<9.0.47`.
 `python -m metatables.contracts.sdk` checks the required SDK interfaces without network
