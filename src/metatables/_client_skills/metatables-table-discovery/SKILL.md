@@ -21,7 +21,13 @@ schema evolution with the [migrations skill](../metatables-migrations/SKILL.md).
 Look before writing code that reads data the user describes in words, and before
 authoring a new table. Reusing a table beats creating a near-duplicate.
 
-MetaTables has no search of its own. From Python and the CLI you can list and filter:
+Send the lookup directly. Never use a search as a readiness probe. Follow
+[hosted requests](../metatables-hosted-requests/SKILL.md) for cold starts and
+deadlines. Surface a timeout separately from a successful search with no hits.
+
+To find a table, filter the catalog. `filter_by_body` sends the filters as
+JSON and returns visible table definitions. To read rows from a table you
+already have, call `table.read_rows(...)` directly.
 
 ```python
 from metatables import MetaTable

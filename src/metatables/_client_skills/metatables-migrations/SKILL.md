@@ -153,6 +153,9 @@ Rules:
   managed table or its MetaTables upgrade.
 - Do not migrate at application startup: several pods would race, and a failure
   would not stop the rollout.
+- Start the migration Job directly. Its [hosted requests](../metatables-hosted-requests/SKILL.md)
+  handle cold starts through the SDK. Skip readiness polling. If a timeout
+  interrupts a run, inspect the revision and any partial DDL before resuming.
 - Keep each revision usable by the release currently deployed, which keeps serving
   during and after a failed rollout. Add first; drop or rename in a later release.
 - Redeploying an older image does not roll back the schema. Downgrade is never a
@@ -365,8 +368,8 @@ metatables --local migrations current --provider ledger.migrations:migration
 metatables --local migrations downgrade 0001 --provider ledger.migrations:migration
 ```
 
-The global `--local` selects the running project's API connection; inspect runtime
-status because Admin can switch that API to Hosted. Upgrade/downgrade accept
+The global `--local` selects the running project's local API connection.
+Verify the intended SQLite file before changing it. Upgrade/downgrade accept
 Alembic targets. Use `--no-autogenerate` for offline revision authoring.
 
 Write each revision once, for the hosted engine. On local SQLite, MetaTables runs

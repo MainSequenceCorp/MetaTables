@@ -11,7 +11,7 @@ require running another service locally.
 Install in your application's Python environment on macOS or Linux:
 
 ```bash
-python -m pip install "mainsequence-metatable==0.1.98" "mainsequence==9.0.54"
+python -m pip install "mainsequence-metatable==0.1.99" "mainsequence==9.0.58"
 mainsequence login
 metatables init --local
 metatables serve --local --admin
@@ -19,11 +19,11 @@ metatables serve --local --admin
 
 Run from an application Git checkout with a commit and an `origin` remote. Python
 3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. The package
-requires published `mainsequence>=9.0.54,<10`; no SDK checkout is needed.
-The next stable release is MetaTables 0.1.98, paired with published SDK 9.0.54.
-The pinned command above applies after that stable release is published; before
-then, install the exact `0.1.98.devN` artifact produced by the development publishing
-workflow alongside `mainsequence==9.0.54`. SDK 8 is outside this release's
+requires `mainsequence>=9.0.58,<10` for streamed release requests.
+The next stable release is MetaTables 0.1.99, paired with SDK 9.0.58.
+Use the pinned command above once both are published. For development,
+install the exact `0.1.99.devN` artifact from the development workflow
+alongside `mainsequence==9.0.58`. SDK 8 is outside this release's
 dependency range. MetaTables 0.1.87 and earlier accept SDK 9.0.47, but their API does
 not start with it; install them with `mainsequence<9.0.47`.
 `python -m metatables.contracts.sdk` checks the required SDK interfaces without network
@@ -89,8 +89,8 @@ metatables --json copy-metatables-skills --path /path/to/application
 `metatables` does not copy skills.
 
 The destination is `<application>/.agents/skills/metatables/`. It contains the
-local development, table, application migration, table discovery and time-index
-updater skills, copied unchanged from the installed package. They link guides on
+hosted request, local development, table, application migration, table discovery
+and time-index updater skills, copied unchanged from the installed package. They link guides on
 the documentation site and name examples by their installed path,
 `metatables/examples/...`. The installed client version is recorded in
 `PINNED_FROM.txt`. Skills for API implementation or
@@ -105,6 +105,20 @@ Running the command again replaces the whole `metatables` namespace: folders the
 installed client does not ship, including any added there, are removed. Keep the
 application's own skills in another `.agents/skills/` namespace; the copy never
 changes it.
+
+Use `metatables-hosted-requests` when connecting an API, Job or library to
+MetaTables. It includes a [cold start example](#when-a-hosted-api-is-asleep)
+and shows how to report a timeout without polling or replaying writes.
+
+If the application also calls other Main Sequence releases directly, refresh
+the SDK guidance from the application's installed SDK. From the application's
+Git checkout with its `.venv` active, run
+`mainsequence code-repository update-agent-skills --path .`. This replaces
+the SDK-managed `.agents/skills/mainsequence/` namespace. Its
+`mainsequence-release-calls` skill covers `release.request()`, asynchronous
+calls, streaming and inherited deadlines. Keep calling MetaTables through
+its public methods. Both skill copies are for coding agents and have no
+effect on runtime readiness.
 
 Use `metatables-local-development` to guide application work from local setup
 through verification and an explicit return to the intended environment. It
@@ -170,6 +184,51 @@ credentials for the same target without repeating name discovery. Local URLs
 retain the existing SDK session behavior. The
 platform ingress supplies the caller proof consumed by the API. Direct callers
 cannot replace that proof with an unsigned user UID.
+
+### When a hosted API is asleep
+
+Send the operation you need directly through the Python client. It uses the
+Main Sequence SDK to wake MetaTables and wait before dispatch, including after
+an idle period. Skip startup pings, runtime checks before calls and keep-alive
+loops. A library can simply return the result and let its caller handle errors.
+
+Existing applications need no per-call deadline wrapper. For example, with
+an existing `prices` table the ordinary read stays the same.
+
+```python
+page = prices.read_rows(columns=["symbol", "price"], limit=100)
+```
+
+MetaTables sends hosted catalog calls and data transfers through
+`ResourceRelease.request()`. The SDK handles readiness, credentials and
+tracing. Data transfers use `stream=True` so MetaTables can enforce size
+limits while reading. The SDK honors a verified incoming deadline. Initial
+discovery allows up to five minutes by default. A shorter remaining caller
+or transfer budget takes precedence. If a service has its own shorter
+budget, it can set `mainsequence.client.request_deadline(seconds)` once
+around the whole operation.
+
+While there is time, let the client follow the platform's retry hints. When
+it stops, handle the exception at your application boundary.
+
+| What the client reports | What to tell the caller |
+| --- | --- |
+| `ApiStartingError` | MetaTables is starting. The platform confirmed a wake (`dependency_starting`). |
+| Other `ApiReadinessTimeout` | The client could not confirm readiness in time (`dependency_checking`). |
+| Other `ApiResolutionError` | Report the deployment or configuration issue. A longer wait may not help. |
+| `TransferDeadlineError` on a read | Report a read timeout. This error alone does not establish a cold start. |
+
+For reads, a service can catch `ApiReadinessTimeout` (which includes
+`ApiStartingError`) and return HTTP 503 with the exception's `code`. If
+`retry_after_ms` is present, round it up to whole seconds for `Retry-After`.
+The copied `metatables-hosted-requests` skill includes a FastAPI example.
+
+Both readiness errors report `dispatched=False` for the pending request only.
+Earlier steps may have completed. Never replay a whole workflow automatically.
+If the data transport raises `TransferOutcomeUnknown`, [reconcile the write](bounded-transfers.md)
+before resubmitting.
+
+### Local connection
 
 For a local API, use `metatables --local …` or `configure_local_client()` as shown
 above. The private token is sent only to the selected loopback HTTP target.

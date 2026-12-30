@@ -45,8 +45,22 @@ def events(monkeypatch):
     return recorder
 
 
+def _grant(monkeypatch, url):
+    from mainsequence.client import ResourceRelease, release_runtime_cache
+
+    release_runtime_cache.forget(RELEASE_UID)
+    access = SimpleNamespace(
+        resource_release_uid=RELEASE_UID, release_kind="fastapi",
+        routing=SimpleNamespace(state="routable", active_revision_uid="revision"),
+        runtime_presence=SimpleNamespace(phase="serving"),
+        runtime_access=SimpleNamespace(state="ready", can_request=True, retry_after_ms=None),
+        access={"mode": "token", "rpc_url": url, "token": "test-token"},
+    )
+    monkeypatch.setattr(ResourceRelease, "resolve_runtime_access", lambda self, **kw: access)
+
+
 @pytest.fixture
-def api():
+def api(monkeypatch):
     """A local HTTP/1.1 server standing in for the API's release; answers are queued statuses."""
     received, statuses = [], []
 
@@ -74,6 +88,7 @@ def api():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        _grant(monkeypatch, f"http://127.0.0.1:{server.server_port}/api")
         yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}/api", received=received,
                               statuses=statuses)
     finally:
@@ -104,6 +119,8 @@ def test_a_resource_call_is_a_span_of_the_callers_trace(api, caller, events):
 
     assert response.status_code == 200
     [headers] = api.received
+    assert headers["authorization"] == "Bearer test-token"
+    assert int(headers["mainsequence-request-timeout-ms"]) > 0
     [(event, line)] = events.calls()
     assert event == "dependency.call.completed"
     assert sent_span(headers) == (CALLER_TRACE, line["span_id"])
@@ -144,6 +161,34 @@ def test_a_call_outside_any_trace_starts_one(api, events):
     assert line["parent_span_id"] is None
 
 
+def test_catalog_and_streamed_data_use_one_sdk_request_path(api, monkeypatch):
+    from mainsequence.client import ResourceRelease
+
+    from metatables.client import transfer
+    from metatables.contracts.transfer import TransferLimitError
+
+    calls = []
+    sdk_request = ResourceRelease.request
+
+    def capture(self, method, path, **kwargs):
+        calls.append((self.uid, method, path, kwargs["stream"], kwargs["expected_rpc_url"]))
+        return sdk_request(self, method, path, **kwargs)
+
+    monkeypatch.setattr(ResourceRelease, "request", capture)
+    session = release_session(ApiEndpoint(api.url, RELEASE_UID))
+    assert session.get(api.url + "/namespaces/", params={"limit": 1}).json() == {"ok": True}
+    monkeypatch.setattr(transfer, "DEFAULT_LIMITS", transfer.DEFAULT_LIMITS.model_copy(
+        update={"max_response_bytes": 4}))
+    with pytest.raises(TransferLimitError, match="transfer_response_too_large"):
+        data_request(s=session, loaders=None, r_type="POST", url=api.url + "/read/",
+                     payload={"json": {"limit": 1}}, retry_safe=True)
+    assert calls == [
+        (RELEASE_UID, "GET", "/namespaces/?limit=1", False, api.url),
+        (RELEASE_UID, "POST", "/read/", True, api.url),
+    ]
+    assert len(api.received) == 2
+
+
 @pytest.mark.parametrize("send", ["resource", "data"])
 @pytest.mark.parametrize("target", ["local API", "outside the release address"])
 def test_only_the_release_address_gets_the_trace_context(api, caller, events, send, target):
@@ -161,8 +206,9 @@ def test_only_the_release_address_gets_the_trace_context(api, caller, events, se
     assert events.calls() == []
 
 
-def test_a_call_that_gets_no_answer_is_a_failed_span(caller, events):
+def test_a_call_that_gets_no_answer_is_a_failed_span(caller, events, monkeypatch):
     with socket_bound_and_closed() as url:
+        _grant(monkeypatch, url)
         with pytest.raises(requests.ConnectionError):
             release_session(ApiEndpoint(url, RELEASE_UID)).get(f"{url}/namespaces/", timeout=2)
 

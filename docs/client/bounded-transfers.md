@@ -149,10 +149,12 @@ statistics refresh (even though it uses GET), and receipt reconciliation do not
 automatically replay after uncertain failures. SDK authentication and one
 credential refresh remain; SDK and HTTP adapter write retry loops are bypassed.
 
-Capacity answers are the exception: 429 `transfer_capacity_exceeded` and 503
-`database_connections_busy` mean the API was at capacity and no statement ran.
-Retry any request after `Retry-After`, including SQL and writes; the client does
-so automatically only for safe reads.
+An explicit 429 `transfer_capacity_exceeded` or 503 `database_connections_busy`
+means the API refused that request before execution. Respect `Retry-After` and
+the remaining deadline. The client retries only safe reads automatically.
+A bare 503 cannot establish [a cold start](installation-and-connection.md#when-a-hosted-api-is-asleep)
+or prove a write was rejected. If the client reports `TransferOutcomeUnknown`,
+verify the outcome before resubmitting.
 
 Import the exceptions from `metatables`: `TransferLimitError`,
 `TransferDeadlineError`, `TransferRetryExhausted`, `TransferConflictError`,

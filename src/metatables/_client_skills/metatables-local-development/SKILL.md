@@ -174,7 +174,7 @@ When returning to the environment is part of the requested workflow:
    fresh client process without `--local` or `configure_local_client()`, following
    the installation guide's hosted endpoint selection, and use the deployed Admin
    for hosted data. Remove only transport overrides introduced for local work.
-2. Re-read runtime status and verify `local_mode: false`, the intended verified
+2. Verify the switch once with runtime status. Check `local_mode: false`, the intended verified
    hosted environment, the expected DataSource and readiness. `migration_required`
    means the deployed API's database has pending system migrations; its deployment
    applies them.
@@ -185,6 +185,10 @@ When returning to the environment is part of the requested workflow:
    deployed revision. Perform other environment writes only within the user's
    requested scope; passing local tests is not itself a request to seed fixtures
    or run backfills.
+
+Keep these checks in the environment switch procedure. In application code,
+send [hosted requests](../metatables-hosted-requests/SKILL.md) directly and let
+the SDK handle cold starts. Never put a status check in front of every call.
 
 Do not redirect the SDK platform endpoint, invent `serve --hosted`, or use an
 environment-variable runtime toggle. A task limited to local development can finish

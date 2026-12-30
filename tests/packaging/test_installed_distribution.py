@@ -93,16 +93,22 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     result = CliRunner().invoke(app, ["--json", "copy-metatables-skills"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert len(payload["copied"]) == 5
+    expected = {
+        "metatables-hosted-requests",
+        "metatables-local-development",
+        "metatables-meta-tables",
+        "metatables-migrations",
+        "metatables-table-discovery",
+        "metatables-time-index-table-updates",
+    }
+    assert {item["name"] for item in payload["copied"]} == expected
     assert payload["pinned_version"] == version("mainsequence-metatable")
     installed = tmp_path / ".agents/skills/metatables"
-    for name in ("metatables-local-development", "metatables-meta-tables", "metatables-migrations",
-                 "metatables-table-discovery", "metatables-time-index-table-updates"):
+    for name in expected:
         assert (installed / name / "SKILL.md").read_bytes() == bundle.joinpath(name, "SKILL.md").read_bytes()
     # Skills name installed examples; the package must ship each one.
     assert files("metatables").joinpath("examples/local_app/README.md").is_file()
     assert files("metatables").joinpath("examples/tables.py").is_file()
-    assert (installed / "metatables-time-index-table-updates/SKILL.md").is_file()
 
 
 def test_migration_templates_are_installed():

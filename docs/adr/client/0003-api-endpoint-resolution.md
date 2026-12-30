@@ -150,9 +150,12 @@ the active revision keeps serving
 ([MetaTables#108](https://github.com/MainSequenceCorp/MetaTables/issues/108)).
 Discovery therefore waits on an `unavailable` answer whose runtime presence is
 `redeploying` as it waits on `waking`, within the same budget.
-Any other `unavailable` answer, including presence `failed`, fails at once; a
-release with no active revision is not deployed. The budget is 30 s, or 300 s
-for application migrations, so a rollout that outlasts it still fails the call.
+The SDK also honors a retry hint while the platform gathers runtime evidence.
+An unavailable deployment without a retry hint outside a rollout fails immediately.
+A release with no active revision is not deployed. Readiness defaults to 300 s
+and respects shorter caller and operation deadlines. Only a confirmed wake
+raises `ApiStartingError` on timeout. A timeout without that evidence raises
+`ApiReadinessTimeout`. Both retain the `ApiResolutionError` contract.
 
 ### 3. Cache the endpoint once per process
 
@@ -210,12 +213,16 @@ decisions, permission facts or the API's effective DataSource with it. SDK sessi
 and credential refresh remain governed by existing SDK behavior.
 
 The release-access response supplies the existing release Bearer credential.
-Keep it in a separate, memory-only SDK `SessionJWTAuthProvider`, outside the
-endpoint cache and shared platform session. The SDK request helper retries a
-401 once: reacquire access for the same release UID and reject a changed URL
-instead of retargeting the request. This does not repeat name discovery or add an
-authentication contract. Local development transports retain their existing
-SDK session behavior.
+The SDK release cache keeps it separately from the endpoint and platform session.
+Resolve the address once with `wait_for_runtime_access()` for the public URL
+and ORM builders. Use `ResourceRelease.request()` for every hosted catalog and
+data send, including after another idle period. The SDK owns the wait, refresh
+of a rejected cached credential and the caller deadline. Pass `expected_rpc_url`
+so a grant that changes the selected address fails before dispatch. MetaTables
+validates the target and supplies a missing rollout hint for older platforms.
+Data calls use `stream=True` and count bytes as they arrive. Only the transfer
+contract identifies safe read retries. Reconcile an unknown write outcome.
+Local development keeps its existing session and loopback token handling.
 
 The API's `/runtime-context/` response remains fresh under API ADR 0001. Resetting
 local storage, selecting another DataSource or restarting the API can change

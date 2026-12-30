@@ -176,7 +176,11 @@ permission model; `operation="select"` alone does not establish that boundary.
 
 ## Metadata and search
 
-`MetaTable.filter_by_body(...)` supports catalog filtering and pagination.
+`MetaTable.filter_by_body(namespace="ledger")` sends the filters in the JSON
+body of `POST /meta-tables/filter/` and returns visible table definitions in
+that namespace. This read-only catalog lookup supports pagination. If you
+already have the table, use `table.read_rows(...)` directly to read its data.
+
 `MetaTable.column_search("price")` lists the tables you can read that have a column
 whose name contains the text; the CLI's `meta-table column-search` uses it. MetaTables
 has no search of its own: search by name, description, business term and question is

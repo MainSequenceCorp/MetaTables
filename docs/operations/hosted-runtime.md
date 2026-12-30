@@ -18,9 +18,15 @@ disables local controls and declares the runtime database. The workflow uses no
 release or branch UIDs. Apply it through the platform's repository workflow lifecycle;
 installing or debugging the Python client does not deploy the API.
 
-The FastAPI target requests 1 CPU and 2 GiB per pod and declares `min_scale: 2`,
-at least two runtime replicas; see [pods and connections](#size-pods-and-database-connections).
-The platform applies these settings on the next successful deployment.
+The FastAPI target requests 1 CPU and 2 GiB per pod. Each Environment owns its
+release's `min_scale`. The shared workflow omits this field so redeployment preserves
+the configured minimum. Development and production both use zero. A newly
+created release also defaults to zero.
+
+The next successful deployment applies a changed minimum. Verify it on the active
+revision as well as the release. A minimum of zero permits the last pod to stop
+after a quiet period. Periodic data calls and synthetic checks can keep it warm.
+See [pods and connections](#size-pods-and-database-connections).
 
 The Python package bundles this same workflow for [client discovery](../client/installation-and-connection.md).
 Workflow API `3.0.0` derives a FastAPI release name from the directory containing
@@ -256,9 +262,10 @@ capped connections, and about T per-call connections, which the pod's T threads 
 Each database server the API connects to has its own budget. At 10 pods and T = 20 that
 is 600 connections. Raise T only when the budget allows it; changing it is a configuration
 change and a deployment. The workflow requests 1 CPU per pod because one process uses
-one core, 2 GiB for results in flight, and at least two pods so a burst lands on two
-while more start. These are starting values until a load test against the development
-deployment replaces them.
+one core and 2 GiB for results in flight. After an idle period the first request
+can wait for a pod to start. Hosted clients use [SDK readiness and caller
+deadlines](../client/installation-and-connection.md#when-a-hosted-api-is-asleep).
+Size for bursts using load tests against the development deployment.
 
 ### Read the signals before changing T
 
