@@ -58,6 +58,12 @@ The next MetaTables stable release is `0.1.99`; its supported SDK range is
 SDK 9.0.58 adds streaming and endpoint pinning to `ResourceRelease.request()`.
 The lockfile and deployment requirements both pin the stable SDK.
 
+After an SDK release, verify the development dependency image before merging
+MetaTables. If its build log reports no matching distribution, compare the
+versions the builder lists with the stable pin. A successful local install can
+precede availability on the builder's package index. Keep the stable pin and
+confirm a fresh development build succeeds before promoting it.
+
 SDK 9.0.54 was the first whose
 `install_request_identity(app)` also answers the platform's deployment health path,
 adds the CORS headers and writes the request log. Until now the platform's FastAPI

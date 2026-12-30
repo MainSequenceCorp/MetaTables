@@ -110,6 +110,16 @@ Use `metatables-hosted-requests` when connecting an API, Job or library to
 MetaTables. It includes a [cold start example](#when-a-hosted-api-is-asleep)
 and shows how to report a timeout without polling or replaying writes.
 
+If the application also calls other Main Sequence releases directly, refresh
+the SDK guidance from the application's installed SDK. From the application's
+Git checkout with its `.venv` active, run
+`mainsequence code-repository update-agent-skills --path .`. This replaces
+the SDK-managed `.agents/skills/mainsequence/` namespace. Its
+`mainsequence-release-calls` skill covers `release.request()`, asynchronous
+calls, streaming and inherited deadlines. Keep calling MetaTables through
+its public methods. Both skill copies are for coding agents and have no
+effect on runtime readiness.
+
 Use `metatables-local-development` to guide application work from local setup
 through verification and an explicit return to the intended environment. It
 checks actual runtime mode and DataSource before test writes, keeps fixtures in
