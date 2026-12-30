@@ -59,10 +59,8 @@ def actor(**facts):
 def row(access, caller, **changes):
     """What the guard returns for a caller whose stored facts match the request's."""
     revision = sha256(access.password(access.role("login", caller.user_uid, True)).encode()).hexdigest()
-    reader = access.role("login", caller.user_uid)
     values = dict(ready=True, pending=False, user_uid=caller.user_uid, teams=[], is_admin=False,
-                  credential_revision=revision, branch_uid=None,
-                  manifest={"memberships": [], "privileges": [[reader, "public", "orders", False]]})
+                  credential_revision=revision, branch_uid=None)
     return SimpleNamespace(**{**values, **changes})
 
 
@@ -77,7 +75,26 @@ def test_a_known_caller_is_admitted_in_one_statement(access):
     assert "FOR SHARE" in statement.split("; ")[1] and "FOR SHARE" not in statement.split("; ")[2]
     assert parameters == {"user_uid": str(caller.user_uid)}
     assert identity.role == access.role("login", caller.user_uid)
-    assert identity.readable == {("public", "orders")} and identity.writable == frozenset()
+    # The permission manifest names every role and table of the runtime: the database's
+    # roles enforce access, so an admission never reads it (#203).
+    assert "manifest" not in statement and identity.readable is None and identity.writable is None
+
+
+@pytest.mark.parametrize(("answer", "readable"), [(True, True), (False, False), (None, False)])
+def test_the_database_answers_whether_a_caller_may_read_a_table(access, answer, readable):
+    """One statement, where the table's policy was read before (#203); None is a table that
+    has no policy or no longer exists."""
+    sent = []
+
+    def execute(statement, parameters):
+        sent.append((str(statement), parameters))
+        return SimpleNamespace(scalar=lambda: answer)
+
+    table = uuid4()
+    assert access.may_read(SimpleNamespace(execute=execute), SimpleNamespace(role="mt_caller"), table) is readable
+    (statement, parameters), = sent
+    assert "has_table_privilege" in statement
+    assert parameters == {"role": "mt_caller", "table_uid": str(table)}
 
 
 @pytest.mark.parametrize("changes", [
@@ -102,11 +119,11 @@ def test_a_newly_known_branch_takes_the_reconciling_admission_and_a_stored_one_i
         access.admit_committed(session, caller, write=False)
     unaware = actor()
     identity = access.admit_committed(Session(row(access, unaware, branch_uid=branch)), unaware, write=False)
-    assert identity.readable == {("public", "orders")}
+    assert identity.role == access.role("login", unaware.user_uid)
 
 
 def test_a_database_without_its_security_state_refuses_admission(access):
-    for missing in (None, SimpleNamespace(ready=False, pending=True, manifest={}, user_uid=None)):
+    for missing in (None, SimpleNamespace(ready=False, pending=True, user_uid=None)):
         with pytest.raises(SQLExecutionError) as refused:
             access.admit_committed(Session(missing), actor(), write=False)
         assert refused.value.code == "sql_security_not_initialized"

@@ -679,6 +679,7 @@ def check_runtime_security(trigger="schedule"):
     from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
     from metatables.api.app.runtime import RuntimeConfig
     from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.integrations.platform_principals import caller_deleted
     from metatables.api.backend.operations.security_check import run_security_check
     target = RuntimeBootstrap(RuntimeConfig(local_mode=False, configuration_path=DEPLOYMENT_CONFIGURATION), None)
     try:
@@ -698,9 +699,10 @@ def check_runtime_security(trigger="schedule"):
             access = backend_for(replace(target.backend.source, uid=target.uid)).access
             with bootstrap_phase("security_check"), target.factory() as session:
                 record = run_security_check(session, access, trigger=trigger, revisions=target.current,
-                                            namespace_owners=report_owners)
+                                            namespace_owners=report_owners, caller_deleted=caller_deleted)
         return dict(status=record["outcome"], statements=record["statements"], revisions=sorted(target.current),
-                    namespace_owners=record.get("namespace_owners"))
+                    namespace_owners=record.get("namespace_owners"), callers=record.get("callers"),
+                    retired_roles=record.get("retired_roles"))
     finally:
         target.close()
 

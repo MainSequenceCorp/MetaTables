@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 import metatables.api.backend.operations.security_check as operation
 from metatables.api.app.bootstrap import BootstrapError, RuntimeBootstrap, check_runtime_security
 from metatables.api.backend.backends.contracts import SQLExecutionError
-from metatables.api.backend.integrations import security_check_job
+from metatables.api.backend.integrations import platform_principals, security_check_job
 from metatables.api.backend.persistence.models import SQLSecurityState
 
 
@@ -110,7 +110,8 @@ def job_runtime(monkeypatch):
         calls.append(("inspect", validate_schema))
         self.status, self.current, self.error, self.uid = runtime.status, runtime.current, runtime.error, uid
 
-    def run(session, access, *, trigger, revisions, namespace_owners=None):
+    def run(session, access, *, trigger, revisions, namespace_owners=None, caller_deleted=None):
+        assert caller_deleted is platform_principals.caller_deleted  # Only the hosted Job asks (#204).
         calls.append(("check", access.source_uid, trigger, revisions))
         return dict(outcome="passed", statements=0)
 
@@ -133,7 +134,8 @@ def _session(calls):
 
 def test_job_checks_under_the_bootstrap_lock_at_the_current_revisions(job_runtime):
     assert check_runtime_security("admin") == {"status": "passed", "statements": 0,
-                                               "revisions": ["0016_table_namespaces"], "namespace_owners": None}
+                                               "revisions": ["0016_table_namespaces"], "namespace_owners": None,
+                                               "callers": None, "retired_roles": None}
     assert job_runtime.calls == ["lock", ("inspect", False), "session",
                                  ("check", job_runtime.uid, "admin", ["0016_table_namespaces"]), "unlock", "close"]
 

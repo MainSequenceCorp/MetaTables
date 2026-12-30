@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 
 from sqlalchemy import text
+from sqlalchemy.orm import defer
 
 from metatables.api.backend.backends.access import (
     DatabaseAccess,
@@ -14,6 +15,7 @@ from metatables.api.backend.backends.access import (
     SecurityStateRow,
     manifest_changes,
     ordinary_table_required,
+    retired_roles,
 )
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.operations.bootstrap_timing import bootstrap_phase
@@ -115,10 +117,38 @@ WRITTEN_RELATIONS = (
 GUARDED_ADMISSION = (
     "SET LOCAL lock_timeout = {timeout}; "
     "SELECT id FROM metatables.sql_security_state WHERE id = 1 FOR SHARE; "
-    "SELECT s.ready, s.pending, s.manifest, p.user_uid, p.teams, p.is_admin, p.credential_revision, p.branch_uid "
+    "SELECT s.ready, s.pending, p.user_uid, p.teams, p.is_admin, p.credential_revision, p.branch_uid "
     "FROM metatables.sql_security_state s "
     "LEFT JOIN metatables.sql_principal p ON p.user_uid = CAST(:user_uid AS uuid) "
     "WHERE s.id = 1"
+)
+# One caller's part of the applied manifest: which of its roles it holds, and its logins'
+# memberships. No row when the manifest is not a complete one. The rest stays on the
+# server: it names every role and table of the runtime (#203).
+CALLER_MANIFEST = (
+    "SELECT (SELECT json_object_agg(held.key, held.value) FROM json_each(manifest->'roles') AS held "
+    "WHERE held.key = ANY(CAST(:names AS text[]))) AS roles, "
+    "(SELECT json_agg(held.pair) FROM json_array_elements(manifest->'memberships') AS held(pair) "
+    "WHERE held.pair->>0 = ANY(CAST(:logins AS text[]))) AS memberships "
+    "FROM metatables.sql_security_state WHERE id = 1 AND json_typeof(manifest->'roles') = 'object' "
+    "AND json_typeof(manifest->'memberships') = 'array' AND json_typeof(manifest->'privileges') = 'array'"
+)
+# Replaces one caller's part of the manifest where it is stored, memberships in the
+# plan's order.
+STORE_CALLER = (
+    "UPDATE metatables.sql_security_state SET manifest = CAST(CAST(manifest AS jsonb) || jsonb_build_object("
+    "'roles', CAST(manifest->'roles' AS jsonb) || CAST(:roles AS jsonb), 'memberships', "
+    "(SELECT json_agg(kept.pair ORDER BY (kept.pair->>0) COLLATE \"C\", (kept.pair->>1) COLLATE \"C\") FROM ("
+    "SELECT held.pair FROM json_array_elements(manifest->'memberships') AS held(pair) "
+    "WHERE held.pair->>0 <> ALL(CAST(:logins AS text[])) "
+    "UNION ALL SELECT own.pair FROM json_array_elements(CAST(:memberships AS json)) AS own(pair)"
+    ") AS kept)) AS json) WHERE id = 1"
+)
+# The database's own answer: the grants a statement of this role would run with.
+MAY_READ = (
+    "SELECT has_table_privilege(CAST(:role AS name), "
+    "to_regclass(format('%I.%I', coalesce(schema_name, 'public'), table_name)), 'SELECT') "
+    "FROM metatables.sql_table_policy WHERE table_uid = CAST(:table_uid AS uuid)"
 )
 
 
@@ -541,8 +571,22 @@ class PostgreSQLAccess(DatabaseAccess):
         revisions = sorted(revisions) if revisions is not None else manifest.get("revisions")
         if revisions is not None:
             desired["revisions"] = revisions
+        if retired := retired_roles(manifest, desired):
+            desired["retired_roles"] = retired
         self.save_manifest(session, state, desired)
         return sent
+
+    def drop_roles(self, connection, names):
+        # The server records every object that needs a role, in all of its databases:
+        # what the role owns and the grants it holds. Memberships go with the role.
+        rows = connection.execute(text(
+            "SELECT r.rolname, EXISTS (SELECT 1 FROM pg_shdepend d "
+            "WHERE d.refclassid = CAST('pg_authid' AS regclass) AND d.refobjid = r.oid) AS needed "
+            "FROM pg_roles r WHERE r.rolname = ANY(CAST(:names AS text[])) ORDER BY r.rolname"
+        ), {"names": names}).all()
+        dropped = [row.rolname for row in rows if not row.needed]
+        self._send(connection, [f"DROP ROLE {quote(name)}" for name in dropped])
+        return dropped, [row.rolname for row in rows if row.needed]
 
     def apply(self, session, desired, previous, *, full=True, passwords=False):
         connection = session.connection()
@@ -672,7 +716,45 @@ class PostgreSQLAccess(DatabaseAccess):
             return None, None
         principal = None if row.user_uid is None else PrincipalRow(
             row.teams, row.is_admin, row.credential_revision, row.branch_uid)
-        return SecurityStateRow(row.ready, row.pending, row.manifest), principal
+        return SecurityStateRow(row.ready, row.pending), principal
+
+    def security_state(self, session):
+        # The manifest loads only if a pending change needs the whole plan (#203).
+        return session.get(SQLSecurityState, 1, options=[defer(SQLSecurityState.manifest)])
+
+    def admitted_tables(self, state, role):
+        return None, None  # The database's roles enforce access.
+
+    def may_read(self, session, identity, table_uid):
+        return session.execute(
+            text(MAY_READ), {"role": identity.role, "table_uid": str(table_uid)}
+        ).scalar() is True
+
+    def reconcile_caller(self, session, state, principal):
+        """Apply one caller's part of the plan as a catalog change is applied, reading and
+        planning no one else's (#203).
+
+        A role the caller belongs to that the manifest lacks is new and holds nothing: a
+        grant that named it would have put it in the plan. The grants of its other roles
+        are not the caller's, and stay as they are. A pending change, or a manifest no
+        full check has written, still takes the whole plan.
+        """
+        roles, memberships = self.caller_plan(principal)
+        logins = sorted(name for name, definition in roles.items() if definition["login"])
+        session.flush()
+        connection = session.connection()
+        held = None if state.pending else connection.execute(
+            text(CALLER_MANIFEST), {"names": sorted(roles), "logins": logins}).first()
+        if held is None:
+            return super().reconcile_caller(session, state, principal)
+        previous = dict(roles=held.roles or {}, memberships=held.memberships or [], privileges=[])
+        desired = dict(roles=roles, memberships=sorted(memberships), privileges=[])
+        if previous["roles"] == roles and sorted(map(tuple, previous["memberships"])) == desired["memberships"]:
+            return  # Only the caller's own facts changed.
+        self.apply(session, desired, previous, full=False)
+        connection.execute(text(STORE_CALLER), {
+            "roles": json.dumps(roles), "logins": logins, "memberships": json.dumps(desired["memberships"])})
+        session.expire(state, ["manifest"])
 
     @contextmanager
     def connection(self, identity, *, write, timeout):

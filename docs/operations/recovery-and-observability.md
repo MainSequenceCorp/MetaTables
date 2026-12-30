@@ -32,6 +32,13 @@ found. Read the `check-security` Job run log for the cause, fix it in the databa
 owns an object or holds an elevated attribute; reassign that object or remove the
 attribute, because the check never does it.
 
+A check that passed can still list roles under `retired_roles.kept` in its record. Nobody
+uses those roles any more, but an object in the database server depends on them, so the
+check did not drop them. Reassign or drop that object; the next check drops the role. On
+SQL Server a login that was still connected is listed too, and needs nothing from you. If
+`retired_roles` has an `error`, the drop failed as a whole: the `check-security` Job run log
+has the cause, and the next check tries again.
+
 ## Deletion
 
 Ordinary delete requires edit access and respects table and inbound

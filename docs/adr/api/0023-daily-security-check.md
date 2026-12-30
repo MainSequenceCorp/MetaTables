@@ -1,5 +1,9 @@
 # ADR 0023: A daily security check instead of a sweep in every deployment
 
+> Amended 2026-12-30 for [#204](https://github.com/MainSequenceCorp/MetaTables/issues/204):
+> the hosted check also forgets callers that were deleted, and drops the database roles
+> nobody has any more. See [Deleted callers and unused roles](#deleted-callers-and-unused-roles).
+
 > Amended 2026-12-19 for [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182):
 > the hosted check's record also lists, under `namespace_owners`, the namespaces that have no
 > owning branch and why ([ADR 0029](0029-roles-for-a-branchs-workloads.md) section 3b). The
@@ -70,6 +74,40 @@ Otherwise it sends nothing.
   or `failed`), its times, and the statements it sent or its error code.
   `GET /security/database-permissions/` returns it as `last_check`.
 
+### Deleted callers and unused roles
+
+MetaTables stores a row and creates four database roles for each caller it admits. Until
+#204 neither was ever removed, so both grew with every Job and release that was deleted.
+The hosted check now removes them:
+
+1. Before it takes any lock, it asks the platform about each stored caller. Only a User the
+   platform reports as inactive counts as deleted; that is what the platform does to a
+   workload's User when its Job, release or Agent is deleted. "Not found" removes nobody,
+   because the platform also answers that for a person the Job's identity cannot see. A
+   caller whose read fails stays; three failures in a row end the questions, and the next
+   check asks again.
+2. It deletes those callers' rows in the check's own transaction. The check then takes
+   everything their roles hold, as for any role that leaves the plan, and the manifest
+   lists the roles under `retired_roles`. If the check fails, the rows are back.
+3. After the check has committed, it drops the retired roles in a step of its own. A role
+   that is still in use is kept, listed in the record, and tried again by the next check:
+   one that some object in the database server still depends on, or, on SQL Server, a login
+   that is still connected. The others are dropped all the same. A failure in this step
+   never fails the check.
+
+A User that a binding still names keeps its user roles, because the plan still has them. A
+caller that comes back is stored and given its roles again, like a new one.
+
+Roles that left the plan before #204 are found from the access history, which names every
+User, Team, branch and namespace a grant was made to: the check computes their role names.
+It never drops a role because of its `mt_` prefix, since another runtime on the same
+server names its roles the same way. The roles of a Team that was never granted anything,
+and that all its members left before #204, are not in that history and stay.
+
+The record lists the outcome under `callers` (`stored`, `forgotten`, `unchecked`) and
+`retired_roles` (`dropped`, `kept`, and `error` when the step failed). Local asks the
+platform nothing and removes nothing.
+
 ### Run it now
 
 `POST /security/checks/` (administrators only) replaces `POST /security/reconcile/`,
@@ -111,5 +149,11 @@ someone forgets to bump it, the deployment skips the check silently.
   for the check; the check probes logins before the lock and counts its repairs.
 - `tests/permissions/test_security_check.py`: the recorded outcome, the Job's lock and
   skip, and starting the Job or refusing to.
+- `tests/permissions/test_deleted_callers.py`: a deleted workload loses its row and roles;
+  a failed read, a person who is not found and a failed check remove nobody; a role an
+  object depends on is kept; a caller that comes back has its roles again.
+- `tests/database_backend/test_sql_security.py`: the same on a real engine, and a login
+  that is still connected stops no other drop. Run on PostgreSQL, TimescaleDB, MySQL and
+  SQL Server on 2026-12-30.
 - `tests/auth/test_runtime_storage_binding.py`: Local runs the check in the request; a
   failure is recorded and never pauses SQL.

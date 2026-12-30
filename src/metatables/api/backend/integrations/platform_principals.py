@@ -60,16 +60,33 @@ def recorded_branch(uid):
     never a workload: it is read as a person. Any other failed read raises and is never
     read as "no branch".
     """
+    user = recorded_user(uid)
+    return (False, None) if user is None else (is_workload(user), workload_branch(user))
+
+
+def caller_deleted(uid):
+    """Whether the platform reports User ``uid`` as inactive, as it does once its Job,
+    release or Agent is deleted (#204).
+
+    "Not found" is not an answer: the platform also says it for a person the reader cannot
+    see. Any other failed read raises.
+    """
+    user = recorded_user(uid)
+    return user is not None and user.is_active is False
+
+
+def recorded_user(uid):
+    """User ``uid`` as the platform records it, active or not; None when it is not found."""
     from mainsequence.client.utils import DoesNotExist
     try:
         user = DirectoryUser.get_by_uid(str(uid), **as_caller())
         if UUID(str(user.uid)) != UUID(str(uid)):
             raise ValueError
     except DoesNotExist:
-        return False, None
+        return None
     except Exception as exc:
         raise PrincipalUnavailable("User is unavailable in the platform directory.") from exc
-    return is_workload(user), workload_branch(user)
+    return user
 
 
 def as_caller():

@@ -165,7 +165,7 @@ def test_after_a_committed_write_each_table_is_rebuilt_and_stored_on_its_own(tmp
     from sqlalchemy.orm import Session
 
     from metatables.api.app.routes import table_sql
-    from metatables.api.backend.backends.access import ExecutionIdentity
+    from metatables.api.backend.backends.access import DatabaseAccess, ExecutionIdentity
     from metatables.api.backend.backends.catalog import PostgreSQLCatalog
     from metatables.api.backend.backends.contracts import PhysicalIndexStatisticsError
     from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
@@ -225,7 +225,8 @@ def test_after_a_committed_write_each_table_is_rebuilt_and_stored_on_its_own(tmp
         return new
 
     monkeypatch.setattr(table_sql, "rebuild_index_statistics", rebuild)
-    backend = SimpleNamespace(source=source, catalog=PostgreSQLCatalog())
+    may_read = DatabaseAccess(SimpleNamespace(source=source)).may_read
+    backend = SimpleNamespace(source=source, catalog=PostgreSQLCatalog(), access=SimpleNamespace(may_read=may_read))
     written = frozenset(("public", name) for name in names if name != "unwritten") | {("public", "other")}
     with Session(engine) as session:
         tables = table_sql._written_time_index_tables(session, backend, written)
@@ -261,7 +262,7 @@ def test_an_engine_that_cannot_tell_what_a_write_changed_rebuilds_what_its_calle
     from sqlalchemy.orm import Session
 
     from metatables.api.app.routes import table_sql
-    from metatables.api.backend.backends.access import ExecutionIdentity
+    from metatables.api.backend.backends.access import DatabaseAccess, ExecutionIdentity
     from metatables.api.backend.backends.hosted import MySQLCatalog
     from metatables.api.backend.backends.restricted_sql import WRITTEN_RELATIONS
     from metatables.api.backend.domain.catalog_rules import TableRegistration, TimeIndexSpec
@@ -328,7 +329,8 @@ def test_an_engine_that_cannot_tell_what_a_write_changed_rebuilds_what_its_calle
 
     monkeypatch.setattr(table_sql, "rebuild_index_statistics", rebuild)
     backend = SimpleNamespace(source=source, catalog=MySQLCatalog(), access=SimpleNamespace(
-        admit_committed=lambda session, actor, *, write: identity))
+        admit_committed=lambda session, actor, *, write: identity,
+        may_read=DatabaseAccess(SimpleNamespace(source=source)).may_read))
     with Session(engine) as session:
         result = table_sql._execute(executor, backend, session, None, operation="delete")
     assert result == {"ok": True, "index_statistics": {uids["mine"]: "rebuilt"}}
