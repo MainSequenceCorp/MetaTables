@@ -114,6 +114,7 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `TransferLimitError` | `metatables.contracts.transfer` | class |
 | `TransferOutcomeUnknown` | `metatables.contracts.transfer` | class |
 | `TransferRetryExhausted` | `metatables.contracts.transfer` | class |
+| `TransferWriteError` | `metatables.contracts.transfer` | class |
 | `UUID_TOKEN` | `metatables` | constant |
 | `UpdateBatchResponse` | `metatables.models.updates` | class |
 | `UpdateStatistics` | `metatables.models.statistics` | class |

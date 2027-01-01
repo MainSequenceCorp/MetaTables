@@ -23,6 +23,7 @@ from metatables.api.backend.backends.contracts import (
     TimeIndexQueryError,
     TimeIndexReadError,
     TimeIndexWriteError,
+    TimeIndexWriteFailed,
     TimeIndexWriteOutcomeUnknown,
     TimeIndexWriteSnapshot,
 )

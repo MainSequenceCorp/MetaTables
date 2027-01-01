@@ -109,6 +109,7 @@
     "TransferLimitError",
     "TransferOutcomeUnknown",
     "TransferRetryExhausted",
+    "TransferWriteError",
     "UUID_TOKEN",
     "UpdateBatchResponse",
     "UpdateStatistics",

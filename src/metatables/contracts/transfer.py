@@ -108,6 +108,21 @@ class TransferConstraintError(TransferConflictError):
         self.columns, self.value = tuple(columns), value
 
 
+class TransferWriteError(TransferConflictError):
+    """The database failed while writing the chunk, and nothing of it was written.
+
+    ``step`` is where (prepare, lock, replace, insert or statistics) and ``cause`` why,
+    with the database's own ``database_code`` when it gave one. ``transient`` says whether
+    the cause can pass on its own, or is None when it is unknown; whether the chunk may be
+    sent again is the receipt's ``retry_allowed``. ``trace_id`` finds the API's log.
+    """
+
+    def __init__(self, message, *, step, cause, transient=None, database_code=None, trace_id=None):
+        super().__init__(message)
+        self.step, self.cause, self.transient = step, cause, transient
+        self.database_code, self.trace_id = database_code, trace_id
+
+
 class TransferOutcomeUnknown(TransferError):
     def __init__(self, message, *, operation_id=None, chunk_key=None, completed_chunks=0):
         super().__init__(message)

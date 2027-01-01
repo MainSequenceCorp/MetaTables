@@ -293,6 +293,14 @@ returns `data` but no other field it does not know, so read them there:
 | `execution_ms` | SQL routes: running the caller's statements, from getting the connection to the commit. |
 | `serialization_ms` | SQL routes: rendering the JSON response. |
 
+A time-index upload whose write the database failed answers 409 and adds why to `data`:
+
+| Field | Meaning |
+| --- | --- |
+| `write_failed_step` | The step that failed: `prepare`, `lock`, `replace`, `insert` or `statistics`. |
+| `write_failed_cause` | The cause, one of those the [client reports](../client/bounded-transfers.md#upload-and-recover). |
+| `write_failed_database_code` | The SQLSTATE, or the database's own number or name for the error. `null` when it gave none. |
+
 The phases do not overlap and include their own database time, which `db_ms` and
 `commit_ms` also count; a route without SQL logs only `admission_ms`. The rest of
 `duration_ms` is the API's other work, such as reading the body.
@@ -332,6 +340,7 @@ counted; local runtimes log nothing.
 | High thread or admission wait with the pod's CPU near one core | The process | Add pods, not T. |
 | High connection wait | The connection cap or connecting | The connection budget, not T. |
 | High `catalog_lock_wait_ms` | Another request holds the catalog lock | Find the request with a high `catalog_lock_hold_ms` at that time, usually a migration's `finalize-managed`. If the waiting request takes the lock exclusively, it may instead be waiting for long data requests to finish. Neither T nor pods help. |
+| `write_failed_step` is `lock` | Another transaction on the same table | On PostgreSQL and TimescaleDB an upload waits 5 seconds for the table's lock. Find the session that holds it in `pg_locks` and `pg_stat_activity`; the upload can then be sent again. |
 | High `db_ms`, low `catalog_lock_wait_ms` | The database | Queries or database size; neither T nor pods help. |
 | High `commit_ms` on writes, low on reads | The database finishing its commits | Its log storage, synchronous replicas or deferred constraints; neither T nor pods help. |
 | High `db_ms` from many statements, each slow, or `commit_ms` high on reads too | Latency to the database | The network path between the pods and the database; neither T nor pods help. |

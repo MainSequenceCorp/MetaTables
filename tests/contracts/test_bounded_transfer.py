@@ -4,6 +4,7 @@ import asyncio
 import base64
 import gzip
 import itertools
+import json
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from uuid import uuid4
@@ -311,6 +312,33 @@ def test_upload_sizing_stable_keys_and_partial_outcome(monkeypatch):
                             overwrite=False, operation_id=op)
     assert error.value.operation_id == op
     assert error.value.completed_chunks == 0
+
+
+def test_a_failed_write_says_where_and_why_and_an_older_api_still_conflicts(monkeypatch):
+    from metatables.client import upload
+    from metatables.contracts.transfer import TransferConflictError, TransferWriteError
+
+    monkeypatch.setattr(upload, "effective_transfer_limits", lambda _: DEFAULT_LIMITS)
+    resource = SimpleNamespace(build_session=lambda: None, LOADERS=None, get_object_url=lambda: "http://127.0.0.1:18500")
+
+    def refused(detail):
+        monkeypatch.setattr(upload, "data_request", lambda **kwargs: SimpleNamespace(
+            status_code=409, text=json.dumps({"detail": detail}), json=lambda: {"detail": detail}))
+        with pytest.raises(TransferConflictError) as error:
+            upload.upload_frame(resource, pd.DataFrame([{"x": 1}]), update_uid=uuid4(), chunk_size=1, overwrite=False)
+        assert error.value.chunk_key and error.value.completed_chunks == 0
+        return error.value
+
+    older = refused("physical_time_index_write_failed")
+    assert type(older) is TransferConflictError and "physical_time_index_write_failed" in str(older)
+    error = refused({
+        "code": "physical_time_index_write_failed", "step": "lock", "cause": "lock_timeout",
+        "transient": True, "database_code": "55P03", "message": "The write failed.", "trace_id": "a" * 32})
+    assert type(error) is TransferWriteError
+    assert (error.step, error.cause, error.transient, error.database_code, error.trace_id) == (
+        "lock", "lock_timeout", True, "55P03", "a" * 32)
+    assert str(error).endswith(
+        "The write failed. Nothing of the chunk was written. The cause may pass on its own. API trace " + "a" * 32 + ".")
 
 
 def test_receipt_claim_race_restart_conflict_and_controlled_retry(tmp_path):

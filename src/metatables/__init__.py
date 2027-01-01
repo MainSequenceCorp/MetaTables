@@ -48,6 +48,7 @@ _LAZY_IMPORTS = {
     "TransferConflictError": (".contracts.transfer", "TransferConflictError"),
     "TransferConstraintError": (".contracts.transfer", "TransferConstraintError"),
     "TransferOutcomeUnknown": (".contracts.transfer", "TransferOutcomeUnknown"),
+    "TransferWriteError": (".contracts.transfer", "TransferWriteError"),
     "running_server": (".local.connection", "running_server"),
     "read_development_client": (".local.connection", "read_development_client"),
     "publish_development_client": (".local.connection", "publish_development_client"),

@@ -119,19 +119,21 @@ class SQLiteAccess(DatabaseAccess):
     incremental = True
     statement_lists = True
 
-    def submit(self, cursor, statement, parameters):
+    def submit(self, cursor, statement, parameters, *, many=False):
+        execute = cursor.executemany if many else cursor.execute
         try:
-            cursor.execute(statement, parameters)
+            execute(statement, parameters)
         except sqlite3.DatabaseError as denied:
             grants = GRANTS.get(cursor.connection)
             if (
                 getattr(denied, "sqlite_errorcode", None) != sqlite3.SQLITE_AUTH
                 or grants is None
-                or not grants.allow_foreign_keys(cursor.connection, statement, parameters)
+                or not grants.allow_foreign_keys(
+                    cursor.connection, statement, parameters[0] if many else parameters)
             ):
                 raise
             try:
-                cursor.execute(statement, parameters)
+                execute(statement, parameters)
             finally:
                 grants.reads = grants.writes = frozenset()
 

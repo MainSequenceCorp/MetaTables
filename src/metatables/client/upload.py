@@ -12,18 +12,38 @@ from metatables.client.transfer import (
     TransferConstraintError,
     TransferLimitError,
     TransferOutcomeUnknown,
+    TransferWriteError,
 )
 from metatables.client.transport import data_request, effective_transfer_limits
 
 
-def _constraint_violation(response):
-    """The refusal a 409 carries when a constraint refused a row, else None (#157)."""
+def _refused_write(response, chunk):
+    """The error of a 409 that says why the chunk was not written, else None.
+
+    A constraint refused a row (#157), or the database failed a step of the write (#201).
+    An API from before #201 answers the second with its code alone.
+    """
     try:
         detail = response.json().get("detail")
     except (ValueError, AttributeError):
         return None
-    if isinstance(detail, dict) and detail.get("code") == "time_index_constraint_violation":
-        return detail
+    if not isinstance(detail, dict):
+        return None
+    if detail.get("code") == "time_index_constraint_violation":
+        return TransferConstraintError(
+            f"{chunk}: {detail['message']} Nothing of the chunk was written.",
+            kind=detail["kind"], constraint=detail.get("constraint"),
+            columns=detail.get("columns") or (), value=detail.get("value"),
+        )
+    if detail.get("code") == "physical_time_index_write_failed":
+        transient, trace_id = detail.get("transient"), detail.get("trace_id")
+        return TransferWriteError(
+            f"{chunk}: {detail['message']} Nothing of the chunk was written."
+            + (" The cause may pass on its own." if transient else "")
+            + (f" API trace {trace_id}." if trace_id else ""),
+            step=detail["step"], cause=detail["cause"], transient=transient,
+            database_code=detail.get("database_code"), trace_id=trace_id,
+        )
     return None
 
 
@@ -81,14 +101,10 @@ def _upload_frame(resource, frame, *, update_uid, chunk_size, overwrite,
                 send(rows[:midpoint], start)
                 send(rows[midpoint:], start + midpoint, last)
                 return
-            refused = _constraint_violation(response) if response.status_code == 409 else None
-            if refused is not None:
-                raise TransferConstraintError(
-                    f"Upload {operation_id}, chunk {key}: {refused['message']} "
-                    f"Nothing of the chunk was written.",
-                    kind=refused["kind"], constraint=refused.get("constraint"),
-                    columns=refused.get("columns") or (), value=refused.get("value"),
-                )
+            if response.status_code == 409:
+                refused = _refused_write(response, f"Upload {operation_id}, chunk {key}")
+                if refused is not None:
+                    raise refused
             if response.status_code == 409 and limits.chunk_receipts:
                 raise TransferConflictError(
                     f"Upload {operation_id}, chunk {key}: {response.text}. Inspect upload_receipt()."

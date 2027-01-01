@@ -121,6 +121,34 @@ TransferConstraintError: Upload …, chunk …: currency = 'USD' has no row in t
 that foreign key ledger_currency_fkey references. Nothing of the chunk was written.
 ```
 
+Any other database error while writing a chunk also writes nothing and raises
+`TransferWriteError`, a `TransferConflictError` that says where and why:
+
+| Attribute | Meaning |
+| --- | --- |
+| `step` | `prepare`, `lock` (waiting for the table's lock), `replace` (deleting the rows `overwrite` replaces), `insert` or `statistics` (rebuilding the table's progress). |
+| `cause` | `lock_timeout`, `deadlock`, `statement_timeout`, `connection_lost`, `resources_exhausted`, `permission_denied`, `constraint`, `invalid_value`, `schema_mismatch` or `unknown`. |
+| `database_code` | The database's own code when it gave one: a SQLSTATE such as `55P03`, or MySQL's, SQL Server's or SQLite's. |
+| `transient` | `True` when the cause can pass on its own (the first five), `False` when it cannot, `None` when it is unknown. |
+| `trace_id` | The API request's platform trace, to find its log; `None` when it had none. |
+
+The error never carries the SQL, the rows, the table's name or the database's own
+message. The API answers 409 with `{"detail": {"code": "physical_time_index_write_failed",
+"step": ..., "cause": ..., "transient": ..., "database_code": ..., "message": ...,
+"trace_id": ...}}`; an API from before this answers the code alone, which raises a plain
+`TransferConflictError`.
+
+```text
+TransferWriteError: Upload …, chunk …: The write failed while waiting for the table's
+lock: another transaction held a lock on the table for too long (55P03). Nothing of the
+chunk was written. The cause may pass on its own. API trace ….
+```
+
+`transient` says whether trying again can help; the receipt's `retry_allowed` says
+whether it is safe. Every such failure is safe to send again with the same operation ID
+and `retry_failed=True`, but one that is not transient fails the same way until its cause
+is fixed. The client never does it by itself.
+
 Each chunk commits independently. An interrupted upload can leave earlier chunks
 applied; this is not an atomic replacement of an entire DataFrame. A receipt does
 not provide exactly-once execution across separate physical/catalog commits.
@@ -158,8 +186,8 @@ verify the outcome before resubmitting.
 
 Import the exceptions from `metatables`: `TransferLimitError`,
 `TransferDeadlineError`, `TransferRetryExhausted`, `TransferConflictError`,
-`TransferConstraintError`, and `TransferOutcomeUnknown`. Deterministic authorization/validation errors retain
-the existing SDK error translation. An unknown outcome requires investigation,
+`TransferConstraintError`, `TransferWriteError`, and `TransferOutcomeUnknown`.
+Deterministic authorization/validation errors retain the existing SDK error translation. An unknown outcome requires investigation,
 not a fresh operation ID.
 
 Deploy the API catalog migration `0008_upload_receipts` before updated clients.

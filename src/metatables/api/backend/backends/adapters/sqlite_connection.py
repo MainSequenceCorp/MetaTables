@@ -143,8 +143,8 @@ class SQLiteConnection:
     def cursor(self, *, cursor_factory=None):
         return SQLiteCursor(self, dictionaries=cursor_factory is not None)
 
-    def submit(self, cursor, statement, parameters):
-        cursor.execute(statement, parameters)
+    def submit(self, cursor, statement, parameters, *, many=False):
+        (cursor.executemany if many else cursor.execute)(statement, parameters)
 
     @commit_time
     def commit(self):
@@ -204,8 +204,8 @@ def open_sqlite_connection(source, *, access, operation):
         facet = backend_for(source).access
         class RestrictedConnection(SQLiteConnection):
             _mt_restricted = True
-            def submit(self, cursor, statement, parameters):
-                facet.submit(cursor, statement, parameters)  # Grants, as for caller SQL.
+            def submit(self, cursor, statement, parameters, *, many=False):
+                facet.submit(cursor, statement, parameters, many=many)  # Grants, as for caller SQL.
             def commit(self):
                 pass  # The access facet owns the transaction boundary.
             def rollback(self):
@@ -286,7 +286,8 @@ def insert_rows(cursor, statement, rows):
     if isinstance(cursor, SQLiteCursor):
         query = render(statement)
         query = query.removesuffix("?") + "(" + ", ".join("?" for _ in rows[0]) + ")"
-        cursor.raw.executemany(query, [tuple(bind_value(v) for v in row) for row in rows])
+        values = [tuple(bind_value(v) for v in row) for row in rows]
+        cursor.connection.submit(cursor.raw, query, values, many=True)
     else:
         from psycopg2.extras import execute_values
 

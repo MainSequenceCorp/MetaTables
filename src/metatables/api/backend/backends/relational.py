@@ -35,6 +35,7 @@ from metatables.api.backend.backends.contracts import (
     TimeIndexQueryError,
     TimeIndexReadError,
     TimeIndexWriteError,
+    TimeIndexWriteFailed,
     TimeIndexWriteOutcomeUnknown,
     TimeIndexWriteSnapshot,
 )
@@ -43,6 +44,15 @@ from metatables.api.backend.domain.data_source_rules import require_data_source_
 from metatables.api.backend.domain.index_statistics import coordinate_key
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def write_step(step):
+    """Say which step of a chunk write a database error stopped (#201)."""
+    try:
+        yield
+    except SQLAlchemyError as exc:
+        raise TimeIndexWriteFailed.from_error(step, exc) from exc
 
 
 def identifier(value):
@@ -149,6 +159,8 @@ class RelationalTables(RelationTables):
                 raise error(exc.code) from exc
             except SQLAlchemyError as cause:
                 transaction.rollback()
+                if error is TimeIndexWriteError:  # Outside the steps write_chunk names.
+                    raise TimeIndexWriteFailed.from_error("prepare", cause) from cause
                 code = {
                     PhysicalIndexStatisticsError: "time_index_statistics_failed",
                     PhysicalIntrospectionError: "physical_table_introspection_failed",
@@ -157,7 +169,6 @@ class RelationalTables(RelationTables):
                     TimeIndexDeleteError: "physical_time_index_delete_failed",
                     TimeIndexQueryError: "physical_time_index_query_failed",
                     TimeIndexReadError: "time_index_tail_failed",
-                    TimeIndexWriteError: "physical_time_index_write_failed",
                     SQLExecutionError: "compiled_sql_database_error",
                 }[error]
                 raise (error(code=code) if error is SQLExecutionError else error(code)) from cause
@@ -769,7 +780,13 @@ class RelationalTables(RelationTables):
             self.validate_relations(
                 connection, {(table.schema, table.name)}, {(table.schema, table.name)}
             )
-            self.backend.catalog.lock_table(connection, table)
+            with write_step("lock"):
+                try:
+                    self.backend.catalog.lock_table(connection, table)
+                except SQLExecutionError as exc:
+                    if exc.code != "physical_write_lock_unavailable":
+                        raise
+                    raise TimeIndexWriteFailed("lock", "lock_timeout") from exc
             keys = (time_index_name, *identity_dimensions)
             adapted = []
             for record in records:
@@ -801,28 +818,31 @@ class RelationalTables(RelationTables):
                     moment = values[time_index_name]
                     low, high = groups.get(coordinate, (moment, moment))
                     groups[coordinate] = min(low, moment), max(high, moment)
-                for coordinate, (low, high) in groups.items():
-                    connection.execute(
-                        sa.delete(table).where(
-                            *[
-                                table.c[n] == value
-                                for n, value in zip(identity_dimensions, coordinate)
-                            ],
-                            table.c[time_index_name] >= low,
-                            table.c[time_index_name] <= high,
+                with write_step("replace"):
+                    for coordinate, (low, high) in groups.items():
+                        connection.execute(
+                            sa.delete(table).where(
+                                *[
+                                    table.c[n] == value
+                                    for n, value in zip(identity_dimensions, coordinate)
+                                ],
+                                table.c[time_index_name] >= low,
+                                table.c[time_index_name] <= high,
+                            )
                         )
-                    )
-            try:
-                connection.execute(sa.insert(table), adapted)
-            except sa.exc.IntegrityError as exc:
-                violation = self.constraint_violation(connection, table, adapted, exc)
-                if violation is None:
-                    raise
-                raise violation from exc
-            stats = self.extrema(
-                connection, table, time_index_name, identity_dimensions,
-                column_types=column_types,
-            )
+            with write_step("insert"):
+                try:
+                    connection.execute(sa.insert(table), adapted)
+                except sa.exc.IntegrityError as exc:
+                    violation = self.constraint_violation(connection, table, adapted, exc)
+                    if violation is None:
+                        raise
+                    raise violation from exc
+            with write_step("statistics"):
+                stats = self.extrema(
+                    connection, table, time_index_name, identity_dimensions,
+                    column_types=column_types,
+                )
         return TimeIndexWriteSnapshot(len(records), stats or {})
 
     def delete_tail(

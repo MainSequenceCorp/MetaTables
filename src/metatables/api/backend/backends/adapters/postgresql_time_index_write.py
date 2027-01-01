@@ -28,6 +28,7 @@ from metatables.api.backend.backends.constraint_violations import (
 )
 from metatables.api.backend.backends.contracts import (
     TimeIndexWriteError,
+    TimeIndexWriteFailed,
     TimeIndexWriteOutcomeUnknown,
     TimeIndexWriteSnapshot,
 )
@@ -72,7 +73,8 @@ def write_postgresql_time_index_chunk(
     Only catalog-derived identifiers are interpolated. A DB error never exposes
     a relation name, SQL text, or connection material to the caller. A row a
     constraint refuses answers the constraint, its columns and the caller's own
-    value that broke it (``TimeIndexConstraintError``).
+    value that broke it (``TimeIndexConstraintError``). Any other DB error answers
+    the step that failed and a safe cause (``TimeIndexWriteFailed``).
     """
     if type(overwrite) is not bool or not 1 <= len(records) <= 10_000:
         raise TimeIndexWriteError("invalid_time_index_chunk")
@@ -112,15 +114,19 @@ def write_postgresql_time_index_chunk(
     relation = sql.Identifier(schema, table_name)
     values = [tuple(_adapt(record[name]) for name in columns) for record in records]
     with open_postgresql_connection(source, access="write", operation="dynamic_table_insert") as conn:
+        step = "prepare"
         try:
             with table_cursor(conn, writable=True,
                                         timeout=45000) as cursor:
+                step = "lock"
                 lock_relation(cursor, relation)
+                step = "prepare"
                 cursor.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(relation))
                 physical_columns = {item.name for item in cursor.description}
                 if not {time_name, *dimensions, *columns} <= physical_columns:
                     raise TimeIndexWriteError("invalid_time_index_columns")
                 if overwrite:
+                    step = "replace"
                     groups: dict[tuple[object, ...], tuple[object, object]] = {}
                     for record in records:
                         coordinate = tuple(record[name] for name in dimensions)
@@ -145,6 +151,7 @@ def write_postgresql_time_index_chunk(
                             ),
                             (*coordinate, low, high),
                         )
+                step = "insert"
                 statement = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
                     relation, sql.SQL(", ").join(sql.Identifier(name) for name in columns)
                 )
@@ -156,6 +163,7 @@ def write_postgresql_time_index_chunk(
                     if violation is None:
                         raise
                     raise violation from exc
+                step = "statistics"
                 stats = rebuild_index_statistics(
                     cursor, relation, time_name, dimensions, error=TimeIndexWriteError,
                     column_types=column_types,
@@ -166,7 +174,7 @@ def write_postgresql_time_index_chunk(
             except DATABASE_ERRORS:
                 pass
             if isinstance(exc, DATABASE_ERRORS):
-                raise TimeIndexWriteError("physical_time_index_write_failed") from exc
+                raise TimeIndexWriteFailed.from_error(step, exc) from exc
             raise
         try:
             conn.commit()
