@@ -1,6 +1,6 @@
 ---
 name: metatables-meta-tables
-description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
+description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, concept name and which tables get one, example queries, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
 ---
 
 # Building and querying MetaTables
@@ -251,19 +251,94 @@ Never:
 ### Concept name
 
 `__metatable_concept_name__` is the name people use for what the table holds, such as
-`Sales Order`, directly below the description. Where Auto Ontology runs beside the API, each
-deployment creates or updates the concept there from what the table declares.
+`Sales Order`, directly below the description.
+
+**Business tables get one. System tables do not.**
+
+- **A business table** holds something people in the business talk about: a customer, a sales
+  order, a daily price. Write a concept name.
+- **A system table** only helps the application run: a job log, sync runs, audit events,
+  settings. Write no concept name.
+
+To decide, ask: would someone who does not work on the application ask about one of these rows?
+
+```python
+# The columns are left out here.
+class SalesOrder(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__sales_order"
+    __metatable_description__ = "One row per customer order, from quotation to delivery."
+    __metatable_concept_name__ = "Sales Order"  # business table: it gets a concept
+
+
+class JobLog(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__job_log"  # system table: no concept name, no concept
+    __metatable_description__ = "One row per run of a background job, with its result."
+```
+
+**The name is never made up for you.** MetaTables does not create a concept for every table, only
+for those with a concept name:
+
+- **With a name:** where Auto Ontology runs beside the API, each deployment creates or updates
+  the concept there from what the table declares.
+- **Without one:** MetaTables sends no concept, and nothing warns about it. A business table whose
+  name was forgotten looks the same as a system table. So decide for every table you write, and
+  tell the user which ones you left without a name and why.
+
+Auto Ontology has an AI step of its own, off by default. When it is on, it can still draft a
+concept for a table without one. That does not come from MetaTables.
+
+Rules for the name:
 
 - Write it for people: singular, with spaces and capitals. Not `erp_sales.order`.
 - Tables of one project that hold the same thing get the same name and become one concept.
   Tables that hold different things need different names.
 - Two projects cannot use the same name: `Alpaca Order` and `Binance Order`, not `Order`.
-- Leave it out on technical tables, such as sync runs, audit events or settings.
 - There is no separate description for it. The table's description is used.
 
 It is a business name, so propose it and let the user decide. The
 [concept names skill](../metatables-concept-names/SKILL.md#6-write-the-concept-names) has the
 rules with examples, and a check for clients that are too old to have the attribute.
+
+### Relationships between concepts
+
+A foreign key is also the relationship between two concepts. Nothing else declares it: where Auto
+Ontology runs beside the API, each deployment sends it. Agents use it to know how two things are
+connected and which columns to join.
+
+```python
+# The other columns are left out here.
+class Customer(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__customer"
+    __metatable_description__ = "One row per company or person that buys from us."
+    __metatable_concept_name__ = "Customer"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class SalesOrder(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__sales_order"
+    __metatable_description__ = "One row per customer order, from quotation to delivery."
+    __metatable_concept_name__ = "Sales Order"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    customer_id: Mapped[int] = mapped_column(  # Sales Order -> Customer
+        ForeignKey("erp__customer.id"), nullable=False, index=True,
+        info={"label": "Customer", "description": "Customer who placed the order."},
+    )
+```
+
+- **Declare every foreign key.** A column that holds another table's key without `ForeignKey` is
+  only a number or a text: no relationship is sent, and nothing warns about it.
+- **Say what the relationship means** in the column's description: "Customer who placed the
+  order", not "Customer id". With two foreign keys to the same table, such as the customer who
+  orders and the one who pays, the descriptions tell them apart.
+- **Both tables need a concept name.** Otherwise Auto Ontology gets the foreign key between the
+  tables, but the concepts are not linked. That includes a table that only connects two others: if
+  people talk about what it holds, give it a name.
+- **Point to the table that owns the key.** A foreign key to a column that is itself a foreign key
+  does not link the concepts. Neither does one between two tables of the same concept.
+- **Another project's table** must already be in Auto Ontology, with its concept. If it is not, a
+  later deployment of this project sends the relationship.
 
 ### Example queries
 
@@ -332,8 +407,9 @@ key, the time index and the identity dimensions.
   - for times, which moment and timezone: "valuation business day at 00:00 UTC";
   - what null means, when the column is nullable;
   - the sign convention, where one applies.
-- Foreign-key columns describe what the referenced thing is, never the referenced
-  table's name.
+- Foreign-key columns describe what the referenced thing is to this row ("Customer who
+  placed the order"), never the referenced table's name. See
+  [Relationships between concepts](#relationships-between-concepts).
 - Name new columns in full snake_case words (`clean_price`, not `cln_px`), so a
   search for the word finds the column.
 - `logical_name` only when the physical name is an abbreviation or vendor code you
@@ -382,7 +458,8 @@ __storage_layout__ = {
   `Index(...)` in `__table_args__`. Alembic renders the physical DDL, and catalog finalization
   reads it back. The client column contract does not itself serialize all of it.
 - Name the referenced table by its table name, with `ForeignKey` or `ForeignKeyConstraint`. Do
-  not ask users for catalog target UIDs.
+  not ask users for catalog target UIDs. A foreign key is also the
+  [relationship between two concepts](#relationships-between-concepts).
 - For a SQL schema other than the default, end `__table_args__` with `{"schema": "..."}`.
 - Evolve a table through new Alembic revisions. Do not recompute its name from its columns or
   rewrite applied history.

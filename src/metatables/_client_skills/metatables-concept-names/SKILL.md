@@ -11,7 +11,8 @@ A table has two names, both written by hand:
 
 - **The table name** says where the data is: `application__concept` wherever possible.
 - **The concept name** says what the data is about, in the words people use. It goes directly
-  below the description and replaces the identifier. Not every table needs one.
+  below the description and replaces the identifier. Only business tables get one, and someone
+  has to write it: a table without a concept name gets no concept.
 
 Before:
 
@@ -190,8 +191,33 @@ TimeIndexTableRef.from_physical_identity(
 
 ## 6. Write the concept names
 
-Only when the check above prints `True`. Propose the names and let the user decide: they are
-business names, and the code does not contain them.
+Only when the check above prints `True`.
+
+**First sort the tables.** MetaTables does not create a concept for every table, only for those
+with a concept name, so each table needs a decision:
+
+- **A business table** holds something people in the business talk about, such as a sales order.
+  It gets a concept name.
+- **A system table** only helps the application run, such as a job log, sync runs, audit events or
+  settings. It gets none.
+
+To decide, ask: would someone who does not work on the application ask about one of these rows?
+Nothing warns about a business table without a name, so go through every model of each provider.
+
+**Then show the user both lists** and let them decide: the business tables with the name you
+propose, and the system tables that stay without one. They are business names, and the code does
+not contain them. For example:
+
+> Business tables, with the concept name I propose:
+>
+> - `erp__sales_order` → `Sales Order`
+> - `erp__purchasing_order` → `Purchase Order`
+>
+> System tables, without a concept:
+>
+> - `erp__job_log`
+>
+> Is each table in the right list, and are these the names people use?
 
 **Names must be written for people.** To find one:
 
@@ -200,7 +226,6 @@ business names, and the code does not contain them.
    `Purchase Order`. Not `erp_purchasing.order`, `PurchaseOrder` or `Purchase Orders Table`.
 3. Look for the same word in the project's other tables and in other projects. If it means
    something else there, add the word that tells them apart.
-4. If nobody outside the application would ask about it, give it no concept name.
 
 Rules:
 
@@ -210,11 +235,29 @@ Rules:
   the same concept name become one concept, even when they are about different things.
 - **Two projects cannot use the same name.** Say whose it is when others have the same thing:
   `Alpaca Order` and `Binance Order`.
-- **Give no concept name to technical tables**, such as sync runs, audit events or settings.
 - Do not put one on a library class that each project turns into its own table. Every project
   would inherit the same name, and only the first would be accepted.
 - The description stays in `__metatable_description__`. There is no separate one for the
   concept.
+
+### Check the relationships
+
+A foreign key between two tables with a concept name becomes the relationship between the
+concepts: `erp__sales_order.customer_id` → `erp__customer.id` gives `Sales Order` → `Customer`.
+Nothing else declares it, so check each business table:
+
+1. **Does each foreign key column say what the relationship means?** Its description should read
+   "Customer who placed the order", not "Customer id". Correct it: a description needs no
+   revision.
+2. **Does a column hold another table's key without a `ForeignKey`?** Then no relationship is sent,
+   and nothing warns about it. List these columns for the user and ask which to declare. Do not
+   add one without asking: it changes the database, needs a revision, and fails where existing
+   rows point to nothing.
+3. **Does the table on the other side have a concept name?** Without one the concepts are not
+   linked. Ask again about that table if people talk about what it holds.
+
+The [table skill](../metatables-meta-tables/SKILL.md#relationships-between-concepts) has an
+example and the cases that give no relationship.
 
 ### Examples
 
@@ -252,7 +295,7 @@ use `Project Task` and `Contact Follow-up`.
 `alpaca_connectors__bars_1d_iex_raw` both hold Alpaca's daily stock prices. Both get
 `Alpaca Daily Stock Price`, not `Bars 1d Sip All` and `Bars 1d Iex Raw`.
 
-**No concept name.** `erp__sales_audit_event` records who changed an order, and
+**System tables, without a concept name.** `erp__sales_audit_event` records who changed an order, and
 `alpaca_connectors__account_sync_operation` records each run of a sync. Only the application
 needs them.
 
@@ -283,5 +326,7 @@ Tell the user:
 - which tables now have a name written by hand, and that the check in step 2 found no change;
 - which old tables were renamed and which keep their names, as they decided in step 4;
 - which lookups moved to the table name, and which still use the identifier;
-- which concept names they chose, and which tables have none;
+- which business tables have a concept name, and which system tables have none;
+- which concepts are now related through foreign keys, and which columns still hold another
+  table's key without one;
 - what is left because the installed client does not support it yet.
