@@ -13,7 +13,7 @@ import sys
 import uuid
 
 import pytest
-from sqlalchemy import MetaData, insert, select, update
+from sqlalchemy import insert, select, update
 
 from metatables import MetaTable
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sqlalchemy_statements
@@ -35,7 +35,7 @@ class Base(DeclarativeBase):
 
 
 class Position(PlatformManagedMetaTable, Base):
-    __tablename__ = "uid_app_position"
+    __tablename__ = "position"
     __metatable_identifier__ = "uid_app.position"
     __metatable_namespace__ = "uid_app"
     uid: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -50,8 +50,8 @@ ACCOUNT = uuid.UUID("0f3c2b7e-5d41-4c1a-9e57-3a1f0d6b8c22")
 def application(tmp_path, monkeypatch):
     scaffold = scaffold_migration_package(
         code_repository_root=tmp_path, package=PACKAGE, module=f"{PACKAGE}.migrations", namespace=PACKAGE,
-        metadata_ref=f"{PACKAGE}.models:Base.metadata", alembic_version_schema=None,
-        alembic_version_table_name=f"{PACKAGE}_version", alembic_version_identifier=f"{PACKAGE}.version",
+        metadata_ref=f"{PACKAGE}.models:Base.metadata",
+        alembic_version_identifier=f"{PACKAGE}.version",
     )
     (scaffold.root.parent / "__init__.py").touch()
     (tmp_path / "src" / PACKAGE / "models.py").write_text(MODELS)
@@ -71,7 +71,7 @@ def test_uuid_results_are_dashed_on_every_engine(api_runtime, application):
     author(application)
     assert run_migration(f"{PACKAGE}.migrations:migration")["migrated"]
     model = sys.modules[f"{PACKAGE}.models"].Position
-    position = model.__table__.to_metadata(MetaData(), schema=None)
+    position = model.__table__
     dashed = {"uid": str(POSITION), "account_uid": str(ACCOUNT)}
 
     inserted = MetaTable.execute_operation(compile_sqlalchemy_statement(

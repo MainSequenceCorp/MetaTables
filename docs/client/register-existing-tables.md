@@ -28,7 +28,6 @@ preview = MetaTable.import_from_data_source(source_uid)
 result = MetaTable.import_from_data_source(
     source_uid,
     relation_names=["positions", "current_positions"],
-    namespace="research",
     follow_foreign_keys=False,
     dry_run=False,
 )
@@ -38,11 +37,14 @@ result = MetaTable.import_from_data_source(
 With `strict=False`, valid relations can be committed and failures are reported
 individually. Inspect `committed`, `ok`, `relations`, `warnings`, and `counts`.
 Repeated imports reuse physical identities; refreshing preserves UIDs, grants,
-labels, namespaces, descriptions, and ownership. `namespace` applies only to relations
-the import creates: importing a table again never changes the namespaces it is in, and
-its outcome lists the ones it left out in `namespaces_not_applied`. Add an imported
-table to another namespace with `MetaTable.add_to_namespace()`. Imports create relational
+labels, descriptions, and ownership. Imports create relational
 MetaTables, including when the inherited method is called on TimeIndexMetaTable.
+
+On MySQL you can import tables of the database that the DataSource names, and of no other on
+that server. An imported table's namespace is the schema it is in, such as `public` or `research`
+([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)). Its name is unique in the
+DataSource, so two sources can each have a `public`. Grant a role on it to share the tables of
+that schema. MetaTables never creates, changes or drops the schema of an external table.
 
 Use exact physical names, including case and spaces. A view is recorded as
 `table_contract.physical.relation_kind="view"`. Views and tables without primary

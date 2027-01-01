@@ -17,7 +17,6 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from sqlalchemy import null, select, update
 from sqlalchemy.orm import Session
 
-from metatables.api.backend.persistence.memberships import names_by_table
 from metatables.api.backend.persistence.models import (
     DataSource,
     Label,
@@ -25,6 +24,7 @@ from metatables.api.backend.persistence.models import (
     MetaTableColumn,
     MetaTableForeignKey,
     MetaTableLabel,
+    Namespace,
 )
 from metatables.api.ontology.client import (
     Attribute,
@@ -80,7 +80,7 @@ class Table:
     concept: str | None
     examples: tuple[dict[str, str], ...]
     labels: tuple[str, ...]
-    namespaces: tuple[str, ...]
+    namespace: str | None
     columns: tuple[Column, ...]
     foreign_keys: tuple[ForeignKey, ...]
     sent: dict[str, Any]
@@ -134,7 +134,9 @@ def load_project(session: Session, provider: str) -> Project | None:
             name=key.name or "", columns=tuple(key.source_columns),
             target=(target.physical_schema or schema, target.physical_table_name),
             target_columns=tuple(key.target_columns)))
-    namespaces = names_by_table(session, uids)
+    names = {uid: name for uid, name in session.execute(
+        select(MetaTable.uid, Namespace.name).join(Namespace, Namespace.uid == MetaTable.namespace_uid)
+        .where(MetaTable.uid.in_(uids)))}
     others = session.scalars(select(MetaTable.ontology_sent).where(
         MetaTable.ontology_sent.is_not(None), MetaTable.uid.not_in(uids)))
     return Project(provider=provider, database=source.configuration["database_name"],
@@ -143,7 +145,7 @@ def load_project(session: Session, provider: str) -> Project | None:
         Table(uid=row.uid, key=(row.physical_schema or schema, row.physical_table_name),
               description=(row.description or "").strip(), concept=row.concept_name,
               examples=tuple(row.example_queries or ()), labels=tuple(labels[row.uid]),
-              namespaces=tuple(namespaces[row.uid]), columns=tuple(columns[row.uid]),
+              namespace=names.get(row.uid), columns=tuple(columns[row.uid]),
               foreign_keys=tuple(foreign_keys[row.uid]), sent=dict(row.ontology_sent or {}))
         for row in rows))
 
@@ -505,8 +507,8 @@ def _zones(client: OntologyClient, project: Project, nodes: dict[Name, CatalogTa
     added: dict[str, set[str]] = defaultdict(set)  # zone id -> tables MetaTables added before
     ours = {nodes[table.key].node_id: table for table in project.tables}
     for node, table in ours.items():
-        for namespace in table.namespaces:
-            wanted[namespace].add(node)
+        if table.namespace is not None:
+            wanted[table.namespace].add(node)
         for zone_id in table.sent.get("zones") or ():
             added[zone_id].add(node)
     if not wanted and not added:

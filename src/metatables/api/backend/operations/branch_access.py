@@ -15,16 +15,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.domain.access_roles import OWNER_ROLE, ROLE_RANK, ROLES, strongest
-from metatables.api.backend.domain.catalog_rules import (
-    CatalogInvariantError,
-    normalize_namespace_name,
-)
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError, namespace_name
 from metatables.api.backend.domain.permission_rules import (
     TrustedActorFacts,
     allowing,
     is_workload,
     own_branch,
 )
+from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import (
     OWNING,
     GrantRepository,
@@ -38,13 +36,13 @@ DECLARABLE_ROLES = tuple(role for role in ROLES if role != OWNER_ROLE)
 
 
 def declared_roles(value: Mapping[str, str]) -> dict[str, str]:
-    """Namespace name to role, normalized; ``owner`` and unknown roles are refused."""
+    """Namespace to role, by cleaned name; ``owner`` and unknown roles are refused."""
     roles: dict[str, str] = {}
     for name, role in value.items():
         if role not in DECLARABLE_ROLES:
             raise CatalogInvariantError(
                 f"A branch is declared one of {', '.join(DECLARABLE_ROLES)}, never {role!r}.")
-        key = normalize_namespace_name(name)
+        key = namespace_name(name)
         if roles.get(key, role) != role:
             raise CatalogInvariantError(f"Namespace {key!r} is declared twice with different roles.")
         roles[key] = role
@@ -70,7 +68,9 @@ def declare_branch_access(session: Session, actor: TrustedActorFacts, roles: Map
                 "namespaces": [], "removed": []}
     lock_catalog(session)
     grants = GrantRepository(session)
-    found = {row.name: row for row in session.scalars(select(Namespace).where(Namespace.name.in_(list(roles))))}
+    found = {row.name: row for row in session.scalars(select(Namespace).where(
+        Namespace.data_source_uid == CatalogRepository(session).runtime_source_uid(),
+        Namespace.name.in_(list(roles))))}
     existing = {grant.namespace_uid: grant for grant in session.scalars(select(NamespaceGrant).where(
         NamespaceGrant.principal_kind == "branch", NamespaceGrant.principal_uid == branch))}
     caller = str(actor.user_uid)

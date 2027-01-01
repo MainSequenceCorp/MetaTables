@@ -37,8 +37,7 @@ def test_generated_client_alembic_environment_executes_upgrade_and_downgrade(tmp
     from metatables.migrations import alembic_config_for_provider
 
     first = scaffold_migration_package(code_repository_root=tmp_path, module='migration_example.migrations',
-        package='migration_example', namespace='daily-prices', metadata_ref='migration_example.models:metadata',
-        alembic_version_schema=None)
+        package='migration_example', namespace='daily-prices', metadata_ref='migration_example.models:metadata')
     package = first.root.parent
     (package / '__init__.py').touch()
     (package / 'models.py').write_text('from sqlalchemy import MetaData, Table, Column, Integer\n'
@@ -73,8 +72,7 @@ def test_scaffold_writes_branch_access_into_the_provider_or_says_where_it_goes(t
 
     def scaffold(package, **options):
         root = scaffold_migration_package(code_repository_root=tmp_path, module=f'{package}.migrations',
-            package=package, namespace='daily-prices', metadata_ref=f'{package}.models:metadata',
-            alembic_version_schema=None, **options).root
+            package=package, namespace='daily-prices', metadata_ref=f'{package}.models:metadata', **options).root
         (root.parent / '__init__.py').touch()
         (root.parent / 'models.py').write_text('from sqlalchemy import MetaData\nmetadata = MetaData()\n')
         return root

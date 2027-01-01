@@ -37,8 +37,10 @@ def recorded_heads(revision: str | None) -> tuple[str, ...]:
 class Revisions:
     """A provider's revision scripts, and what they do to table names."""
 
-    def __init__(self, script: Any, target_metadata: Any = None, config: Any = None) -> None:
+    def __init__(self, script: Any, target_metadata: Any = None, config: Any = None, *,
+                 sqlite_namespaces: Iterable[str] = ()) -> None:
         self.script = script
+        self._sqlite_namespaces = tuple(sqlite_namespaces)
         self._target_metadata = target_metadata
         self._config = config
         self._applied: dict[tuple[str, ...], frozenset[str] | None] = {}
@@ -81,6 +83,7 @@ class Revisions:
         return RevisionHistory(
             self.script, self._target_metadata, self._config,
             revisions=[self.script.get_revision(name) for name in order], downgrade=downgrade,
+            sqlite_namespaces=self._sqlite_namespaces,
         )
 
     def between(self, recorded: str | None, heads: Sequence[str], *,

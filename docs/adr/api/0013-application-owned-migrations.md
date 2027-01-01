@@ -1,5 +1,10 @@
 # ADR 0013: Application-owned migrations through the client
 
+> Amendment (2027-01-01): [ADR 0042](0042-a-namespace-is-a-database-schema.md) has the API create a namespace's schema at registration, before the
+> provider's DDL. A provider's version table is in its namespace, revisions name the schema of
+> every table, and autogenerate reads only the schemas of the provider's own tables. It replaces
+> the 2026-11-16 amendment below.
+
 > Amendment (2027-01-01, [MetaTables #206](https://github.com/MainSequenceCorp/MetaTables/issues/206)):
 > Finalization inspects the physical tables before it takes the catalog lock, and checks
 > everything that inspection relied on again once it holds the lock. See

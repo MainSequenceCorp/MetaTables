@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from metatables.models.schema_names import table_name_with_namespace
 from metatables.models.sqlalchemy_contracts import (
     PlatformManagedMetaTable,
     PlatformTimeIndexMetaTable,
@@ -16,7 +17,8 @@ def build_metatable_model_registry(
 ) -> list[type[Any]]:
     """Build a deterministic provider-scoped MetaTable model registry.
 
-    A model without an identifier gets its table name as identifier (ADR 0041).
+    A model without an identifier gets its table's name as identifier (ADR 0041), with
+    the namespace: ``ledger__account`` (ADR 0042).
     """
 
     registry: list[type[Any]] = []
@@ -76,7 +78,7 @@ def _model_identifier(model: type[Any]) -> str:
             "Migration-managed MetaTable models must define a table: "
             f"{model.__module__}.{model.__qualname__} has no __tablename__."
         )
-    return str(table.name)
+    return table_name_with_namespace(table)
 
 
 __all__ = ["build_metatable_model_registry"]

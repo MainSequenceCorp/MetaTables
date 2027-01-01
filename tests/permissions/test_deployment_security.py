@@ -293,8 +293,18 @@ def test_table_policies_are_read_in_one_query_and_only_repairs_are_written(owner
 ])
 def test_owner_role_changes_only_what_differs(current, changes):
     row = SimpleNamespace(login="api", **current)
-    connection = SimpleNamespace(execute=lambda *args: SimpleNamespace(one=lambda: row))
+    connection = SimpleNamespace(execute=lambda *args: SimpleNamespace(one=lambda: row, scalar=lambda: False))
     assert access()._owner_role_statements(connection) == changes
+
+
+def test_owner_role_creates_in_the_schemas_of_managed_namespaces():
+    """ADR 0042: a namespace is a schema, and mt_owner owns the tables in it."""
+    row = SimpleNamespace(login="api", attributes="[false, false, true, 8, false]", member=True,
+                          public_grantable=True, public_privileges=2, catalog_public=False)
+    connection = SimpleNamespace(execute=lambda *args: SimpleNamespace(
+        one=lambda: row, scalar=lambda: True, scalars=lambda: ["ledger"]))
+    assert access()._owner_role_statements(connection) == [
+        'GRANT USAGE, CREATE ON SCHEMA "ledger" TO "mt_owner"']
 
 
 @pytest.mark.parametrize("fails", [False, True])

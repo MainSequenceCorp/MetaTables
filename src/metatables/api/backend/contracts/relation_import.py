@@ -29,7 +29,6 @@ class ImportRelations(BaseModel):
     include_views: bool = True
     follow_foreign_keys: bool = True
     refresh_existing: bool = True
-    namespace: str | None = Field(default=None, max_length=255)
     dry_run: bool = True
     strict: bool = True
 
@@ -78,7 +77,7 @@ class ImportedRelation(BaseModel):
 class ImportResult(BaseModel):
     data_source_uid: UUID
     physical_schema: str
-    namespace: str
+    namespace: str | None  # The schema the relations are in; none on SQLite (ADR 0042).
     dry_run: bool
     committed: bool
     ok: bool

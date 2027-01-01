@@ -13,8 +13,8 @@ positions = Table(
 
 
 def register(data_source_uid: str):
-    # The physical relation must already exist with this contract.
+    # The physical relation must already exist with this contract. Its namespace is its schema.
     return register_external_sqlalchemy_model(
         positions, data_source_uid=data_source_uid, identifier="positions.external",
-        namespace="positions", description="Existing positions supplied by an external producer.",
+        description="Existing positions supplied by an external producer.",
     )

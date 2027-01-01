@@ -1,6 +1,6 @@
 ---
 name: metatables-concept-names
-description: "Move a library or application from `__metatable_identifier__` to two names written by hand: the table name, `application__concept` wherever possible, and the concept name people use for what the table holds. Covers fixing today's table names without renaming a table, naming new tables, asking the user whether to rename old ones, finding tables by table name instead of identifier, choosing concept names, and when the identifier can go. Use it first for libraries that build table names from the identifier. The migrations skill covers how to author the revisions."
+description: "Move a library or application from `__metatable_identifier__` to two names written by hand: the table name, which is the concept in the application's namespace, and the concept name people use for what the table holds. Covers fixing today's table names without renaming a table, naming new tables, asking the user whether to rename old ones, finding tables by table name instead of identifier, choosing concept names, and when the identifier can go. Use it first for libraries that build table names from the identifier. The migrations skill covers how to author the revisions."
 ---
 
 # Table names and concept names
@@ -9,7 +9,8 @@ description: "Move a library or application from `__metatable_identifier__` to t
 
 A table has two names, both written by hand:
 
-- **The table name** says where the data is: `application__concept` wherever possible.
+- **The table name** says where the data is: the concept, such as `sales_order`, in the
+  application's namespace, which is a schema of the database: `erp.sales_order`.
 - **The concept name** says what the data is about, in the words people use. It goes directly
   below the description and replaces the identifier. Every table gets one, and someone has to
   write it: a table without a concept name gets no concept.
@@ -17,7 +18,8 @@ A table has two names, both written by hand:
 Before:
 
 ```python
-__tablename__ = "acme_connectors__bars_1d_adjusted"
+__tablename__ = "bars_1d_adjusted"
+__metatable_namespace__ = "acme_connectors"
 __metatable_identifier__ = "acme_stock_bars_1d_adjusted"
 __metatable_description__ = "One row per asset per US trading day. Daily stock prices ..."
 ```
@@ -25,7 +27,8 @@ __metatable_description__ = "One row per asset per US trading day. Daily stock p
 After:
 
 ```python
-__tablename__ = "acme_connectors__bars_1d_adjusted"
+__tablename__ = "bars_1d_adjusted"
+__metatable_namespace__ = "acme_connectors"
 __metatable_description__ = "One row per asset per US trading day. Daily stock prices ..."
 __metatable_concept_name__ = "Acme Daily Stock Price"
 ```
@@ -71,18 +74,17 @@ python table_names.py acme_portfolio.migrations:migration > names_before.json
 
 ## 2. Write each table name by hand
 
-Write exactly the name in `names_before.json`, even if you would choose another one today:
-step 4 is where a name can change. For example, in a library `acme-portfolio` that
-builds the name from the identifier, `Asset` gives `acme_portfolio__asset`:
+Write exactly the name in `names_before.json`, without the namespace before the dot, even if you
+would choose another one today: step 4 is where a name can change. For example, in a library
+`acme-portfolio` that builds the name from the identifier, `Asset` gives `acme_portfolio.asset`:
 
 ```python
 class AssetTable(PortfolioMetaTableMixin, PortfolioBase):
-    __tablename__ = "acme_portfolio__asset"  # written by hand from now on
+    __tablename__ = "asset"  # written by hand from now on
     __metatable_identifier__ = "Asset"
 ```
 
-- A model that already has its own `__tablename__`, or passes a fixed concept to
-  `schema_table_name`, needs no change.
+- A model that already has its own `__tablename__` needs no change.
 - Leave alone the tables a library creates for each project that uses it, such as the
   `<Contract>Instance` classes of a library with one table per contract. Their names are
   generated, and the library can refuse a `__tablename__` on them.
@@ -101,10 +103,10 @@ Check both:
 Use the [local development skill](../metatables-local-development/SKILL.md) for the local
 database and the [migrations skill](../metatables-migrations/SKILL.md) for the commands.
 
-## 3. Name new tables `application__concept`
+## 3. Name new tables after their concept
 
-Use this form wherever it is possible: `erp__sales_order` and `erp__purchasing_order`. The
-application is `erp`, and the module belongs to the concept.
+Use `sales_order` and `purchasing_order` in namespace `erp`. The namespace is the application, so
+the name does not repeat it, and the module belongs to the concept.
 
 Follow the "Table name" rules of the
 [table skill](../metatables-meta-tables/SKILL.md#table-name), which has every attribute of a
@@ -137,10 +139,10 @@ keep the old names without asking either.
 
 For example:
 
-> These 2 tables do not follow `application__concept`:
+> These 2 tables are not named after their concept:
 >
-> - `erp_sales__order` → `erp__sales_order`
-> - `erp_purchasing__order` → `erp__purchasing_order`
+> - `erp.erp_sales` → `erp.sales_order`
+> - `erp.po` → `erp.purchasing_order`
 >
 > Only this project uses them. A rename keeps their data, access and history, but the running
 > application fails on them until its new version is up. Should I rename both, only one, or
@@ -176,16 +178,19 @@ MetaTable.get(identifier="acme_stock_bars_1d_adjusted")
 TimeIndexTableRef.from_identifier("acme_stock_bars_1d_adjusted")
 
 # after
-MetaTable.get(physical_table_name="acme_connectors__bars_1d_adjusted")
+MetaTable.get(namespace="acme_connectors", physical_table_name="bars_1d_adjusted")
 TimeIndexTableRef.from_physical_identity(
-    schema="public", table_name="acme_connectors__bars_1d_adjusted"
+    schema="acme_connectors", table_name="bars_1d_adjusted"
 )
 ```
 
-- For several tables at once, use `MetaTable.filter(physical_table_name__in=[...])`.
-- Where you have the model, use `Model.__table__.name` instead of repeating the text.
-- A table name is unique only within one schema of one DataSource. If yours can be in several,
-  also filter by `physical_schema` and `data_source__uid`.
+- For several tables at once, use `MetaTable.filter(namespace=..., physical_table_name__in=[...])`.
+- Where you have the model, use `Model.__table__.schema` and `Model.__table__.name` instead of
+  repeating the text.
+- Always give the namespace: a table name is unique only within one namespace of one DataSource.
+  With several DataSources, also filter by `data_source__uid`.
+- These lookups work on every engine. On local SQLite the table found shows `ledger__account` as
+  its `physical_table_name`, because SQLite has no schemas: do not compare that field yourself.
 - Code that reads a fact out of the identifier must take it from where it is declared. For
   example, where code reads the cadence from `PriceHistory.1d`, use the table's `cadence`.
 
@@ -207,10 +212,10 @@ decide. The code does not contain the names people use. For example:
 
 > These are the concept names I propose:
 >
-> - `erp__sales_order` → `Sales Order`
-> - `erp__purchasing_order` → `Purchase Order`
-> - `erp__sales_audit_event` → `Sales Order Change`
-> - `erp__job_log` → `Job Run`
+> - `erp.sales_order` → `Sales Order`
+> - `erp.purchasing_order` → `Purchase Order`
+> - `erp.sales_audit_event` → `Sales Order Change`
+> - `erp.job_log` → `Job Run`
 >
 > Are these the names people use?
 
@@ -239,7 +244,7 @@ Rules:
 ### Check the relationships
 
 A foreign key between two tables with a concept name becomes the relationship between the
-concepts: `erp__sales_order.customer_id` → `erp__customer.id` gives `Sales Order` → `Customer`.
+concepts: `erp.sales_order.customer_id` → `erp.customer.id` gives `Sales Order` → `Customer`.
 Nothing else declares it, so check each table:
 
 1. **Does each foreign key column say what the relationship means?** Its description should read
@@ -259,45 +264,45 @@ example and the cases that give no relationship.
 ### Examples
 
 These show how to name new tables and their concepts. Some of the tables have another name
-today, such as `erp_sales__order`. Their concept name is the same whether or not the user
+today, such as `erp.erp_sales`. Their concept name is the same whether or not the user
 renames them.
 
-**Sales orders and purchase orders.** `erp__sales_order` and `erp__purchasing_order` cannot both
+**Sales orders and purchase orders.** `erp.sales_order` and `erp.purchasing_order` cannot both
 be `Order`. They are in one project, so they would become one concept that mixes what customers
 buy with what the company buys.
 
 ```python
-__tablename__ = "erp__sales_order"
+__tablename__ = "sales_order"
 __metatable_description__ = "One customer quotation or confirmed sales order ..."
 __metatable_concept_name__ = "Sales Order"
 ```
 
 ```python
-__tablename__ = "erp__purchasing_order"
+__tablename__ = "purchasing_order"
 __metatable_description__ = "One supplier purchase order or confirmed purchasing order ..."
 __metatable_concept_name__ = "Purchase Order"
 ```
 
-**Tasks.** `erp__project_task` is "one delivery work item within a project", and
-`crm__task` is "one follow-up belonging to a contact". They cannot both be `Task`:
+**Tasks.** `erp.project_task` is "one delivery work item within a project", and
+`crm.task` is "one follow-up belonging to a contact". They cannot both be `Task`:
 use `Project Task` and `Contact Follow-up`.
 
 **Accounts.** `Account` alone says nothing, because three tables hold different ones:
 
-- `erp__ledger_account`, an account in a company's chart of accounts: `Ledger Account`
-- `erp__bank_account`: `Bank Account`
-- `acme_connectors__account_details`: `Acme Brokerage Account`
+- `erp.ledger_account`, an account in a company's chart of accounts: `Ledger Account`
+- `erp.bank_account`: `Bank Account`
+- `acme_connectors.account_details`: `Acme Brokerage Account`
 
-**Daily prices, one thing in two tables.** `acme_connectors__bars_1d_adjusted` and
-`acme_connectors__bars_1d_raw` both hold Acme's daily stock prices. Both get
+**Daily prices, one thing in two tables.** `acme_connectors.bars_1d_adjusted` and
+`acme_connectors.bars_1d_raw` both hold Acme's daily stock prices. Both get
 `Acme Daily Stock Price`, not `Bars 1d Adjusted` and `Bars 1d Raw`.
 
 **Logs, sync runs and audit events.** Name what one row is, not what it is about.
-`erp__sales_audit_event` records who changed an order: `Sales Order Change`, because `Sales Order`
-would mix the changes with the orders. `acme_connectors__account_sync_operation` records each run
+`erp.sales_audit_event` records who changed an order: `Sales Order Change`, because `Sales Order`
+would mix the changes with the orders. `acme_connectors.account_sync_operation` records each run
 of a sync: `Acme Account Sync`.
 
-**A table that only connects two others.** `erp__sales_order_product` says which products are in
+**A table that only connects two others.** `erp.sales_order_product` says which products are in
 an order: `Ordered Product`. Its two foreign keys then link it to `Sales Order` and `Product`.
 
 The next deployment saves the names, without a revision. If Auto Ontology runs beside the API,
@@ -314,7 +319,8 @@ Remove `__metatable_identifier__` from a model only when all of these are true:
 - No other project does. Ask the user who else reads the table.
 
 Removing it changes no table and needs no revision. Existing tables keep the identifier they
-have in the catalog, and a new table gets its table name as identifier.
+have in the catalog, and a new table gets its namespace and table name as
+identifier, such as `erp__sales_order`.
 
 Until then, leave it exactly as it is. Changing it in the code does nothing to a table that
 exists: migrations ignore the new value without a warning, and lookups with the new text find

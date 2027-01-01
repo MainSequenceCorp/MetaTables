@@ -143,13 +143,26 @@ class DataSource(Base):
 
 
 class Namespace(Base):
+    """A schema of a DataSource, and the tables registered from it (ADR 0042).
+
+    ``container`` says what stands behind the name: ``managed`` is a schema (on MySQL a
+    database) that MetaTables created, ``creating`` one it has begun to create, ``external``
+    one it found and never changes. ``none`` is a namespace without one: every namespace on
+    SQLite, and one from before namespaces were schemas until its first new table.
+    """
+
     __tablename__ = "namespace"
     __table_args__ = (
-        UniqueConstraint("name", name="uq_namespace_name"),
+        UniqueConstraint("data_source_uid", "name", name="uq_namespace_data_source_name"),
         CheckConstraint("length(name) > 0", name="ck_namespace_name_nonempty"),
+        CheckConstraint(
+            "container IN ('none', 'creating', 'managed', 'external')", name="ck_namespace_container"
+        ),
     )
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    container: Mapped[str] = mapped_column(String(8), nullable=False, default="none", server_default="none")
     description: Mapped[str | None] = mapped_column(Text())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
@@ -157,6 +170,11 @@ class Namespace(Base):
     # The workload whose registration created it, if one did. The people who manage that
     # workload manage the namespace's access (ADR 0024); it grants nothing else.
     created_by_workload_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+
+    @property
+    def physical_schema(self) -> str | None:
+        """The schema or database its tables are in; None while there is none."""
+        return self.name if self.container in ("managed", "external") else None
 
 
 class MetaTable(Base):
@@ -199,6 +217,7 @@ class MetaTable(Base):
             name="ck_metatable_external_active",
         ),
         CheckConstraint("length(physical_table_name) > 0", name="ck_metatable_name_nonempty"),
+        Index("ix_metatable_namespace", "namespace_uid"),
         Index("ix_metatable_data_source", "data_source_uid"),
         Index(
             "uq_metatable_identifier",
@@ -211,6 +230,9 @@ class MetaTable(Base):
 
     uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    namespace_uid: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("namespace.uid")
+    )
     identifier: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text())
     # What the table's model declares for Auto Ontology (ADR 0041).
@@ -245,32 +267,6 @@ class MetaTable(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
-    )
-
-
-class MetaTableNamespace(Base):
-    """A table's membership in a namespace; a table can be in several (ADR 0028).
-
-    ``declared`` memberships follow the application's code and are changed by its
-    migration; ``manual`` ones were added by a person and no registration touches them.
-    """
-
-    __tablename__ = "meta_table_namespace"
-    __table_args__ = (
-        CheckConstraint("source IN ('declared', 'manual')", name="ck_meta_table_namespace_source"),
-        Index("ix_meta_table_namespace_namespace", "namespace_uid", "meta_table_uid"),
-    )
-
-    meta_table_uid: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("meta_table.uid", ondelete="CASCADE"), primary_key=True
-    )
-    namespace_uid: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("namespace.uid", ondelete="CASCADE"), primary_key=True
-    )
-    source: Mapped[str] = mapped_column(String(8), nullable=False, default="declared")
-    added_by_user_uid: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
     )
 
 

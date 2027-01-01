@@ -14,6 +14,8 @@ from sqlalchemy import CheckConstraint, Integer, TextClause, UniqueConstraint, l
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import BLOB, NullType, SchemaType, String, TypeDecorator
 
+from metatables.contracts.namespaces import sqlite_table_name
+
 _TOKEN = re.compile(
     r"--[^\n]*|/\*.*?(?:\*/|\Z)|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
     r"|`(?:[^`]|``)*`|\[[^\]]*\]|[\w$]+|[^\s]",
@@ -204,7 +206,8 @@ class TableDefinition:
                 constraint.sqltext = VerbatimText(constraint.sqltext.text)
         for constraint in table.foreign_key_constraints:
             names = tuple(str(name).lower() for name in constraint.column_keys)
-            parent = constraint.elements[0].target_fullname.split(".")[-2].lower()
+            schema, _dot, parent = constraint.elements[0].target_fullname.rpartition(".")[0].rpartition(".")
+            parent = sqlite_table_name(schema, parent).lower()
             if actions := self.actions.get((names, parent)):
                 updated, deleted = (None if action == "NO ACTION" else action for action in actions)
                 constraint.onupdate, constraint.ondelete = updated, deleted

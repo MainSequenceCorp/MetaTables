@@ -54,9 +54,9 @@ router = APIRouter(tags=["Security"])
 @router.get("/security/database-permissions/")
 def database_permission_status(actor=Depends(require_admin_actor), session: Session = Depends(catalog_session)):
     """Read durable permission/admission state without resolving Secrets or repairing grants."""
-    source = session.scalar(select(DataSource).where(DataSource.is_runtime.is_(True)))
+    source = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
     if source is None:
-        source = session.scalar(select(DataSource).where(DataSource.is_default.is_(True)))
+        source = session.scalar(select(DataSource).where(DataSource.is_default.__eq__(True)))
     if source is None:
         raise HTTPException(503, "No runtime DataSource is registered.")
     state = session.get(SQLSecurityState, 1)
@@ -265,9 +265,9 @@ def not_counted(session, actor, kind, row):
 def access_document(session, actor, kind, row):
     rows = grant_rows(session, kind, row.uid)
     inherited = []
-    if kind == "table":
-        inherited = [binding(g, "namespace") | {"namespace_uid": str(g.namespace_uid)}
-                     for g in GrantRepository(session).namespace_grants_of_table(row.uid)]
+    if kind == "table" and row.namespace_uid:
+        inherited = [binding(g, "namespace") | {"namespace_uid": str(row.namespace_uid)}
+                     for g in grant_rows(session, "namespace", row.namespace_uid)]
     can_manage = holds(session, actor, kind, row.uid, SET_ACCESS[kind])
     users, teams = directory_candidates() if can_manage else ([], [])
     named = {str(g.principal_uid) for g in rows if g.principal_kind == "user"}
@@ -372,8 +372,8 @@ def explain(session, actor, kind, row, user_uid, action):
             raise HTTPException(422, str(exc)) from exc
         branch = workload_branch(principal)
         bound = grant_rows(session, kind, row.uid)
-        if kind == "table":
-            bound += GrantRepository(session).namespace_grants_of_table(row.uid)
+        if kind == "table" and row.namespace_uid:
+            bound += grant_rows(session, "namespace", row.namespace_uid)
         granted = sorted({g.principal_uid for g in bound if g.principal_kind == "team"}, key=str)
         # Another User's Teams follow the caller's directory: the members of each Team bound
         # here that the caller can see.

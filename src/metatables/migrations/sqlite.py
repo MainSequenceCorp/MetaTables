@@ -10,9 +10,16 @@ from __future__ import annotations
 
 import re
 
+from alembic.ddl import base as _alembic_ddl
+from alembic.ddl import sqlite as _alembic_sqlite
 from alembic.operations import BatchOperations, Operations, ops
 from alembic.operations.batch import ApplyBatchImpl, BatchOperationsImpl
-from alembic.util.sqla_compat import _is_type_bound
+from alembic.util.sqla_compat import (
+    _columns_for_constraint,
+    _copy,
+    _fk_is_self_referential,
+    _is_type_bound,
+)
 from sqlalchemy import (
     CheckConstraint,
     ForeignKeyConstraint,
@@ -25,13 +32,38 @@ from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import UUID
 
+from metatables.compiled_sql.sqlite import SQLiteNamespaces
+from metatables.compiled_sql.sqlite import table_name as _sqlite_table_name
 from metatables.contracts.constraint_names import postgresql_constraint_name
+from metatables.contracts.namespaces import qualified_name, sqlite_table_name
 
 from .table_definition import TableDefinition
 
 AUTO_BATCH_OPTION = "metatables_sqlite_auto_batch"
 # Set on connections where MetaTables issues BEGIN itself, so DDL rolls back too (#128).
 TRANSACTIONAL_DDL_OPTION = "metatables_transactional_ddl"
+
+
+def _format_table_name(default):
+    def run(compiler, name, schema):
+        if isinstance(compiler.dialect, SQLiteNamespaces):
+            return _sqlite_table_name(compiler, name, schema)
+        return default(compiler, name, schema)
+
+    return run
+
+
+# Alembic's own version writes the schema apart, which the dialect could not join to the name.
+_alembic_ddl.format_table_name = _format_table_name(_alembic_ddl.format_table_name)
+_alembic_sqlite.format_table_name = _alembic_ddl.format_table_name
+
+
+@compiles(_alembic_ddl.RenameTable, "sqlite")
+def _rename_table(element, compiler, **_kw):
+    # Alembic leaves out the new name's schema, which is the part before ``__`` in the file.
+    schema = element.schema if isinstance(compiler.dialect, SQLiteNamespaces) else None
+    return (f"{_alembic_ddl.alter_table(compiler, element.table_name, element.schema)} RENAME TO "
+            f"{_alembic_ddl.format_table_name(compiler, element.new_table_name, schema)}")
 
 
 @compiles(JSONB, "sqlite")
@@ -60,8 +92,8 @@ def preserve_columns(impl) -> None:
     def column_reflect(inspector, table, column):
         reflect(inspector, table, column)
         quote = inspector.dialect.identifier_preparer.quote_identifier
-        schema = f"{quote(table.schema)}." if table.schema not in (None, "public") else ""
-        rows = inspector.bind.exec_driver_sql(f"PRAGMA {schema}table_info({quote(table.name)})")
+        name = sqlite_table_name(table.schema, table.name)
+        rows = inspector.bind.exec_driver_sql(f"PRAGMA table_info({quote(name)})")
         declared = {row[1]: str(row[2]).upper() for row in rows}.get(column["name"])
         if declared in _DECLARED_TYPES:
             column["type"] = _DECLARED_TYPES[declared]()
@@ -91,22 +123,24 @@ _UNNAMED = {
 }
 
 
-def _name_batch_constraints(batch, inspector, table, added, unconstrained):
+def _name_batch_constraints(batch, inspector, stored, added, unconstrained):
     """Answer to PostgreSQL's names, and never let one constraint replace another.
 
     Alembic keeps a batch's constraints by name, so a second one of a name drops the first.
+    ``stored`` is what the file calls the table; PostgreSQL's names use its name alone.
     """
+    table = batch.table_name
     named, unnamed = set(), []
     for suffix, found, key in (
-        ("fkey", inspector.get_foreign_keys(table), "constrained_columns"),
-        ("key", inspector.get_unique_constraints(table), "column_names"),
+        ("fkey", inspector.get_foreign_keys(stored), "constrained_columns"),
+        ("key", inspector.get_unique_constraints(stored), "column_names"),
     ):
         for item in found:
             if item["name"]:
                 named.add(item["name"])
             else:
                 unnamed.append((item[key], suffix))
-    named.update(c["name"] for c in inspector.get_check_constraints(table) if c["name"])
+    named.update(c["name"] for c in inspector.get_check_constraints(stored) if c["name"])
 
     def numbered(columns, suffix, taken):
         number, name = 0, postgresql_constraint_name(table, columns, suffix)
@@ -128,7 +162,8 @@ def _name_batch_constraints(batch, inspector, table, added, unconstrained):
         if isinstance(constraint.name, str):
             if constraint.name in taken:
                 raise ValueError(
-                    f"Constraint {constraint.name} already exists on {table}. Drop it first."
+                    f"Constraint {constraint.name} already exists on "
+                    f"{qualified_name(batch.schema, table)}. Drop it first."
                 )
         elif isinstance(constraint, (ForeignKeyConstraint, UniqueConstraint)):
             suffix = "fkey" if isinstance(constraint, ForeignKeyConstraint) else "key"
@@ -211,11 +246,12 @@ def _keeping_dependents(flush):
         if (
             migration.as_sql
             or not migration.opts.get(AUTO_BATCH_OPTION)
-            or batch.schema not in (None, "public", "main")
             or not batch._should_recreate()
         ):
             return flush(batch)
-        connection, table = migration.connection, batch.table_name
+        connection = migration.connection
+        table = sqlite_table_name(batch.schema, batch.table_name)
+        written = qualified_name(batch.schema, batch.table_name)
         replaced, dropped, retyped, renamed = set(), set(), set(), {}
         unconstrained, added, type_bound = set(), [], set()
         for operation, arguments, options in batch.batch:
@@ -257,12 +293,12 @@ def _keeping_dependents(flush):
                 if sql != elsewhere.get((kind, name)):
                     raise RuntimeError(
                         f"{kind.capitalize()} {name} uses a column this revision drops or "
-                        f"renames in {table}. Drop it first, or rename in its own operation."
+                        f"renames in {written}. Drop it first, or rename in its own operation."
                     )
         for (kind, name), sql in kept.items():
             if kind == "trigger" and _PARKED in sql:
                 raise RuntimeError(
-                    f"Trigger {name} uses a column this revision drops from {table}. "
+                    f"Trigger {name} uses a column this revision drops from {written}. "
                     "Drop or rewrite the trigger first."
                 )
 
@@ -337,6 +373,35 @@ def _completing_reflection(init):
 ApplyBatchImpl.__init__ = _completing_reflection(ApplyBatchImpl.__init__)
 
 
+def _keeping_key_targets(transfer):
+    """Alembic gives every copied key the rebuilt table's own schema, so a key to
+    ``ledger.account`` would become one to ``sales.account`` (ADR 0042)."""
+    def run(batch_impl):
+        if not isinstance(batch_impl.impl.dialect, SQLiteNamespaces):
+            return transfer(batch_impl)
+        outgoing = [
+            constraint for constraint in (*batch_impl.named_constraints.values(), *batch_impl.unnamed_constraints)
+            if isinstance(constraint, ForeignKeyConstraint) and not _fk_is_self_referential(constraint)
+        ]
+        batch_impl.named_constraints = {
+            name: constraint for name, constraint in batch_impl.named_constraints.items()
+            if constraint not in outgoing}
+        batch_impl.unnamed_constraints = [
+            constraint for constraint in batch_impl.unnamed_constraints if constraint not in outgoing]
+        transfer(batch_impl)
+        for constraint in outgoing:
+            if {column.key for column in _columns_for_constraint(constraint)} <= set(batch_impl.column_transfers):
+                batch_impl._setup_referent(batch_impl.new_table.metadata, constraint)
+                batch_impl.new_table.append_constraint(_copy(constraint))
+        return None
+
+    return run
+
+
+ApplyBatchImpl._transfer_elements_to_new_table = _keeping_key_targets(
+    ApplyBatchImpl._transfer_elements_to_new_table)
+
+
 def _table(operation):
     if isinstance(operation, ops.CreateForeignKeyOp):
         return operation.source_table, operation.kw.get("source_schema")
@@ -351,7 +416,6 @@ def _only_renames(operation):
         and operation.modify_nullable is None
         and operation.modify_server_default is False
         and operation.modify_comment is False
-        and operation.schema in (None, "public", "main")
         and not operation.kw
     )
 
@@ -368,7 +432,7 @@ def _batched(default):
             # SQLite renames in place, and follows it into views, triggers and others' keys.
             quote = connection.dialect.identifier_preparer.quote_identifier
             connection.exec_driver_sql(
-                f"ALTER TABLE {quote(operation.table_name)} RENAME COLUMN "
+                f"ALTER TABLE {quote(sqlite_table_name(operation.schema, operation.table_name))} RENAME COLUMN "
                 f"{quote(operation.column_name)} TO {quote(operation.modify_name)}"
             )
             return None

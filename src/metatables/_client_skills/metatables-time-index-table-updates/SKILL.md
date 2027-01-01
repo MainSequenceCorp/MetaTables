@@ -270,7 +270,7 @@ in storage-grain order and keep payload columns separate.
 
 The time-index mixin creates the unique index for the complete observation grain.
 Do not duplicate it manually. Additional indexes and foreign keys belong in
-SQLAlchemy/Alembic metadata and should use application-prefixed physical names.
+SQLAlchemy/Alembic metadata, and their names should contain the namespace.
 Changing a table contract requires a new migration, not an updater config field.
 
 ## Tail repair

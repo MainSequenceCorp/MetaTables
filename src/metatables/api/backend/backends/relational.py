@@ -352,7 +352,6 @@ class RelationalTables(RelationTables):
             error=PhysicalTableError,
             unknown=PhysicalTableOutcomeUnknown,
         ) as connection:
-            self.backend.catalog.ensure_schema(connection, schema)
             for fk in contract.get("foreign_keys", []):
                 target = (foreign_key_targets or {}).get(str(fk["target_meta_table_uid"]))
                 if target is None:
@@ -914,9 +913,7 @@ class RelationalBackend:
             source = self.source
             if source.execution_identity is not None:
                 from dataclasses import replace
-                identity = source.execution_identity
-                source = replace(source, connection=replace(source.connection,
-                    database_user=identity.role, password=identity.password))
+                source = replace(source, connection=self.access.caller_settings(source.execution_identity))
             # One engine per (DataSource, login), counted against the server's cap.
             # A login role's connection closes after each use: these drivers cannot
             # reset its session, and SQL Server may keep its role memberships

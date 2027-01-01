@@ -130,6 +130,14 @@ def test_admin_collection_filter_and_table_scoped_route_project_the_same_produce
     assert hidden.status_code == 200 and hidden.json()['count'] == 0 and hidden.json()['results'] == []
 
 
+def test_namespace_filters_of_the_collection_combine(table_updates_app):
+    f = table_updates_app
+    for hidden, named in (('false', 'output_table__namespace__contains'), ('true', 'output_table__namespace__in')):
+        page = f.http.get('/time-index-table-updates/', params={
+            named: 'nothing', 'output_table__namespace__isnull': hidden})
+        assert page.status_code == 200 and page.json()['results'] == []
+
+
 def test_table_updates_default_page_size_matches_the_declared_api_contract(table_updates_app):
     f = table_updates_app
     with Session(f.engine) as session:

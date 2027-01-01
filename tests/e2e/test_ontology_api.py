@@ -70,11 +70,11 @@ def seed(session, user_uid):
     catalog, grants, labels = CatalogRepository(session), GrantRepository(session), LabelRepository(session)
     source_uid, uids = uuid4(), {}
     for name, spec in TABLES.items():
-        namespace, _ = catalog.get_or_create_namespace(name=spec["namespace"])
+        namespace, _ = catalog.get_or_create_namespace(data_source_uid=source_uid, name=spec["namespace"])
         first = spec["columns"][0][0]
         table = catalog.register_table(TableRegistration(
             data_source_uid=source_uid, physical_table_name=name, identifier=name,
-            namespace_uids=(namespace.uid,), description=spec["description"],
+            namespace_uid=namespace.uid, description=spec["description"],
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
             table_contract={"physical": {"table_name": name}, "columns": [

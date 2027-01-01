@@ -13,7 +13,7 @@ class Base(DeclarativeBase):
 
 
 class Account(PlatformManagedMetaTable, Base):
-    __tablename__ = "ledger__account"
+    __tablename__ = "account"
     __metatable_description__ = (
         "One row per ledger account. Accounts whose end-of-day balances the ledger "
         "observes, identified by a stable UID."
@@ -31,7 +31,7 @@ class Account(PlatformManagedMetaTable, Base):
 
 
 class Balance(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = "ledger__balance"
+    __tablename__ = "balance"
     __metatable_description__ = (
         "One row per account per UTC day. End-of-day account balances observed by the "
         "ledger, in each account's reporting currency."
@@ -45,7 +45,7 @@ class Balance(PlatformTimeIndexMetaTable, Base):
             "description": "The most recent end-of-day balance per account.",
             "sql": (
                 "SELECT DISTINCT ON (account_uid) account_uid, time_index, balance "
-                "FROM ledger__balance ORDER BY account_uid, time_index DESC"
+                "FROM ledger.balance ORDER BY account_uid, time_index DESC"
             ),
         }
     ]

@@ -25,10 +25,15 @@ from metatables.api.backend.backends.operations import (
 from metatables.api.backend.backends.timescale import TimescaleError, convert_time_index_table
 from metatables.api.backend.contracts.storage_layouts import StorageLayoutValidationError
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
-from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
+from metatables.api.backend.domain.catalog_rules import (
+    CatalogAccessError,
+    CatalogInvariantError,
+    namespace_name,
+)
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts, allowing
 from metatables.api.backend.integrations.runtime_data_sources import DataSourceIntegrationError
+from metatables.api.backend.operations.namespaces import prepare_namespace
 from metatables.api.backend.operations.register_catalog import register_catalog_entry
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import MetaTable, TimeIndexTable
@@ -45,8 +50,7 @@ class RegistrationRequest(BaseModel):
     physical_schema: str | None = Field(default=None, max_length=128)
     physical_table_name: str | None = Field(default=None, max_length=128)
     identifier: str | None = Field(default=None, max_length=255)
-    # Every namespace the table is created in (ADR 0028).
-    namespaces: list[str] = Field(default_factory=list, max_length=50)
+    namespace: str | None = Field(default=None, max_length=255)
     description: str | None = None
     labels: list[str] = Field(default_factory=list, max_length=200)
     protect_from_deletion: bool = False
@@ -73,6 +77,11 @@ def physical_creator():
     return create_physical_table
 
 
+def _prepare_namespace(session, actor, payload):
+    if payload.management_mode == 'platform_managed' and (payload.namespace or '').strip():
+        prepare_namespace(session, actor, source_uid=payload.data_source_uid, name=namespace_name(payload.namespace))
+
+
 def _registration(payload, *, indexed, actor, session, sources, creator, introspector, reserve=False):
     raw = payload.model_dump(mode='json')
     if not actor.user_active:
@@ -90,9 +99,13 @@ def _registration(payload, *, indexed, actor, session, sources, creator, introsp
     if reserve and payload.management_mode != 'platform_managed':
         raise HTTPException(422, 'Reservation requires platform management.')
     source = sources.get(payload.data_source_uid)
+    _prepare_namespace(session, actor, payload)
     from metatables.api.backend.backends.registry import backend_for
+    # A managed table's schema is its namespace, which registration checks (ADR 0042).
+    external_schema = None if payload.management_mode == 'platform_managed' else (
+        payload.physical_schema or (raw['table_contract'].get('physical') or {}).get('schema'))
     backend_for(source).tables.validate_registration(
-        schema=payload.physical_schema, contract=raw['table_contract'], create=create)
+        schema=external_schema, contract=raw['table_contract'], create=create)
     for fk in raw['table_contract'].get('foreign_keys', []):
         target_uid = UUID(str(fk['target_meta_table_uid']))
         current = allowing(actor, lambda candidate: GrantRepository(session).may_access_table(
@@ -196,9 +209,7 @@ def _register(payload, response, actor, session, sources, creator, introspector,
         output = project_meta_tables(session, rows=(result.table,), actor=actor, sources={source.uid: source})[0]
         output['registration'] = {'created': result.created, 'matched_by': result.matched_by,
             'physical': {'schema_name': result.table.physical_schema, 'table_name': result.table.physical_table_name},
-            'introspection_snapshot': result.table.introspection_snapshot, 'physical_table_recreated': False,
-            # Registering an existing table again leaves its namespaces alone (ADR 0028).
-            'namespaces_not_applied': list(result.namespaces_not_applied)}
+            'introspection_snapshot': result.table.introspection_snapshot, 'physical_table_recreated': False}
         session.commit()
     except (CatalogInvariantError, ContractValidationError, PhysicalTableError, PhysicalIntrospectionError,
             DataSourceAdmissionError, DataSourceIntegrationError, PhysicalConnectionUnavailable, SQLAlchemyError, ValueError) as exc:
@@ -231,6 +242,9 @@ def reserve_tables(payload: list[ReservationRequest] | ReservationRequest, actor
     try:
         results = []
         resolved_sources = {}
+        for position, item in enumerate(payload):
+            current = (position, item)
+            _prepare_namespace(session, actor, item)
         for position, item in enumerate(payload):
             current = (position, item)
             indexed = bool(item.time_index_name or item.table_contract.get('table_kind') == 'time_indexed')

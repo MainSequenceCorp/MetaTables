@@ -102,6 +102,7 @@ nav:
           - "0034: Runs record their platform trace": adr/api/0034-runs-record-their-platform-trace.md
           - "0035: Hosted run logs are read from the platform": adr/api/0035-hosted-run-logs-are-read-from-the-platform.md
           - "0041: A project declares its concepts in code": adr/api/0041-a-project-declares-its-concepts-in-code.md
+          - "0042: A namespace is a database schema": adr/api/0042-a-namespace-is-a-database-schema.md
       - Agents:
           - "0019: MetaTables Analyst agent": adr/agent/0019-metatables-analyst-agent.md
           - "0020: The Analyst reads as its requester": adr/agent/0020-analyst-reads-as-its-requester.md

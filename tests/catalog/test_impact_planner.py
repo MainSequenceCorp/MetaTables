@@ -13,7 +13,6 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableForeignKey,
     MetaTableGrant,
-    MetaTableNamespace,
     Namespace,
     SQLTablePolicy,
     UpdateNode,
@@ -34,15 +33,14 @@ def planned(*, size, shape, action):
     tables, namespace, source = [uuid4() for _ in range(size)], uuid4(), uuid4()
     parent = {i: i - 1 if shape == "chain" else 0 for i in range(1, size)}
     with Session(engine) as session:
-        session.add(Namespace(uid=namespace, name="shared"))
+        session.add(Namespace(uid=namespace, data_source_uid=source, name="shared"))
         for i, uid in enumerate(tables):
             session.add(MetaTable(
-                uid=uid, data_source_uid=source, kind="time_index",
+                uid=uid, data_source_uid=source, namespace_uid=namespace, kind="time_index",
                 management_mode="platform_managed", schema_management_mode="backend_managed",
                 provisioning_status="active", physical_schema="public", physical_table_name=f"t{i}"))
         session.flush()
         for i, uid in enumerate(tables):
-            session.add(MetaTableNamespace(meta_table_uid=uid, namespace_uid=namespace, source="declared"))
             if i % 3 != 2:
                 session.add(MetaTableGrant(
                     meta_table_uid=uid, principal_kind="user", principal_uid=USER, access_level="owner"))
@@ -79,7 +77,7 @@ def test_statements_do_not_grow_with_the_graph(shape, action):
     visible = [node for node in nodes if node["type"] == "meta_table"]
     assert len(nodes) == 40
     assert {UUID(node["uid"]) for node in visible} == {uid for i, uid in enumerate(tables) if i % 3 != 2}
-    assert all(node["namespaces"] == ["shared"] for node in visible)
+    assert all(node["namespace"] == "shared" for node in visible)
     assert all(node.keys() == {"id", "type", "effects", "can_write"}
                for node in nodes if node["type"] == "hidden")
     assert any(edge["kind"] == "reads" for edge in plan["edges"])

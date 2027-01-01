@@ -13,8 +13,7 @@ from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
-from metatables.api.backend.persistence.memberships import add_membership
-from metatables.api.backend.persistence.models import Base
+from metatables.api.backend.persistence.models import Base, DataSource
 from metatables.api.backend.persistence.table_body_filter import filter_visible_tables
 
 
@@ -46,13 +45,12 @@ def _table(catalog, *, data_source_uid, name, identifier):
 def test_body_filter_scopes_before_count_and_pagination(catalog):
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     actor = TrustedActorFacts(user_uid, True, frozenset())
-    namespace, _ = CatalogRepository(catalog).get_or_create_namespace(
-         name=" Analytics "
-    )
+    namespace, _ = CatalogRepository(catalog).get_or_create_namespace(data_source_uid=source_uid, name="analytics")
     visible = _table(catalog, data_source_uid=source_uid, name="alpha_orders", identifier="alpha")
     hidden = _table(catalog, data_source_uid=source_uid, name="alpha_private", identifier="private")
     other_environment = _table(catalog, data_source_uid=source_uid, name="alpha_elsewhere", identifier="elsewhere")
-    add_membership(catalog, table_uid=visible.uid, namespace_uid=namespace.uid, source="manual")
+    visible.namespace_uid = namespace.uid
+    catalog.flush()
     for table in (visible,):
         GrantRepository(catalog).set_table_grant(
             table_uid=table.uid,
@@ -83,6 +81,31 @@ def test_body_filter_scopes_before_count_and_pagination(catalog):
         filter_visible_tables(catalog, actor=actor, filters={"environment__isnull": True})
     assert filter_visible_tables(catalog, actor=actor, filters={"q": "alpha", "offset": 1}).results == ()
     assert filter_visible_tables(catalog, actor=actor, filters={"q": "alpha", "offset": 1}).count == 1
+
+
+def test_sqlite_finds_a_table_by_its_own_name_and_by_the_stored_one(catalog):
+    """A lookup that works when hosted also works locally (ADR 0042)."""
+    actor = TrustedActorFacts(uuid4(), True, frozenset(), is_admin=True)
+    local = DataSource(created_by_user_uid=actor.user_uid, display_name="local", class_type="sqlite", status="AVAILABLE", configuration={})
+    hosted = DataSource(created_by_user_uid=actor.user_uid, display_name="hosted", class_type="postgresql", status="AVAILABLE", configuration={})
+    catalog.add_all([local, hosted])
+    catalog.flush()
+    for source, namespace, name in ((local, "ledger", "ledger__account"), (local, "sales", "sales__account"),
+                                    (local, None, "account"), (hosted, "other", "other__account")):
+        table = _table(catalog, data_source_uid=source.uid, name=name, identifier=name)
+        if namespace:
+            table.namespace_uid = CatalogRepository(catalog).get_or_create_namespace(
+                data_source_uid=source.uid, name=namespace)[0].uid
+    catalog.flush()
+
+    def names(**filters):
+        return {row.physical_table_name for row in filter_visible_tables(catalog, actor=actor, filters=filters).results}
+
+    assert names(physical_table_name="account", namespace="ledger") == {"ledger__account"}
+    assert names(physical_table_name__in=["account"], namespace="sales") == {"sales__account"}
+    assert names(physical_table_name="ledger__account") == {"ledger__account"}
+    assert names(physical_table_name="account") == {"account", "ledger__account", "sales__account"}
+    assert names(physical_table_name="account", namespace="other") == set()  # its name really has the prefix
 
 
 def test_body_filter_rejects_unknown_or_invalid_controls(catalog):

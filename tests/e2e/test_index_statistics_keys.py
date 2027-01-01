@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 import requests
 from pydantic import Field
-from sqlalchemy import MetaData, insert
+from sqlalchemy import insert
 
 from metatables import (
     MetaTable,
@@ -48,7 +48,7 @@ class Base(DeclarativeBase):
 
 
 class Reading(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = "key_app_reading"
+    __tablename__ = "reading"
     __metatable_identifier__ = "key_app.reading"
     __metatable_namespace__ = "key_app"
     __time_index_name__ = "time_index"
@@ -69,8 +69,8 @@ SEEN = {}
 def application(tmp_path, monkeypatch):
     scaffold = scaffold_migration_package(
         code_repository_root=tmp_path, package=PACKAGE, module=f"{PACKAGE}.migrations", namespace=PACKAGE,
-        metadata_ref=f"{PACKAGE}.models:Base.metadata", alembic_version_schema=None,
-        alembic_version_table_name=f"{PACKAGE}_version", alembic_version_identifier=f"{PACKAGE}.version",
+        metadata_ref=f"{PACKAGE}.models:Base.metadata",
+        alembic_version_identifier=f"{PACKAGE}.version",
     )
     (scaffold.root.parent / "__init__.py").touch()
     (tmp_path / "src" / PACKAGE / "models.py").write_text(MODELS)
@@ -142,8 +142,7 @@ def test_statistics_keep_one_spelling_of_each_key_through_every_writer(api_runti
     run()
     assert SEEN == {"progress": coordinate(DAY[1])[str(ACCOUNT)], "new_rows": 1}
     # A compiled-SQL insert rebuilds and an updater refresh merges, both in that spelling.
-    physical = MetaData()
-    reading = models.Reading.__table__.to_metadata(physical, schema=None)
+    reading = models.Reading.__table__
     written = MetaTable.execute_operation(compile_sqlalchemy_statement(insert(reading).values(
         time_index=DAY[3], account_uid=ACCOUNT, active=True, as_of=AS_OF, value=3.0,
     ), operation="insert"))

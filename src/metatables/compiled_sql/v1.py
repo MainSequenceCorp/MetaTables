@@ -145,6 +145,14 @@ def _refuse_data_modifying_ctes(statement: Any, dialect: str) -> None:
             )
 
 
+def _sqlalchemy_dialect(dialect: str, **options: Any) -> Any:
+    if dialect == "sqlite":
+        from .sqlite import SQLiteNamespaces
+
+        return SQLiteNamespaces(**options)
+    return _DIALECTS[dialect][0].dialect(**options)
+
+
 def _compile(
     statement: Any,
     *,
@@ -153,7 +161,6 @@ def _compile(
     compile_kwargs: Mapping[str, Any] | None,
 ) -> tuple[str, dict[str, Any] | list[Any], dict[str, str], dict[str, str]]:
     _refuse_data_modifying_ctes(statement, dialect)
-    module = _DIALECTS[dialect][0]
     resolved_compile_kwargs = {"render_postcompile": True}
     if compile_kwargs:
         resolved_compile_kwargs.update(dict(compile_kwargs))
@@ -172,8 +179,8 @@ def _compile(
                 statement = statement.values(defaults)
 
     compiled = statement.compile(
-        dialect=module.dialect(paramstyle=paramstyle),
-        **({"schema_translate_map": {"public": "main"}, "render_schema_translate": True} if dialect == "sqlite" else {"schema_translate_map": {"public": "dbo"}, "render_schema_translate": True} if dialect == "mssql" else {}),
+        dialect=_sqlalchemy_dialect(dialect, paramstyle=paramstyle),
+        **({"schema_translate_map": {"public": "dbo"}, "render_schema_translate": True} if dialect == "mssql" else {}),
         compile_kwargs=resolved_compile_kwargs,
     )
     parameter_types = _compiled_sqlalchemy_parameter_types(compiled)
@@ -409,6 +416,24 @@ __all__ = [
 ]
 
 
+def sql_name(model_or_table: Any, *, dialect: str | None = None) -> str:
+    """A table's name for hand-written SQL: ``ledger.account``, or ``"ledger__account"`` on SQLite."""
+    from sqlalchemy import inspect
+
+    if dialect is None:
+        from metatables.client.runtime_context import get_runtime_context
+        dialect = get_runtime_context().dialect
+    if dialect not in _DIALECTS:
+        raise ValueError("Unsupported SQL dialect")
+    table = getattr(inspect(model_or_table), "local_table", model_or_table)
+    if dialect == "sqlite":
+        from metatables.contracts.namespaces import sqlite_table_name
+
+        return _sqlalchemy_dialect(dialect).identifier_preparer.quote(
+            sqlite_table_name(table.schema, table.name))
+    return _sqlalchemy_dialect(dialect).identifier_preparer.format_table(table)
+
+
 def dialect_insert(table, *, dialect=None):
     """Build an insert/upsert for the effective API dialect."""
     if dialect is None:
@@ -447,4 +472,4 @@ def dialect_upsert(table, values, *, key_columns, update_columns=None, dialect=N
         set_={name: statement.excluded[name] for name in updates})
 
 
-__all__ += ['dialect_insert', 'dialect_upsert']
+__all__ += ['dialect_insert', 'dialect_upsert', 'sql_name']

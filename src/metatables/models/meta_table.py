@@ -15,6 +15,7 @@ from mainsequence.client.value_sets import OpenValueSet
 from pydantic import ConfigDict, Field, model_validator
 
 from metatables.client.endpoint import pin_api_endpoint, resolve_api_endpoint
+from metatables.contracts.namespaces import declared_relation, sqlite_table_name
 from metatables.models import base
 from metatables.models.base import (
     MetaTableTransactionGuardError,
@@ -29,7 +30,7 @@ from metatables.models.impact import (
     MetaTableImpact,
     MetaTableImpactAction,
 )
-from metatables.models.namespace import MetaTableNamespaceRef, _AccessRoles
+from metatables.models.namespace import _AccessRoles
 from metatables.models.payloads import (
     ManagedMetaTableCollectionCreateRow,
     ManagedMetaTableFinalizeRequest,
@@ -116,10 +117,9 @@ class MetaTable(
             "unique per catalog. Provider reconciliation uses physical identity."
         ),
     )
-    namespaces: list[MetaTableNamespaceRef] = Field(
-        default_factory=list,
-        description="Every namespace the table is in, each with who put it there (ADR 0028).",
-    )
+    namespace: str | None = Field(
+        default=None, description="The namespace the table is in: its database schema (ADR 0042).")
+    namespace_uid: str | None = None
     description: str | None = None
     concept_name: str | None = Field(
         default=None, description="The business concept the table holds data about (ADR 0041).")
@@ -328,35 +328,25 @@ class MetaTable(
         return type(self)(**response.json())
 
     @property
-    def namespace_names(self) -> list[str]:
-        """The names of every namespace this table is in (ADR 0028)."""
-        return [namespace.name for namespace in self.namespaces]
+    def relation(self) -> tuple[str, str]:
+        """This table's schema and name as a model declares them (ADR 0042).
 
-    @pin_api_endpoint
-    def add_to_namespace(self, *names: str, timeout=None) -> dict[str, Any]:
-        """Add this table to existing namespaces; it stays in the ones it is already in.
-
-        Needs ``tables.update`` on the table and ``tables.create`` on each namespace
-        (``editor`` or ``owner``). Every role on those namespaces then applies to this
-        table. A table an application declares gets its namespaces from the code instead:
-        list them in ``__metatable_namespaces__`` and run the migration.
+        ``("ledger", "account")`` on every engine, although SQLite, which has no schemas,
+        stores the table as ``ledger__account``. ``public`` is the schema of a table
+        without a namespace.
         """
-        return self._change_namespaces(add=names, timeout=timeout)
+        contract = self.table_contract if isinstance(self.table_contract, Mapping) else {}
+        return declared_relation(
+            self.physical_schema or (contract.get("physical") or {}).get("schema"),
+            str(self.physical_table_name or ""), namespace=self.namespace, sqlite=self._is_on_sqlite)
 
-    @pin_api_endpoint
-    def remove_from_namespace(self, *names: str, timeout=None) -> dict[str, Any]:
-        """Remove this table from namespaces; their roles stop applying to it.
+    @property
+    def _is_on_sqlite(self) -> bool:
+        return getattr(self.data_source, "class_type", None) == "sqlite"
 
-        Needs ``tables.create`` on each namespace. The last namespace can be removed only
-        when the table has a direct ``owner``.
-        """
-        return self._change_namespaces(remove=names, timeout=timeout)
-
-    def _change_namespaces(self, *, add=(), remove=(), timeout=None) -> dict[str, Any]:
-        document = self._access_request(
-            "POST", "namespaces/changes/", body={"add": list(add), "remove": list(remove)}, timeout=timeout)
-        self.namespaces = [MetaTableNamespaceRef(**item) for item in document.get("namespaces") or []]
-        return document
+    def _stored_name(self, name: str) -> str:
+        """What a table of this one's namespace is called in the database."""
+        return sqlite_table_name(self.relation[0], name) if self._is_on_sqlite else name
 
     @classmethod
     @pin_api_endpoint
@@ -594,7 +584,6 @@ class MetaTable(
         *,
         relation_names: list[str] | None = None,
         physical_schema: str | None = None,
-        namespace: str | None = None,
         exclude_relation_names: list[str] | None = None,
         include_views: bool = True,
         follow_foreign_keys: bool = True,
@@ -603,14 +592,16 @@ class MetaTable(
         strict: bool = True,
         timeout=None,
     ) -> dict[str, Any]:
-        """Preview or import external definitions; never change the source database."""
+        """Preview or import external definitions; never change the source database.
+
+        Each relation's namespace is the schema it is in (ADR 0042).
+        """
         return MetaTable._post_action(
             "import-from-data-source",
             dict(
                 data_source_uid=str(data_source_uid),
                 relation_names=relation_names,
                 physical_schema=physical_schema,
-                namespace=namespace,
                 exclude_relation_names=exclude_relation_names or [],
                 include_views=include_views,
                 follow_foreign_keys=follow_foreign_keys,

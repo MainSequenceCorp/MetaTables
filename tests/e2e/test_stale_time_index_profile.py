@@ -16,6 +16,7 @@ from tests.e2e.test_application_owned_migrations import author, forget, scaffold
 from tests.e2e.test_column_rename import (
     PACKAGE,
     SERIES,
+    STORED,
     load,
     profile_everywhere,
     revise,
@@ -55,12 +56,12 @@ def rekey(old, new, *, keep_old):
     """A revision that adds ``new``, fills it from ``old`` and makes it the table's key."""
     old_column = (f"batch.alter_column('{old}', existing_type=sa.String(16), nullable=True)" if keep_old
                   else f"batch.drop_column('{old}')")
-    return f"""    with op.batch_alter_table('{SERIES}') as batch:
+    return f"""    with op.batch_alter_table('{SERIES}', schema='{PACKAGE}') as batch:
         batch.add_column(sa.Column('{new}', sa.String(16), nullable=True))
-    op.execute("UPDATE {SERIES} SET {new} = 'uid-' || {old}")
-    for index in sa.inspect(op.get_bind()).get_indexes('{SERIES}'):
-        op.drop_index(index['name'], table_name='{SERIES}')
-    with op.batch_alter_table('{SERIES}') as batch:
+    op.execute("UPDATE {STORED} SET {new} = 'uid-' || {old}")
+    for index in sa.inspect(op.get_bind()).get_indexes('{SERIES}', schema='{PACKAGE}'):
+        op.drop_index(index['name'], table_name='{SERIES}', schema='{PACKAGE}')
+    with op.batch_alter_table('{SERIES}', schema='{PACKAGE}') as batch:
         batch.alter_column('{new}', existing_type=sa.String(16), nullable=False)
         {old_column}
         batch.create_primary_key('pk_{SERIES}', ['time_index', '{new}'])
@@ -147,7 +148,7 @@ def test_an_upgrade_with_an_unrelated_revision_corrects_the_profile(api_runtime,
     uid = leave_stale(api_runtime, provider)
     write_models(provider, "order_uid", columns=["venue"])
     migration = add_revision(
-        provider, "add venue", f"    op.add_column('{SERIES}', sa.Column('venue', sa.String(16)))")
+        provider, "add venue", f"    op.add_column('{SERIES}', sa.Column('venue', sa.String(16)), schema='{PACKAGE}')")
     result = upgrade_application(migration)
     assert result["ok"] and result["revision"] == "0003"
     assert result["corrected_time_indexes"] == {uid: {"from": OLD, "to": NEW}}
@@ -159,7 +160,7 @@ def test_a_pending_revision_the_replay_cannot_follow_does_not_block_the_correcti
     uid = leave_stale(api_runtime, provider)
     migration = add_revision(
         provider, "read rows",
-        f"    assert op.get_bind().execute(sa.text('SELECT count(*) FROM {SERIES}')).scalar_one() == 2")
+        f"    assert op.get_bind().execute(sa.text('SELECT count(*) FROM {STORED}')).scalar_one() == 2")
     assert any(event.kind == "lost" for event in migration.revisions().events({"0003"}))
     result = upgrade_application(migration)
     assert result["ok"] and result["corrected_time_indexes"] == {uid: {"from": OLD, "to": NEW}}
@@ -169,7 +170,7 @@ def test_a_pending_rename_of_the_new_key_is_followed(api_runtime, provider):
     uid = leave_stale(api_runtime, provider)
     write_models(provider, "order_id")
     migration = add_revision(
-        provider, "rename", f"    op.alter_column('{SERIES}', 'order_uid', new_column_name='order_id')")
+        provider, "rename", f"    op.alter_column('{SERIES}', 'order_uid', new_column_name='order_id', schema='{PACKAGE}')")
     result = upgrade_application(migration)
     assert result["ok"] and result["renamed_columns"] == {uid: {"order_uid": "order_id"}}
     assert profile_everywhere(api_runtime, series()) == {

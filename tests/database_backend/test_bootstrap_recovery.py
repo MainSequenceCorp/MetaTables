@@ -4,7 +4,7 @@ import pytest
 import sqlalchemy as sa
 
 from metatables.api.backend.backends.contracts import CatalogConfigurationError
-from metatables.api.backend.operations.bootstrap_migrations import read_progress, validate_progress
+from metatables.api.backend.operations.bootstrap_migrations import read_progress
 from metatables.api.backend.persistence.database import upgrade_catalog
 
 

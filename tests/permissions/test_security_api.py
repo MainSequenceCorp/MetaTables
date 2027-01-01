@@ -14,8 +14,14 @@ from metatables.api.app.main import create_app
 from metatables.api.backend.domain.catalog_rules import TableRegistration
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import add_membership
-from metatables.api.backend.persistence.models import Base, GrantAudit, MetaTableGrant
+from metatables.api.backend.persistence.models import (
+    Base,
+    DataSource,
+    GrantAudit,
+    MetaTable,
+    MetaTableGrant,
+    Namespace,
+)
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -33,11 +39,18 @@ def security(tmp_path, monkeypatch, request):
         admin_engine = create_engine(url)
         with admin_engine.begin() as connection:
             connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+            # Setup creates it. It owns the tables, so it gets access to a namespace's schema.
+            connection.exec_driver_sql(
+                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mt_owner') "
+                "THEN CREATE ROLE mt_owner NOLOGIN; END IF; END $$")
         engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
     Base.metadata.create_all(engine)
     writer, reader, stranger, admin, team = (uuid4() for _ in range(5))
     with Session(engine) as session:
-        table = CatalogRepository(session).register_table(TableRegistration(data_source_uid=uuid4(), physical_table_name="owned",
+        source_uid = uuid4()
+        session.add(DataSource(uid=source_uid, created_by_user_uid=admin, display_name="Runtime", class_type="postgresql",
+                               configuration={}, is_default=True, is_runtime=True))
+        table = CatalogRepository(session).register_table(TableRegistration(data_source_uid=source_uid, physical_table_name="owned",
             management_mode="external_registered", schema_management_mode="external_registered", provisioning_status="active"))
         grants = GrantRepository(session)
         grants.set_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=writer, granted_by_user_uid=writer, role="owner")
@@ -62,11 +75,14 @@ def security(tmp_path, monkeypatch, request):
     with TestClient(app) as http:
         yield SimpleNamespace(http=http, app=app, caller=caller, writer=writer, reader=reader,
             stranger=stranger, admin=admin, team=team, uid=uid, engine=engine)
-    engine.dispose()
     if admin_engine is not None:
+        with Session(engine) as session:
+            namespaces = session.scalars(select(Namespace.name).where(Namespace.container == "managed")).all()
         with admin_engine.begin() as connection:
-            connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+            for name in (schema, *namespaces):
+                connection.exec_driver_sql(f'DROP SCHEMA "{name}" CASCADE')
         admin_engine.dispose()
+    engine.dispose()
 
 
 def change(f, kind_path, *, grant=(), revoke=()):
@@ -256,13 +272,14 @@ def test_managers_of_the_creating_workload_manage_the_namespaces_access(security
     """They see the namespace and its bindings and grant any role, but read no table (ADR 0024)."""
     f = security
     job, other = uuid4(), uuid4()
+    source = uuid4()
     with Session(f.engine) as session:
-        namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger", created_by_workload_uid=job)
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(data_source_uid=source, name="ledger", created_by_workload_uid=job)
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
                                                      principal_uid=job, role="editor", granted_by_user_uid=job)
         table = CatalogRepository(session).register_table(TableRegistration(
-            data_source_uid=uuid4(), physical_table_name="entries", management_mode="external_registered",
-            schema_management_mode="external_registered", provisioning_status="active", namespace_uids=(namespace.uid,)))
+            data_source_uid=source, physical_table_name="entries", management_mode="external_registered",
+            schema_management_mode="external_registered", provisioning_status="active", namespace_uid=namespace.uid))
         ns, entries = namespace.uid, table.uid
         session.commit()
     asked = []
@@ -361,8 +378,8 @@ def test_live_team_and_namespace_contributions(security):
     f = security
     with Session(f.engine) as session:
         repo = CatalogRepository(session)
-        namespace, _ = repo.get_or_create_namespace(name='research')
-        add_membership(session, table_uid=f.uid, namespace_uid=namespace.uid, source="manual")
+        namespace, _ = repo.get_or_create_namespace(data_source_uid=session.get(MetaTable, f.uid).data_source_uid, name='research')
+        session.get(MetaTable, f.uid).namespace_uid = namespace.uid
         grants = GrantRepository(session)
         grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind='team', principal_uid=f.team, role="editor")
         session.commit()

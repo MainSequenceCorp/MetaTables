@@ -20,7 +20,7 @@ def test_grant_teams_are_read_once_and_again_after_a_local_grant_change(monkeypa
     monkeypatch.setattr(local_actor, "active_catalog_factory", lambda app: factory)
     namespace, first, second = uuid4(), uuid4(), uuid4()
     with factory() as session:
-        session.add(Namespace(uid=namespace, name="shared"))
+        session.add(Namespace(uid=namespace, data_source_uid=uuid4(), name="shared"))
         session.flush()
         session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="team", principal_uid=first,
                                     access_level="data_viewer"))
@@ -56,7 +56,7 @@ def test_a_fresh_check_asks_about_teams_granted_on_another_pod(monkeypatch):
     monkeypatch.setattr(local_actor, "active_catalog_factory", lambda app: factory)
     namespace, first, second = uuid4(), uuid4(), uuid4()
     with factory() as session:
-        session.add(Namespace(uid=namespace, name="shared"))
+        session.add(Namespace(uid=namespace, data_source_uid=uuid4(), name="shared"))
         session.flush()
         session.add(NamespaceGrant(namespace_uid=namespace, principal_kind="team", principal_uid=first,
                                     access_level="editor"))

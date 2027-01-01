@@ -11,12 +11,13 @@ depends_on = None
 
 def upgrade():
     op.create_table(
-        'metatables_local_example__note',
+        'note',
         sa.Column('key', sa.String(64), nullable=False),
         sa.Column('message', sa.String(200), nullable=False),
         sa.PrimaryKeyConstraint('key', name=op.f('pk__metatables_local_example__note')),
+        schema='metatables_local_example',
     )
 
 
 def downgrade():
-    op.drop_table('metatables_local_example__note')
+    op.drop_table('note', schema='metatables_local_example')

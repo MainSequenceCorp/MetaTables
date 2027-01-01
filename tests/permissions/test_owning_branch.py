@@ -15,17 +15,19 @@ from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations import platform_principals as principals
 from metatables.api.backend.operations.branch_access import declare_branch_access
 from metatables.api.backend.operations.namespace_owners import resolve_namespace_owners
-from metatables.api.backend.operations.register_catalog import admit_namespaces
+from metatables.api.backend.operations.namespaces import admit_namespace
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import OWNING, GrantRepository, owning_branch
 from metatables.api.backend.persistence.models import (
     Base,
+    DataSource,
     MetaTable,
-    MetaTableNamespace,
     Namespace,
     NamespaceGrant,
     SQLSecurityState,
 )
+
+SOURCE = uuid4()
 
 
 def caller(*, branch=None, workload=True):
@@ -40,6 +42,9 @@ def session(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     with Session(engine) as session:
+        session.add(DataSource(uid=SOURCE, created_by_user_uid=uuid4(), display_name="Runtime", class_type="sqlite",
+                               configuration={}, is_default=True, is_runtime=True))
+        session.commit()
         yield session
     engine.dispose()
 
@@ -57,22 +62,22 @@ def can_create(session, actor, namespace):
 def test_a_workloads_branch_owns_the_namespace_it_creates_and_a_recreated_job_keeps_it(session):
     branch = uuid4()
     job = caller(branch=branch)
-    _, (orders,) = admit_namespaces(session, job, ["orders"])
+    _, orders = admit_namespace(session, job, source_uid=SOURCE, name="orders")
     # No binding names the Job's User: it dies with the Job.
     assert bindings(session, orders) == {("branch", branch, "editor", OWNING)}
     assert orders.created_by_workload_uid == job.user_uid  # Whoever manages the Job manages access.
     assert owning_branch(session, orders.uid) == branch
     recreated = caller(branch=branch)
     assert can_create(session, recreated, orders)
-    admit_namespaces(session, recreated, ["orders"])
+    admit_namespace(session, recreated, source_uid=SOURCE, name="orders")
     assert not can_create(session, caller(branch=uuid4()), orders)
     assert not can_create(session, caller(workload=False), orders)
 
 
 def test_an_external_workload_and_a_person_create_namespaces_as_before(session):
     external, person = caller(), caller(workload=False)
-    _, (feeds,) = admit_namespaces(session, external, ["feeds"])
-    _, (notes,) = admit_namespaces(session, person, ["notes"])
+    _, feeds = admit_namespace(session, external, source_uid=SOURCE, name="feeds")
+    _, notes = admit_namespace(session, person, source_uid=SOURCE, name="notes")
     assert bindings(session, feeds) == {("user", external.user_uid, "editor", "creator")}
     assert bindings(session, notes) == {("user", person.user_uid, "owner", "creator")}
     assert owning_branch(session, feeds.uid) is None and owning_branch(session, notes.uid) is None
@@ -83,7 +88,7 @@ def test_nothing_but_ownership_changes_or_removes_the_owning_binding(session, mo
     monkeypatch.setattr(security, "granted_workload_candidates", lambda uids: [])
     branch, other = uuid4(), uuid4()
     admin = TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset(), is_admin=True)
-    _, (orders,) = admit_namespaces(session, caller(branch=branch), ["orders"])
+    _, orders = admit_namespace(session, caller(branch=branch), source_uid=SOURCE, name="orders")
     session.commit()
 
     def change(**body):
@@ -112,8 +117,8 @@ def test_nothing_but_ownership_changes_or_removes_the_owning_binding(session, mo
 def test_the_owning_branch_declares_and_its_declaration_leaves_ownership_alone(session):
     branch = uuid4()
     job = caller(branch=branch)
-    _, (orders,) = admit_namespaces(session, job, ["orders"])
-    admit_namespaces(session, caller(workload=False), ["shared"])
+    _, orders = admit_namespace(session, job, source_uid=SOURCE, name="orders")
+    admit_namespace(session, caller(workload=False), source_uid=SOURCE, name="shared")
     # A recreated Job of the branch declares at once: no person acts.
     result = declare_branch_access(session, caller(branch=branch), {"orders": "data_writer", "shared": "data_viewer"})
     rows = {row["namespace"]: row for row in result["namespaces"]}
@@ -128,23 +133,22 @@ def test_the_owning_branch_declares_and_its_declaration_leaves_ownership_alone(s
 
 def test_a_workload_refused_on_another_applications_namespace_is_told_whose_it_is(session):
     owner, intruder = uuid4(), uuid4()
-    admit_namespaces(session, caller(branch=owner), ["orders"])
+    admit_namespace(session, caller(branch=owner), source_uid=SOURCE, name="orders")
     with pytest.raises(CatalogAccessError) as refused:
-        admit_namespaces(session, caller(branch=intruder), ["orders"])
+        admit_namespace(session, caller(branch=intruder), source_uid=SOURCE, name="orders")
     detail = refused.value.detail
     assert detail["code"] == "namespace_access_required" and detail["owning_branch_uid"] == str(owner)
     assert "another application's" in detail["message"] and "of your own" in detail["message"]
 
 
 def namespace_with_tables(session, name, *creators, created_by=None):
-    namespace, _ = CatalogRepository(session).get_or_create_namespace(name=name, created_by_workload_uid=created_by)
+    namespace, _ = CatalogRepository(session).get_or_create_namespace(data_source_uid=SOURCE, name=name, created_by_workload_uid=created_by)
     for index, creator in enumerate(creators):
-        table = MetaTable(data_source_uid=uuid4(), physical_table_name=f"{name}_{index}", kind="relational",
+        table = MetaTable(data_source_uid=SOURCE, namespace_uid=namespace.uid,
+                          physical_table_name=f"{name}_{index}", kind="relational",
                           management_mode="external_registered", schema_management_mode="external_registered",
                           provisioning_status="active", created_by_user_uid=creator)
         session.add(table)
-        session.flush()
-        session.add(MetaTableNamespace(meta_table_uid=table.uid, namespace_uid=namespace.uid, source="declared"))
     session.flush()
     return namespace
 

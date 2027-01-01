@@ -6,8 +6,8 @@ audit history, platform-fact freshness, and schema-execution limits.
 
 Access is a role granted on a namespace or a table: `metadata_viewer`, `data_viewer`,
 `data_writer`, `editor` or `owner`, each including the one before it. Tables combine
-their direct bindings, their Teams' bindings and the bindings on every namespace they
-are in; the strongest role wins. The API filters lists, counts, search, and lineage
+their direct bindings, their Teams' bindings and the bindings on their namespace; the
+strongest role wins. The API filters lists, counts, search, and lineage
 by the same roles; hidden resources generally return 404. Organization admins hold
 every action, data included.
 
@@ -29,8 +29,8 @@ branch's roles; a namespace's owner grants another repository's branch. See
 
 ## Namespaces
 
-A catalog namespace groups tables for access. Any person can create a namespace whose
-name is free and becomes its owner. Registering a table into a missing namespace also
+A namespace is a schema of the database, and a role on it applies to every table in it. Any
+person can create a namespace whose name is free and becomes its owner. Registering a table into a missing namespace also
 creates it: a person owns it; a workload's code repository branch owns it, so every
 workload of that branch holds `editor` on it, and the people who manage that workload
 manage the namespace's access. An application owns its namespace through its branch:
@@ -38,8 +38,7 @@ nobody grants anything for it to deploy. A namespace is visible to whoever holds
 on it, can see at least one of its tables, or manages its creating workload; counts
 show visible tables only. A role on a
 namespace gives the table role of the same name on its current and future tables.
-Revoking it, or removing a table from the namespace, removes that contribution;
-independent direct or Team bindings remain.
+Revoking it removes that contribution; independent direct or Team bindings remain.
 
 A namespace's bindings name a code repository branch to give workloads their role: every
 workload of that branch holds it ([ADR 0029](../adr/api/0029-roles-for-a-branchs-workloads.md)). An
@@ -48,13 +47,10 @@ declares its branch's other roles with `branch_access`; an owner grants another
 repository's branch. This does not tie the namespace to that repository:
 any branch can hold roles on any namespace.
 
-A table can be in several namespaces
-([ADR 0028](../adr/api/0028-tables-in-several-namespaces.md)). Its role for a caller is
-the strongest across all of them. An application shares part of its tables by declaring
-a second namespace on those tables and granting on it once; see
-[A table in several namespaces](../security/ownership-and-sharing.md#a-table-in-several-namespaces).
-Adding a table to a namespace needs `tables.update` on the table and `tables.create` on
-the namespace; removing it needs `tables.create` on the namespace.
+A table is in exactly one namespace, which is its schema in the database
+([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)). An application shares part of
+its tables by putting them in a namespace of their own and granting on it once; see
+[Share some of an application's tables](../security/ownership-and-sharing.md#share-some-of-an-applications-tables).
 
 A namespace is not tied to a project. Creating a table in it needs `tables.create`
 (`editor` or `owner`), whatever project the caller runs. One namespace per application

@@ -9,25 +9,12 @@ from uuid import UUID
 
 from mainsequence.client.base import BasePydanticModel
 from mainsequence.client.exceptions import raise_for_response
-from mainsequence.client.value_sets import OpenValueSet
 
 from metatables.client.endpoint import pin_api_endpoint
 from metatables.models import base
 from metatables.models.base import _MetaTablesBaseObjectOrm
 
 Role = Literal["metadata_viewer", "data_viewer", "data_writer", "editor", "owner"]
-
-
-class MetaTableNamespaceRef(BasePydanticModel):
-    """One namespace a table is in (ADR 0028).
-
-    ``source`` is ``declared`` when the application's code put the table there, and its
-    migration keeps it so, or ``manual`` when a person added it.
-    """
-
-    uid: str
-    name: str
-    source: OpenValueSet[Literal["declared", "manual"]] = "declared"
 
 
 class _AccessRoles:
@@ -83,8 +70,13 @@ class _AccessRoles:
 
 
 class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
-    """A group of tables whose roles apply to every table in it (ADR 0024)."""
+    """A database schema, whose roles apply to every table in it (ADR 0024 and ADR 0042).
+
+    On MySQL it is a database. SQLite has no schemas: there the namespace only begins the
+    names of its tables, as in ``ledger__account``.
+    """
     uid: str
+    data_source_uid: str | None = None
     name: str
     description: str | None = None
     created_at: datetime.datetime | None = None
@@ -98,7 +90,10 @@ class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
     @classmethod
     @pin_api_endpoint
     def create(cls, name: str, *, description: str | None = None, timeout=None) -> "Namespace":
-        """Create a namespace whose name is free; you become its owner."""
+        """Create a namespace whose name is free, with its schema; you become its owner.
+
+        The name is cleaned: ``erp-base`` is ``erp_base``. Use the returned ``name``.
+        """
         payload = {"json": {"name": name, **({"description": description} if description else {})}}
         response = base.make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
                                 url=f"{cls.get_object_url().rstrip('/')}/", payload=payload, time_out=timeout)

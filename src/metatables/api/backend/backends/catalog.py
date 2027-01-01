@@ -77,6 +77,18 @@ class HeldLock:
 class PostgreSQLCatalog:
     default_schema = "public"
     transactional_ddl = True
+    # Whether a namespace is a schema here, or only part of a table's name (ADR 0042).
+    namespaces_are_schemas = True
+    schema_case_sensitive = True
+
+    def container_exists(self, connection, name):
+        return bool(connection.execute(
+            text("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = :name)"), {"name": name}).scalar())
+
+    def create_container(self, connection, name):
+        """A namespace's schema. ``mt_owner`` owns the tables, so it creates in it too."""
+        connection.exec_driver_sql(f'CREATE SCHEMA "{name}"')
+        connection.exec_driver_sql(f'GRANT USAGE, CREATE ON SCHEMA "{name}" TO "mt_owner"')
 
     def create_engine(self, url, *, native_values=False):
         engine = create_engine(url, pool_pre_ping=True, future=True)
@@ -223,6 +235,10 @@ class PostgreSQLCatalog:
     def registration_schema(self, source, name):
         return name or source.connection.default_schema
 
+    def external_schema(self, source, name):
+        """The schema of a table MetaTables did not create, or a refusal."""
+        return self.registration_schema(source, name)
+
     def schema(self, name):
         return name
 
@@ -245,6 +261,7 @@ class PostgreSQLCatalog:
 
 class SQLiteCatalog(PostgreSQLCatalog):
     default_schema = None
+    namespaces_are_schemas = False
 
     def initialize_namespace(self, connection):
         pass

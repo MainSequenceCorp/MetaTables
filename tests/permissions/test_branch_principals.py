@@ -17,7 +17,13 @@ from metatables.api.backend.integrations import platform_principals as principal
 from metatables.api.backend.operations.branch_access import declare_branch_access
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.models import Base, Namespace, NamespaceGrant, SQLPrincipal
+from metatables.api.backend.persistence.models import (
+    Base,
+    DataSource,
+    Namespace,
+    NamespaceGrant,
+    SQLPrincipal,
+)
 
 
 def caller(*, branch=None, workload=True, teams=()):
@@ -27,17 +33,23 @@ def caller(*, branch=None, workload=True, teams=()):
                              check_branch=(lambda required=False: branch) if branch else None)
 
 
+SOURCE = uuid4()
+
+
 @pytest.fixture
 def session(tmp_path):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'catalog.sqlite'}")
     Base.metadata.create_all(engine)
     with Session(engine) as session:
+        session.add(DataSource(uid=SOURCE, created_by_user_uid=uuid4(), display_name="Runtime", class_type="sqlite",
+                               configuration={}, is_default=True, is_runtime=True))
+        session.commit()
         yield session
     engine.dispose()
 
 
 def namespace(session, name, *grants):
-    row, _ = CatalogRepository(session).get_or_create_namespace(name=name)
+    row, _ = CatalogRepository(session).get_or_create_namespace(data_source_uid=SOURCE, name=name)
     for kind, uid, role in grants:
         GrantRepository(session).set_namespace_grant(namespace_uid=row.uid, principal_kind=kind,
                                                      principal_uid=uid, role=role)

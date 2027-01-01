@@ -10,24 +10,22 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import (
-    in_any_namespace,
-    in_namespace,
-    in_namespace_where,
-)
 from metatables.api.backend.persistence.models import (
+    DataSource,
     Label,
     MetaTable,
     MetaTableColumn,
     MetaTableLabel,
+    Namespace,
 )
 from metatables.api.backend.persistence.table_queries import TablePage
+from metatables.contracts.namespaces import SQLITE_SEPARATOR
 
 LIST_FIELDS = {
     "identifiers": MetaTable.identifier,
@@ -42,6 +40,8 @@ LIST_FIELDS = {
     "data_source__uid__in": MetaTable.data_source_uid,
     "data_source_uid__in": MetaTable.data_source_uid,
 
+    "namespace_uids": MetaTable.namespace_uid,
+    "namespace_uid__in": MetaTable.namespace_uid,
     "management_modes": MetaTable.management_mode,
     "management_mode__in": MetaTable.management_mode,
     "provisioning_statuses": MetaTable.provisioning_status,
@@ -59,6 +59,7 @@ EXACT_FIELDS = {
     "data_source__uid": MetaTable.data_source_uid,
     "data_source_uid": MetaTable.data_source_uid,
 
+    "namespace_uid": MetaTable.namespace_uid,
     "management_mode": MetaTable.management_mode,
     "provisioning_status": MetaTable.provisioning_status,
     "schema_management_mode": MetaTable.schema_management_mode,
@@ -70,10 +71,6 @@ CONTAINS_FIELDS = {
     "physical_table_name__contains": MetaTable.physical_table_name,
     "migration_provider_key__contains": MetaTable.migration_provider_key,
 }
-# A table matches a namespace filter when it is in that namespace; it can be in several
-# (ADR 0028).
-NAMESPACE_UID_LIST_FIELDS = {"namespace_uids", "namespace_uid__in"}
-NAMESPACE_UID_EXACT_FIELDS = {"namespace_uid"}
 NAMESPACE_LIST_FIELDS = {"namespaces", "namespace__in"}
 NAMESPACE_EXACT_FIELDS = {"namespace"}
 NAMESPACE_CONTAINS_FIELDS = {"namespace__contains"}
@@ -90,8 +87,6 @@ FILTER_FIELDS = (
     set(LIST_FIELDS)
     | set(EXACT_FIELDS)
     | set(CONTAINS_FIELDS)
-    | NAMESPACE_UID_LIST_FIELDS
-    | NAMESPACE_UID_EXACT_FIELDS
     | NAMESPACE_LIST_FIELDS
     | NAMESPACE_EXACT_FIELDS
     | NAMESPACE_CONTAINS_FIELDS
@@ -151,7 +146,30 @@ def _label_match(*conditions):
     )
 
 
+def _namespace_match(*conditions):
+    return exists(
+        select(Namespace.uid).where(
+            Namespace.uid == MetaTable.namespace_uid,
+            *conditions,
+        )
+    )
+
+
+def _named(session: Session, column, names: list[Any]):
+    """Tables with one of these names. SQLite stores ``ledger.account`` as ``ledger__account``,
+    and either finds it there, so that code finds its tables as it does on other engines."""
+    stored = column.in_(names)
+    if column is not MetaTable.physical_table_name or session.get_bind().dialect.name != "sqlite":
+        return stored
+    prefix = Namespace.name + SQLITE_SEPARATOR
+    bare = func.substr(column, func.length(prefix) + 1)
+    return or_(stored, and_(
+        MetaTable.data_source_uid.in_(select(DataSource.uid).where(DataSource.class_type == "sqlite")),
+        _namespace_match(column == prefix + bare, bare.in_(names))))
+
+
 def _visible_criteria(
+    session: Session,
     actor: TrustedActorFacts,
     filters: Mapping[str, Any],
     column_q: str | None = None,
@@ -183,36 +201,35 @@ def _visible_criteria(
         if name in filters:
             values = _nonempty_list(filters[name], name)
             selected = [_uuid(value) for value in values] if name in UUID_FIELDS else values
-            criteria.append(column.in_(selected))
+            criteria.append(_named(session, column, selected))
     for name, column in EXACT_FIELDS.items():
         if name in filters:
             value = filters[name]
-            criteria.append(column == (_uuid(value) if name in UUID_FIELDS else value))
+            criteria.append(_named(session, column, [value]) if name == "physical_table_name"
+                            else column == (_uuid(value) if name in UUID_FIELDS else value))
     for name, column in CONTAINS_FIELDS.items():
         if name in filters:
             criteria.append(column.contains(_text(filters[name], name), autoescape=True))
 
-    for name in NAMESPACE_UID_LIST_FIELDS:
-        if name in filters:
-            selected = [_uuid(value) for value in _nonempty_list(filters[name], name)]
-            criteria.append(in_namespace_where(lambda namespace: namespace.uid.in_(selected)))
-    for name in NAMESPACE_UID_EXACT_FIELDS:
-        if name in filters:
-            criteria.append(in_namespace(_uuid(filters[name])))
     for name in NAMESPACE_LIST_FIELDS:
         if name in filters:
             values = _nonempty_list(filters[name], name)
-            criteria.append(in_namespace_where(lambda namespace: namespace.name.in_(values)))
+            criteria.append(_namespace_match(Namespace.name.in_(values)))
     if "namespace" in filters:
         name = _text(filters["namespace"], "namespace")
-        criteria.append(in_namespace_where(lambda namespace: namespace.name == name))
+        criteria.append(_namespace_match(Namespace.name == name))
     if "namespace__contains" in filters:
         name = _text(filters["namespace__contains"], "namespace__contains")
-        criteria.append(in_namespace_where(lambda namespace: namespace.name.contains(name, autoescape=True)))
+        criteria.append(_namespace_match(Namespace.name.contains(name, autoescape=True)))
     for name in ("namespace__isnull", "namespace__empty"):
         if name in filters:
             is_empty = _bool(filters[name], name)
-            criteria.append(~in_any_namespace() if is_empty else in_any_namespace())
+            criterion = (
+                MetaTable.namespace_uid.is_(None)
+                if is_empty
+                else MetaTable.namespace_uid.is_not(None)
+            )
+            criteria.append(criterion)
 
     if "time_indexed" in filters:
         indexed = _bool(filters["time_indexed"], "time_indexed")
@@ -264,7 +281,7 @@ def visible_table_uids(
     filters: Mapping[str, Any],
 ) -> list[UUID]:
     """Every table UID the caller may read that matches the filters, without paging."""
-    return list(session.scalars(select(MetaTable.uid).where(*_visible_criteria(actor, filters))))
+    return list(session.scalars(select(MetaTable.uid).where(*_visible_criteria(session, actor, filters))))
 
 
 def filter_visible_tables(
@@ -279,7 +296,7 @@ def filter_visible_tables(
     Historic numeric label IDs have no meaning in the independent catalog.
     DataSource and other external-object hydration belongs to the API layer.
     """
-    criteria = _visible_criteria(actor, filters, column_q)
+    criteria = _visible_criteria(session, actor, filters, column_q)
     limit = filters.get("limit", 5000)
     offset = filters.get("offset", 0)
     if type(limit) is not int or not 1 <= limit <= 5000:

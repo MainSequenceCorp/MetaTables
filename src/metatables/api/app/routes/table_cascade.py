@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -25,9 +25,7 @@ from metatables.api.backend.integrations.runtime_data_sources import DataSourceI
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.impact import DropOptions, ImpactPlanner
 from metatables.api.backend.persistence.locking import lock_catalog
-from metatables.api.backend.persistence.memberships import namespace_names
 from metatables.api.backend.persistence.models import (
-    MetaTable,
     MetaTableForeignKey,
     Namespace,
 )
@@ -96,8 +94,9 @@ def delete_with_cascade(table_uid: UUID, payload: CascadeRequest,
             'physical_table_drop_scheduled': owned, 'physical_table_drop_cascade': owned,
             'schema_management_protection_overridden': row.schema_management_mode == 'alembic_managed'})
         if row.kind == 'time_index':
+            namespace = session.get(Namespace, row.namespace_uid) if row.namespace_uid else None
             time_results.append({'type': 'meta_table', 'table_kind': 'time_indexed', 'time_indexed': True,
-                'uid': str(row.uid), 'identifier': row.identifier, 'namespaces': namespace_names(session, row.uid),
+                'uid': str(row.uid), 'identifier': row.identifier, 'namespace': namespace.name if namespace else None,
                 'physical_schema': row.physical_schema, 'physical_table_name': row.physical_table_name})
         if owned:
             operation, _ = repo.plan(table_uid=row.uid, operation_kind='drop_table',

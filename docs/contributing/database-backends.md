@@ -65,6 +65,11 @@ no superuser, real TimescaleDB hypertables, and interrupted MySQL permission
 reconciliation. The MySQL driver extra stays below PyMySQL 1.2: its RSA full-auth
 handshake must work for newly created caller accounts, as these tests verify.
 
+`test_namespaces.py` runs one application with two namespaces
+([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)) through reservation, migration
+and finalization. It connects as a login with only the privileges that the
+[DataSource guide](../api/data-sources.md#database-privileges-and-sql-behavior) asks for; its
+`LIMITED_LOGIN` has the statements for each engine.
 
 The relation-import suite runs discovery, dry-run, strict/partial import,
 foreign-key expansion, idempotent identity reuse, view reads, editor refresh,

@@ -13,7 +13,7 @@ from tests.e2e.test_application_owned_migrations import author, forget, scaffold
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 
 PACKAGE = "shop"
-EXAMPLE = {"name": "How many?", "description": "All items.", "sql": "SELECT count(*) FROM shop_item"}
+EXAMPLE = {"name": "How many?", "description": "All items.", "sql": "SELECT count(*) FROM shop__item"}
 sqlite = pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 
 
@@ -48,7 +48,7 @@ def deployed():
 
 
 def item():
-    [table] = MetaTable.filter(physical_table_name="shop_item")
+    [table] = MetaTable.filter(physical_table_name="shop__item")
     return table
 
 
@@ -91,7 +91,7 @@ def test_an_older_api_is_not_sent_what_it_would_refuse(api_runtime, declare, mon
     with caplog.at_level(logging.WARNING):
         assert upgrade_application(migration)["ok"]
     assert sent and "concept_name" not in str(sent)
-    assert "shop_item" in caplog.text and "Upgrade the API" in caplog.text
+    assert "shop.item" in caplog.text and "Upgrade the API" in caplog.text
     monkeypatch.undo()
 
 

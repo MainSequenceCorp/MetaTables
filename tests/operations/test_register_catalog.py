@@ -15,7 +15,6 @@ from metatables.api.backend.integrations.runtime_data_sources import (
     RuntimeDataSource,
 )
 from metatables.api.backend.operations.register_catalog import register_catalog_entry
-from metatables.api.backend.persistence.memberships import namespace_uids
 from metatables.api.backend.persistence.models import (
     Base,
     MetaTable,
@@ -173,14 +172,14 @@ def _workload(*teams, admin=False, workload=False):
                              check_workload=(lambda: workload))
 
 
-def _table_payload(source, namespace=None, name="ledger__alembic_version"):
+def _table_payload(source, namespace=None, name="alembic_version"):
     payload = {
         "data_source_uid": str(source.uid), "management_mode": "platform_managed",
-        "physical_table_name": name, "identifier": name.replace("__", "."),
+        "physical_table_name": name, "identifier": f"{namespace or 'public'}.{name}".lower(),
         "table_contract": {"physical": {}, "columns": [
             {"name": "version_num", "data_type": "string", "primary_key": True}]},
     }
-    return payload if namespace is None else {**payload, "namespaces": [namespace]}
+    return payload if namespace is None else {**payload, "namespace": namespace}
 
 
 def test_a_team_owned_namespace_gives_its_workload_members_nothing(tmp_path):
@@ -201,7 +200,7 @@ def test_a_team_owned_namespace_gives_its_workload_members_nothing(tmp_path):
                                       allow_new=True, payload=_table_payload(source, "ledger"))
 
     with Session(engine) as session:
-        namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger")
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(data_source_uid=source.uid, name="ledger")
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team",
                                                      principal_uid=team, role="editor")
         table = register(person).table
@@ -215,7 +214,7 @@ def test_a_team_owned_namespace_gives_its_workload_members_nothing(tmp_path):
             detail = refused.value.detail
             assert detail["code"] == "table_not_editable" and detail["action"] == "tables.update"
             assert detail["caller_user_uid"] == str(workload.user_uid)
-            assert detail["namespaces"] == ["ledger"]
+            assert detail["namespace"] == "ledger"
             assert "owners" not in detail
             assert f"Ask an owner of namespace 'ledger' to grant {workload.user_uid} editor" in detail["message"]
             assert "through a Team" not in detail["message"]
@@ -241,7 +240,7 @@ def test_a_refused_workload_is_told_to_have_its_branch_granted(tmp_path):
                                       allow_new=True, payload=_table_payload(source, "ledger"))
 
     with Session(engine) as session:
-        CatalogRepository(session).get_or_create_namespace(name="ledger")
+        CatalogRepository(session).get_or_create_namespace(data_source_uid=source.uid, name="ledger")
         with pytest.raises(CatalogAccessError) as refused:
             register(on_a_branch)
         detail = refused.value.detail
@@ -295,12 +294,12 @@ def test_a_refusal_asks_for_current_team_membership_before_it_stands(tmp_path):
             return frozenset(current)
         return replace(person, active_team_uids=frozenset(cached), check_teams=check)
 
-    def register(actor, name="ledger__alembic_version"):
+    def register(actor, name="alembic_version"):
         return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
                                       allow_new=True, payload=_table_payload(source, "ledger", name))
 
     with Session(engine) as session:
-        namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger")
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(data_source_uid=source.uid, name="ledger")
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team",
                                                      principal_uid=team, role="editor")
         session.commit()
@@ -318,7 +317,7 @@ def test_a_refusal_asks_for_current_team_membership_before_it_stands(tmp_path):
         assert register(answering((), (team,))).created is False and asked == [0]
         # A request the cached answer accepts never asks again.
         asked.clear()
-        assert register(answering((team,), ()), "ledger__entries").created is True and asked == []
+        assert register(answering((team,), ()), "entries").created is True and asked == []
     engine.dispose()
 
 
@@ -366,7 +365,7 @@ def test_registration_creates_a_missing_namespace(tmp_path):
                                       _workload(admin=True))
     source = _source(job)
 
-    def register(actor, namespace, name="ledger__alembic_version"):
+    def register(actor, namespace, name="alembic_version"):
         return register_catalog_entry(session=session, actor=actor, source=source, time_indexed=False,
                                       allow_new=True, payload=_table_payload(source, namespace, name))
 
@@ -380,23 +379,23 @@ def test_registration_creates_a_missing_namespace(tmp_path):
         namespace, granted = bindings("ledger")
         assert granted == {(job.user_uid, "editor")}  # Never owner.
         assert namespace.created_by_workload_uid == job.user_uid
-        assert namespace_uids(session, table.uid) == [namespace.uid]
+        assert table.namespace_uid == namespace.uid
         assert session.query(MetaTableGrant).count() == 0  # The namespace's roles cover its tables.
         session.commit()
         # The Job's next run, and its next table, need nothing more.
         assert register(job, "ledger").created is False
-        assert register(job, "ledger", "ledger__entries").created is True
+        assert register(job, "ledger", "entries").created is True
         session.commit()
         # Once the namespace exists, any other caller needs tables.create on it.
         with pytest.raises(CatalogAccessError) as refused:
-            register(second_job, "ledger", "ledger__second")
+            register(second_job, "ledger", "second")
         detail = refused.value.detail
         assert detail["code"] == "namespace_access_required" and detail["action"] == "tables.create"
         assert detail["owners"] == []  # The second Job cannot see the namespace.
         assert "a manager of the workload that created it" in detail["message"]
         session.rollback()
         for actor, name in ((person, "crm"), (admin, "fresh")):
-            table = register(actor, name, f"{name}__accounts").table
+            table = register(actor, name, "accounts").table
             namespace, granted = bindings(name)
             assert granted == {(actor.user_uid, "owner")} and namespace.created_by_workload_uid is None
             assert table.created_by_user_uid == actor.user_uid
@@ -421,7 +420,7 @@ def test_namespace_refusals_name_the_missing_step(tmp_path):
                                       allow_new=True, payload=_table_payload(source, namespace))
 
     with Session(engine) as session:
-        namespace, _ = CatalogRepository(session).get_or_create_namespace(name="ledger")
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(data_source_uid=source.uid, name="ledger")
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
                                                      principal_uid=owner.user_uid, role="owner")
         GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",

@@ -1,5 +1,9 @@
 # ADR 0010: Import external tables and views through the database backend contract
 
+> Amendment (2027-01-01): with [ADR 0042](0042-a-namespace-is-a-database-schema.md), an imported table's namespace is the schema it is in, unique in
+> its DataSource. The `namespace` option of an import and the `external-<full-source-uid>`
+> namespaces are gone.
+
 Date: 2026-09-30
 
 Status: Accepted.

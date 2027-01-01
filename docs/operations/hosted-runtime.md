@@ -111,7 +111,8 @@ lists what MetaTables requires.
    CREATE ROLE metatables LOGIN CREATEROLE PASSWORD '...';
    ```
 
-2. For each Environment's database, let the login create the `metatables` schema:
+2. For each Environment's database, let the login create schemas: `metatables`, and one for
+   each namespace:
 
    ```sql
    GRANT CREATE ON DATABASE production TO metatables;
@@ -146,8 +147,8 @@ The Job and the API run as their own workload Users, so each declares
 `access.secrets` view on the `uri_secret` Secret, and on any TLS Secret you set;
 the platform grants it on push. It:
 
-1. checks that the login can secure the database: `CREATEROLE`, `CREATE` on the
-   database or ownership of the `metatables` schema, and `CREATE` on the default schema;
+1. checks that the login can secure the database, on PostgreSQL `CREATEROLE` and `CREATE` on the
+   database and on the default schema;
 2. applies the system migrations;
 3. registers the runtime DataSource, or updates its connection if the declaration changed;
 4. gives each namespace without an owner the one code repository branch whose workloads

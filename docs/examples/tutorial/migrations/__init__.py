@@ -11,8 +11,6 @@ TutorialAlembicVersion = build_alembic_version_metatable(
     class_name="TutorialAlembicVersion",
     namespace="metatables_market_tutorial",
     identifier="metatables_market_tutorial.alembic_version",
-    schema=None,
-    table_name="metatables_market_tutorial__alembic_version",
 )
 
 migration = build_metatable_migration_provider(

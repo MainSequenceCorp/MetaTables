@@ -427,11 +427,12 @@ class EngineCatalog:
     """Opens SQLite file engines in place of a hosted server's engines."""
 
     def __init__(self, path):
-        self.path, self.opened, self.resets = path, [], []
+        self.path, self.opened, self.resets, self.databases = path, [], [], []
 
     def open_engine(self, source, resources):
         resources.callback(lambda: self.opened.append("tls removed"))
         self.opened.append(source.connection.database_user)
+        self.databases.append(source.connection.database_name)
         return sa.create_engine(f"sqlite:///{self.path}")
 
     def reset_session(self, connection):
@@ -494,8 +495,10 @@ def test_relational_operations_reuse_only_the_data_sources_own_login(tmp_path):
     catalog = EngineCatalog(tmp_path / "server.sqlite")
     source = hosted_source()
     owner = MySQLBackend(source, SimpleNamespace(catalog=catalog))
-    caller = MySQLBackend(replace(source, execution_identity=SimpleNamespace(role="mt_caller", password="x")),
-                          SimpleNamespace(catalog=catalog))
+    caller = MySQLBackend(
+        replace(source, execution_identity=SimpleNamespace(
+            role="mt_caller", password="x", readable={("ledger", "account")})),
+        SimpleNamespace(catalog=catalog))
     with owner.connection() as connection:
         first = connection.connection.dbapi_connection
     with owner.connection() as connection:
@@ -507,6 +510,9 @@ def test_relational_operations_reuse_only_the_data_sources_own_login(tmp_path):
         assert connection.connection.dbapi_connection is not first
     with caller.connection():
         pass
+    # Its tables are all in namespaces, and MySQL refuses a login that selects a database it
+    # has none in (ADR 0042).
+    assert catalog.databases == [source.connection.database_name, None]
     server = connection_pool.server_pool("db.example.test", 5432)
     assert server.open == 1  # the owner's idle connection; the caller's closed
 

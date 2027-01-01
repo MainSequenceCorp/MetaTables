@@ -84,7 +84,7 @@ def test_the_lock_is_taken_after_the_inspection_and_before_the_writes(finalized,
 
     def unrelated(attempt):
         order.append("inspected")
-        commit(finalized, lambda other: other.add(Namespace(uid=uuid4(), name="unrelated")))
+        commit(finalized, lambda other: other.add(Namespace(uid=uuid4(), data_source_uid=uuid4(), name="unrelated")))
         event.listen(finalized.engine, "before_cursor_execute", record)
 
     def record(_connection, _cursor, sql, *_):
@@ -100,7 +100,7 @@ def test_the_lock_is_taken_after_the_inspection_and_before_the_writes(finalized,
 
 def test_an_unchanged_table_is_inspected_once_outside_the_lock(finalized, during, locks):
     calls = during(lambda attempt: commit(
-        finalized, lambda other: other.add(Namespace(uid=uuid4(), name="unrelated"))))
+        finalized, lambda other: other.add(Namespace(uid=uuid4(), data_source_uid=uuid4(), name="unrelated"))))
     response = finalized.finalize()
     assert response.status_code == 200 and response.json()["finalized_count"] == 0
     assert len(calls) == len(locks) == 1
@@ -198,7 +198,7 @@ def test_changed_data_source_settings_are_resolved_and_inspected_again(finalized
 
     def resolve(uid):
         resolved.append(uid)
-        commit(finalized, lambda other: other.add(Namespace(uid=uuid4(), name=f"unrelated-{len(resolved)}")))
+        commit(finalized, lambda other: other.add(Namespace(uid=uuid4(), data_source_uid=uuid4(), name=f"unrelated-{len(resolved)}")))
         return SimpleNamespace(class_type="postgresql")
 
     app.dependency_overrides[managed_finalize.data_source_provider] = lambda: SimpleNamespace(get=resolve)

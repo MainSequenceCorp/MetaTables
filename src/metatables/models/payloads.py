@@ -541,10 +541,8 @@ class MetaTableRequestFields(BasePydanticModel):
             "unique per catalog. Provider reconciliation uses physical identity."
         ),
     )
-    namespaces: list[str] = Field(
-        default_factory=list,
-        description="Every namespace the table is created in (ADR 0028).",
-    )
+    namespace: str | None = Field(
+        default=None, description="The namespace the table is created in (ADR 0042).")
     description: str | None = None
     protect_from_deletion: bool = False
     labels: list[str] = Field(default_factory=list)
@@ -770,7 +768,7 @@ class ManagedMetaTableCollectionCreateRow(BasePydanticModel):
 
     data_source_uid: str = Field(..., min_length=1)
     identifier: str | None = None
-    namespaces: list[str] = Field(default_factory=list)
+    namespace: str | None = None
     description: str | None = None
     labels: list[str] = Field(default_factory=list)
     management_mode: Literal["platform_managed"] = "platform_managed"

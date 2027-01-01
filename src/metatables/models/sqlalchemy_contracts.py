@@ -14,6 +14,7 @@ from sqlalchemy import inspect as _sqlalchemy_inspect
 from sqlalchemy.orm import declared_attr as _sqlalchemy_declared_attr
 from sqlalchemy.schema import BLANK_SCHEMA as _SQLALCHEMY_BLANK_SCHEMA
 
+from metatables.contracts.namespaces import namespace_name, qualified_name
 from metatables.contracts.storage_layout import derived_secondary_index_name_error
 from metatables.models.data_source import DataSource
 from metatables.models.dtype_codec import (
@@ -30,7 +31,7 @@ from metatables.models.payloads import (
     MetaTableRegistrationRequest,
     SchemaManagementRequest,
 )
-from metatables.models.schema_names import schema_index_name
+from metatables.models.schema_names import schema_index_name, table_name_with_namespace
 from metatables.models.time_index import TimeIndexMetaTable
 
 DEFAULT_PLATFORM_MANAGED_PROVISIONING = {
@@ -117,9 +118,7 @@ def compute_metatable_contract_hash(
 
     table = _resolve_table(model_or_table)
     resolved_schema = _resolve_schema(table, schema=schema)
-    # A table in several namespaces (ADR 0028) hashes their sorted names; with one
-    # namespace the fingerprint is the one it always had.
-    resolved_namespace = ",".join(sorted(_resolve_namespaces(model_or_table, namespace=namespace)))
+    resolved_namespace = _resolve_namespace(model_or_table, namespace=namespace)
     resolved_hash_namespace = _resolve_hash_namespace(
         hash_namespace=hash_namespace,
     )
@@ -188,15 +187,9 @@ class PlatformManagedMetaTable:
 
         name, metadata, *table_items = args
         kwargs = dict(kwargs)
-        schema = _normalize_sqlalchemy_schema(
-            kwargs.get("schema")
-            if "schema" in kwargs
-            else _resolve_class_schema(cls, metadata=metadata)
-        )
-        if schema is None:
-            kwargs["schema"] = _SQLALCHEMY_BLANK_SCHEMA
-        else:
-            kwargs["schema"] = schema
+        schema = _resolve_class_schema(cls, metadata=metadata, **{
+            key: value for key, value in kwargs.items() if key == "schema"})
+        kwargs["schema"] = _SQLALCHEMY_BLANK_SCHEMA if schema is None else schema
 
         from sqlalchemy import Table
 
@@ -296,6 +289,17 @@ class PlatformManagedMetaTable:
         return _coerce_optional_uid(data_source_uid)
 
     @classmethod
+    def sql_name(cls, *, dialect: str | None = None) -> str:
+        """The table's name for hand-written SQL, quoted where the engine needs it (ADR 0042).
+
+        ``ledger.account``, or ``ledger__account`` on SQLite. The engine is the API's,
+        unless ``dialect`` names one. SQL that SQLAlchemy writes needs no such name.
+        """
+        from metatables.compiled_sql.v1 import sql_name
+
+        return sql_name(cls, dialect=dialect)
+
+    @classmethod
     def get_physical_table_name(cls) -> str | None:
         physical_table_name = getattr(cls, "__metatable_physical_table_name__", None)
         if physical_table_name not in (None, ""):
@@ -349,15 +353,9 @@ class PlatformTimeIndexMetaTable(PlatformManagedMetaTable):
 
         name, metadata, *table_items = args
         kwargs = dict(kwargs)
-        schema = _normalize_sqlalchemy_schema(
-            kwargs.get("schema")
-            if "schema" in kwargs
-            else _resolve_class_schema(cls, metadata=metadata)
-        )
-        if schema is None:
-            kwargs["schema"] = _SQLALCHEMY_BLANK_SCHEMA
-        else:
-            kwargs["schema"] = schema
+        schema = _resolve_class_schema(cls, metadata=metadata, **{
+            key: value for key, value in kwargs.items() if key == "schema"})
+        kwargs["schema"] = _SQLALCHEMY_BLANK_SCHEMA if schema is None else schema
 
         columns = [item for item in table_items if _looks_like_column(item)]
         time_index_name = _resolve_time_index_name(cls)
@@ -505,9 +503,10 @@ def time_indexed_registration_request_from_sqlalchemy_model(
     from metatables.models.time_index import TimeIndexMetaTableRegistrationRequest
 
     table = _resolve_table(model_or_table)
-    resolved_schema = _resolve_schema(table, schema=schema)
     resolved_identifier = resolve_metatable_identifier(model_or_table, identifier=identifier)
-    resolved_namespaces = _resolve_namespaces(model_or_table, namespace=namespace)
+    resolved_namespace = _resolve_namespace(model_or_table, namespace=namespace)
+    resolved_schema = _managed_schema(
+        model_or_table, table, namespace=resolved_namespace, schema=schema)
     resolved_description = _resolve_description(model_or_table, description=description)
     resolved_time_index_name = _resolve_time_index_name(
         model_or_table,
@@ -556,7 +555,7 @@ def time_indexed_registration_request_from_sqlalchemy_model(
         ),
         physical_schema=resolved_schema,
         identifier=resolved_identifier,
-        namespaces=resolved_namespaces,
+        namespace=resolved_namespace,
         description=resolved_description,
         labels=_resolve_labels(model_or_table, labels=labels),
         provisioning=_resolve_provisioning(model_or_table, provisioning=provisioning),
@@ -607,9 +606,10 @@ def platform_managed_registration_request_from_sqlalchemy_model(
     schema: str | None = None,
 ) -> MetaTableRegistrationRequest:
     table = _resolve_table(model_or_table)
-    resolved_schema = _resolve_schema(table, schema=schema)
     resolved_identifier = resolve_metatable_identifier(model_or_table, identifier=identifier)
-    resolved_namespaces = _resolve_namespaces(model_or_table, namespace=namespace)
+    resolved_namespace = _resolve_namespace(model_or_table, namespace=namespace)
+    resolved_schema = _managed_schema(
+        model_or_table, table, namespace=resolved_namespace, schema=schema)
     resolved_description = _resolve_description(model_or_table, description=description)
     table_contract = table_contract_from_sqlalchemy_model(
         model_or_table,
@@ -625,7 +625,7 @@ def platform_managed_registration_request_from_sqlalchemy_model(
         physical_schema=resolved_schema,
         management_mode="platform_managed",
         identifier=resolved_identifier,
-        namespaces=resolved_namespaces,
+        namespace=resolved_namespace,
         description=resolved_description,
         labels=_resolve_labels(model_or_table, labels=labels),
         provisioning=_resolve_provisioning(model_or_table, provisioning=provisioning),
@@ -655,14 +655,15 @@ def external_registered_registration_request_from_sqlalchemy_model(
     table = _resolve_table(model_or_table)
     resolved_schema = _resolve_schema(table, schema=schema)
     resolved_identifier = resolve_metatable_identifier(model_or_table, identifier=identifier)
-    resolved_namespaces = _resolve_namespaces(model_or_table, namespace=namespace)
+    # An external table's namespace is the schema it is in, which the API reads (ADR 0042).
+    resolved_namespace = _declared_namespace(model_or_table, namespace=namespace)
     resolved_description = _resolve_description(model_or_table, description=description)
     return MetaTableRegistrationRequest(
         data_source_uid=str(data_source_uid),
         physical_schema=resolved_schema,
         management_mode="external_registered",
         identifier=resolved_identifier,
-        namespaces=resolved_namespaces,
+        namespace=resolved_namespace,
         description=resolved_description,
         labels=list(labels or []),
         introspect=introspect,
@@ -741,17 +742,30 @@ def _resolve_class_namespace(cls: type[Any]) -> str:
     return str(resolved_namespace)
 
 
-def _resolve_class_schema(cls: type[Any], *, metadata: Any | None = None) -> str | None:
-    table_args = getattr(cls, "__table_args__", None)
-    if isinstance(table_args, Mapping):
-        schema = table_args.get("schema")
-    elif isinstance(table_args, tuple) and table_args and isinstance(table_args[-1], Mapping):
-        schema = table_args[-1].get("schema")
-    else:
-        schema = None
+def _resolve_class_schema(
+    cls: type[Any], *, metadata: Any | None = None, schema: Any | None = None
+) -> str | None:
+    """The schema a model's table is in: its namespace's (ADR 0042).
+
+    ``schema`` is what its ``__table_args__`` name, and may only repeat it.
+    """
     if schema is None and metadata is not None:
         schema = getattr(metadata, "schema", None)
-    return _normalize_sqlalchemy_schema(schema)
+    return _schema_of_namespace(
+        getattr(cls, "__metatable_namespace__", None), schema, where=cls.__qualname__)
+
+
+def _schema_of_namespace(declared: Any, schema: Any | None, *, where: str) -> str | None:
+    """A namespace is a schema, so a managed table is in the one its namespace names (ADR 0042)."""
+    schema = _normalize_sqlalchemy_schema(schema)
+    if declared in (None, ""):
+        return schema
+    name = namespace_name(declared)
+    if schema is not None and schema != name:
+        raise ValueError(
+            f"{where} is in namespace {name!r}, so its schema is {name!r}, not {schema!r}. "
+            "Remove the schema: the namespace sets it.")
+    return name
 
 
 def _normalize_sqlalchemy_schema(schema: Any | None) -> str | None:
@@ -966,10 +980,22 @@ def _physical_identity_from_model(model_or_table: Any) -> tuple[str, str]:
 
 
 def _physical_identity_from_metatable(meta_table: MetaTable) -> tuple[str, str] | None:
-    table_name = _meta_table_physical_table_name(meta_table)
-    if table_name is None:
+    if _meta_table_physical_table_name(meta_table) is None:
         return None
-    return (_meta_table_physical_schema(meta_table) or DEFAULT_POSTGRES_SCHEMA, table_name)
+    return meta_table.relation
+
+
+def _managed_schema(model_or_table: Any, table: Any, *, namespace: str, schema: str | None) -> str:
+    """The schema a managed table is registered in: its namespace's (ADR 0042)."""
+    where = getattr(model_or_table, "__qualname__", None) or f"Table {_table_name(table)!r}"
+    name = _schema_of_namespace(namespace, schema or getattr(table, "schema", None), where=where)
+    if _normalize_sqlalchemy_schema(getattr(table, "schema", None)) is None:
+        # The mixins set it for ``__tablename__``. A table built by hand would be created in
+        # the default schema, and registered in this one.
+        raise ValueError(
+            f"{where} is in namespace {name!r}, but its table names no schema. "
+            f"Build it with Table({_table_name(table)!r}, ..., schema={name!r}).")
+    return name
 
 
 def _bound_physical_schema(cls: type[Any], meta_table: MetaTable) -> str | None:
@@ -1003,39 +1029,22 @@ def resolve_metatable_identifier(
     return str(resolved_identifier)
 
 
-def _resolve_namespaces(model_or_table: Any, *, namespace: str | None) -> list[str]:
-    """Every namespace the table declares (ADR 0028), in a stable order.
-
-    ``__metatable_namespace__`` comes first: one name, which a subclass replaces. Then
-    every name that the class or any of its base classes lists in
-    ``__metatable_namespaces__``, which only adds: a table joins a subset of its
-    application's tables by having the base that declares it. A SQLAlchemy Core table
-    uses ``info["namespace"]`` and ``info["namespaces"]`` the same way.
-    """
-    names: list[Any] = [_resolve_namespace(model_or_table, namespace=namespace)]
-    for klass in getattr(model_or_table, "__mro__", ()):
-        names.extend(_as_names(vars(klass).get("__metatable_namespaces__")))
-    names.extend(_as_names(_table_info_value(model_or_table, "namespaces")))
-    return list(dict.fromkeys(str(name).strip() for name in names if str(name or "").strip()))
-
-
-def _as_names(value: Any) -> tuple[Any, ...]:
-    if value is None:
-        return ()
-    return (value,) if isinstance(value, str) else tuple(value)
-
-
 def _resolve_namespace(model_or_table: Any, *, namespace: str | None) -> str:
-    resolved_namespace = (
-        namespace
-        or getattr(model_or_table, "__metatable_namespace__", None)
-        or _table_info_value(model_or_table, "namespace")
-    )
+    resolved_namespace = _declared_namespace(model_or_table, namespace=namespace)
     if not resolved_namespace:
         raise ValueError(
             "MetaTable SQLAlchemy contracts require namespace or __metatable_namespace__."
         )
-    return str(resolved_namespace)
+    return namespace_name(resolved_namespace)
+
+
+def _declared_namespace(model_or_table: Any, *, namespace: str | None) -> str | None:
+    declared = (
+        namespace
+        or getattr(model_or_table, "__metatable_namespace__", None)
+        or _table_info_value(model_or_table, "namespace")
+    )
+    return str(declared) if declared not in (None, "") else None
 
 
 def _resolve_description(model_or_table: Any, *, description: str | None) -> str | None:
@@ -1208,7 +1217,7 @@ def _bind_encrypted_columns(table: Any, *, index_names: Sequence[str] = ()) -> N
             raise ValueError(
                 f"Column {column.name!r} is encrypted and cannot be the time index or a grain column."
             )
-        column.type.bind_to(str(table.name), str(column.name))
+        column.type.bind_to(qualified_name(table.schema, str(table.name)), str(column.name))
 
 
 def _column_encryption(column: Any) -> dict[str, str] | None:
@@ -1591,7 +1600,7 @@ def _ensure_time_index_unique_grain_index(
     from sqlalchemy import Index
 
     Index(
-        schema_index_name(_table_name(table), grain_names, unique=True),
+        schema_index_name(table_name_with_namespace(table), grain_names, unique=True),
         *(table.c[name] for name in grain_names),
         unique=True,
     )

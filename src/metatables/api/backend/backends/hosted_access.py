@@ -1,6 +1,7 @@
 """MySQL and SQL Server native permissions behind the same access facet."""
 
 import logging
+import re
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 
@@ -14,6 +15,7 @@ from metatables.api.backend.backends.access import (
     retired_roles,
 )
 from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.backends.relation_tables import catalog_table
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
 from metatables.api.request_timing import catalog_lock_wait, commit_time
 
@@ -58,12 +60,9 @@ class HostedAccess(DatabaseAccess):
         return super().reconcile(session, inspect_objects=inspect_objects)
 
     def validate_table(self, connection, table):
-        if table.physical_table_name in set(Base.metadata.tables) | {
-            "metatables_catalog_version",
-            "metatables_bootstrap_progress",
-        }:
-            raise SQLExecutionError(code="catalog_table_registration_denied")
         schema = self.backend.catalog.registration_schema(self.source, table.physical_schema)
+        if catalog_table(schema, table.physical_table_name, self.source.connection.default_schema):
+            raise SQLExecutionError(code="catalog_table_registration_denied")
         import sqlalchemy as sa
         if table.physical_table_name in sa.inspect(connection).get_view_names(schema=schema):
             if table.table_contract.get("physical", {}).get("relation_kind", "table") != "view":
@@ -83,12 +82,12 @@ class HostedAccess(DatabaseAccess):
             raise
         return True
 
+    def caller_settings(self, identity):
+        return replace(self.source.connection, database_user=identity.role, password=identity.password)
+
     @contextmanager
     def connection(self, identity, *, write, timeout):
-        settings = replace(
-            self.source.connection, database_user=identity.role, password=identity.password
-        )
-        source = replace(self.source, connection=settings)
+        source = replace(self.source, connection=self.caller_settings(identity))
         from metatables.api.backend.backends.connection_pool import pooled_engine
 
         # Neither driver can reset a session, so caller SQL runs on a connection that
@@ -117,6 +116,29 @@ class HostedAccess(DatabaseAccess):
 
 
 class MySQLAccess(HostedAccess):
+    def prerequisite_problems(self, connection):
+        """A namespace is a database (ADR 0042): the login creates them and grants access to them."""
+        login = connection.exec_driver_sql("SELECT CURRENT_USER()").scalar()
+        creates = grants = False
+        # Without a user it lists what the session's roles give, too.
+        for (grant,) in connection.exec_driver_sql("SHOW GRANTS").all():
+            match = re.match(r"GRANT (.+?) ON (.+?) TO .+?( WITH GRANT OPTION)?$", grant, re.I)
+            if match is None or match[2] not in {"*.*", "`%`.*"}:
+                continue
+            creates |= bool({"ALL PRIVILEGES", "CREATE"} & {name.strip().upper() for name in match[1].split(",")})
+            grants |= match[3] is not None
+        return ([] if creates else [f"{login} cannot create databases (CREATE on *.*)"]) + (
+            [] if grants else [f"{login} cannot grant access to the databases it creates (GRANT OPTION on *.*)"])
+
+    def caller_settings(self, identity):
+        """MySQL refuses a login that selects a database it has no table in. A caller whose
+        tables are all in namespaces has none there, so none is selected."""
+        settings = super().caller_settings(identity)
+        default = {None, "", "public", settings.database_name}
+        if any(schema in default for schema, _table in identity.readable or ()):
+            return settings
+        return replace(settings, database_name=None)
+
     def result_cursor(self, connection):
         from pymysql.cursors import SSCursor
         return connection.cursor(SSCursor)
@@ -303,6 +325,11 @@ class MySQLAccess(HostedAccess):
 
 
 class MSSQLAccess(HostedAccess):
+    def prerequisite_problems(self, connection):
+        login, database, creates_schemas = connection.exec_driver_sql(
+            "SELECT SUSER_SNAME(), DB_NAME(), HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE SCHEMA')").one()
+        return [] if creates_schemas else [f'{login} cannot create schemas in database "{database}"']
+
     def complete(self, cursor):
         # Surface failures in later statements of a SQL Server batch before
         # committing. Advancing result sets discards their rows without fetching.

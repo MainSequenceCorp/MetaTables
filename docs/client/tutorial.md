@@ -63,9 +63,9 @@ unique `Asset.symbol`, and the time-index mixin creates a unique index over the
 full grain. Their `1d` cadence describes daily observations; it does not promise
 rows on weekends or holidays.
 
-All four have descriptions, documented columns and table names written by hand, which
-start with `metatables_market_tutorial__`. The table name says where the data is and finds
-the table in the catalog; the catalog UID authorizes requests.
+All five have descriptions, documented columns and table names written by hand, such as
+`daily_close`, in the namespace `metatables_market_tutorial`. The two together say where the
+data is and find the table in the catalog; the catalog UID authorizes requests.
 
 The in-memory frames use the same grain as a pandas MultiIndex, with `time_index`
 first and dtype `datetime64[ns, UTC]`. `adjusted_close`, `daily_return`, and `annualized_volatility` are

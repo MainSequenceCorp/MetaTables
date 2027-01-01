@@ -1,7 +1,6 @@
 """Exercise the tutorial's data, producers, and fixed migration without a hosted API."""
 
 import os
-from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -12,8 +11,10 @@ from pandas.testing import assert_frame_equal
 from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.schema import CreateSchema
 
 from metatables import TimeIndexMetaTable, UpdateStatistics
+from metatables.compiled_sql.sqlite import DRIVER
 from metatables.examples.tutorial.frames import (
     START,
     SYMBOLS,
@@ -24,7 +25,7 @@ from metatables.examples.tutorial.frames import (
 )
 from metatables.examples.tutorial.migrations import migration
 from metatables.examples.tutorial.operations import seed_operation
-from metatables.examples.tutorial.tables import Asset, DailyClose, DailyReturn
+from metatables.examples.tutorial.tables import NAMESPACE, Asset, DailyClose, DailyReturn
 from metatables.examples.tutorial.tables import MovingAverage as AverageTable
 from metatables.examples.tutorial.tables import RollingVolatility as VolatilityTable
 from metatables.examples.tutorial.updaters import (
@@ -294,24 +295,18 @@ def test_fixed_migration_upgrades_matches_contracts_and_downgrades_on_sqlite(tmp
     command.upgrade(config, "head")
     engine = create_engine(url)
     try:
-        assert set(inspect(engine).get_table_names()) == {
-            Asset.__tablename__,
-            DailyClose.__tablename__,
-            DailyReturn.__tablename__,
-            VolatilityTable.__tablename__,
-            AverageTable.__tablename__,
-            migration.version_table,
-        }
+        assert set(inspect(engine).get_table_names()) == {f"{NAMESPACE}__{name}" for name in (
+            "asset", "daily_close", "daily_return", "rolling_volatility", "moving_average", "alembic_version")}
         with engine.connect() as connection:
             assert (
                 connection.execute(
-                    text(f'SELECT version_num FROM "{migration.version_table}"')
+                    text(f'SELECT version_num FROM "{NAMESPACE}__alembic_version"')
                 ).scalar_one()
                 == "0003"
             )
         command.check(config)
         command.downgrade(config, "base")
-        assert inspect(engine).get_table_names() == [migration.version_table]
+        assert inspect(engine).get_table_names() == [f"{NAMESPACE}__alembic_version"]
     finally:
         engine.dispose()
 
@@ -321,7 +316,7 @@ def test_new_revision_preserves_existing_tutorial_observations(tmp_path):
     config = alembic_config_for_provider(migration, sqlalchemy_url=url)
     config.set_main_option("sqlalchemy.echo", "false")
     command.upgrade(config, "0001")
-    engine = create_engine(url)
+    engine = create_engine(make_url(url).set(drivername=DRIVER))  # names tables as MetaTables does
     try:
         with engine.begin() as connection:
             connection.execute(Asset.__table__.insert(), {
@@ -365,17 +360,15 @@ def test_tutorial_migration_seed_and_observations_in_postgresql():
                 VolatilityTable.__tablename__,
                 migration.version_table,
             ]
-            assert all(not inspect(connection).has_table(name) for name in names)
+            assert all(not inspect(connection).has_table(name, schema=NAMESPACE) for name in names)
+            connection.execute(CreateSchema(NAMESPACE))  # the API creates a namespace's schema
             config = alembic_config_for_provider(migration, sqlalchemy_url=url)
             config.attributes["connection"] = connection
             config.set_main_option("sqlalchemy.echo", "false")
             command.upgrade(config, "head")
             command.check(config)
 
-            resource = SimpleNamespace(
-                uid=str(uuid4()), data_source_uid=str(uuid4()), physical_schema=None, physical_table_name=Asset.__tablename__
-            )
-            operation = seed_operation(resource, dialect="postgresql")
+            operation = seed_operation(data_source_uid=str(uuid4()), dialect="postgresql")
             for _ in range(2):
                 rows = (
                     connection.exec_driver_sql(

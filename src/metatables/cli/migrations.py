@@ -513,10 +513,8 @@ def _active_table_refs(prepared: Any, *, timeout: float | None) -> list[tuple[st
     for item in _model("meta_table", "MetaTable").filter_by_body(
         uid__in=uids, provisioning_status="active", limit=len(uids), timeout=timeout
     ):
-        table_name = _item_value(item, "physical_table_name") or _contract_physical_table_name(item)
-        if table_name in (None, ""):
-            continue
-        refs.append((str(_contract_physical_schema(item) or "public"), str(table_name)))
+        if item.physical_table_name:
+            refs.append(item.relation)
     return list(dict.fromkeys(refs))
 
 
@@ -641,12 +639,7 @@ def scaffold(
     namespace: str = typer.Option(
         ...,
         "--namespace",
-        help=(
-            "Name of this provider: its migration namespace, its revisions folder under "
-            "versions/, and the catalog namespace of its Alembic version table. Tables "
-            "declare their own namespaces on the models; a further namespace needs no new "
-            "provider, folder or revision."
-        ),
+        help="Migration namespace for this provider.",
     ),
     metadata: str = typer.Option(
         ...,
@@ -688,11 +681,6 @@ def scaffold(
         "--alembic-version-identifier",
         help="Generated Alembic version MetaTable identifier.",
     ),
-    alembic_version_schema: str | None = typer.Option(
-        "public",
-        "--alembic-version-schema",
-        help="Physical schema for the Alembic version table. Pass an empty string for no schema.",
-    ),
     alembic_version_table_name: str = typer.Option(
         "alembic_version",
         "--alembic-version-table-name",
@@ -717,9 +705,6 @@ def scaffold(
     """Create a MetaTables migration package skeleton."""
     from metatables.migrations.branch_access import parse_branch_access_options
 
-    normalized_schema = alembic_version_schema
-    if normalized_schema == "":
-        normalized_schema = None
     try:
         declared_branch_access = parse_branch_access_options(branch_access)
     except ValueError as exc:
@@ -735,7 +720,6 @@ def scaffold(
             model_registry_ref=models,
             alembic_version_name=alembic_version_name,
             alembic_version_identifier=alembic_version_identifier,
-            alembic_version_schema=normalized_schema,
             alembic_version_table_name=alembic_version_table_name,
             source_root=source_root,
             force=force,

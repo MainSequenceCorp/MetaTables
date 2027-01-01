@@ -129,7 +129,9 @@ by registering its first table there, and declares its branch's roles
    `editor` on it, a recreated or renamed Job included. The namespace records the Job as
    its creating workload. Later runs, new tables and recreated Jobs need nothing more;
    nobody grants anything in MetaTables for the application to deploy. A provider whose tables
-   declare several namespaces creates each missing one the same way.
+   are in several namespaces creates each missing one the same way. The namespace is a schema of
+   the database: the API creates it before the first revision runs, and refuses one that exists
+   and that MetaTables did not create.
 3. **The migration gives the branch's workloads their roles.** The provider declares
    `branch_access`, and after each finalization the Job gives those roles to every
    workload of its own code repository branch. In the provider the scaffold wrote:
@@ -235,9 +237,9 @@ from then on that owner manages it.
 
 One namespace per application is the recommended layout, not a rule; see
 [Namespaces and applications](../security/ownership-and-sharing.md#namespaces-and-applications).
-To share part of the application's tables, declare a further namespace on those tables
-instead of scaffolding another provider; see
-[Put tables in namespaces](define-and-migrate-tables.md#put-tables-in-namespaces).
+To share part of the application's tables, put them in a namespace of their own. It needs no
+second provider; see
+[Put tables in a namespace](define-and-migrate-tables.md#put-tables-in-a-namespace).
 
 The Job also needs the platform's `reader` policy on the MetaTables branch, which
 gives it `viewer` on the branch's `metatables` release, to discover the API. Declare it
@@ -278,13 +280,10 @@ the database.
 - **`namespace_required`**: a workload tried to create a table outside any namespace.
   Set the table's namespace.
 - **`table_not_editable`**: the table already exists and the caller lacks
-  `tables.update` on it. An owner of the table or of one of its namespaces grants the
+  `tables.update` on it. An owner of the table or of its namespace grants the
   caller's branch (`caller_branch_uid`) `editor`.
-- **`last_namespace`**: the code no longer declares the only namespace the table is
-  in. Keep one namespace on the model, or grant a person or Team `owner` on the table.
-
-A refused namespace on an existing table fails that table's finalization and leaves its
-namespaces as they were; the other tables are finalized.
+- **`The database already has a schema named ...`**: something else created it, such as another
+  application. Use another namespace.
 
 After the grant, re-run the Job; it needs no wait. Do not run the Job as an Organization admin
 or change physical names to get around a refusal.

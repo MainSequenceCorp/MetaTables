@@ -12,6 +12,7 @@ import pandas as pd
 from mainsequence.logconf import logger
 
 from metatables import PlatformTimeIndexMetaTable, compute_metatable_contract_hash
+from metatables.contracts.namespaces import relation_filters
 from metatables.models.data_source import DataSource, get_session_data_source
 from metatables.models.dtype_codec import sqlalchemy_type_to_token
 from metatables.models.statistics import UpdateStatistics
@@ -163,8 +164,7 @@ def _registered_output_table_lookup(
     if table_name and physical_schema and data_source_uid:
         filters = {
             "data_source__uid": data_source_uid,
-            "physical_schema__in": [physical_schema],
-            "physical_table_name__in": [table_name],
+            **relation_filters([(physical_schema, table_name)]),
             "limit": _OUTPUT_TABLE_LOOKUP_LIMIT,
         }
         raw_matches = TimeIndexMetaTable.filter_by_body(**filters)
@@ -400,19 +400,9 @@ def _time_index_meta_table_identity(
                 "data_source_uid",
                 None,
             )
-    physical_schema = getattr(meta_table, "physical_schema", None)
-    if physical_schema in (None, ""):
-        table_contract = getattr(meta_table, "table_contract", None)
-        if isinstance(table_contract, dict):
-            physical = table_contract.get("physical") or {}
-            if isinstance(physical, dict):
-                physical_schema = physical.get("schema") or physical.get("schema_")
-    if physical_schema in (None, ""):
-        physical_schema = _DEFAULT_POSTGRES_SCHEMA
-    table_name = getattr(meta_table, "physical_table_name", None)
-    if data_source_uid in (None, "") or table_name in (None, ""):
+    if data_source_uid in (None, "") or meta_table.physical_table_name in (None, ""):
         return None
-    return str(data_source_uid), str(physical_schema), str(table_name)
+    return (str(data_source_uid), *meta_table.relation)
 
 
 class BaseTimeIndexTableUpdateManager:

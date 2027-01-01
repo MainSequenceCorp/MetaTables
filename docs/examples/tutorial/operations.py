@@ -2,9 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import MetaData
-
-from metatables import MetaTable, TimeIndexMetaTable, TimeIndexTableRef
+from metatables import MetaTable, TimeIndexTableRef
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 from metatables.compiled_sql.v1 import dialect_insert as insert
 
@@ -30,13 +28,9 @@ INSTRUMENTS = (
 )
 
 
-def seed_operation(resource: MetaTable, *, dialect=None):
-    # Use the catalog's physical binding, quoted by SQLAlchemy, for execution.
-    table = Asset.__table__.to_metadata(
-        MetaData(),
-        schema=resource.physical_schema,
-        name=resource.physical_table_name,
-    )
+def seed_operation(*, data_source_uid=None, dialect=None):
+    # Without a DataSource or dialect, the statement is compiled for the selected API's.
+    table = Asset.__table__
     statement = insert(table, dialect=dialect).values(list(INSTRUMENTS))
     statement = statement.on_conflict_do_update(
         index_elements=[table.c.symbol],
@@ -45,14 +39,13 @@ def seed_operation(resource: MetaTable, *, dialect=None):
     return compile_sqlalchemy_statement(
         statement,
         operation="insert", dialect=dialect,
-        data_source_uid=str(resource.data_source_uid),
+        data_source_uid=data_source_uid,
         limits={"max_rows": 3, "statement_timeout_ms": 15000},
     )
 
 
 def seed_assets():
-    resource = MetaTable.get(physical_table_name=Asset.__table__.name)
-    result = MetaTable.execute_operation(seed_operation(resource))
+    result = MetaTable.execute_operation(seed_operation())
     rows = result.get("rows", [])
     if len(rows) != 3:
         raise RuntimeError("Expected three instrument rows from the seed operation.")
@@ -60,9 +53,9 @@ def seed_assets():
 
 
 def published(model) -> TimeIndexTableRef:
-    """The catalog's table of a model, found by its table name."""
-    table = TimeIndexMetaTable.get(physical_table_name=model.__table__.name)
-    return TimeIndexTableRef(output_table=table)
+    """The catalog's table of a model, found by its namespace and name."""
+    return TimeIndexTableRef.from_physical_identity(
+        schema=model.__table__.schema, table_name=model.__table__.name)
 
 
 def read_returns(symbol: str = "SPY"):

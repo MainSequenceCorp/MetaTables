@@ -49,6 +49,7 @@ def discover_import_relations(session, sources, actor, source_uid, physical_sche
     external = external_source(session, source_uid)
     source = sources.get(source_uid, purpose="relation_inspection")
     backend = backend_for(source)
+    backend.catalog.external_schema(source, physical_schema)
     context = backend.tables.context_for_catalog(session, RelationContext.start())
     schema, visible = backend.tables.discover_relations(
         schema=physical_schema, context=context, external=external
@@ -88,6 +89,7 @@ def import_relations(session, sources, actor, command):
     configuration = deepcopy(source_row.configuration)
     storage_access_mode = source_row.storage_access_mode
     backend = backend_for(source)
+    backend.catalog.external_schema(source, command.physical_schema)
     context = backend.tables.context_for_catalog(session, context)
     excluded = set(command.exclude_relation_names)
     snapshots, failures, warnings = {}, {}, []
@@ -187,7 +189,8 @@ def import_relations(session, sources, actor, command):
     result = dict(
         data_source_uid=str(source.uid),
         physical_schema=schema,
-        namespace=command.namespace or f"external-{source.uid}",
+        # The schema the relations are in; SQLite has none (ADR 0042).
+        namespace=(schema or None) if backend.catalog.namespaces_are_schemas else None,
         dry_run=command.dry_run,
         committed=False,
         relations=outcomes,
@@ -236,7 +239,6 @@ def import_relations(session, sources, actor, command):
                 management_mode="external_registered",
                 physical_schema=schema,
                 physical_table_name=name,
-                namespaces=[result["namespace"]],
                 table_contract=contract(snapshot),
             ),
             time_indexed=False,
@@ -256,9 +258,6 @@ def import_relations(session, sources, actor, command):
         else:
             outcome["status"] = "unchanged"
         outcome["meta_table_uid"] = str(row.uid)
-        if registration.namespaces_not_applied:
-            # Importing a table again never changes its namespaces (ADR 0028).
-            outcome["namespaces_not_applied"] = list(registration.namespaces_not_applied)
     for name, row in changed.items():
         value = deepcopy(row.table_contract)
         for fk in snapshots[name]["foreign_keys"]:

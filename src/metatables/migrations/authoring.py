@@ -21,7 +21,9 @@ from alembic.util.sqla_compat import is_expression_index
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import CompileError
 
-from .history import POSTGRESQL, RevisionHistory
+from metatables.contracts.namespaces import qualified_name
+
+from .history import POSTGRESQL, RevisionHistory, schema_key
 from .sqlite import unnamed_constraint_name
 from .table_definition import escaped, verbatim
 
@@ -138,9 +140,10 @@ class SQLiteAuthoring:
         self._context = migration_context
         self._target_metadata = target_metadata
         self._history: RevisionHistory | None = None
-        self._uncertain_defaults: set[tuple[str, str]] = set()
+        # By schema and table: namespaces may have tables of the same name (ADR 0042).
+        self._uncertain_defaults: set[tuple[str | None, str, str]] = set()
         self._not_comparable: dict[str, str] = {}
-        self._taken: dict[str, set[str]] = {}
+        self._taken: dict[tuple[str | None, str], set[str]] = {}
         reflect = migration_context.impl.autogen_column_reflect
 
         def column_reflect(inspector, table, column):
@@ -183,11 +186,18 @@ class SQLiteAuthoring:
             connection.exec_driver_sql("PRAGMA query_only = ON")
             try:
                 self._history = RevisionHistory(
-                    self._context.script, self._target_metadata, self._context.config
+                    self._context.script, self._target_metadata, self._context.config,
+                    sqlite_namespaces=getattr(connection.dialect, "namespaces", ()),
                 )
             finally:
                 connection.exec_driver_sql("PRAGMA query_only = OFF")
         return self._history
+
+    def start_autogenerating(self) -> None:
+        """Called before Alembic reads any table. The database may still have a key to a
+        namespace that no model names any more; the revisions do name it."""
+        self.autogenerating = True
+        self._context.connection.dialect.namespaces |= self.history.schemas
 
     def _declare(self, table: sa.Table, column: dict[str, Any]) -> None:
         declared = self.history.column(table.schema, table.name, column["name"])
@@ -212,14 +222,14 @@ class SQLiteAuthoring:
             )
             column["default"] = _DeclaredSQL(str(reflected), on_postgresql)
         elif (default is None) != (reflected is None):
-            self._uncertain_defaults.add((table.name, column["name"]))
+            self._uncertain_defaults.add((schema_key(table.schema), table.name, column["name"]))
 
     def _name_reflected(self, constraints: set[Any]) -> None:
         named = {str(item.name) for item in constraints if isinstance(item.name, str)}
         unnamed = [item for item in constraints if not isinstance(item.name, str)]
         defaults = Counter(unnamed_constraint_name(item) for item in unnamed)
         for constraint in constraints:
-            self._taken.setdefault(constraint.table.name, set()).update(named, defaults)
+            self._taken.setdefault(_key(constraint.table), set()).update(named, defaults)
         for constraint in unnamed:
             name = unnamed_constraint_name(constraint)
             if defaults[name] == 1 and name not in named:  # else which one it is cannot be told
@@ -233,11 +243,11 @@ class SQLiteAuthoring:
 
     def compare_type(self, inspected: sa.Column, model: sa.Column, model_type: Any) -> bool | None:
         """True for a change PostgreSQL would show; None leaves the decision to Alembic."""
-        table = inspected.table.name
-        declared = self.history.column(inspected.table.schema, table, inspected.name)
+        schema, table = inspected.table.schema, inspected.table.name
+        declared = self.history.column(schema, table, inspected.name)
         if declared is None:
             if _is_integer_key(inspected) and _is_integer(model_type):
-                altered = self.history.altered_type(inspected.table.schema, table, inspected.name)
+                altered = self.history.altered_type(schema, table, inspected.name)
                 if altered is not None and _is_integer(altered):
                     if altered.compile(POSTGRESQL) == model_type.compile(POSTGRESQL):
                         return False  # a revision already changed it
@@ -251,7 +261,8 @@ class SQLiteAuthoring:
             except CompileError:
                 hidden = True
             if hidden:
-                self._not_comparable[f"{table}.{inspected.name}"] = self.history.why_unknown(table)
+                self._not_comparable[f"{qualified_name(schema, table)}.{inspected.name}"] = (
+                    self.history.why_unknown(schema, table))
             return None
         try:
             changed = _POSTGRESQL.compare_type(
@@ -285,27 +296,28 @@ class SQLiteAuthoring:
                     "autogenerate that revision on PostgreSQL to get it written for you."
                 )
 
-    def _ambiguous_names(self, upgrade: ops.OpContainer) -> set[tuple[str, str]]:
-        """Default names that would not mean one constraint after this upgrade."""
-        created: Counter[tuple[str, str]] = Counter()
-        freed: set[tuple[str, str]] = set()
+    def _ambiguous_names(self, upgrade: ops.OpContainer) -> set[tuple[Any, str]]:
+        """Default names, with their tables, that would not mean one constraint after this upgrade."""
+        created: Counter[tuple[Any, str]] = Counter()
+        freed: set[tuple[Any, str]] = set()
         containers = [upgrade]
         while containers:
             for operation in containers.pop().ops:
                 if isinstance(operation, ops.OpContainer):
                     containers.append(operation)
                 elif isinstance(operation, ops.DropConstraintOp) and operation.constraint_name:
-                    freed.add((operation.table_name, str(operation.constraint_name)))
+                    table = schema_key(operation.schema), operation.table_name
+                    freed.add((table, str(operation.constraint_name)))
                 elif isinstance(
                     operation, (ops.CreateForeignKeyOp, ops.CreateUniqueConstraintOp)
                 ) and not isinstance(operation.constraint_name, str):
                     constraint = operation.to_constraint()
-                    created[(constraint.table.name, unnamed_constraint_name(constraint))] += 1
+                    created[(_key(constraint.table), unnamed_constraint_name(constraint))] += 1
         taken = {(table, name) for table, names in self._taken.items() for name in names} - freed
         return {key for key, count in created.items() if count > 1} | taken
 
     def _name_constraints(
-        self, container: ops.OpContainer, ambiguous: set[tuple[str, str]]
+        self, container: ops.OpContainer, ambiguous: set[tuple[Any, str]]
     ) -> None:
         dropped = {op.column_name for op in container.ops if isinstance(op, ops.DropColumnOp)}
         for operation in list(container.ops):
@@ -321,7 +333,8 @@ class SQLiteAuthoring:
             ):
                 continue
             constraint = operation.to_constraint()
-            table, name = constraint.table.name, operation.constraint_name
+            table, name = _key(constraint.table), operation.constraint_name
+            written = qualified_name(*table)
             default = unnamed_constraint_name(constraint)
             if isinstance(name, str) and name != default:
                 continue
@@ -332,7 +345,7 @@ class SQLiteAuthoring:
                 if (table, default) in ambiguous:
                     if not creates:
                         util.warn(
-                            f"More than one constraint of {table} would be named {default}, so "
+                            f"More than one constraint of {written} would be named {default}, so "
                             "SQLite cannot tell the name PostgreSQL gave this one. Write the "
                             "name in the revision."
                         )
@@ -340,7 +353,7 @@ class SQLiteAuthoring:
                 operation.constraint_name = default
             if not creates and table in self.history.renamed:
                 util.warn(
-                    f"{default} is the name PostgreSQL gives that constraint of {table}, but "
+                    f"{default} is the name PostgreSQL gives that constraint of {written}, but "
                     "a revision renamed the table or one of its columns, which keeps the "
                     "earlier name. Check the name before applying the revision there."
                 )
@@ -369,7 +382,7 @@ class SQLiteAuthoring:
             elif isinstance(operation, ops.CreateUniqueConstraintOp) and operation.constraint_name:
                 table, name = operation.table_name, str(operation.constraint_name)
                 if (declared := self.history.unique(operation.schema, table, name)) is None:
-                    unknown[f"constraint {name}"] = self.history.why_unknown(table)
+                    unknown[f"constraint {name}"] = self.history.why_unknown(operation.schema, table)
                 else:
                     operation.kw = dict(declared.kw)
 
@@ -383,14 +396,15 @@ class SQLiteAuthoring:
         default: bool = True,
     ) -> None:
         if self.history.column(schema, table, name) is None:
-            unknown[f"{table}.{name}"] = self.history.why_unknown(table)
-        elif default and (table, name) in self._uncertain_defaults:
-            unknown[f"{table}.{name}"] = "its default differs from what the revisions declare"
+            unknown[f"{qualified_name(schema, table)}.{name}"] = self.history.why_unknown(schema, table)
+        elif default and (schema_key(schema), table, name) in self._uncertain_defaults:
+            unknown[f"{qualified_name(schema, table)}.{name}"] = (
+                "its default differs from what the revisions declare")
 
     def _restore_index(self, operation: ops.CreateIndexOp, unknown: dict[str, str]) -> None:
         name = str(operation.index_name)
         if (declared := self.history.index(operation.schema, name)) is None:
-            unknown[f"index {name}"] = self.history.why_unknown(operation.table_name)
+            unknown[f"index {name}"] = self.history.why_unknown(operation.schema, operation.table_name)
             return
         operation.columns = list(declared.columns)
         operation.unique = declared.unique
@@ -398,6 +412,10 @@ class SQLiteAuthoring:
             **{key: value for key, value in declared.kw.items() if not key.startswith("sqlite_")},
             **{key: value for key, value in operation.kw.items() if key.startswith("sqlite_")},
         }
+
+
+def _key(table: sa.Table) -> tuple[str | None, str]:
+    return schema_key(table.schema), str(table.name)
 
 
 def _is_integer(type_: Any) -> bool:

@@ -9,22 +9,17 @@ revealing hidden related tables. Supported metadata PATCH fields update catalog
 state; label replacement is separate from currently unavailable add/remove-label
 actions.
 
-A table document carries `namespaces`: every namespace the table is in, each as
-`{uid, name, source}` ([ADR 0028](../adr/api/0028-tables-in-several-namespaces.md)).
-`source` is `declared` when the application's code put the table there, or `manual`
-when a person added it. The `namespace`, `namespace__in`, `namespace__contains`,
-`namespace_uid` and `namespace_uid__in` filters match a table that is in such a
-namespace; `namespace__isnull=true` matches a table in none. Other documents that name
-a table's namespaces return the list of names: the access map, the impact pre-flight,
-the cascade delete result, run graphs, the schema graph and the update pipeline.
-
-`POST /meta-tables/{uid}/namespaces/changes/` with `{"add": [...], "remove": [...]}`
-adds the table to existing namespaces and removes it from others in one request, and
-returns its `namespaces`. Adding needs `tables.update` on the table and `tables.create`
-on the namespace; removing needs `tables.create` on the namespace. A refusal answers
-403 with `table_access_required` or `namespace_access_required`. Removing the last
-namespace of a table that has no direct `owner` answers 409 with `last_namespace`.
+A table document carries `namespace`, the one the table is in, or null, with its
+`namespace_uid` ([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)). The
+`namespace`, `namespace__in`, `namespace__contains`, `namespace_uid` and `namespace_uid__in`
+filters match the tables of such a namespace; `namespace__isnull=true` matches tables in none.
 `PATCH` does not accept a namespace.
+
+`physical_schema` and `physical_table_name` are where the table is stored. On a hosted engine
+the schema is the namespace. On SQLite the schema is `public` and the name starts with the
+namespace, as in `ledger__account`; there the filter `physical_table_name=account` finds it as
+well, so a lookup by `namespace` and `physical_table_name` works on every engine.
+`data_source.class_type` tells the engine.
 
 Contract validation is independent of physical execution. Existing-resource
 validation requires visibility. Introspection requires appropriate access and a
@@ -82,8 +77,8 @@ Discovery is bounded by the shared deadline and 8 MiB response limit, but not by
 the import operation's 200-relation batch limit.
 
 `POST /meta-tables/import-from-data-source/` accepts a registered `data_source_uid`,
-optional `physical_schema`, `relation_names`, `exclude_relation_names`, `namespace`,
-`include_views`, `follow_foreign_keys`, `refresh_existing`, `dry_run`, and `strict`.
+optional `physical_schema`, `relation_names`, `exclude_relation_names`, `include_views`,
+`follow_foreign_keys`, `refresh_existing`, `dry_run`, and `strict`.
 Preview and strict mode default to true. Discovery/import requires an active
 administrator; refreshing existing rows also requires `tables.update` on them.
 The result separates planned changes, committed changes, relation failures,
@@ -167,15 +162,16 @@ before accepting a binding.
 The response reports each table separately; failures may coexist with successes.
 Only successful reconciliation makes a reserved binding active.
 
-A registration or reservation carries `namespaces`, the list of names the new table is
-created in. The caller needs `tables.create` on each; a missing namespace is created.
-Registering an existing table again never changes its namespaces: `register` answers
-with `registration.namespaces_not_applied`, the declared names the table is not in.
-An application's migration changes them at finalization instead:
-`authored_metadata[uid].namespaces` is the list the code declares, and the API adds the
-missing `declared` memberships and removes the `declared` ones no longer listed. It
-does so only when the request names the table's migration provider; otherwise that
-table fails with `provider_required`.
+A registration or reservation carries `namespace`, the schema the new table is created in. The
+caller needs `tables.create` on it. A missing namespace is created, and its schema with it, in
+the same transaction; MySQL commits when it creates a database, so there a retry completes it.
+The request names the table as on a hosted engine, `physical_schema="ledger"` and
+`physical_table_name="account"`, also when the runtime is SQLite. `physical_schema` may be left
+out, but not name anything else than the namespace. A schema that exists and that MetaTables
+did not create is refused.
+
+An external registration takes its namespace from the schema the table is in, and MetaTables
+never creates or changes that schema.
 
 `authored_metadata[uid].cadence` is the cadence a time-index model declares: an
 interval token such as `1d`, or null when it declares none, which clears the stored

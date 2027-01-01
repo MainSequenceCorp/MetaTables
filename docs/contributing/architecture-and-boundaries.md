@@ -71,4 +71,5 @@ regression guard, not a proof that arbitrary dynamic code cannot contact a host.
 Compatibility values such as the default Alembic registry namespace, internal
 role prefix, and local SQLite filename remain stable because they can identify
 existing storage. They are MetaTables values and do not require another project's
-source tree. Application examples use explicit application-prefixed names.
+source tree. Application examples put their tables in a
+namespace of their own.

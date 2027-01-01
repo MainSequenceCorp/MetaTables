@@ -73,7 +73,7 @@
       "returns": "dict[str, Any]"
     },
     "MetaTable.import_from_data_source": {
-      "parameters": "cls, data_source_uid: str | UUID, *, relation_names: list[str] | None=None, physical_schema: str | None=None, namespace: str | None=None, exclude_relation_names: list[str] | None=None, include_views: bool=True, follow_foreign_keys: bool=True, refresh_existing: bool=True, dry_run: bool=True, strict: bool=True, timeout=None",
+      "parameters": "cls, data_source_uid: str | UUID, *, relation_names: list[str] | None=None, physical_schema: str | None=None, exclude_relation_names: list[str] | None=None, include_views: bool=True, follow_foreign_keys: bool=True, refresh_existing: bool=True, dry_run: bool=True, strict: bool=True, timeout=None",
       "returns": "dict[str, Any]"
     },
     "MetaTable.introspect": {

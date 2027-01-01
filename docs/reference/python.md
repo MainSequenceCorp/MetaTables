@@ -24,7 +24,6 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `DEFAULT_ALEMBIC_VERSION_COLUMN_NAME` | `metatables` | constant |
 | `DEFAULT_ALEMBIC_VERSION_IDENTIFIER` | `metatables` | constant |
 | `DEFAULT_ALEMBIC_VERSION_NAMESPACE` | `metatables` | constant |
-| `DEFAULT_ALEMBIC_VERSION_SCHEMA` | `metatables` | constant |
 | `DEFAULT_ALEMBIC_VERSION_TABLE_NAME` | `metatables` | constant |
 | `DEFAULT_PLATFORM_MANAGED_PROVISIONING` | `metatables` | constant |
 | `DataSource` | `metatables.models.data_source` | class |
@@ -91,7 +90,6 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `RuntimeContext` | `metatables.contracts.runtime` | class |
 | `STRING` | `metatables` | constant |
 | `SchemaManagementRequest` | `metatables.models.payloads` | class |
-| `SchemaTableNameParts` | `metatables.models.schema_names` | class |
 | `SessionDataSource` | `metatables.models.data_source` | constant |
 | `TIMESTAMP_TZ` | `metatables` | constant |
 | `TableDependency` | `metatables.updaters.dependencies` | constant |
@@ -146,7 +144,6 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `load_alembic_metatable_migration_provider` | `metatables.migrations` | function |
 | `local_storage_root` | `metatables.local.files` | function |
 | `normalize_identifier_part` | `metatables.models.schema_names` | function |
-| `parse_schema_table_name` | `metatables.models.schema_names` | function |
 | `platform_managed_migration_registration_context` | `metatables.models.sqlalchemy_contracts` | function |
 | `platform_managed_registration_request_from_sqlalchemy_model` | `metatables.models.sqlalchemy_contracts` | function |
 | `process_lock` | `metatables.local.files` | function |
@@ -165,7 +162,6 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `schema_foreign_key_name` | `metatables.models.schema_names` | function |
 | `schema_index_name` | `metatables.models.schema_names` | function |
 | `schema_primary_key_name` | `metatables.models.schema_names` | function |
-| `schema_table_name` | `metatables.models.schema_names` | function |
 | `schema_unique_constraint_name` | `metatables.models.schema_names` | function |
 | `server_file` | `metatables.local.connection` | function |
 | `set_keyring_source` | `metatables.models.encryption` | function |

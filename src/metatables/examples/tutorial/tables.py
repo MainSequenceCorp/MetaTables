@@ -9,7 +9,6 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from metatables import (
     PlatformManagedMetaTable,
     PlatformTimeIndexMetaTable,
-    schema_table_name,
     sqlalchemy_naming_convention,
 )
 
@@ -21,7 +20,7 @@ class Base(DeclarativeBase):
 
 
 class Asset(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name(NAMESPACE, "asset")
+    __tablename__ = "asset"
     __metatable_namespace__ = NAMESPACE
     __metatable_description__ = "The three instruments observed in the recorded market sample."
 
@@ -44,7 +43,7 @@ class Asset(PlatformManagedMetaTable, Base):
 
 
 class DailyClose(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = schema_table_name(NAMESPACE, "daily_close")
+    __tablename__ = "daily_close"
     __metatable_namespace__ = NAMESPACE
     __metatable_description__ = (
         "One recorded adjusted closing price per UTC trading day and symbol."
@@ -75,7 +74,7 @@ class DailyClose(PlatformTimeIndexMetaTable, Base):
 
 
 class DailyReturn(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = schema_table_name(NAMESPACE, "daily_return")
+    __tablename__ = "daily_return"
     __metatable_namespace__ = NAMESPACE
     __metatable_description__ = (
         "Change between consecutive recorded adjusted closes for each symbol."
@@ -109,7 +108,7 @@ class DailyReturn(PlatformTimeIndexMetaTable, Base):
 
 
 class RollingVolatility(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = schema_table_name(NAMESPACE, "rolling_volatility")
+    __tablename__ = "rolling_volatility"
     __metatable_namespace__ = NAMESPACE
     __metatable_description__ = (
         "Annualized rolling return volatility per UTC trading day and symbol."
@@ -143,7 +142,7 @@ class RollingVolatility(PlatformTimeIndexMetaTable, Base):
 
 
 class MovingAverage(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = schema_table_name(NAMESPACE, "moving_average")
+    __tablename__ = "moving_average"
     __metatable_namespace__ = NAMESPACE
     __metatable_description__ = (
         "Moving average of the adjusted close per UTC trading day and symbol."

@@ -9,7 +9,7 @@ from alembic import command
 from mainsequence.code_repository_context import GitCodeRepositorySourceContext
 from sqlalchemy import create_engine, inspect
 
-from metatables.api.backend.backends.contracts import SQLExecutionError, TimeIndexConstraintError
+from metatables.api.backend.backends.contracts import TimeIndexConstraintError
 
 
 def execute_fixture_sql(*, source, sql_text, operation="select", **kwargs):
@@ -31,10 +31,13 @@ from metatables.api.backend.backends.adapters.postgresql_time_index_write import
 from metatables.api.backend.backends.adapters.sqlite_introspection import validate_sqlite_contract
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.integrations.local_workspace import select_local_workspace
+from metatables.compiled_sql.sqlite import DRIVER
 from metatables.examples.tutorial.migrations import migration
 from metatables.examples.tutorial.operations import INSTRUMENTS
-from metatables.examples.tutorial.tables import Asset, DailyClose
+from metatables.examples.tutorial.tables import Asset
 from metatables.migrations import alembic_config_for_provider
+
+STORED = "metatables_market_tutorial__daily_close"  # what the file calls DailyClose
 
 
 @pytest.fixture
@@ -51,7 +54,7 @@ def sqlite_source(tmp_path):
     config = alembic_config_for_provider(migration, sqlalchemy_url=uri)
     config.set_main_option("sqlalchemy.echo", "false")
     command.upgrade(config, "head")
-    engine = create_engine(uri)
+    engine = create_engine(f"{DRIVER}:///{workspace.tables_path}")  # names tables as MetaTables does
     with engine.begin() as connection:
         connection.execute(Asset.__table__.insert(), list(INSTRUMENTS))
     yield workspace.data_source, engine
@@ -66,7 +69,7 @@ def test_serialized_writers_and_failed_replacement_preserve_existing_rows(sqlite
         return write_postgresql_time_index_chunk(
             source=source,
             physical_schema="public",
-            physical_table_name=DailyClose.__tablename__,
+            physical_table_name=STORED,
             time_index_name="time_index",
             identity_dimensions=["symbol"],
             allowed_columns=["time_index", "symbol", "adjusted_close"],
@@ -77,7 +80,7 @@ def test_serialized_writers_and_failed_replacement_preserve_existing_rows(sqlite
     with ThreadPoolExecutor(max_workers=6) as pool:
         results = list(pool.map(write, range(20)))
     assert all(result.inserted_count == 1 for result in results)
-    query = f'SELECT * FROM "{DailyClose.__tablename__}"'
+    query = f'SELECT * FROM "{STORED}"'
     before = execute_fixture_sql(source=source, sql_text=query)["rows"]
     assert len(before) == 1 and before[0]["time_index"].endswith("123456+00:00")
     # NOT NULL fails after overlap deletion; the physical transaction restores it.
@@ -86,7 +89,7 @@ def test_serialized_writers_and_failed_replacement_preserve_existing_rows(sqlite
     assert (refused.value.kind, refused.value.columns) == ("not_null", ("adjusted_close",))
     assert execute_fixture_sql(source=source, sql_text=query)["rows"] == before
     # SQLite names no foreign key or value; the write finds both (#157).
-    (key,) = inspect(engine).get_foreign_keys(DailyClose.__tablename__)
+    (key,) = inspect(engine).get_foreign_keys(STORED)
     with pytest.raises(TimeIndexConstraintError) as refused:
         write(10, "UNKNOWN")
     assert refused.value.detail() == {
@@ -117,7 +120,6 @@ def test_serialized_writers_and_failed_replacement_preserve_existing_rows(sqlite
 
 def test_sqlite_rejects_unrepresentable_contracts_before_effects():
     for contract in (
-        {"physical": {"schema": "analytics"}},
         {"columns": [{"name": "unsigned", "data_type": "uint64"}]},
         {"columns": [{"name": "array", "backend_type": "INTEGER[]"}]},
         {"indexes": [{"name": "special", "method": "gin"}]},
@@ -339,7 +341,6 @@ def test_uuid_coordinate_reads_and_deletes_match_migrated_storage(sqlite_source,
 
 
 def test_compiled_temporal_parameters_reject_precision_loss(sqlite_source):
-    from metatables.api.backend.backends.contracts import SQLExecutionError
 
     source, _ = sqlite_source
     with pytest.raises(ValueError):
@@ -354,9 +355,6 @@ def test_compiled_temporal_parameters_reject_precision_loss(sqlite_source):
 def test_missing_store_is_secret_safe_and_never_created(sqlite_source, tmp_path):
     from dataclasses import replace
 
-    from metatables.api.backend.backends.adapters.postgresql_connection import (
-        PhysicalConnectionUnavailable,
-    )
     from metatables.api.backend.backends.adapters.postgresql_introspection import (
         PhysicalIntrospectionError,
         introspect_postgresql_table,

@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.engine import make_url
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 from metatables.examples.external_table import positions
 from metatables.examples.query import account_query
@@ -29,6 +30,7 @@ def test_documented_tables_query_and_produced_rows_in_postgresql():
     try:
         assert all(not inspect(engine).has_table(t.name, schema=t.schema) for t in tables)
         with engine.begin() as connection:
+            connection.execute(CreateSchema('ledger'))  # the API creates a namespace's schema
             Base.metadata.create_all(connection, checkfirst=False)
             positions.create(connection, checkfirst=False)
             account_uid = uuid4()
@@ -39,8 +41,9 @@ def test_documented_tables_query_and_produced_rows_in_postgresql():
             result = connection.exec_driver_sql(payload.statement.sql, payload.statement.parameters).mappings().all()
             assert len(result) == 1 and result[0]['name'] == "O'Reilly"
             assert connection.execute(select(Balance.balance).order_by(Balance.time_index)).scalars().all() == [100.0, 105.0, 103.0]
-            assert inspect(connection).get_foreign_keys(Balance.__tablename__, schema='public')[0]['referred_table'] == Account.__tablename__
+            assert inspect(connection).get_foreign_keys(Balance.__tablename__, schema='ledger')[0]['referred_table'] == Account.__tablename__
             positions.drop(connection)
             Base.metadata.drop_all(connection)
+            connection.execute(DropSchema('ledger'))
     finally:
         engine.dispose()

@@ -1,5 +1,8 @@
 # ADR 0024: Access roles for namespaces and tables
 
+> Amendment (2027-01-01): [ADR 0042](0042-a-namespace-is-a-database-schema.md) makes a namespace a schema of the database. A table is in exactly one
+> and no action moves it, so the 2026-11-16 amendment below no longer applies.
+
 > Amendment (2026-11-16): [ADR 0028](0028-tables-in-several-namespaces.md) lets a table be in
 > several namespaces. Its role is the strongest across all of them. "Moving" a table becomes
 > adding it to a namespace (`tables.update` on the table and `tables.create` on the namespace)

@@ -133,12 +133,13 @@ def _snapshot(inspector, physical_table_name):
 
 
 def validate_sqlite_contract(contract):
-    """Reject unsupported DDL before reserving catalog state or opening a store."""
+    """Reject unsupported DDL before reserving catalog state or opening a store.
+
+    A managed table's schema is its namespace, which SQLite keeps in the name (ADR 0042).
+    """
     from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 
-    physical = contract.get("physical") or {}
-    normalize_schema(physical.get("schema"))
-    table = physical.get("table_name") or "the table"
+    table = (contract.get("physical") or {}).get("table_name") or "the table"
     # JSONB is stored as JSON and NUMERIC as SQLite numbers (about 15 significant
     # digits, the precision the client's float64 frames already carry).
     for column in contract.get("columns", []):
