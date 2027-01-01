@@ -153,13 +153,41 @@ Example query:  What was each stock's last closing price?
 - **Same name in one project: one concept.** It has all the tables with that name. Its
   description is their descriptions, one after the other in the order of their table names,
   and its tags are all their labels.
-- **No name: MetaTables sends no concept for that table.** This is how tables that only help
-  an application run, such as `AccountSyncOperation`, stay out. Their descriptions are still
-  sent, as in ADR 0038. If Auto Ontology's AI step is on, it can still draft a concept for
-  them.
+- **Every table gets one**, also a table that mostly serves the application, such as
+  `AccountSyncOperation`, and one that only connects two others. See
+  [Why every table](#why-every-table).
+- **The one exception is a library class that each project turns into its own table.** Every
+  project would inherit the same name. The project writes it on its own class instead.
+- **No name: MetaTables sends no concept for that table**, and nothing warns about it. Its
+  description is still sent, as in ADR 0038. If Auto Ontology's AI step is on, it drafts a
+  concept for the table, with a name the AI chose.
 - **Two projects cannot use the same name.** Each project has its own concepts, and Auto
   Ontology refuses a second concept with a name it already has. The refusal is logged with the
   name and the tables, and does not fail the deployment.
+
+#### Why every table
+
+The first version of this decision left technical tables out, to keep them out of searches. That
+was changed on 2027-01-01. Nobody had measured the clutter, and leaving a table out costs more
+than it seemed. From Auto Ontology's source at commit `5f426c3a`:
+
+- **Joins.** Its question agent is told how two tables join through the link from a column to the
+  other concept's attribute. A table without a concept has no such link, in either direction. The
+  agent is not shown a declared foreign key of one column, only keys of several columns.
+- **Finding the table.** A search by meaning returns up to 8 concepts and 15 attributes, but only
+  3 tables and 5 columns that have none. Its exact name still finds the table.
+- **Auto Ontology expects it.** Its AI step makes a concept for every table, except those that only
+  connect others. For these it writes the join itself, which does not happen while the step is off,
+  as it is by default.
+
+People also ask about these tables. "Who changed this order?" is answered by an audit table.
+
+Checked on 2027-01-01 with the connector and the tests' stand-in for Auto Ontology, on five tables:
+customers, orders, products, an audit table of orders, and a table that connects orders and
+products. Without names on the last two, one link between concepts was sent. With names, all four
+were, and a second deployment changed nothing. The connecting table's concept has links and no
+attributes. **Not tested on a live Auto Ontology:** such a concept, and how much the extra concepts
+get in the way of a search.
 
 ### 5. The identifier goes away in steps
 
@@ -273,6 +301,7 @@ stays in MetaTables, and only `ontology/client.py` knows Auto Ontology's routes.
 
 - A project gets a concept only where someone writes its name. Projects already deployed get
   none until they do.
+- Searches in Auto Ontology also return concepts such as logs and sync runs.
 - A concept is reviewed in the pull request that changes its table.
 - Table descriptions now reach business users. Some also say how the table is filled, such as
   "written by the first update that runs after the following 00:00 UTC".
@@ -324,7 +353,8 @@ engines.
 
 - **One concept per table, named from its identifier.** A concept is not a table. It would
   make two concepts of the daily prices, called "Alpaca Connectors Stock Bars 1d Sip All" and
-  "Alpaca Connectors Stock Bars 1d Iex Raw", and one of every technical table.
+  "Alpaca Connectors Stock Bars 1d Iex Raw".
+- **No concept for technical tables.** See [Why every table](#why-every-table).
 - **Keeping the identifier next to the concept name.** Every table would have three names, and
   two of them nearly the same.
 - **Giving `__metatable_identifier__` the new meaning.** It is unique and applications find

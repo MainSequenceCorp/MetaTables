@@ -1,6 +1,6 @@
 ---
 name: metatables-meta-tables
-description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
+description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, concept name, example queries, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
 ---
 
 # Building and querying MetaTables
@@ -85,13 +85,13 @@ class Base(DeclarativeBase):
 
 # An ordinary table.
 class Stock(PlatformManagedMetaTable, Base):
-    __tablename__ = "alpaca_connectors__stock"
+    __tablename__ = "acme_connectors__stock"
     __metatable_description__ = (
-        "One row per stock. US stocks and exchange-traded funds that can be traded at Alpaca, "
-        "from Alpaca's list of assets."
+        "One row per stock. US stocks and exchange-traded funds that can be traded at Acme, "
+        "from Acme's list of assets."
     )
-    __metatable_concept_name__ = "Alpaca Stock"
-    __metatable_namespace__ = "alpaca-connectors"
+    __metatable_concept_name__ = "Acme Stock"
+    __metatable_namespace__ = "acme-connectors"
     __metatable_labels__ = ["equities", "us", "reference-data"]
 
     symbol: Mapped[str] = mapped_column(
@@ -106,14 +106,14 @@ class Stock(PlatformManagedMetaTable, Base):
 
 # A table with time.
 class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = "alpaca_connectors__daily_stock_price"
+    __tablename__ = "acme_connectors__daily_stock_price"
     __metatable_description__ = (
         "One row per stock per US trading day. Daily closing and average prices of US stocks and "
-        "exchange-traded funds, from Alpaca's market data, adjusted for splits and dividends. "
+        "exchange-traded funds, from Acme's market data, adjusted for splits and dividends. "
         "Each day's row is written after the US market closes."
     )
-    __metatable_concept_name__ = "Alpaca Daily Stock Price"
-    __metatable_namespace__ = "alpaca-connectors"
+    __metatable_concept_name__ = "Acme Daily Stock Price"
+    __metatable_namespace__ = "acme-connectors"
     __metatable_namespaces__ = ("market-data",)
     __metatable_labels__ = ["equities", "us", "prices"]
     __metatable_example_queries__ = [
@@ -122,7 +122,7 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
             "description": "The latest daily close per stock, adjusted for splits and dividends.",
             "sql": (
                 "SELECT DISTINCT ON (symbol) symbol, time_index, close "
-                "FROM alpaca_connectors__daily_stock_price ORDER BY symbol, time_index DESC"
+                "FROM acme_connectors__daily_stock_price ORDER BY symbol, time_index DESC"
             ),
         }
     ]
@@ -135,14 +135,14 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
         info={"label": "Trading day", "description": "US trading day the prices apply to, at 00:00 UTC."},
     )
     symbol: Mapped[str] = mapped_column(
-        ForeignKey("alpaca_connectors__stock.symbol"), nullable=False,
+        ForeignKey("acme_connectors__stock.symbol"), nullable=False,
         info={"label": "Symbol", "description": "Ticker of the stock the prices belong to."},
     )
     close: Mapped[float] = mapped_column(
         Float, nullable=False,
         info={"label": "Close", "description": "Closing price of the day, in USD per share."},
     )
-    # Alpaca's own short name for this column, so it needs a logical_name.
+    # Acme's own short name for this column, so it needs a logical_name.
     vw: Mapped[float | None] = mapped_column(
         Float, nullable=True,
         info={
@@ -159,7 +159,7 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
 | --- | --- | --- |
 | `__tablename__` | Always | The table's name in the database: `application__concept` |
 | `__metatable_description__` | Always | What one row is, in words people search for |
-| `__metatable_concept_name__` | On every table people ask about | The name people use for what the table holds; see [Concept name](#concept-name) |
+| `__metatable_concept_name__` | Always | The name people use for what the table holds; see [Concept name](#concept-name) |
 | `__metatable_namespace__` | Always | The application or source that owns the table |
 | `__metatable_namespaces__` | Optional | More namespaces the table is also in |
 | `__metatable_labels__` | Always | Two to six labels to find it by |
@@ -206,11 +206,11 @@ __tablename__ = schema_table_name("erp", "sales_order")
 - `application` is the name of the application or library, the same for all its tables: `erp`.
 - A module is not an application. It belongs to the concept: `erp__sales_order` and
   `erp__purchasing_order`, not `erp_sales__order` and `erp_purchasing__order`.
-- `concept` is in full words with underscores: `binance_connectors__market_cap`, not
-  `binance_connectors__mktcap`. Write `asset_category`, not `AssetCategory`, which
+- `concept` is in full words with underscores: `globex_connectors__market_cap`, not
+  `globex_connectors__mktcap`. Write `asset_category`, not `AssetCategory`, which
   `schema_table_name` turns into `assetcategory`.
-- Do not repeat the application: `alpaca_connectors__account_details`, not
-  `alpaca_connectors__acct_alpaca`.
+- Do not repeat the application: `acme_connectors__account_details`, not
+  `acme_connectors__acct_acme`.
 - Keep the whole name within 63 characters. `schema_table_name` cuts a longer one and adds a
   hash, so choose a shorter concept.
 - Write it by hand. Never build it from the identifier, the description or the concept name:
@@ -251,19 +251,102 @@ Never:
 ### Concept name
 
 `__metatable_concept_name__` is the name people use for what the table holds, such as
-`Sales Order`, directly below the description. Where Auto Ontology runs beside the API, each
-deployment creates or updates the concept there from what the table declares.
+`Sales Order`, directly below the description.
+
+**Every table gets one.** That includes a table that mostly serves the application, such as a job
+log, sync runs, audit events or settings. People ask about those too: "Who changed this order?"
+or "Did last night's job fail?"
+
+```python
+# The columns are left out here.
+class SalesOrder(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__sales_order"
+    __metatable_description__ = "One row per customer order, from quotation to delivery."
+    __metatable_concept_name__ = "Sales Order"
+
+
+class SalesAuditEvent(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__sales_audit_event"
+    __metatable_description__ = "One row per change to a customer order: who made it, and when."
+    __metatable_concept_name__ = "Sales Order Change"
+
+
+class JobLog(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__job_log"
+    __metatable_description__ = "One row per run of a background job, with its result."
+    __metatable_concept_name__ = "Job Run"
+```
+
+**The name is never made up for you.** Where Auto Ontology runs beside the API, each deployment
+creates or updates the concept there from what the table declares. For a table without a name,
+MetaTables sends no concept, and nothing warns about it. Agents that use Auto Ontology then:
+
+- **are usually not told how to join it**, even when its foreign keys are declared. See
+  [Relationships between concepts](#relationships-between-concepts);
+- **find it less easily**: a search by meaning returns mostly concepts, and only a few tables
+  without one.
+
+Auto Ontology has an AI step of its own, off by default. When it is on, it drafts a concept for a
+table without one, with a name the AI chose.
+
+**The one exception** is a library class that each project turns into its own table. Every project
+would inherit the same name, and only the first would be accepted. Leave it out there, and write
+it on the project's own class.
+
+Rules for the name:
 
 - Write it for people: singular, with spaces and capitals. Not `erp_sales.order`.
 - Tables of one project that hold the same thing get the same name and become one concept.
-  Tables that hold different things need different names.
-- Two projects cannot use the same name: `Alpaca Order` and `Binance Order`, not `Order`.
-- Leave it out on technical tables, such as sync runs, audit events or settings.
+  Tables that hold different things need different names: a log of changes to orders is a
+  `Sales Order Change`, not a `Sales Order`.
+- Two projects cannot use the same name: `Acme Order` and `Globex Order`, not `Order`.
 - There is no separate description for it. The table's description is used.
 
-It is a business name, so propose it and let the user decide. The
+The code does not contain the name people use, so propose one and let the user decide. The
 [concept names skill](../metatables-concept-names/SKILL.md#6-write-the-concept-names) has the
 rules with examples, and a check for clients that are too old to have the attribute.
+
+### Relationships between concepts
+
+A foreign key is also the relationship between two concepts. Nothing else declares it: where Auto
+Ontology runs beside the API, each deployment sends it. Agents use it to know how two things are
+connected and which columns to join.
+
+```python
+# The other columns are left out here.
+class Customer(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__customer"
+    __metatable_description__ = "One row per company or person that buys from us."
+    __metatable_concept_name__ = "Customer"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class SalesOrder(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__sales_order"
+    __metatable_description__ = "One row per customer order, from quotation to delivery."
+    __metatable_concept_name__ = "Sales Order"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    customer_id: Mapped[int] = mapped_column(  # Sales Order -> Customer
+        ForeignKey("erp__customer.id"), nullable=False, index=True,
+        info={"label": "Customer", "description": "Customer who placed the order."},
+    )
+```
+
+- **Declare every foreign key.** A column that holds another table's key without `ForeignKey` is
+  only a number or a text: no relationship is sent, and nothing warns about it.
+- **Say what the relationship means** in the column's description: "Customer who placed the
+  order", not "Customer id". With two foreign keys to the same table, such as the customer who
+  orders and the one who pays, the descriptions tell them apart.
+- **Both tables need a concept name.** Otherwise Auto Ontology gets the foreign key between the
+  tables, but the concepts are not linked, and its agent is not told how to join them. That
+  includes a table that only connects two others: `erp__sales_order_product` is an
+  `Ordered Product`.
+- **Point to the table that owns the key.** A foreign key to a column that is itself a foreign key
+  does not link the concepts. Neither does one between two tables of the same concept.
+- **Another project's table** must already be in Auto Ontology, with its concept. If it is not, a
+  later deployment of this project sends the relationship.
 
 ### Example queries
 
@@ -332,8 +415,9 @@ key, the time index and the identity dimensions.
   - for times, which moment and timezone: "valuation business day at 00:00 UTC";
   - what null means, when the column is nullable;
   - the sign convention, where one applies.
-- Foreign-key columns describe what the referenced thing is, never the referenced
-  table's name.
+- Foreign-key columns describe what the referenced thing is to this row ("Customer who
+  placed the order"), never the referenced table's name. See
+  [Relationships between concepts](#relationships-between-concepts).
 - Name new columns in full snake_case words (`clean_price`, not `cln_px`), so a
   search for the word finds the column.
 - `logical_name` only when the physical name is an abbreviation or vendor code you
@@ -382,7 +466,8 @@ __storage_layout__ = {
   `Index(...)` in `__table_args__`. Alembic renders the physical DDL, and catalog finalization
   reads it back. The client column contract does not itself serialize all of it.
 - Name the referenced table by its table name, with `ForeignKey` or `ForeignKeyConstraint`. Do
-  not ask users for catalog target UIDs.
+  not ask users for catalog target UIDs. A foreign key is also the
+  [relationship between two concepts](#relationships-between-concepts).
 - For a SQL schema other than the default, end `__table_args__` with `{"schema": "..."}`.
 - Evolve a table through new Alembic revisions. Do not recompute its name from its columns or
   rewrite applied history.

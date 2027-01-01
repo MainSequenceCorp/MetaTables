@@ -12,8 +12,8 @@
 > role (section 6). `access/me` and `explain` list each Team binding that would have applied
 > to a workload under `not_counted`, with the reason. MetaTables cannot refuse a workload
 > User being added to a Team: the platform keeps Team membership, and MetaTables only stops
-> counting it. Granting a Team stays as it is. Still to do: the Admin grants and names a
-> branch.
+> counting it. Granting a Team stays as it is. The Admin finds a branch by its repository
+> or git branch name, grants it a role and shows it by name.
 
 > Amended 2026-12-19 for [#182](https://github.com/MainSequenceCorp/MetaTables/issues/182):
 > **an application owns its namespace through its branch.** An application's own CI/CD must
@@ -33,8 +33,8 @@
 Status: Accepted.
 
 Implementation status: implemented in the API, the Python client and the client skills. The
-platform change it depends on (section 2) has shipped. The Admin does not yet show a binding's
-source or name a branch (Open questions). Non-container tests pass; the container matrix has
+platform change it depends on (section 2) has shipped. The Admin names and grants branches and
+shows a binding's source. Non-container tests pass; the container matrix has
 not been run for this change.
 
 Owner: MetaTables API, with client and Admin consumers.
@@ -362,10 +362,10 @@ role (see Consequences).
 
 ## Open questions
 
-- **Naming a branch in the Admin.** MetaTables reads the platform as the caller only for
-  users and Teams. A hand grant therefore takes a branch UID, and the API cannot confirm
-  that the branch exists or show its repository name. A platform read of branches as the
-  caller would fix this.
+- **Checking a branch in the API.** The Admin reads branch names from the platform as the
+  signed-in person. The MetaTables API reads the platform as the caller only for users and
+  Teams, so a grant takes a branch UID, and the API cannot confirm that the branch exists or
+  return its repository name. A platform read of branches as the caller would fix this.
 - **Field visibility.** Whether the platform shows the two new fields to every member, as
   it shows `job_uid`, or only to callers who can view the workload.
 
