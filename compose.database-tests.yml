@@ -62,13 +62,15 @@ services:
 
   mssql:
     image: mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04
-    mem_limit: 3g
-    cpus: 2.0
+    mem_limit: 5g
+    # SQL Server prepares itself for every processor it sees, and hung on a machine with 64
+    # (#214). A `cpus` limit would not hide them.
+    cpuset: "0-3"
     platform: linux/amd64
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: Developer
-      MSSQL_MEMORY_LIMIT_MB: "2048"
+      MSSQL_MEMORY_LIMIT_MB: "4096"
       MSSQL_SA_PASSWORD: Test-Only-SqlServer-482!
     tmpfs: ["/var/opt/mssql:uid=10001,gid=0,mode=770"]
     healthcheck:

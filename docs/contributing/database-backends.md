@@ -23,11 +23,12 @@ Docker Compose must be available. The pinned services are in
 Silicon development requires compatible x86 emulation.
 The test container includes Microsoft ODBC Driver 18 and all Python drivers.
 The runner starts and stops one database engine at a time to avoid competing
-database memory allocations. Allow at least 4 GB of free Docker memory for the
-SQL Server checks. Existing containers consume that same allocation.
-Compose bounds each service's memory, including SQL Server's 2 GB
-database memory budget within a 3 GB container. Image downloads and builds also
-need several gigabytes of free disk space.
+database memory allocations. Allow at least 6 GB of free Docker memory and four
+processors for the SQL Server checks. Existing containers consume that same allocation.
+Compose bounds each service's memory, including SQL Server's 4 GB
+database memory budget within a 5 GB container. SQL Server runs on the first four
+processors: it prepares itself for every processor it sees and hung on a machine with 64.
+Image downloads and builds also need several gigabytes of free disk space.
 
 The runner creates an isolated Compose project without publishing database ports.
 Databases use disposable storage; SQLite uses temporary files. Each test gets an
