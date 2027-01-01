@@ -22,6 +22,11 @@ The API logs each `finalize-managed` batch's phases: `physical inspection`,
 the total. An already-current run reads the catalog a fixed number of times per
 batch, however many tables it holds, and writes nothing (`0 with catalog writes`).
 
+The inspection runs before the catalog lock, so its time is not part of
+`catalog_lock_hold_ms`. `N tables changed during their inspection` means another request
+changed those tables' catalog entries meanwhile, and the batch inspected its tables again,
+three times at most.
+
 ## Failed security check
 
 The daily security check ([ADR 0023](../adr/api/0023-daily-security-check.md)) records

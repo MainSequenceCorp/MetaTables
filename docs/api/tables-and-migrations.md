@@ -254,7 +254,10 @@ After execution, the client closes its database connection and calls
 reconciles physical contracts, dropped provider tables and SQL permission projections.
 The client finalizes at most 10 tables per request, the Alembic version table first,
 so each request holds the catalog lock briefly and finishes within the hosted request
-limit. If a run stops partway, rerunning it finalizes the tables still reserved.
+limit. Tables are inspected before the lock is taken, so a slow inspection does not hold
+up other requests. A table whose catalog entry keeps changing during its inspection fails
+with `table_changed_during_inspection`. If a run stops partway or reports that error,
+rerunning it finalizes the tables that are left.
 The former `/application-migrations/upgrade/` endpoint and provider allowlist are
 removed. MetaTables system migrations run in the hosted deployment's migration Job,
 or through Settings in Local mode. See

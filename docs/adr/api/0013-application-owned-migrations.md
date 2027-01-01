@@ -1,5 +1,10 @@
 # ADR 0013: Application-owned migrations through the client
 
+> Amendment (2027-01-01, [MetaTables #206](https://github.com/MainSequenceCorp/MetaTables/issues/206)):
+> Finalization inspects the physical tables before it takes the catalog lock, and checks
+> everything that inspection relied on again once it holds the lock. See
+> [Inspection before the catalog lock](#inspection-before-the-catalog-lock-2027-01-01-amendment).
+
 > Amendment (2026-12-20, [MetaTables #192](https://github.com/MainSequenceCorp/MetaTables/issues/192)):
 > [ADR 0037](0037-a-renamed-table-keeps-its-metatable.md) has reservation (step 2) follow
 > table renames in the revisions the catalog has not seen, so a renamed table reuses its
@@ -153,8 +158,10 @@ physical drift or completion of an earlier catalog finalization.
 
 ```mermaid
 flowchart TD
-    A[Run pending Alembic revisions] --> B[Fresh admission and physical inspection]
-    B --> C[Reconcile physical facts with existing semantic metadata]
+    A[Run pending Alembic revisions] --> B[Admission, then physical inspection]
+    B --> L[Take the catalog lock and admit again]
+    L -->|A table changed meanwhile| B
+    L --> C[Reconcile physical facts with existing semantic metadata]
     C --> D{Do stored projections match?}
     D -->|Yes| E[Keep existing projection rows and UUIDs]
     D -->|No| F[Replace damaged or changed projections]
@@ -163,8 +170,8 @@ flowchart TD
     G --> H[Fresh security-policy checks and commit]
 ```
 
-- Finalization retains the catalog lock, per-table Writer/provider/source checks,
-  fresh physical inspection, owner reachability, foreign-key target validation,
+- Finalization retains the catalog lock for everything after the inspection, per-table
+  Writer/provider/source checks, fresh physical inspection, owner reachability, foreign-key target validation,
   missing-table/removal handling, and Timescale hypertable checks. No physical
   snapshot or authorization result is cached across requests.
 - The API reads existing column, index and foreign-key projections in three batch
@@ -187,6 +194,35 @@ flowchart TD
   physical drift is freshly observed and catalog reconciliation completes without
   replaying already-applied DDL. The response contract and client calls stay the
   same; no consuming-application opt-in is required.
+
+### Inspection before the catalog lock (2027-01-01 amendment)
+
+Every SQL request, time-index insert, and run start and end waits while a request holds
+the catalog lock exclusively. Finalization held it during the physical inspection, so a
+slow inspection delayed all of them, unrelated tables included
+([MetaTables #206](https://github.com/MainSequenceCorp/MetaTables/issues/206)).
+
+1. Admit the batch without the lock: the version table, each table's Writer, provider
+   and source checks, and its renames. Only admitted bindings reach the inspector. A
+   batch with nothing to finalize ends here and never takes the lock.
+2. End that catalog transaction and inspect the tables.
+3. Take the lock and admit the batch again. This second answer decides, so access
+   revoked or a table deleted during the inspection is refused as before.
+4. Use the inspection of a table only if its DataSource settings, schema, name, rename,
+   status, recorded revision and stored snapshot are the ones of step 1. Otherwise
+   release the lock and inspect again, three times at most. A table that changed each
+   time fails alone, with `table_changed_during_inspection`, and a rerun finalizes it.
+
+- The recorded revision and snapshot are compared so that an older inspection cannot
+  overwrite the result of a finalization that started later and ended first.
+- The physical inspection is not repeated under the lock. Application migrations change
+  tables over their own connection, outside this lock, so it never kept them out.
+- The Timescale hypertable conversion and the security-policy refresh at commit stay
+  under the lock. Permission publication is exclusive ([ADR 0012](0012-bounded-data-transfer-and-safe-retries.md)).
+- The order is the same on every engine. SQLite's inspection still runs inside its single
+  writer's transaction on a Local runtime, where the tables share the catalog's file.
+- Step 1 repeats the admission queries, so a request makes a few more round trips to the
+  catalog, all of them without the lock. Under it, one is added: the DataSource settings.
 
 ### Authored metadata and SQLite policy reflection (2026-10-10 amendment)
 
@@ -275,3 +311,11 @@ unchanged upgrade while still refreshing physical security policies, and detects
 a newly added trigger that changes write safety without changing the contract.
 Existing local SQLite application-provider tests verify actual physical drift and recovery without
 reapplying DDL. These are focused non-container checks, not new required CI jobs.
+
+The lock-order amendment adds non-container checks in which another connection commits
+during the inspection. They cover the order of inspection, lock and writes; access, tables,
+bindings and DataSource settings changed meanwhile; an older inspection that ends after a
+newer finalization; a table that changes during every attempt; and a failed inspection.
+An on-demand database test, `tests/database_backend/test_managed_finalize.py`, holds an
+inspection open while another table is read and written. It passed on PostgreSQL 17.6 and
+has not run on TimescaleDB, MySQL or SQL Server yet.
