@@ -79,7 +79,7 @@ migrations. Read [Migrate in the deployment workflow](https://mainsequencecorp.g
    migration blocks the rollout. Pushing the file creates the Job's and the other
    resources' workload Users before any step runs. The first migration in an
    Environment registers the provider's tables; a namespace they name that does not
-   exist yet is created by that registration, and the Job gets `editor` on it.
+   exist yet is created by that registration, and the Job's branch owns it.
    Nothing is created by hand and no Organization admin is needed: do not tell the
    user to create the namespace before the push.
 4. **Give the other workloads their roles through the branch.** Declare
@@ -117,9 +117,11 @@ migrations. Read [Migrate in the deployment workflow](https://mainsequencecorp.g
    finalization; its message says who to ask. A local run by a developer declares
    nothing and continues.
 
-   Every workload of a branch gets the same role. When one resource of the branch must
-   not hold another's role, leave that namespace out of `branch_access` and use hand
-   grants instead.
+   Every workload of a branch gets the same role: `editor` on a namespace the branch
+   owns. When one resource must not hold another's role, deploy it from another
+   repository, and have an owner grant that repository's branch its role. Only on a
+   namespace the branch does not own can you instead leave it out of `branch_access`
+   and use hand grants.
 
 5. **Grant an owner, and anyone outside the branch.** This is a person's action in
    MetaTables, in each Environment; follow "Give the Job access" in
@@ -136,7 +138,7 @@ migrations. Read [Migrate in the deployment workflow](https://mainsequencecorp.g
    Tell the user step 5; with their explicit go-ahead you may run `grant_role` from
    their session against the target Environment. Never put `grant_role` calls in the
    migration Job: workloads are refused by the access routes. If the namespace name is already taken, the first run stops
-   with `namespace_access_required`; an owner grants the Job `editor`, or the
+   with `namespace_access_required`; an owner grants the Job's branch `editor`, or the
    application uses another namespace. A namespace created before ADR 0024 has no
    owner until an Organization admin grants one. Recommend one namespace per
    application; it is not required (see "Namespaces and applications" in
@@ -500,16 +502,17 @@ Read [Recovery, deletion, and observability](https://mainsequencecorp.github.io/
 - If finalization reports `namespace_access_required` for a table, the code declares a
   namespace that exists and the Job lacks `tables.create` on it. The table keeps its
   namespaces and the other tables are finalized. An owner of that namespace grants the
-  Job `editor`, then the Job is re-run. With `last_namespace`, the code no longer
+  Job's branch `editor`, then the Job is re-run. With `last_namespace`, the code no longer
   declares the only namespace the table is in: keep one on the model.
 - If a Job or FastAPI of the application suddenly sees no tables after a deploy, and
-  the application does not declare `branch_access`, a Job or release key was probably
+  its role was granted to its workload User, a Job or release key was probably
   renamed in the workflow file: the platform recreated it with a new workload User
   that holds no role. A Job that reads "no table" as "nothing to do" then reports
   success and does nothing. Check with the namespace's explain,
   `GET /namespaces/<uid>/access/explain/?action=tables.get_data&user_uid=<workload_user_uid>`:
-  no source applies. Fix: declare `branch_access` (step 4) and run the migration; a
-  person grants the new workload User only as a stopgap.
+  no source applies. Fix: declare `branch_access` (step 4) and run the migration. If
+  that is refused, an owner of the namespace grants the branch. Do not grant the new
+  workload User.
 - If the Job fails with `BranchAccessRefused`, finalization succeeded and only the
   declaration was refused. `namespace_access_required`: the namespace is not the
   branch's own; declare roles only on namespaces the branch owns or was shared. `role_above_caller`: declare a role at most the Job's

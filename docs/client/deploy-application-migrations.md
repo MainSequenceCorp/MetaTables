@@ -17,10 +17,11 @@ before anything that uses the tables rolls out. See
    immutable; every later schema change is a new revision.
 3. **Deploy.** The application's workflow runs its migration Job from the
    candidate image, then deploys the resources that read or write the tables. The
-   first deployment to an Environment creates the application's namespace there and
-   gives the Job `editor` on it.
-4. **Grant the other workloads.** Someone who manages the migration Job grants the
-   resources that read and write rows their roles on the namespace
+   first deployment to an Environment creates the application's namespace there, owned
+   by the Job's code repository branch.
+4. **Grant only who is outside the branch.** The application's other Jobs, releases and
+   Agents have `editor` on that namespace through the same branch. People and other
+   repositories' branches get their roles from someone who manages the migration Job
    ([below](#give-the-job-access)). Nobody creates the namespace by hand, and no
    Organization admin is needed.
 
@@ -176,7 +177,7 @@ An `orders` repository deploys three workloads from one workflow file: the migra
 Job `migrate-orders`, the FastAPI `orders-api` and the Job `nightly-settlement`. The API
 and the settlement Job read and write the tables of namespace `orders`.
 
-Without `branch_access`, each workload User is granted by hand:
+If each workload User held its own role, a person would grant them by hand:
 
 ```text
 first deploy in an Environment
@@ -190,14 +191,13 @@ later: nightly-settlement is renamed settlement in the workflow file
   reports success and does nothing, until someone notices and grants again
 ```
 
-Every new Environment and every rename needs a person, and the broken state looks like
-success. With `branch_access={"orders": "editor"}`:
+Every new Environment and every rename would need a person, and the broken state would
+look like success. The branch holds the role instead:
 
 ```text
 first deploy in an Environment
-  migrate-orders registers its tables -> creates namespace orders, gets editor
-  finalization declares                -> branch orders-service: editor on orders
-  orders-api, nightly-settlement       -> have editor on their first request
+  migrate-orders registers its tables -> creates namespace orders, owned by its branch
+  orders-api, nightly-settlement      -> have editor on their first request
 
 later: nightly-settlement is renamed settlement
   same branch -> settlement has editor on its first request, nobody acts
@@ -207,8 +207,10 @@ A billing repository that reads `orders` gets one grant from that namespace's ow
 its branch, in each Environment. After that, its renames and redeployments need nothing.
 
 **When not to rely on the branch.** Every workload of a branch gets the same role on a
-namespace. When one resource of the branch must not hold another's role, leave that
-namespace out of `branch_access` and grant each workload User by hand, as below.
+namespace: `editor` on one the branch owns. When one resource must not hold another's
+role, deploy it from another repository, and have an owner grant that repository's branch
+its role. On a namespace the branch does not own, you can instead leave it out of
+`branch_access` and grant each workload User by hand, as below.
 
 **Granting workload Users by hand.** In the namespace's **Access** panel, find each
 workload by its Job or release name and grant it a role; from Python, pass its
@@ -222,10 +224,10 @@ A recreated Job or release would also get a new workload User that is in no Team
 
 **A name that is already taken.** If the namespace already exists, created by another
 application, by a person or before this change, the first migration stops with
-`namespace_access_required`. An owner of that namespace grants the Job `editor`, or the
-application uses another namespace. A person may still create a namespace in advance,
-with **Create namespace** in the Admin or `Namespace.create("ledger")`, and grant the
-Job `editor`; nothing requires it.
+`namespace_access_required`. An owner of that namespace grants the Job's branch
+`editor`, or the application uses another namespace. A person may still create a
+namespace in advance, with **Create namespace** in the Admin or
+`Namespace.create("ledger")`, and grant the Job's branch `editor`; nothing requires it.
 
 **Namespaces created before roles.** A namespace from before ADR 0024 has no owner: its
 former Writers hold `editor`. An Organization admin grants someone `owner` on it once;
