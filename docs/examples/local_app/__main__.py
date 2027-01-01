@@ -12,7 +12,7 @@ def write_and_read(*, write: bool = True):
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, dialect_insert
     from metatables.examples.local_app.tables import Note
 
-    resource = MetaTable.get(identifier=Note.__metatable_identifier__)
+    resource = MetaTable.get(physical_table_name=Note.__table__.name)
     table = Note.__table__.to_metadata(MetaData(), schema=resource.physical_schema,
                                        name=resource.physical_table_name)
     if write:

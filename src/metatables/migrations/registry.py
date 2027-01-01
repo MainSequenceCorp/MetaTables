@@ -6,6 +6,7 @@ from typing import Any
 from metatables.models.sqlalchemy_contracts import (
     PlatformManagedMetaTable,
     PlatformTimeIndexMetaTable,
+    resolve_metatable_identifier,
 )
 
 
@@ -13,7 +14,10 @@ def build_metatable_model_registry(
     *sources: type[Any] | Iterable[type[Any]] | Callable[[], Iterable[type[Any]]],
     base: type[Any] | None = None,
 ) -> list[type[Any]]:
-    """Build a deterministic provider-scoped MetaTable model registry."""
+    """Build a deterministic provider-scoped MetaTable model registry.
+
+    A model without an identifier gets its table name as identifier (ADR 0041).
+    """
 
     registry: list[type[Any]] = []
     seen_models: set[type[Any]] = set()
@@ -63,13 +67,16 @@ def _is_supported_metatable_model(model: Any) -> bool:
 
 
 def _model_identifier(model: type[Any]) -> str:
-    identifier = getattr(model, "__metatable_identifier__", None)
-    if identifier in (None, ""):
+    identifier = resolve_metatable_identifier(model)
+    if identifier is not None:
+        return identifier
+    table = getattr(model, "__table__", None)
+    if table is None:
         raise ValueError(
-            "Migration-managed MetaTable models must define a non-empty "
-            f"__metatable_identifier__: {model.__module__}.{model.__qualname__}."
+            "Migration-managed MetaTable models must define a table: "
+            f"{model.__module__}.{model.__qualname__} has no __tablename__."
         )
-    return str(identifier)
+    return str(table.name)
 
 
 __all__ = ["build_metatable_model_registry"]

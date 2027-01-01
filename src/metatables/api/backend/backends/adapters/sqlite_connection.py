@@ -22,6 +22,7 @@ from metatables.api.backend.domain.data_source_rules import (
     DataSourceAdmissionError,
     require_data_source_access,
 )
+from metatables.api.request_timing import commit_time
 
 
 def normalize_schema(schema):
@@ -145,6 +146,7 @@ class SQLiteConnection:
     def submit(self, cursor, statement, parameters):
         cursor.execute(statement, parameters)
 
+    @commit_time
     def commit(self):
         self.raw.commit()
 

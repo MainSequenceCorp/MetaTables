@@ -17,9 +17,11 @@ from metatables.api.backend.backends.access import (
     ordinary_table_required,
     retired_roles,
 )
+from metatables.api.backend.backends.catalog import POSTGRESQL_BATCH_SECONDS
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.operations.bootstrap_timing import bootstrap_phase
 from metatables.api.backend.persistence.models import SQLSecurityState
+from metatables.api.request_timing import catalog_lock_wait, commit_time
 
 logger = logging.getLogger(__name__)
 
@@ -113,11 +115,13 @@ WRITTEN_RELATIONS = (
 
 # The shared guard and the rows a fast admission compares, in one round trip
 # (MetaTables #115). Each statement takes its own snapshot, so the rows are read
-# once the guard is held, as the separate statements read them.
+# once the guard is held, as the separate statements read them. The last column is how
+# long the guard took (#207).
 GUARDED_ADMISSION = (
     "SET LOCAL lock_timeout = {timeout}; "
     "SELECT id FROM metatables.sql_security_state WHERE id = 1 FOR SHARE; "
-    "SELECT s.ready, s.pending, p.user_uid, p.teams, p.is_admin, p.credential_revision, p.branch_uid "
+    "SELECT s.ready, s.pending, p.user_uid, p.teams, p.is_admin, p.credential_revision, p.branch_uid, "
+    f"{POSTGRESQL_BATCH_SECONDS} AS lock_seconds "
     "FROM metatables.sql_security_state s "
     "LEFT JOIN metatables.sql_principal p ON p.user_uid = CAST(:user_uid AS uuid) "
     "WHERE s.id = 1"
@@ -709,9 +713,12 @@ class PostgreSQLAccess(DatabaseAccess):
         from metatables.contracts.transfer import remaining_seconds
 
         timeout = max(1, int(remaining_seconds() * 1000))
-        row = session.execute(
-            text(GUARDED_ADMISSION.format(timeout=timeout)), {"user_uid": str(actor.user_uid)}
-        ).first()
+        with catalog_lock_wait() as wait:
+            row = session.execute(
+                text(GUARDED_ADMISSION.format(timeout=timeout)), {"user_uid": str(actor.user_uid)}
+            ).first()
+            if row is not None:
+                wait.server_seconds = row.lock_seconds
         if row is None:
             return None, None
         principal = None if row.user_uid is None else PrincipalRow(
@@ -786,7 +793,7 @@ class PostgreSQLAccess(DatabaseAccess):
             if connection.closed and not write:
                 return
             try:
-                connection.commit()
+                commit_time(connection.commit)()
             except psycopg.OperationalError as exc:
                 raise SQLExecutionError(
                     code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"

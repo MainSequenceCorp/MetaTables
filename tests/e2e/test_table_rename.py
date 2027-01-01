@@ -21,7 +21,10 @@ pytestmark = pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 
 
 def write_models(root, item_table, identifier="item", *, item_columns="", child=True, extra=""):
-    """``Item`` named ``item_table``, a ``Child`` that references it, and ``extra`` models."""
+    """``Item`` named ``item_table``, a ``Child`` that references it, and ``extra`` models.
+
+    With ``identifier=None`` the item writes none, as ADR 0041 allows.
+    """
     models = ["Item", *(["Child"] if child else []),
               *(line.split("(")[0][6:] for line in extra.splitlines() if line.startswith("class "))]
     (root / "src" / PACKAGE / "models.py").write_text(f"""
@@ -34,7 +37,7 @@ Base = declarative_base(metadata=MetaData())
 
 class Item(PlatformManagedMetaTable, Base):
     __tablename__ = '{item_table}'
-    __metatable_identifier__ = '{PACKAGE}.{identifier}'
+    __metatable_identifier__ = {identifier and f"{PACKAGE}.{identifier}"!r}
     __metatable_namespace__ = '{PACKAGE}'
     __metatable_description__ = 'Items.'
     __metatable_labels__ = ['inventory']
@@ -113,6 +116,117 @@ def test_a_reservation_made_while_authoring_gives_way_to_the_rename(api_runtime,
     assert result["ok"] and result["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
     assert one_item(NEW).uid == uid
     assert not MetaTable.filter(uid=reserved.uid)
+
+
+def autogenerate(message="next"):
+    return CliRunner().invoke(app, [
+        "migrations", "revision", "--provider", f"{PACKAGE}.migrations:migration",
+        "--message", message, "--autogenerate"])
+
+
+def table_named(name):
+    found = MetaTable.filter(physical_table_name=name)
+    return found[0] if found else None
+
+
+@pytest.fixture
+def without_identifier(tmp_path, monkeypatch):
+    """A provider whose table ``OLD`` writes no identifier (ADR 0041)."""
+    monkeypatch.syspath_prepend(str(tmp_path / "src"))
+    scaffold_provider(tmp_path, PACKAGE)
+    write_models(tmp_path, OLD, identifier=None, child=False)
+    migration = load()
+    author(migration)
+    assert upgrade_application(migration)["ok"]
+    yield tmp_path
+    forget([PACKAGE])
+
+
+def test_a_table_without_an_identifier_gets_its_table_name(api_runtime, without_identifier):
+    table = table_named(OLD)
+    assert table.identifier == OLD and table.provisioning_status == "active"
+    assert upgrade_application(load())["ok"]
+    assert table_named(OLD).uid == table.uid
+
+
+def test_removing_the_identifier_from_code_keeps_the_stored_one(api_runtime, provider):
+    before = one_item(OLD)
+    write_models(provider, OLD, identifier=None)
+    assert upgrade_application(load())["ok"]
+    assert one_item(OLD).uid == before.uid
+
+
+def test_authoring_refuses_an_unwritten_rename_without_an_identifier(api_runtime, without_identifier):
+    write_models(without_identifier, NEW, identifier=None, child=False)
+    load()
+    result = autogenerate()
+    assert result.exit_code != 0
+    message = str(result.exception)
+    assert f"op.rename_table('{OLD}', '{NEW}')" in message and "looks renamed" in message
+    assert table_named(NEW) is None
+
+
+@pytest.mark.parametrize("drop", ["", f"\n    op.drop_table('{OLD}')"], ids=["create", "drop"])
+def test_an_unwritten_rename_in_a_release_fails_before_any_ddl(api_runtime, without_identifier, drop):
+    uid = table_named(OLD).uid
+    # Autogenerate writes only the new table; dropping the old one as well loses its rows.
+    migration = revise(
+        without_identifier,
+        f"    op.create_table('{NEW}', sa.Column('id', sa.Integer(), primary_key=True), "
+        f"sa.Column('name', sa.String(32)))" + drop,
+        "    pass",
+        models=lambda: write_models(without_identifier, NEW, identifier=None, child=False))
+    with pytest.raises(ValueError, match=f"{OLD} looks renamed.*Nothing was migrated"):
+        upgrade_application(migration)
+    assert run_migration(migration, operation="current")["revisions"] == ["0001"]
+    assert has_table(api_runtime, OLD) and not has_table(api_runtime, NEW)
+    assert table_named(OLD).uid == uid and table_named(NEW) is None
+
+
+def test_a_written_rename_without_an_identifier_keeps_the_metatable(api_runtime, without_identifier):
+    uid = table_named(OLD).uid
+    migration = revise(
+        without_identifier, f"    op.rename_table('{OLD}', '{NEW}')",
+        f"    op.rename_table('{NEW}', '{OLD}')",
+        models=lambda: write_models(without_identifier, NEW, identifier=None, child=False))
+    assert upgrade_application(migration)["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
+    renamed = table_named(NEW)
+    assert renamed.uid == uid and renamed.identifier == OLD  # an identifier never changes
+    down = run_migration(migration, operation="downgrade", revision="0001")
+    assert down["renamed_tables"] == {uid: {"from": NEW, "to": OLD}}
+    assert upgrade_application(migration)["ok"] and table_named(NEW).uid == uid
+
+
+def test_a_drop_and_a_create_in_two_revisions_are_deliberate(api_runtime, without_identifier):
+    uid = table_named(OLD).uid
+    revise(without_identifier, f"    op.drop_table('{OLD}')", "    pass")
+    migration = revise(
+        without_identifier,
+        f"    op.create_table('{NEW}', sa.Column('id', sa.Integer(), primary_key=True), "
+        "sa.Column('name', sa.String(32)))", "    pass", number="0003",
+        models=lambda: write_models(without_identifier, NEW, identifier=None, child=False))
+    assert upgrade_application(migration)["ok"]
+    assert table_named(OLD) is None and table_named(NEW).uid != uid
+    assert not has_table(api_runtime, OLD) and has_table(api_runtime, NEW)
+
+
+def test_an_identifier_says_that_the_new_table_is_another_one(api_runtime, without_identifier):
+    uid = table_named(OLD).uid
+    write_models(without_identifier, NEW, identifier="renamed", child=False)
+    migration = load()
+    author(migration, message="another table")
+    assert upgrade_application(load())["ok"]
+    assert table_named(OLD).uid == uid and table_named(NEW).uid != uid
+
+
+def test_a_new_table_with_other_columns_is_no_rename(api_runtime, without_identifier):
+    write_models(without_identifier, OLD, identifier=None, child=False)
+    models = without_identifier / "src" / PACKAGE / "models.py"
+    models.write_text(models.read_text().replace(f"'{OLD}'", f"'{NEW}'").replace(
+        "name = Column(String(32))", "amount = Column(Float)"))
+    load()
+    result = autogenerate()
+    assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
 
 
 def one_item(name):

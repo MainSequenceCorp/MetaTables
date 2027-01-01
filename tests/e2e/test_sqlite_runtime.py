@@ -367,7 +367,7 @@ def test_real_tutorial(api_runtime):
             assert any(any(row.event == "metatables.update.completed" for row in page.rows) for page in captured)
             assert all(page.availability == "available" for page in captured)
         for model, expected in ((Asset, 3), (DailyClose, 69), (DailyReturn, 66)):
-            table = MetaTable.get(identifier=model.__metatable_identifier__)
+            table = MetaTable.get(physical_table_name=model.__table__.name)
             result = table.run_query(f'SELECT COUNT(*) AS n FROM "{table.physical_table_name}"')
             assert result["ok"], result
             assert result["results"][0]["n"] == expected
@@ -381,7 +381,7 @@ def test_real_tutorial(api_runtime):
     from metatables import TimeIndexMetaTable
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 
-    price = TimeIndexMetaTable.get(identifier=DailyClose.__metatable_identifier__)
+    price = TimeIndexMetaTable.get(physical_table_name=DailyClose.__table__.name)
     latest = price.get_last_observation()
     assert len(latest) == 3
     assert all("_mt_rank" not in row for row in latest)
@@ -400,8 +400,8 @@ def test_real_tutorial(api_runtime):
     insert_price("SPY")
     from metatables import TimeIndexTableRef
 
-    frame = TimeIndexTableRef.from_identifier(
-        DailyClose.__metatable_identifier__
+    frame = TimeIndexTableRef.from_physical_identity(
+        schema=price.physical_schema, table_name=DailyClose.__table__.name
     ).get_df_between_dates(
         start_date=precise, end_date=precise, dimension_filters={"symbol": ["SPY"]}
     )
@@ -422,7 +422,7 @@ def test_real_tutorial(api_runtime):
         current = get_runtime_context(refresh=True)
         assert current.git_source != context.git_source
         assert current.data_source["uid"] == original_source
-        assert len(MetaTable.filter(identifier=Asset.__metatable_identifier__)) == 1
+        assert len(MetaTable.filter(physical_table_name=Asset.__table__.name)) == 1
         assert len(read_returns("SPY")) == 22
         api_runtime.restart(branch="test")
         assert get_runtime_context().data_source["uid"] == original_source
@@ -446,7 +446,7 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     assert len(first['tables']) == 6
     assert all(table['provisioning_status'] == 'active' for table in first['tables'])
     # The migration script creates no sample rows or producers.
-    asset = MetaTable.get(identifier='metatables_market_tutorial.asset')
+    asset = MetaTable.get(physical_table_name='metatables_market_tutorial__asset')
     assert asset.run_query(f'SELECT COUNT(*) AS n FROM "{asset.physical_table_name}"')['results'][0]['n'] == 0
     assert len(seed_assets()) == 3
     assert run_pipeline()['completed']
@@ -529,7 +529,7 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
     first = setup_metatables()
     assert first['revision'] == '0003' and first['data_source_uid'] == source_uid
     for model in (DailyClose, DailyReturn, RollingVolatility):
-        assert str(MetaTable.get(identifier=model.__metatable_identifier__).data_source_uid) == source_uid
+        assert str(MetaTable.get(physical_table_name=model.__table__.name).data_source_uid) == source_uid
     seed_assets()
     snapshots = {}
     return_update_uids = set()

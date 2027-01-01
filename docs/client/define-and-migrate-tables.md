@@ -13,7 +13,7 @@ bindings. Do not call a managed model's `register()` in ordinary application cod
 [The table example](../examples/tables.py) defines an `Account` and a daily
 `Balance` table. `Account` uses `PlatformManagedMetaTable`; `Balance` uses
 `PlatformTimeIndexMetaTable` with grain `["time_index", "account_uid"]`. Both
-carry intention, namespace, identifier, and column descriptions. The balance's
+carry a description, a concept name, a namespace, and column descriptions. The balance's
 foreign key uses the account's SQLAlchemy `__table__.fullname`, so its target
 matches the actual metadata key. Use `MetaData()` for the default schema: the
 mixins normalize `public` to an unqualified name, so a default `public` schema on
@@ -225,13 +225,11 @@ class Reporting:
 
 class Statement(Reporting, LedgerTable, Base):  # in ledger and ledger-reporting
     __tablename__ = "ledger__statement"
-    __metatable_identifier__ = "ledger.statement"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
 
 class Posting(LedgerTable, Base):  # only in ledger
     __tablename__ = "ledger__posting"
-    __metatable_identifier__ = "ledger.posting"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 ```
 
@@ -254,6 +252,59 @@ class Posting(LedgerTable, Base):  # only in ledger
   subset restricts only principals that hold no role there. See
   [A table in several namespaces](../security/ownership-and-sharing.md#a-table-in-several-namespaces).
 
+## Name what a table is about
+
+A table has two names, both written by hand. `__tablename__` says where the data is, as
+`application__concept` wherever possible. `__metatable_concept_name__` says what the data is
+about, in the words people use for it
+([ADR 0041](../adr/api/0041-a-project-declares-its-concepts-in-code.md)):
+
+```python
+from sqlalchemy import Integer, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from metatables import PlatformManagedMetaTable
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData()
+
+
+class SalesOrder(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__sales_order"
+    __metatable_description__ = "One row per customer order, from quotation to delivery."
+    __metatable_concept_name__ = "Sales Order"
+    __metatable_namespace__ = "erp"
+    __metatable_example_queries__ = [
+        {
+            "name": "How many customer orders are there?",
+            "description": "All orders, including quotations.",
+            "sql": "SELECT count(*) FROM erp__sales_order",
+        }
+    ]
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+```
+
+Both attributes are optional, and a change to them needs no revision: `upgrade head` saves
+it. Where the API runs Auto Ontology, every deployment then sends the concept there in the
+background, with what the table already declares: its description, column labels, foreign
+keys, labels and namespace. In a deployment without Auto Ontology they have no further effect.
+
+- Tables of one provider with the same concept name become one concept. Two providers cannot
+  use the same name: Auto Ontology refuses the second, and the API logs it.
+- A table without a concept name gets no concept. Leave it out for technical tables.
+- Write the full SQL of an example query, with the table name. Nothing is filled in.
+- The code is the source. An edit made by hand in Auto Ontology is overwritten by the next
+  deployment; concepts, tags and examples people add there themselves stay.
+- An API from before this feature does not store the two attributes. The upgrade says so and
+  continues.
+
+`__metatable_identifier__` is no longer required. A table without one gets its table name as
+identifier, and an existing table keeps the identifier it has. Find tables by
+`physical_table_name`. The client skill `metatables-concept-names` moves a library from
+identifiers to these two names.
+
 ## Protect a column with application encryption
 
 A password, API key or token stored in a table should be readable by the
@@ -275,7 +326,6 @@ class Base(DeclarativeBase):
 class Credential(PlatformManagedMetaTable, Base):
     __tablename__ = "ledger__credential"
     __metatable_namespace__ = "ledger"
-    __metatable_identifier__ = "ledger.credential"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(40))
@@ -362,9 +412,9 @@ the foreign keys that point at it, when a revision renames it
 
 1. Change the model's `__tablename__`, and every `ForeignKey` that names the table.
 2. Create a revision with `--no-autogenerate`. Write `op.rename_table("old", "new")`
-   in `upgrade()` and `op.rename_table("new", "old")` in `downgrade()`. Autogenerate
-   would write a drop and a create, which lose the rows and the uid; against a database
-   it stops with `Identifier ... is already in use` when the model keeps its identifier.
+   in `upgrade()` and `op.rename_table("new", "old")` in `downgrade()`. Autogenerate never
+   writes a rename. It would write a new, empty table, so against a database it stops: with
+   `... looks renamed`, or with `Identifier ... is already in use` when the model has one.
 3. Run `metatables migrations upgrade`. Finalization binds the MetaTable to the new
    name once the new table exists and the old one does not.
 
@@ -380,8 +430,14 @@ def downgrade():
 `ALTER TABLE old RENAME TO new` in `op.execute` is followed too. A rename the migration
 cannot follow, such as SQL sent through `op.get_bind()`, stops the upgrade before any
 DDL when it could be a rename, and names the tables. So does a rename whose new name no
-model declares, and a rename to a name another MetaTable already has. A new table with
-the old name goes in a later release than the rename. The deployed release still reads the old name until the new one replaces it.
+model declares, and a rename to a name another MetaTable already has.
+
+An upgrade also stops when a new table has more than half of the columns of a table that no
+model declares any more, and no revision says what became of that one. If the new table
+really is another one, drop the old table in one revision and create the new one in a later
+revision, or keep both by giving the new model an `__metatable_identifier__`.
+
+A new table with the old name goes in a later release than the rename. The deployed release still reads the old name until the new one replaces it.
 
 ## Rename a column
 

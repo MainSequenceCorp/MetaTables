@@ -42,10 +42,10 @@ capabilities in [Supported capabilities](https://mainsequencecorp.github.io/Meta
 Infer dataset meaning, time grain, identity dimensions, output columns, upstream
 choices, first-run/backfill bounds, and whether identity must be preserved from
 the task and existing code. Clarify only unresolved choices that change the
-published contract. Keep storage description, namespace, identifier, cadence,
+published contract. Keep storage description, concept name, namespace, cadence,
 columns, and FK/index metadata on the authoring model, not the updater config.
 Write table and column descriptions by the rules in the
-[table discovery skill](../metatables-table-discovery/SKILL.md); see
+[table skill](../metatables-meta-tables/SKILL.md#build-a-table-every-attribute); see
 `metatables/examples/tables.py`.
 
 Migrate and bind the output class before constructing the producer. Pass explicit

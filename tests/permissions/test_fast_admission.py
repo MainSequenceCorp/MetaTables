@@ -60,7 +60,7 @@ def row(access, caller, **changes):
     """What the guard returns for a caller whose stored facts match the request's."""
     revision = sha256(access.password(access.role("login", caller.user_uid, True)).encode()).hexdigest()
     values = dict(ready=True, pending=False, user_uid=caller.user_uid, teams=[], is_admin=False,
-                  credential_revision=revision, branch_uid=None)
+                  credential_revision=revision, branch_uid=None, lock_seconds=0)
     return SimpleNamespace(**{**values, **changes})
 
 
@@ -73,6 +73,8 @@ def test_a_known_caller_is_admitted_in_one_statement(access):
     assert [part.split()[0:2] for part in statement.split("; ")] == [
         ["SET", "LOCAL"], ["SELECT", "id"], ["SELECT", "s.ready,"]]
     assert "FOR SHARE" in statement.split("; ")[1] and "FOR SHARE" not in statement.split("; ")[2]
+    # How long the guard took comes back with the rows, not from a statement of its own (#207).
+    assert "clock_timestamp() - statement_timestamp()" in statement.split("; ")[2]
     assert parameters == {"user_uid": str(caller.user_uid)}
     assert identity.role == access.role("login", caller.user_uid)
     # The permission manifest names every role and table of the runtime: the database's
@@ -123,7 +125,7 @@ def test_a_newly_known_branch_takes_the_reconciling_admission_and_a_stored_one_i
 
 
 def test_a_database_without_its_security_state_refuses_admission(access):
-    for missing in (None, SimpleNamespace(ready=False, pending=True, user_uid=None)):
+    for missing in (None, SimpleNamespace(ready=False, pending=True, user_uid=None, lock_seconds=0)):
         with pytest.raises(SQLExecutionError) as refused:
             access.admit_committed(Session(missing), actor(), write=False)
         assert refused.value.code == "sql_security_not_initialized"

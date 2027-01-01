@@ -15,6 +15,7 @@ from metatables.api.backend.backends.contracts import (
     PhysicalTableError,
     SQLExecutionError,
 )
+from metatables.api.request_timing import catalog_lock_wait
 
 
 class HostedCatalog(PostgreSQLCatalog):
@@ -217,11 +218,13 @@ class MySQLCatalog(HostedCatalog):
 
     def lock(self, session):
         self._lock_timeout(session)
-        session.execute(sa.text("SELECT id FROM sql_security_state WHERE id=1 FOR UPDATE")).all()
+        with catalog_lock_wait(exclusive=session):
+            session.execute(sa.text("SELECT id FROM sql_security_state WHERE id=1 FOR UPDATE")).all()
 
     def lock_shared(self, session, *, write=False):
         self._lock_timeout(session)
-        session.execute(sa.text("SELECT id FROM sql_security_state WHERE id=1 LOCK IN SHARE MODE")).all()
+        with catalog_lock_wait():
+            session.execute(sa.text("SELECT id FROM sql_security_state WHERE id=1 LOCK IN SHARE MODE")).all()
 
     @contextmanager
     def bootstrap_lock(self, engine):
@@ -414,11 +417,13 @@ class MSSQLCatalog(HostedCatalog):
 
     def lock(self, session):
         self._lock_timeout(session)
-        session.execute(sa.text("SELECT id FROM sql_security_state WITH (XLOCK, HOLDLOCK) WHERE id=1")).all()
+        with catalog_lock_wait(exclusive=session):
+            session.execute(sa.text("SELECT id FROM sql_security_state WITH (XLOCK, HOLDLOCK) WHERE id=1")).all()
 
     def lock_shared(self, session, *, write=False):
         self._lock_timeout(session)
-        session.execute(sa.text("SELECT id FROM sql_security_state WITH (HOLDLOCK) WHERE id=1")).all()
+        with catalog_lock_wait():
+            session.execute(sa.text("SELECT id FROM sql_security_state WITH (HOLDLOCK) WHERE id=1")).all()
 
     @contextmanager
     def bootstrap_lock(self, engine):

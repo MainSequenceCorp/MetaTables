@@ -14,11 +14,6 @@ from metatables import (
 )
 
 NAMESPACE = "metatables_market_tutorial"
-ASSET_IDENTIFIER = f"{NAMESPACE}.asset"
-PRICE_IDENTIFIER = f"{NAMESPACE}.daily_close"
-RETURN_IDENTIFIER = f"{NAMESPACE}.daily_return"
-VOLATILITY_IDENTIFIER = f"{NAMESPACE}.rolling_volatility"
-AVERAGE_IDENTIFIER = f"{NAMESPACE}.moving_average"
 
 
 class Base(DeclarativeBase):
@@ -28,7 +23,6 @@ class Base(DeclarativeBase):
 class Asset(PlatformManagedMetaTable, Base):
     __tablename__ = schema_table_name(NAMESPACE, "asset")
     __metatable_namespace__ = NAMESPACE
-    __metatable_identifier__ = ASSET_IDENTIFIER
     __metatable_description__ = "The three instruments observed in the recorded market sample."
 
     uid: Mapped[UUID] = mapped_column(
@@ -52,7 +46,6 @@ class Asset(PlatformManagedMetaTable, Base):
 class DailyClose(PlatformTimeIndexMetaTable, Base):
     __tablename__ = schema_table_name(NAMESPACE, "daily_close")
     __metatable_namespace__ = NAMESPACE
-    __metatable_identifier__ = PRICE_IDENTIFIER
     __metatable_description__ = (
         "One recorded adjusted closing price per UTC trading day and symbol."
     )
@@ -84,7 +77,6 @@ class DailyClose(PlatformTimeIndexMetaTable, Base):
 class DailyReturn(PlatformTimeIndexMetaTable, Base):
     __tablename__ = schema_table_name(NAMESPACE, "daily_return")
     __metatable_namespace__ = NAMESPACE
-    __metatable_identifier__ = RETURN_IDENTIFIER
     __metatable_description__ = (
         "Change between consecutive recorded adjusted closes for each symbol."
     )
@@ -119,7 +111,6 @@ class DailyReturn(PlatformTimeIndexMetaTable, Base):
 class RollingVolatility(PlatformTimeIndexMetaTable, Base):
     __tablename__ = schema_table_name(NAMESPACE, "rolling_volatility")
     __metatable_namespace__ = NAMESPACE
-    __metatable_identifier__ = VOLATILITY_IDENTIFIER
     __metatable_description__ = (
         "Annualized rolling return volatility per UTC trading day and symbol."
     )
@@ -154,7 +145,6 @@ class RollingVolatility(PlatformTimeIndexMetaTable, Base):
 class MovingAverage(PlatformTimeIndexMetaTable, Base):
     __tablename__ = schema_table_name(NAMESPACE, "moving_average")
     __metatable_namespace__ = NAMESPACE
-    __metatable_identifier__ = AVERAGE_IDENTIFIER
     __metatable_description__ = (
         "Moving average of the adjusted close per UTC trading day and symbol."
     )

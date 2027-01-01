@@ -22,6 +22,11 @@ The API logs each `finalize-managed` batch's phases: `physical inspection`,
 the total. An already-current run reads the catalog a fixed number of times per
 batch, however many tables it holds, and writes nothing (`0 with catalog writes`).
 
+The inspection runs before the catalog lock, so its time is not part of
+`catalog_lock_hold_ms`. `N tables changed during their inspection` means another request
+changed those tables' catalog entries meanwhile, and the batch inspected its tables again,
+three times at most.
+
 ## Failed security check
 
 The daily security check ([ADR 0023](../adr/api/0023-daily-security-check.md)) records
@@ -102,8 +107,10 @@ A client call to the hosted API is a span of the caller's trace
    start_time=..., end_time=..., trace_id=...)`. The request's `http.request.completed`
    line, and any MetaTables error line it logged, carry the same `trace_id`.
 3. The `data` field of `http.request.completed` says where the API spent the time:
-   `thread_wait_ms`, `connection_wait_ms`, `db_ms`, `db_statements`, and one `<phase>_ms`
-   for each phase the route names.
+   `thread_wait_ms`, `connection_wait_ms`, `db_ms`, `db_statements`, one `<phase>_ms`
+   for each phase the route names, `commit_ms` when the request committed anything, and
+   `catalog_lock_wait_ms` and `catalog_lock_hold_ms` when it took the catalog lock.
+   [Hosted runtime](hosted-runtime.md) explains each.
 
 Each send is its own span, so a retried read has one line per attempt. Calls to a local
 development API write no line and carry no trace context.

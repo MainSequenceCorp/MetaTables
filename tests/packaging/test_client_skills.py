@@ -19,6 +19,7 @@ from metatables.cli.skills import SKILLS_PATH
 
 PROJECT = Path(__file__).resolve().parents[2]
 SKILLS = {
+    "metatables-concept-names",
     "metatables-hosted-requests",
     "metatables-local-development",
     "metatables-meta-tables",

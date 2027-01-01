@@ -808,6 +808,38 @@ def test_a_login_that_is_still_connected_stops_no_other_drop(engine, engine_kind
     assert check() == {"dropped": len(kept), "kept": []}
 
 
+def test_a_blocked_admission_reports_its_catalog_lock_wait(engine, source, secured, backend):
+    """A request that waits for another's exclusive catalog lock says so (MetaTables #207)."""
+    if source.class_type == "sqlite":
+        return  # its lock is taken as a transaction begins, and not reported
+    from concurrent.futures import ThreadPoolExecutor
+
+    from metatables.api import request_timing
+    from metatables.api.backend.persistence.locking import lock_catalog
+
+    request_timing.time_statements()
+
+    def admit():
+        with request_timing.recording() as timings, Session(engine) as session:
+            backend.access.admit_committed(
+                session, TrustedActorFacts(secured.reader, True, frozenset()), write=False)
+            session.commit()
+        return timings
+
+    admit()  # stores the caller's principal
+    free = admit()
+    with ThreadPoolExecutor(1) as threads:
+        with request_timing.recording() as holder, Session(engine) as session:
+            lock_catalog(session)
+            waiting = threads.submit(admit)
+            time.sleep(1.5)
+            assert not waiting.done()
+            session.commit()
+        blocked = waiting.result(10)
+    assert free.catalog_lock_wait < 0.5 <= blocked.catalog_lock_wait <= blocked.database
+    assert blocked.catalog_lock_hold is None and holder.catalog_lock_hold >= 1.5
+
+
 class CountingRelay:
     """Relays TCP to the database, counting the client's round trips.
 

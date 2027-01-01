@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from contextlib import nullcontext
 from time import perf_counter
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -52,10 +52,12 @@ from metatables.api.backend.operations.table_namespaces import (
     LastNamespaceError,
     reconcile_declared_namespaces,
 )
+from metatables.api.backend.persistence import table_events
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import (
+    DataSource,
     MetaTable,
     MetaTableColumn,
     MetaTableForeignKey,
@@ -76,6 +78,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
+# Inspections of one request before a table that changes during each of them fails.
+INSPECTION_ATTEMPTS = 3
+# Authored metadata the catalog keeps beside the table contract.
+NOT_IN_CONTRACT = {"namespaces", "concept_name", "example_queries"}
+
 
 class AuthoredColumnMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -86,6 +93,16 @@ class AuthoredColumnMetadata(BaseModel):
     logical_name: str | None = None
     # Present (even as null) when the client's model says whether the column is encrypted.
     encryption: dict[str, Any] | None = None
+
+
+class ExampleQuery(BaseModel):
+    """An example the author wrote for Auto Ontology, sent there unchanged (ADR 0041)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=500)
+    description: str = Field(min_length=1)
+    sql: str = Field(min_length=1)
 
 
 class AuthoredTableMetadata(BaseModel):
@@ -102,6 +119,10 @@ class AuthoredTableMetadata(BaseModel):
     cadence: str | None = Field(
         default=None, max_length=32, pattern=r"^[1-9][0-9]*(mo|s|m|h|d|w|q|y)$"
     )
+    # The concept the table holds data about, and example queries for it (ADR 0041).
+    # Present only when they differ, null when the model declares none any more.
+    concept_name: str | None = Field(default=None, min_length=1, max_length=255)
+    example_queries: list[ExampleQuery] | None = Field(default=None, max_length=100)
 
     @field_validator("labels")
     @classmethod
@@ -246,42 +267,40 @@ def _row(table: MetaTable | None, uid: UUID, *, previous: str = "unknown", exist
     }
 
 
-@router.post("/finalize-managed/")
-def finalize_managed(
-    payload: FinalizeManagedRequest,
-    response: Response,
-    actor: TrustedActorFacts = Depends(trusted_actor_facts),
-    session: Session = Depends(catalog_session),
-    sources: DataSourceProvider = Depends(data_source_provider),
-    physical_introspect: Callable[..., dict] = Depends(physical_finalization_introspector),
-    make_hypertable: Callable[..., None] = Depends(physical_hypertable_converter),
-) -> dict:
-    """Reconcile each requested row and return a per-table result envelope."""
-    started = perf_counter()
-    requested = list(dict.fromkeys(payload.meta_table_uids))
-    if set(payload.authored_metadata or {}) - set(requested):
-        raise HTTPException(status_code=422, detail="Authored metadata must name requested MetaTables.")
-    removed = set(payload.removed_meta_table_uids)
+class _Binding(NamedTuple):
+    """What the catalog says about a table that its inspection relies on, as plain values.
+
+    The revision and the stored snapshot change when another request finalizes or
+    inspects the table, whose facts may then be newer than this request's.
+    """
+
+    source: tuple  # the DataSource's UID, then its settings when the catalog has its row
+    physical_schema: str | None
+    physical_table_name: str
+    renamed_to: str | None
+    provisioning_status: str
+    alembic_revision: str | None
+    introspection_snapshot: dict | None
+
+
+class _Admission(NamedTuple):
+    """The requested tables the actor may finalize, and a result row for each refused one."""
+
+    rows: list
+    eligible: list  # (uid, table, previous status, time-index profile)
+    renaming: dict
+    source_uid: UUID | None
+    bindings: dict
+
+
+def _admit(session: Session, payload: FinalizeManagedRequest, actor: TrustedActorFacts,
+           requested: list[UUID], guards: dict, *, lock: bool) -> _Admission:
+    """Authorize the batch and check it against the catalog, writing nothing.
+
+    It runs before the inspection, and again with ``lock`` under the catalog lock,
+    which decides (MetaTables #206).
+    """
     renames = payload.renamed_meta_tables
-    if set(renames) - set(requested) or set(renames) & removed or (
-            payload.alembic_version_meta_table_uid in renames):
-        raise HTTPException(status_code=422, detail=(
-            "Renamed MetaTables must be requested, not removed, and not the version table."))
-    if set(payload.renamed_columns) - set(requested) or set(payload.renamed_columns) & removed:
-        raise HTTPException(status_code=422, detail=(
-            "MetaTables with renamed columns must be requested and not removed."))
-    if set(payload.time_index_profiles) - set(requested) or set(payload.time_index_profiles) & removed:
-        raise HTTPException(status_code=422, detail=(
-            "MetaTables with a declared time-index profile must be requested and not removed."))
-    lock_catalog(session)
-    guards = {
-        "migration_package": payload.migration_package,
-        "migration_namespace": payload.migration_namespace,
-        "migration_provider_key": payload.migration_provider_key or (
-            f"{payload.migration_package}:{payload.migration_namespace}"
-            if payload.migration_package and payload.migration_namespace else None
-        ),
-    }
     version_root = payload.alembic_version_meta_table_uid
     root_table = session.get(MetaTable, version_root) if version_root is not None else None
     if version_root is not None and (root_table is None or root_table.management_mode != 'platform_managed' or root_table.schema_management_mode != 'alembic_managed' or (root_table.alembic_version_meta_table_uid is not None) or any((value is not None and getattr(root_table, field) != value for field, value in guards.items())) or (not GrantRepository(session).may_access_table(table_uid=version_root, actor=actor, action="tables.migrate"))):
@@ -291,8 +310,8 @@ def finalize_managed(
     source_uid = None
     # One query each for the whole batch, never one per table: an unchanged
     # provider pays a round trip per statement (MetaTables #63).
-    tables = {table.uid: table for table in session.scalars(
-        select(MetaTable).where(MetaTable.uid.in_(requested)).order_by(MetaTable.uid).with_for_update())}
+    query = select(MetaTable).where(MetaTable.uid.in_(requested)).order_by(MetaTable.uid)
+    tables = {table.uid: table for table in session.scalars(query.with_for_update() if lock else query)}
     migratable = set(session.scalars(select(MetaTable.uid).where(
         MetaTable.uid.in_(list(tables)), GrantRepository.table_access_predicate(actor, "tables.migrate"))))
     specializations = {row.meta_table_uid: row for row in session.scalars(
@@ -353,29 +372,118 @@ def finalize_managed(
             rows.append(_row(table, uid, previous=previous, specialization=specialization, error=error))
         else:
             renaming[uid] = rename
-    # Admit the entire batch before opening physical storage. No denied or
-    # mismatched binding is passed to the physical inspector.
-    snapshots = {}
+    settings = None
     if eligible:
-        inspection_started = perf_counter()
-        try:
-            source = sources.get(source_uid)
-            snapshots = physical_introspect(
-                source=source,
-                physical_tables=[(table.physical_schema, table.physical_table_name)
-                                 for _, table, _, _ in eligible] + [
-                    (tables[uid].physical_schema, rename.table_name)
-                    for uid, rename in renaming.items()],
-            )
-        except DataSourceAdmissionError as exc:
-            session.rollback()
-            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-        except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
-            session.rollback()
-            raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
-        finally:
-            logger.info("Managed finalization: physical inspection of %s tables took %.3fs",
-                        len(eligible), perf_counter() - inspection_started)
+        settings = session.execute(select(
+            DataSource.class_type, DataSource.configuration, DataSource.storage_access_mode, DataSource.status,
+        ).where(DataSource.uid == source_uid)).one_or_none()
+    return _Admission(
+        rows=rows, eligible=eligible, renaming=renaming, source_uid=source_uid,
+        bindings={uid: _Binding(
+            source=(source_uid, *(settings or ())),
+            physical_schema=table.physical_schema,
+            physical_table_name=table.physical_table_name,
+            renamed_to=renaming[uid].table_name if uid in renaming else None,
+            provisioning_status=table.provisioning_status,
+            alembic_revision=table.alembic_revision,
+            introspection_snapshot=table.introspection_snapshot,
+        ) for uid, table, _, _ in eligible},
+    )
+
+
+def _inspect(session: Session, sources: DataSourceProvider, physical_introspect: Callable[..., dict],
+             source_uid: UUID, bindings: dict[UUID, _Binding]) -> tuple[Any, dict]:
+    """The DataSource and what its database holds for each binding, and for each new name.
+
+    The catalog transaction ends first: a slow inspection keeps no catalog connection.
+    """
+    started = perf_counter()
+    try:
+        source = sources.get(source_uid)
+        session.rollback()
+        return source, physical_introspect(
+            source=source,
+            physical_tables=[(binding.physical_schema, binding.physical_table_name)
+                             for binding in bindings.values()] + [
+                (binding.physical_schema, binding.renamed_to)
+                for binding in bindings.values() if binding.renamed_to is not None],
+        )
+    except DataSourceAdmissionError as exc:
+        session.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+    except (DataSourceIntegrationError, PhysicalConnectionUnavailable) as exc:
+        session.rollback()
+        raise HTTPException(status_code=503, detail="DataSource is unavailable.") from exc
+    finally:
+        logger.info("Managed finalization: physical inspection of %s tables took %.3fs",
+                    len(bindings), perf_counter() - started)
+
+
+@router.post("/finalize-managed/")
+def finalize_managed(
+    payload: FinalizeManagedRequest,
+    response: Response,
+    actor: TrustedActorFacts = Depends(trusted_actor_facts),
+    session: Session = Depends(catalog_session),
+    sources: DataSourceProvider = Depends(data_source_provider),
+    physical_introspect: Callable[..., dict] = Depends(physical_finalization_introspector),
+    make_hypertable: Callable[..., None] = Depends(physical_hypertable_converter),
+) -> dict:
+    """Reconcile each requested row and return a per-table result envelope."""
+    started = perf_counter()
+    requested = list(dict.fromkeys(payload.meta_table_uids))
+    if set(payload.authored_metadata or {}) - set(requested):
+        raise HTTPException(status_code=422, detail="Authored metadata must name requested MetaTables.")
+    removed = set(payload.removed_meta_table_uids)
+    renames = payload.renamed_meta_tables
+    if set(renames) - set(requested) or set(renames) & removed or (
+            payload.alembic_version_meta_table_uid in renames):
+        raise HTTPException(status_code=422, detail=(
+            "Renamed MetaTables must be requested, not removed, and not the version table."))
+    if set(payload.renamed_columns) - set(requested) or set(payload.renamed_columns) & removed:
+        raise HTTPException(status_code=422, detail=(
+            "MetaTables with renamed columns must be requested and not removed."))
+    if set(payload.time_index_profiles) - set(requested) or set(payload.time_index_profiles) & removed:
+        raise HTTPException(status_code=422, detail=(
+            "MetaTables with a declared time-index profile must be requested and not removed."))
+    guards = {
+        "migration_package": payload.migration_package,
+        "migration_namespace": payload.migration_namespace,
+        "migration_provider_key": payload.migration_provider_key or (
+            f"{payload.migration_package}:{payload.migration_namespace}"
+            if payload.migration_package and payload.migration_namespace else None
+        ),
+    }
+    version_root = payload.alembic_version_meta_table_uid
+    admission = _admit(session, payload, actor, requested, guards, lock=False)
+    source, snapshots = None, {}
+    for attempt in range(1, INSPECTION_ATTEMPTS + 1):
+        if not admission.eligible:
+            break
+        # Only admitted bindings reach the physical inspector. It runs before the catalog
+        # lock, which every data request waits for, so what it found is used only if the
+        # catalog still says the same once the lock is held (MetaTables #206).
+        inspected = admission.bindings
+        source, snapshots = _inspect(session, sources, physical_introspect, admission.source_uid, inspected)
+        lock_catalog(session)
+        admission = _admit(session, payload, actor, requested, guards, lock=True)
+        changed = [uid for uid, binding in admission.bindings.items() if inspected.get(uid) != binding]
+        if not changed:
+            break
+        logger.info("Managed finalization: %s tables changed during their inspection, attempt %s of %s",
+                    len(changed), attempt, INSPECTION_ATTEMPTS)
+        if attempt < INSPECTION_ATTEMPTS:
+            session.rollback()  # releases the lock for the next inspection
+            continue
+        for entry in [entry for entry in admission.eligible if entry[0] in changed]:
+            uid, table, previous, specialization = entry
+            admission.eligible.remove(entry)
+            admission.renaming.pop(uid, None)
+            admission.rows.append(_row(table, uid, previous=previous, specialization=specialization, error={
+                "code": "table_changed_during_inspection",
+                "detail": "The MetaTable kept changing while its table was inspected. Run the upgrade again."}))
+    rows, eligible, renaming, source_uid = (
+        admission.rows, admission.eligible, admission.renaming, admission.source_uid)
     for uid, table, previous, specialization in list(eligible):
         if (rename := renaming.get(uid)) is None:
             continue
@@ -460,7 +568,7 @@ def finalize_managed(
             authored = (payload.authored_metadata or {}).get(uid)
             contract = contract_from_physical_snapshot(
                 session=session, table=table, snapshot=snapshot,
-                authored_metadata=authored.model_dump(exclude_unset=True, exclude={"namespaces"}) if authored else None,
+                authored_metadata=authored.model_dump(exclude_unset=True, exclude=NOT_IN_CONTRACT) if authored else None,
                 registered=registered, renamed_columns=column_renames,
             )
             # The profile names the table's time and index columns; a revision renames them
@@ -505,6 +613,9 @@ def finalize_managed(
             }
             if authored is not None and authored.description and authored.description.strip():
                 updates["description"] = authored.description
+            if authored is not None:
+                updates.update(authored.model_dump(
+                    include={"concept_name", "example_queries"}, exclude_unset=True))
             if not same_contract_state(table.table_contract, contract):
                 updates["table_contract"] = contract
             if not same_contract_state(table.introspection_snapshot, snapshot):
@@ -642,6 +753,9 @@ def finalize_managed(
     for uid in corrected:
         if by_uid[str(uid)]["error"] is None:
             _rebuild_statistics(session, sources, source_uid, actor, uid)
+    if guards["migration_provider_key"] is not None:
+        # A deployment without changes is one too: its concepts are sent again (ADR 0041).
+        table_events.announce_deployment(guards["migration_provider_key"])
     rows = [by_uid[str(uid)] for uid in requested]
     finalized_count = sum(row["finalized"] for row in rows)
     active_count = sum(row["provisioning_status"] == "active" for row in rows)

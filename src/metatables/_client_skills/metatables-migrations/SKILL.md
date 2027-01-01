@@ -28,7 +28,7 @@ finalize catalog bindings through the API. Use the
 [table skill](../metatables-meta-tables/SKILL.md) for contract design. The catalog
 sync in `metatables migrations upgrade` also copies changed table descriptions,
 labels and column metadata to existing tables; a metadata-only change needs no
-revision (see the [table discovery skill](../metatables-table-discovery/SKILL.md)).
+revision (see the [table skill](../metatables-meta-tables/SKILL.md#when-metadata-changes)).
 
 Check [Supported capabilities](https://mainsequencecorp.github.io/MetaTables/reference/capabilities/) and `metatables migrations --help` before
 promising a command. The API's own catalog migrations are a separate history: a
@@ -312,8 +312,11 @@ A renamed table keeps its MetaTable and uid (ADR 0037) only when a revision rena
 
 - Change the model's `__tablename__` and every `ForeignKey` that names it, then write
   `op.rename_table("old", "new")` in a `--no-autogenerate` revision, with the reverse
-  rename in `downgrade()`. Never let autogenerate write it: a drop and a create lose the
-  rows and the uid.
+  rename in `downgrade()`. Autogenerate never writes a rename: it would write a new, empty
+  table while the rows stay in the old one.
+- If `revision` or `upgrade` stops with `... looks renamed`, a model has a new table name and
+  no revision renames the old table. Write the rename. Only if it really is another table, drop
+  the old one in one revision and create the new one in a later one.
 - `ALTER TABLE old RENAME TO new` in `op.execute` is followed too. Do not rename through
   `op.get_bind()` or in a revision that cannot run without a database: the upgrade stops
   before any DDL and names the tables.

@@ -154,6 +154,8 @@ def project_meta_tables(
             # Every namespace the table is in, each with who put it there (ADR 0028).
             "namespaces": namespaces[table.uid],
             "description": table.description,
+            "concept_name": table.concept_name,
+            "example_queries": table.example_queries or [],
             "labels": labels[table.uid],
             "management_mode": table.management_mode,
             "schema_management_mode": table.schema_management_mode,

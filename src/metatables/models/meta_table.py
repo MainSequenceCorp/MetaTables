@@ -121,6 +121,11 @@ class MetaTable(
         description="Every namespace the table is in, each with who put it there (ADR 0028).",
     )
     description: str | None = None
+    concept_name: str | None = Field(
+        default=None, description="The business concept the table holds data about (ADR 0041).")
+    example_queries: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Example queries for Auto Ontology, each with name, description and sql (ADR 0041).")
     labels: list[str] = Field(default_factory=list)
     management_mode: OpenValueSet[MetaTableManagementMode]
     provisioning_status: OpenValueSet[Literal["reserved", "active"]] = "active"

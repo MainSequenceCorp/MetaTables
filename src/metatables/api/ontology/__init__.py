@@ -1,4 +1,4 @@
-"""Auto Ontology beside a deployment of the API (ADR 0038).
+"""Auto Ontology beside a deployment of the API (ADR 0038, ADR 0041).
 
 Everything MetaTables knows about Auto Ontology is in this package. The routes always
 exist; in a deployment that runs no Auto Ontology they answer ``ontology_not_deployed``.
@@ -23,13 +23,13 @@ def register(service: FastAPI) -> None:
 
 
 def start(service: FastAPI, sessions: Callable) -> Callable[[], None]:
-    """Start sending authored descriptions; returns what stops it."""
+    """Start sending authored descriptions and concepts; returns what stops it."""
     client = getattr(service.state, "ontology_client", None)
     if client is None:
         return lambda: None
-    from metatables.api.ontology.connector import DescriptionConnector
+    from metatables.api.ontology.connector import OntologyConnector
 
-    connector = DescriptionConnector(client, sessions)
+    connector = OntologyConnector(client, sessions)
     connector.start()
 
     def stop() -> None:

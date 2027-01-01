@@ -8,9 +8,13 @@ Implementation status: the gateway (status, search, terms, deep search), the des
 connector and the removal of ADR 0018's search are implemented on development against
 a stand-in Auto Ontology. The metrics route, the Admin's Ontology section and the
 `ontology_steward` role are not. The Auto Ontology facts below come from reading
-its source at commit `77a3412`; nothing here has been run against it.
+its source at commit `77a3412`. Only the description connector has been run against it, in the
+[live test of ADR 0041](0041-a-project-declares-its-concepts-in-code.md#live-test).
 
 Owner: MetaTables API. The Analyst and the Admin use what the API exposes.
+
+Amended by [ADR 0041](0041-a-project-declares-its-concepts-in-code.md): concepts named in a
+project's code come from the code, and are sent with the model import, never with `replace`.
 
 Supersedes [ADR 0018](0018-table-search.md) (table search). Related: [ADR 0007](0007-database-enforced-table-access.md),
 [ADR 0020](../agent/0020-analyst-reads-as-its-requester.md),
@@ -289,7 +293,7 @@ column names, not a ranker.
 
 ## Open points
 
-- Nothing has been run against a live Auto Ontology.
+- The gateway has not been run against a live Auto Ontology.
 - [auto-ontology issue 1228](https://github.com/NVIDIA/auto-ontology/issues/1228) asks
   for SQL without execution. With it, Auto Ontology needs no `data_viewer` grant at all.
   This decision does not depend on it.

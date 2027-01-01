@@ -94,6 +94,7 @@ def test_client_skills_copy_from_installed_bundle_outside_checkout(tmp_path, mon
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
     expected = {
+        "metatables-concept-names",
         "metatables-hosted-requests",
         "metatables-local-development",
         "metatables-meta-tables",
