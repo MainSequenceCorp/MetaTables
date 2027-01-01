@@ -1,7 +1,8 @@
 """The concepts a project names in code reach Auto Ontology (ADR 0041).
 
 ``AutoOntology`` stands in for the real one. It keeps what it is sent and refuses what the
-real one refused in the ADR's live test.
+real one refused in the ADR's live tests. Like the real one it gives everything an id of its
+own, and finds it again by every id it was ever sent.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ class AutoOntology:
     def __init__(self):
         self.databases, self.schemas, self.tables, self.columns = {}, {}, {}, {}
         self.terms, self.attributes, self.tags, self.zones, self.examples = {}, {}, {}, {}, {}
+        self.imported: dict[str, str] = {}  # an id it was sent -> its own
         self.links: set[tuple[str, str]] = set()
         self.foreign_keys: set[tuple[str, str]] = set()
         self.calls: list[tuple[str, str]] = []
@@ -167,55 +169,76 @@ class AutoOntology:
         assert request.url.params["replace"] == "false"
         assert request.headers["content-type"] == "application/x-yaml"
         data, semantic = body["data_layer"], body["semantic_layer"]
-        conflicts, databases, schemas, tables, columns = [], {}, {}, {}, {}
+        conflicts, sent = [], {kind: {} for kind in ("db", "schema", "table", "column")}
+        stores = {"db": self.databases, "schema": self.schemas, "table": self.tables, "column": self.columns}
+
+        def own(identity):
+            return self.imported.get(identity, identity)
 
         def check(kind, stored, identity, key, path):
-            if identity not in stored and key in {value: i for i, value in stored.items()}:
+            if own(identity) not in stored and key in stored.values():
                 conflicts.append({"kind": "natural_name_conflict", "entity_type": kind, "path": path})
 
         for db in data["databases"]:
             for schema in db["schemas"]:
-                databases[db["id"]] = schema["database_name"]
+                sent["db"][db["id"]] = lambda name=schema["database_name"]: name
                 check("catalog_database", self.databases, db["id"], schema["database_name"], [db["id"]])
-                schemas[schema["id"]] = (db["id"], schema["name"])
-                check("catalog_schema", self.schemas, schema["id"], schemas[schema["id"]], [schema["name"]])
+                sent["schema"][schema["id"]] = lambda db=db, schema=schema: (own(db["id"]), schema["name"])
+                check("catalog_schema", self.schemas, schema["id"], (own(db["id"]), schema["name"]),
+                      [schema["name"]])
                 for table in schema["tables"]:
-                    tables[table["id"]] = dict(schema=schema["id"], name=table["name"],
-                                               description=table["description"])
+                    sent["table"][table["id"]] = lambda schema=schema, table=table: dict(
+                        schema=own(schema["id"]), name=table["name"], description=table["description"])
                     check("catalog_table", {i: (t["schema"], t["name"]) for i, t in self.tables.items()},
-                          table["id"], (schema["id"], table["name"]), [table["name"]])
+                          table["id"], (own(schema["id"]), table["name"]), [table["name"]])
                     for column in table["columns"]:
-                        columns[column["id"]] = dict(table=table["id"], name=column["name"],
-                                                     description=column["description"])
+                        sent["column"][column["id"]] = lambda table=table, column=column: dict(
+                            table=own(table["id"]), name=column["name"], description=column["description"])
                         check("catalog_column", {i: (c["table"], c["name"]) for i, c in self.columns.items()},
-                              column["id"], (table["id"], column["name"]), [table["name"], column["name"]])
+                              column["id"], (own(table["id"]), column["name"]), [table["name"], column["name"]])
+        shared = []
         for term in semantic["terms"]:
             check("term", {i: t["name"] for i, t in self.terms.items()}, term["id"], term["name"],
                   [term["name"]])
             for a in term["columns_attributes"]:
                 stored = {i: (s["term"], s["name"], s["column"]) for i, s in self.attributes.items()}
-                check("column_attribute", stored, a["id"], (term["id"], a["name"], a["column_id"]),
+                check("column_attribute", stored, a["id"], (own(term["id"]), a["name"], own(a["column_id"])),
                       [term["name"], a["name"]])
+                if own(a["id"]) in self.attributes and (
+                        self.attributes[own(a["id"])]["column"] != own(a["column_id"])):
+                    shared.append(a["name"])
         if conflicts:
             return self.refuse(409, {"message": "conflicts", "conflicts": conflicts})
+        if shared:
+            return self.refuse(422, f"A column attribute belongs to exactly one column: {shared}")
         for key in data["foreign_keys"]:
-            if not {key["source_column_id"], key["target_column_id"]} <= set(columns):
+            if not {key["source_column_id"], key["target_column_id"]} <= set(sent["column"]):
                 return self.refuse(422, "foreign key to a column that is not in the document")
-            self.foreign_keys.add((key["source_column_id"], key["target_column_id"]))
-        for stored, sent in ((self.databases, databases), (self.schemas, schemas), (self.tables, tables),
-                             (self.columns, columns)):
-            for identity, value in sent.items():
-                stored.setdefault(identity, value)
+
+        def create(kind, stored, identity, value):
+            if own(identity) not in stored:
+                self.imported[identity] = self.new(kind)
+                stored[self.imported[identity]] = value
+            return own(identity)
+
+        for kind, stored in stores.items():
+            for identity, value in sent[kind].items():
+                create(kind, stored, identity, value())
+        self.foreign_keys |= {(own(key["source_column_id"]), own(key["target_column_id"]))
+                              for key in data["foreign_keys"]}
         for term in semantic["terms"]:
-            stored = self.terms.setdefault(term["id"], dict(
+            create("term", self.terms, term["id"], dict(
                 name=term["name"], description=term["description"], tables=set(), tags=set()))
-            stored["tables"] = (stored["tables"] - set(tables)) | set(term["represents"])
+            self.terms[own(term["id"])]["tables"] -= {own(table) for table in sent["table"]}
+        for term in semantic["terms"]:
+            self.terms[own(term["id"])]["tables"] |= {own(table) for table in term["represents"]}
             for a in term["columns_attributes"]:
-                self.attributes.setdefault(a["id"], dict(
-                    term=term["id"], name=a["name"], description=a["description"], column=a["column_id"]))
+                create("attribute", self.attributes, a["id"], dict(
+                    term=own(term["id"]), name=a["name"], description=a["description"],
+                    column=own(a["column_id"])))
         for link in semantic["semantic_fks"]:
-            if link["column_attribute_id"] in self.attributes:
-                self.links.add((link["column_id"], link["column_attribute_id"]))
+            if own(link["column_attribute_id"]) in self.attributes:
+                self.links.add((own(link["column_id"]), own(link["column_attribute_id"])))
         return {"success": True, "summary": {"created": {}}}
 
     def get_tags(self, _rest, _body, _request):
@@ -490,6 +513,59 @@ def test_a_table_moves_between_concepts_and_out_of_them(world):
     world.deploy()
     assert world.ontology.names() == [PRICE, "Stock"]
     assert world.ontology.concept(PRICE).tables == ["bars_iex", "bars_sip"]
+
+
+def test_a_renamed_table_stays_in_its_concept(world):
+    world.deploy()
+    before = world.ontology.concept(PRICE).id
+    tables = project()
+    tables["bars_sip"]["columns"] = [*tables["bars_sip"]["columns"], ("volume", "Volume", "Traded shares.")]
+    world.deploy(tables)  # this attribute is added to a concept Auto Ontology has
+
+    with Session(world.engine) as session:  # a revision renamed the table: its MetaTable stays
+        session.scalar(select(MetaTable).where(MetaTable.physical_table_name == "bars_sip")
+                       ).physical_table_name = "bars_all"
+        session.commit()
+    tables["bars_all"] = tables.pop("bars_sip")
+    world.deploy(tables)
+
+    price = world.ontology.concept(PRICE)
+    assert price.id == before and "bars_all" in price.tables
+    assert [name for table, _c, name, _d in price.attributes if table == "bars_all"] == ["Close", "Volume"]
+
+
+def test_a_name_that_was_given_up_can_be_used_again(world):
+    def deploy(sip, iex):
+        world.deploy(project(bars_sip=dict(concept=sip), bars_iex=dict(concept=iex)))
+        return {name: world.ontology.concept(name).tables for name in {sip, iex}}
+
+    world.deploy()
+    assert deploy("Daily Price", "Daily Price") == {"Daily Price": ["bars_iex", "bars_sip"]}
+    renamed = world.ontology.concept("Daily Price").id
+
+    # The old name is now another concept's, for one of the same tables.
+    assert deploy("Daily Price", PRICE) == {"Daily Price": ["bars_sip"], PRICE: ["bars_iex"]}
+    assert world.ontology.concept("Daily Price").id == renamed
+    raw = world.ontology.concept(PRICE).id
+
+    # A concept that was left without tables keeps its name, and is used again with it.
+    assert deploy("Daily Price", "Daily Price") == {"Daily Price": ["bars_iex", "bars_sip"]}
+    assert deploy(PRICE, "Daily Price") == {"Daily Price": ["bars_iex"], PRICE: ["bars_sip"]}
+    assert world.ontology.concept(PRICE).id == raw
+
+
+def test_two_concepts_that_swap_their_names_need_another_name_first(world, caplog):
+    def deploy(sip, iex):
+        world.deploy(project(bars_sip=dict(concept=sip), bars_iex=dict(concept=iex)))
+        return {name: world.ontology.concept(name).tables for name in world.ontology.names() if name != "Stock"}
+
+    apart = deploy("Adjusted", "Raw")
+    assert deploy("Raw", "Adjusted") == deploy("Raw", "Adjusted") == apart
+    assert "'Raw' of alpaca was refused" in caplog.text and "'Adjusted' of alpaca was refused" in caplog.text
+
+    deploy("Raw", "Exchange")
+    assert deploy("Raw", "Exchange") == {"Raw": ["bars_sip"], "Exchange": ["bars_iex"]}
+    assert deploy("Raw", "Adjusted") == {"Raw": ["bars_sip"], "Adjusted": ["bars_iex"]}
 
 
 def test_a_concept_someone_imports_later_is_left_alone(world):

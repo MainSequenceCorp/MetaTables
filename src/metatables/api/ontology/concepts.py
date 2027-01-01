@@ -12,7 +12,7 @@ import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from sqlalchemy import null, select, update
 from sqlalchemy.orm import Session
@@ -48,7 +48,8 @@ Name = tuple[str, str]  # a table's schema and name
 
 
 def _id(*parts: Any) -> str:
-    """The same id for the same thing, so an import that is repeated finds what it created."""
+    """The same id for the same thing. Auto Ontology finds what it has by every id it was ever
+    sent, also after a rename, so an id is never used for something else."""
     return str(uuid5(_IDS, "\x1f".join(str(part) for part in parts)))
 
 
@@ -158,6 +159,11 @@ def save_sent(session: Session, project: Project, sent: dict[UUID, dict[str, Any
     session.commit()
 
 
+def _before(table: Table) -> list[str]:
+    """The concepts MetaTables put the table in: the last one, then those before it."""
+    return [*([table.sent["concept"]] if table.sent.get("concept") else []), *table.sent.get("former", ())]
+
+
 @dataclass
 class _Known:
     """What Auto Ontology already has of the tables a project sends or points at."""
@@ -170,6 +176,11 @@ class _Known:
     concepts: dict[str, Concept] = field(default_factory=dict)
     names: dict[str, str] = field(default_factory=dict)  # every concept's id -> name
     attributes: dict[str, list[Attribute]] = field(default_factory=dict)
+
+    def left(self, project: Project, name: str) -> set[str]:
+        """Concepts of that name that this project's tables were in, and that have no table now."""
+        return {concept_id for table in project.tables for concept_id in _before(table)
+                if (found := self.concepts.get(concept_id)) and found.name == name and not found.tables}
 
     def placed(self, table: Table) -> bool:
         """Auto Ontology still has the concept MetaTables sent for the table before."""
@@ -199,7 +210,7 @@ def _read(client: OntologyClient, project: Project) -> _Known:
     known.names = client.concept_names()
     # The concepts sent before are read first. The others are read only while a table is
     # in more concepts than those.
-    before = list(dict.fromkeys(str(t.sent["concept"]) for t in project.tables if t.sent.get("concept")))
+    before = list(dict.fromkeys(concept_id for table in project.tables for concept_id in _before(table)))
     for concept_id in [*before, *(c for c in sorted(known.names) if c not in before)]:
         if concept_id not in before and all(
                 table.concepts is not None and len(known.of_table(table.node_id)) >= table.concepts
@@ -225,7 +236,7 @@ def _entries(project: Project, known: _Known, named: dict[str, list[Table]]) -> 
 
     def candidates(name):
         tables = named[name]
-        sent = {table.sent.get("concept") for table in tables}
+        sent = {table.sent.get("concept") for table in tables} | known.left(project, name)
         nodes = {known.tables[table.key].node_id for table in tables if table.key in known.tables}
         first = {known.tables[table.key].node_id for table in tables
                  if table.key in known.tables and not known.placed(table)}
@@ -274,7 +285,7 @@ def _build(project: Project, known: _Known, named: dict[str, list[Table]],
 
     concept_of = {table.key: name for name, tables in named.items() for table in tables}
     ids = {name: entries[name].concept_id if name in entries
-           else _id(project.provider, "concept", name, tables[0].uid) for name, tables in named.items()}
+           else str(uuid4()) for name in named}
     others: dict[str, ModelConcept] = {}  # concepts that are not this project's, sent unchanged
     pointed: dict[Name, ModelTable] = {}  # other projects' tables
 
@@ -285,7 +296,7 @@ def _build(project: Project, known: _Known, named: dict[str, list[Table]],
         for attribute in known.attributes.get(concept, ()):
             if attribute.column_id == node:
                 return attribute.attribute_id
-        return _id(concept, "attribute", own[key].uid, column)
+        return _id(concept, "attribute", node)
 
     def link(table: Table, target: Name, target_column: str) -> str | None:
         """The other concept's attribute a foreign key column links to."""
@@ -467,6 +478,7 @@ def _tags(client: OntologyClient, project: Project, kept: dict[str, list[Table]]
             client.remove_tag(concept.tags[label], concept.concept_id)
         for table in tables:
             state = sent[table.uid]
+            _keep(state, "former", [c for c in _before(table) if c != concept.concept_id and c in known.concepts])
             state["concept"] = concept.concept_id
             _keep(state, "tags", sorted((added | new) & set(table.labels)))
         for label in sorted(new):

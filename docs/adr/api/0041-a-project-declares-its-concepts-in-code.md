@@ -3,10 +3,9 @@
 Status: Accepted (2027-01-01).
 
 Implementation status: implemented on development, except concept owners. See
-[Implementation](#implementation). The design was tested on 2027-01-01 against a local Auto
-Ontology at commit `5f426c3a`, with a throwaway script in place of the connector; the results are
-under [Live test](#live-test). The connector itself has run only against a stand-in, not yet
-against a live Auto Ontology.
+[Implementation](#implementation). Tested on 2027-01-01 against a local Auto Ontology at commit
+`5f426c3a`, first the design with a throwaway script, then the finished code on PostgreSQL. The
+results are under [Live test](#live-test).
 
 Owner: MetaTables. The Python client has two new optional attributes and no longer requires the
 identifier, the catalog stores the new attributes with the table, and the API's connector
@@ -231,6 +230,9 @@ Rules for sending:
   without tables no longer appears in its list or its search.
 - **A refused concept does not stop the others.** Auto Ontology refuses an import as a whole,
   so the connector leaves out the concept it names and sends the rest again.
+- **An id is never used for two things.** Auto Ontology finds what it has by every id it was ever
+  sent, also after a rename. So an attribute's id comes from its concept and column, and a new
+  concept gets a new id.
 - **`replace=true` is never used.** It is the import's default, and it deletes every concept
   and metric in the database that the request does not mention. A test must fail if the
   client can send it.
@@ -247,7 +249,8 @@ overwrites the edit.** To change a concept, change the code.
 
 An example query removed from the code is removed from Auto Ontology. Concepts, tags and
 examples that people made there themselves are not touched. To tell them apart, the catalog keeps
-what MetaTables sent for each table: the concept's id, and the tags, zones and examples it added.
+what MetaTables sent for each table: the ids of its concept and of the ones it was in before, and
+the tags, zones and examples it added.
 
 ### 9. What is not sent
 
@@ -306,6 +309,8 @@ stays in MetaTables, and only `ontology/client.py` knows Auto Ontology's routes.
 - **Only PostgreSQL and TimescaleDB** are sent.
 - **A rename that needs a name another concept is giving up in the same deployment** is refused
   that time and done by the next deployment. Until then the table stays in the concept it has.
+- **Two concepts that swap their names in one deployment** are both refused, every time. Each keeps
+  its tables and its old name. Give one of them another name in a deployment of its own first.
 
 **Owners are not built.** Auto Ontology lists people and groups only by display name, and an owner
 can edit the concept. Two people can have the same name, so matching by it could give the wrong
@@ -340,6 +345,8 @@ engines.
 
 ## Live test
 
+### The design, with a throwaway script
+
 Run with two price tables that share a concept name, a stock table with its own, and a table of
 sync runs without one. A local model, `qwen3.8:27b`, did the AI step and answered the questions.
 
@@ -358,16 +365,40 @@ sync runs without one. A local model, `qwen3.8:27b`, did the AI step and answere
 | An API token of an `admin` account | Can import, and create tags, zones and example queries. |
 
 Most of this was sent straight to Auto Ontology's backend; only the last row went through its web
-service, which MetaTables uses. Not tested: concept owners, other models, large databases, and
-the real connector, which did not exist yet.
+service, which MetaTables uses.
+
+### The finished code
+
+Real migrations of a small ERP project and a second project, on PostgreSQL 17. The API sent the
+concepts through Auto Ontology's web service with an API token.
+
+| Tested | Result |
+| --- | --- |
+| A first deployment | It took 0.2 seconds. Its concepts were there 12 to 15 seconds after it started, 10 of them the intended wait. |
+| Auto Ontology reads the database later, and a second deployment | No second table, and nothing changed. |
+| Edits by hand | Overwritten. A tag and an example query added by hand stayed. |
+| Changes in the code: a new concept name, a table moved to another concept, a label, a column, an example query | All arrived. Renamed concepts kept their id. |
+| A wrong example query, and a name the other project uses | Refused alone, with a warning that names the table. |
+| Auto Ontology down during a deployment | The deployment took 0.1 seconds. The concepts arrived with the next try. |
+| An account without the role `admin` | Refused. The log says which role it needs. |
+| The AI step had drafted five concepts | The four tables with a concept name are in the project's three concepts. The fifth draft stayed. The AI step ran again and changed none of them. |
+| A table renamed by mistake | The command stops and writes nothing. |
+| A table renamed in a revision | **Failed at first:** Auto Ontology refused all the project's concepts. Fixed: the concept keeps its id and gets the renamed table. |
+| A concept renamed, and its old name used again for another one | **Would have failed** for the same reason, an id used twice. Fixed. |
+| A renamed column and a dropped table | Work. The dropped table's concept leaves the list. |
+
+Not tested: concept owners, large databases, TimescaleDB, and the system migration on MySQL and
+SQL Server.
 
 ## Open points
 
 - **Owners**, for the reason under [Implementation](#implementation).
 - **What stays behind in Auto Ontology.** A concept without tables keeps its name, so another
   project cannot use it, and other concepts can still show it as linked. When a table moves to
-  another concept, the old one keeps that table's attributes. No route removes either.
-- **Dropped tables** were not tested.
+  another concept, the old one keeps that table's attributes. When a table or column is renamed,
+  the concept also keeps the old attributes. No route removes any of these.
+- **A renamed or dropped table stays in its concept under its old name** until Auto Ontology reads
+  the database again, by default once in 24 hours.
 - **A project's copies of library tables**, such as `PortfolioEventLedgerTS.main` in Alpaca
   and Binance. If both inherited a concept name from the library, the second project would be
   refused.
