@@ -15,6 +15,7 @@ from metatables.api.backend.backends.access import (
 )
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
+from metatables.api.request_timing import catalog_lock_wait
 
 logger = logging.getLogger(__name__)
 
@@ -164,9 +165,10 @@ class MySQLAccess(HostedAccess):
         # GRANT commits implicitly. Publish the catalog intent first, and keep
         # caller admission closed until the independently committed ACL matches.
         with Session(engine) as session:
-            state = session.scalar(
-                select(SQLSecurityState).where(SQLSecurityState.id == 1).with_for_update()
-            )
+            with catalog_lock_wait(exclusive=session):
+                state = session.scalar(
+                    select(SQLSecurityState).where(SQLSecurityState.id == 1).with_for_update()
+                )
             if state is None or not state.ready:
                 raise SQLExecutionError(code="sql_security_not_initialized")
             if state.pending:

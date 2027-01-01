@@ -16,6 +16,10 @@ nobody reads them.
 - ``db_ms``: running statements and fetching their rows.
 - ``db_statements``: the statements sent, each at least one round trip, so a high
   ``db_ms`` with many statements points at latency to the database (issue 106).
+- ``catalog_lock_wait_ms``: waiting for the catalog lock, shared or exclusive, of a
+  request that asked for it (issue 207). ``db_ms`` and the phase around it count it too.
+- ``catalog_lock_hold_ms``: how long a request kept the exclusive catalog lock, which
+  every other request that needs the lock waits for. It overlaps every other field.
 - ``<phase>_ms``: the steps a route names with ``phase()`` (issue 106): caller
   ``admission``, ``resolution`` of the DataSource and the caller's database
   identity, ``execution`` of the caller's SQL and ``serialization`` of the
@@ -29,6 +33,7 @@ import functools
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from types import SimpleNamespace
 
 _clock = time.perf_counter
 
@@ -37,7 +42,7 @@ class RequestTimings:
     """Seconds one request spent waiting, in the database and in each named phase."""
 
     __slots__ = ("arrived", "thread_wait", "connection_wait", "database", "statement_started",
-                 "statements", "phases", "open_phases")
+                 "statements", "catalog_lock_wait", "catalog_lock_hold", "phases", "open_phases")
 
     def __init__(self):
         self.arrived = _clock()
@@ -46,6 +51,8 @@ class RequestTimings:
         self.database = 0.0
         self.statement_started = None
         self.statements = 0
+        self.catalog_lock_wait = None  # set once the request asks for the catalog lock
+        self.catalog_lock_hold = None  # set once a transaction that held it exclusively ends
         self.phases = {}
         self.open_phases = []  # [name, running since] of each phase entered, innermost last
 
@@ -55,15 +62,24 @@ class RequestTimings:
         self.connection_wait += other.connection_wait
         self.database += other.database
         self.statements += other.statements
+        for field in ("catalog_lock_wait", "catalog_lock_hold"):
+            if (seconds := getattr(other, field)) is not None:
+                self.add(field, seconds)
         for name, seconds in other.phases.items():
             self.phases[name] = self.phases.get(name, 0.0) + seconds
 
+    def add(self, field, seconds):
+        setattr(self, field, (getattr(self, field) or 0.0) + seconds)
+
     def log_fields(self):
+        locks = {"catalog_lock_wait_ms": self.catalog_lock_wait,
+                 "catalog_lock_hold_ms": self.catalog_lock_hold}
         return {
             "thread_wait_ms": milliseconds(self.thread_wait or 0.0),
             "connection_wait_ms": milliseconds(self.connection_wait),
             "db_ms": milliseconds(self.database),
             "db_statements": self.statements,
+            **{name: milliseconds(seconds) for name, seconds in locks.items() if seconds is not None},
             **{f"{name}_ms": milliseconds(seconds) for name, seconds in self.phases.items()},
         }
 
@@ -152,6 +168,43 @@ database_time = _measured("database")
 database_statement = _measured("database", counted=True)
 
 
+# Where a session keeps the request and the time at which it took the exclusive lock.
+_LOCK_HELD = "catalog_lock_held"
+
+
+@contextmanager
+def catalog_lock_wait(*, exclusive=None):
+    """Count the code inside, the statement that takes the catalog lock, as lock wait.
+
+    That is the client's view, a round trip included. A server that timed the wait
+    itself gives it as ``server_seconds`` of the yielded object, which then counts
+    instead. An attempt that fails, such as at the lock timeout, counts whole.
+    ``exclusive`` is the session that takes the exclusive lock: its hold counts from
+    here until that session's transaction ends.
+    """
+    timings = _current.get()
+    wait = SimpleNamespace(server_seconds=None)
+    if timings is None:
+        yield wait
+        return
+    started = _clock()
+    try:
+        yield wait
+    finally:
+        seconds = wait.server_seconds
+        timings.add("catalog_lock_wait",
+                    _clock() - started if seconds is None else max(float(seconds), 0.0))
+    if exclusive is not None:
+        # A transaction that takes the lock again has held it since the first time.
+        exclusive.info.setdefault(_LOCK_HELD, (timings, _clock()))
+
+
+def _transaction_ended(session, transaction):
+    if transaction.parent is None and (held := session.info.pop(_LOCK_HELD, None)) is not None:
+        timings, since = held
+        timings.add("catalog_lock_hold", _clock() - since)
+
+
 def log_fields(scope):
     """MetaTables' fields in this request's completion log, created when absent.
 
@@ -195,14 +248,18 @@ def install(app):
 
 
 def time_statements():
-    """Count every SQLAlchemy statement, on any engine, toward the current request."""
+    """Count every SQLAlchemy statement, on any engine, toward the current request, and
+    how long its transactions hold the exclusive catalog lock."""
     from sqlalchemy import event
     from sqlalchemy.engine import Engine
+    from sqlalchemy.orm import Session
 
     if not event.contains(Engine, "before_cursor_execute", _statement_started):
         event.listen(Engine, "before_cursor_execute", _statement_started)
         event.listen(Engine, "after_cursor_execute", _statement_finished)
         event.listen(Engine, "handle_error", _statement_failed)
+        # First: another listener publishes grants once the lock is released.
+        event.listen(Session, "after_transaction_end", _transaction_ended, insert=True)
 
 
 # A thread runs one statement at a time, and a request's steps run one after another.

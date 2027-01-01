@@ -131,6 +131,41 @@ def test_unchanged_finalization_has_no_catalog_writes_and_keeps_projection_uids(
     assert projection_uids(finalized.engine) == before
 
 
+def test_finalization_logs_its_catalog_lock_wait_and_hold(finalized, monkeypatch):
+    """The hold covers the physical inspection, which runs under the lock (MetaTables #207)."""
+    from metatables.api import request_timing
+    from metatables.api.backend.backends.registry import engine_descriptor
+
+    now, logged, write = [0.0], {}, request_timing.log_fields
+    monkeypatch.setattr(request_timing, "_clock", lambda: now[0])
+
+    def log_fields(scope):
+        logged[scope["path"]] = fields = write(scope)
+        return fields
+
+    monkeypatch.setattr(request_timing, "log_fields", log_fields)
+    # SQLite takes its lock as a transaction begins and reports none: a hosted engine stands in.
+    catalog = engine_descriptor("sqlite").catalog
+    take = catalog.lock
+
+    def lock(session):
+        with request_timing.catalog_lock_wait(exclusive=session):
+            take(session)
+            now[0] += 3
+
+    monkeypatch.setattr(catalog, "lock", lock)
+    introspect = app.dependency_overrides[managed_finalize.physical_finalization_introspector]()
+
+    def slow(**command):
+        now[0] += 5
+        return introspect(**command)
+
+    app.dependency_overrides[managed_finalize.physical_finalization_introspector] = lambda: slow
+    assert finalized.finalize().status_code == 200
+    fields = logged["/meta-tables/finalize-managed/"]
+    assert fields["catalog_lock_wait_ms"] == 3000 and fields["catalog_lock_hold_ms"] == 5000
+
+
 @pytest.mark.parametrize("damage", ["column_scalar", "column_fragment", "missing_column",
                                     "index_scalar", "index_fragment", "missing_index",
                                     "fk_scalar", "fk_fragment", "missing_fk", "extra_column"])

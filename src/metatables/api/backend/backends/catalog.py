@@ -10,12 +10,19 @@ from sqlalchemy.engine import URL
 
 from metatables.api.backend.backends import catalog_ddl  # register reserved-schema renderers
 from metatables.api.backend.backends.contracts import CatalogConfigurationError
+from metatables.api.request_timing import catalog_lock_wait
 
 logger = logging.getLogger(__name__)
 
 # The lock's connection is otherwise idle for the whole bootstrap; a tunnel or NAT
 # drops idle TCP connections, and with the connection the server drops the lock.
 BOOTSTRAP_LOCK_HEARTBEAT_SECONDS = 30
+
+
+# The seconds since the server received the batch this ends (MetaTables #207). In a batch
+# that takes the catalog lock that is the wait for it, without the round trip:
+# statement_timestamp() is the same for every statement of one message.
+POSTGRESQL_BATCH_SECONDS = "EXTRACT(EPOCH FROM clock_timestamp() - statement_timestamp())"
 
 
 class BootstrapLockLost(RuntimeError):
@@ -120,12 +127,18 @@ class PostgreSQLCatalog:
         session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": str(milliseconds)})
 
     def lock(self, session):
-        self._lock_timeout(session)
-        session.execute(text("SELECT id FROM metatables.sql_security_state WHERE id=1 FOR UPDATE")).all()
+        self._take_lock(session, "FOR UPDATE", exclusive=session)
 
     def lock_shared(self, session, *, write=False):
+        self._take_lock(session, "FOR SHARE")
+
+    def _take_lock(self, session, mode, *, exclusive=None):
         self._lock_timeout(session)
-        session.execute(text("SELECT id FROM metatables.sql_security_state WHERE id=1 FOR SHARE")).all()
+        with catalog_lock_wait(exclusive=exclusive) as wait:
+            wait.server_seconds = session.execute(text(
+                f"SELECT id FROM metatables.sql_security_state WHERE id=1 {mode}; "
+                f"SELECT {POSTGRESQL_BATCH_SECONDS}"
+            )).scalar()
 
     def initialize_namespace(self, connection):
         if connection.exec_driver_sql("SELECT to_regclass('public.metatables_catalog_version')").scalar():

@@ -5,6 +5,7 @@ import logging
 import sqlite3
 import threading
 import time
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -180,6 +181,175 @@ def test_database_time_adds_up_across_statements(tmp_path):
     assert 0.15 <= failed < 1
     assert timings.database >= failed + 0.05 and timings.statement_started is None
     assert timings.log_fields()["db_ms"] == round(timings.database * 1000, 3)
+
+
+@pytest.fixture
+def advance(monkeypatch):
+    """A clock that moves only when the test moves it."""
+    now = [0.0]
+    monkeypatch.setattr(request_timing, "_clock", lambda: now[0])
+
+    def advance(seconds):
+        now[0] += seconds
+
+    return advance
+
+
+class CatalogSession(sa.orm.Session):
+    """A catalog session whose lock statements take ``seconds`` and answer ``waited``."""
+
+    def answers(self, advance, seconds, *, waited=None, error=None):
+        self.advance, self.seconds, self.waited, self.error = advance, seconds, waited, error
+        self.sent = []
+        return self
+
+    def execute(self, statement, parameters=None):
+        sql = str(statement)
+        if "sql_security_state" not in sql:
+            return None  # the lock timeout
+        self.sent.append(sql)
+        self.advance(self.seconds)
+        if self.error is not None:
+            raise self.error
+        row = SimpleNamespace(ready=True, pending=False, user_uid=None, lock_seconds=self.waited)
+        return SimpleNamespace(all=lambda: [(1,)], scalar=lambda: self.waited, first=lambda: row)
+
+
+@pytest.fixture
+def catalog(tmp_path):
+    request_timing.time_statements()
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'lock.sqlite'}")
+    with CatalogSession(engine) as session:
+        yield session
+    engine.dispose()
+
+
+def lock_fields(timings):
+    return {name: value for name, value in timings.log_fields().items() if name.startswith("catalog_lock")}
+
+
+def test_an_admission_held_up_by_the_catalog_lock_differs_from_a_slow_one(catalog, advance):
+    """Both take 3.2 seconds; only the server can tell the wait for the lock (#207)."""
+    from metatables.api.backend.backends.postgresql_access import PostgreSQLAccess
+
+    access, logged = PostgreSQLAccess(SimpleNamespace(source=None)), []
+    for waited in (Decimal("3.0"), Decimal("0.0")):
+        catalog.answers(advance, 3.2, waited=waited)
+        with request_timing.recording() as timings, request_timing.phase("resolution"):
+            access.guard_shared(catalog, SimpleNamespace(user_uid=uuid4()), write=False)
+        assert len(catalog.sent) == 1  # no statement of its own
+        logged.append(timings.log_fields())
+    blocked, slow = logged
+    assert blocked["resolution_ms"] == slow["resolution_ms"] == 3200
+    assert (blocked["catalog_lock_wait_ms"], slow["catalog_lock_wait_ms"]) == (3000, 0)
+    assert "catalog_lock_hold_ms" not in blocked  # a shared lock holds no one else off
+
+
+@pytest.mark.parametrize(("engine", "expected"), [
+    ("postgresql", 3000), ("timescale_db", 3000),  # the server's own measure
+    ("mysql", 3200), ("mssql", 3200),  # the client's, round trip included
+])
+def test_every_hosted_engine_reports_its_lock_wait_and_exclusive_hold(catalog, advance, engine, expected):
+    from metatables.api.backend.backends.registry import engine_descriptor
+
+    locks = engine_descriptor(engine).catalog
+    catalog.answers(advance, 3.2, waited=Decimal("3.0"))
+    with request_timing.recording() as shared, catalog.begin():
+        locks.lock_shared(catalog)
+        advance(5)
+    assert lock_fields(shared) == {"catalog_lock_wait_ms": expected}
+    with request_timing.recording() as exclusive, catalog.begin():
+        locks.lock(catalog)
+        advance(5)
+    assert lock_fields(exclusive) == {"catalog_lock_wait_ms": expected, "catalog_lock_hold_ms": 5000}
+    assert len(catalog.sent) == 2
+
+
+@pytest.mark.parametrize("end", ["commit", "rollback", "close"])
+def test_the_lock_is_held_from_its_first_taking_until_the_transaction_ends(catalog, advance, end):
+    from metatables.api.backend.backends.catalog import PostgreSQLCatalog
+
+    catalog.answers(advance, 1, waited=Decimal("0.25"))
+    with request_timing.recording() as timings:
+        catalog.begin()
+        PostgreSQLCatalog().lock(catalog)
+        with catalog.begin_nested():  # a savepoint's end releases nothing taken before it
+            advance(2)
+        assert timings.catalog_lock_hold is None
+        PostgreSQLCatalog().lock(catalog)  # as the permission refresh does before a commit
+        advance(4)
+        getattr(catalog, end)()
+        advance(8)
+    assert lock_fields(timings) == {"catalog_lock_wait_ms": 500, "catalog_lock_hold_ms": 7000}
+
+
+def test_grants_published_after_the_commit_are_not_lock_hold(catalog, advance):
+    """MySQL publishes them once the lock is released, in a transaction that counts its own."""
+    from metatables.api.backend.backends import access  # noqa: F401  registers the publication
+    from metatables.api.backend.backends.catalog import PostgreSQLCatalog
+
+    catalog.answers(advance, 0, waited=0)
+    published = []
+    catalog.info["sql_deferred_access"] = SimpleNamespace(
+        finish_pending=lambda bind: (advance(9), published.append(bind)))
+    with request_timing.recording() as timings, catalog.begin():
+        PostgreSQLCatalog().lock(catalog)
+        advance(2)
+    assert published and timings.log_fields()["catalog_lock_hold_ms"] == 2000
+
+
+def test_mysql_grant_publication_counts_the_lock_it_takes_again(tmp_path, monkeypatch, advance):
+    from metatables.api.backend.backends.hosted_access import MySQLAccess
+    from metatables.api.backend.persistence.models import Base, SQLSecurityState
+
+    request_timing.time_statements()
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'grants.sqlite'}")
+    Base.metadata.create_all(engine)
+    with sa.orm.Session(engine) as session:
+        session.add(SQLSecurityState(id=1, ready=True, pending=True, manifest={}))
+        session.commit()
+    monkeypatch.setattr(MySQLAccess, "apply", lambda self, *args, **kwargs: advance(9))
+    with request_timing.recording() as timings:
+        MySQLAccess(SimpleNamespace(source=None)).finish_pending(engine)
+    engine.dispose()
+    assert lock_fields(timings) == {"catalog_lock_wait_ms": 0, "catalog_lock_hold_ms": 9000}
+
+
+def test_a_lock_attempt_that_fails_counts_as_wait_and_never_as_hold(catalog, advance):
+    """The lock timeout, or the client's cancellation, ends the statement with an error."""
+    from metatables.api.backend.backends.catalog import PostgreSQLCatalog
+    from metatables.api.backend.backends.postgresql_access import PostgreSQLAccess
+
+    refused = sa.exc.OperationalError("lock", {}, Exception("canceling statement due to lock timeout"))
+    for take in (PostgreSQLCatalog().lock,
+                 lambda session: PostgreSQLAccess(SimpleNamespace(source=None)).guard_shared(
+                     session, SimpleNamespace(user_uid=uuid4()), write=False)):
+        catalog.answers(advance, 6, error=refused)
+        with request_timing.recording() as timings:
+            catalog.begin()
+            with pytest.raises(sa.exc.OperationalError):
+                take(catalog)
+            catalog.rollback()
+        assert lock_fields(timings) == {"catalog_lock_wait_ms": 6000}
+
+
+def test_lock_timings_stay_with_their_request(catalog, advance):
+    from metatables.api.backend.backends.catalog import PostgreSQLCatalog
+
+    catalog.answers(advance, 1, waited=Decimal("0.5"))
+    with catalog.begin():  # no request: nothing to count
+        PostgreSQLCatalog().lock(catalog)
+        assert request_timing._LOCK_HELD not in catalog.info
+    with request_timing.recording() as unlocked:
+        advance(1)
+    assert lock_fields(unlocked) == {}
+    # A route call made inside a request, such as an MCP tool's, adds to it.
+    with request_timing.recording() as outer:
+        for _ in range(2):
+            with request_timing.recording(), catalog.begin():
+                PostgreSQLCatalog().lock(catalog)
+                advance(3)
+    assert lock_fields(outer) == {"catalog_lock_wait_ms": 1000, "catalog_lock_hold_ms": 6000}
 
 
 def test_table_session_cursors_count_their_database_calls(monkeypatch):
