@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="920" viewBox="0 0 1280 920" role="img" aria-labelledby="f41-title f41-desc">
 <title id="f41-title">What a table has in MetaTables, and what it becomes in Auto Ontology</title>
-<desc id="f41-desc">On every deployment the migration Job creates the tables and saves what they declare in MetaTables. If Auto Ontology is installed, it gets the concepts named in the code; if not, nothing else happens. For Alpaca daily stock prices, the table description becomes the concept description, and the new concept name attribute its name, Alpaca Daily Stock Price. Column labels become attributes, foreign keys links, table labels tags, the namespace a zone and owner access the owner. The new example queries attribute is sent exactly as the user wrote it. Only these two attributes are new, and both are optional. Tables of a project with the same concept name form one concept, and a table without a name gets none. An edit made by hand is overwritten by the next deployment. Metrics, certification and synonyms are not sent.</desc>
+<desc id="f41-desc">On every deployment the migration Job creates the tables and saves what they declare in MetaTables. If Auto Ontology is installed, it gets the concepts named in the code; if not, nothing else happens. For Alpaca daily stock prices, the table description becomes the concept description, and the new concept name attribute its name, Alpaca Daily Stock Price. Column labels become attributes, foreign keys links, table labels tags, the namespace a zone and owner access the owner. The new example queries attribute is sent exactly as the user wrote it. Only these two attributes are new, and both are optional. Tables of a project with the same concept name form one concept, every table gets a name, and a table without one gets no concept. An edit made by hand is overwritten by the next deployment. Metrics, certification and synonyms are not sent.</desc>
 <style>
 .sans{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -97,7 +97,7 @@
 <line x1="30" y1="768" x2="1250" y2="768" stroke="#cbd5e1"/>
 <text x="30" y="794"><tspan class="step">The code is the source.</tspan><tspan class="note" dx="6">An edit made by hand in Auto Ontology is overwritten by the next deployment.</tspan></text>
 <text x="30" y="818"><tspan class="step">Same concept name in a project, one concept.</tspan><tspan class="note" dx="6">The SIP and IEX price tables are both Alpaca Daily Stock Price.</tspan></text>
-<text x="30" y="842"><tspan class="step">No concept name, no concept.</tspan><tspan class="note" dx="6">Technical tables such as AccountSyncOperation stay out.</tspan></text>
+<text x="30" y="842"><tspan class="step">Every table gets a concept name.</tspan><tspan class="note" dx="6">Also AccountSyncOperation. Without a name, no concept is sent.</tspan></text>
 <text x="30" y="866"><tspan class="step">Not sent for now:</tspan><tspan class="note" dx="6">metrics, certification and synonyms.</tspan></text>
 <text x="30" y="898" class="note">Proposed in ADR 0041. Based on reading the source of both systems; not yet tested on a live Auto Ontology.</text>
 </g></svg>

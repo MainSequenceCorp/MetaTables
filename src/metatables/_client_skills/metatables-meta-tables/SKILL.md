@@ -1,6 +1,6 @@
 ---
 name: metatables-meta-tables
-description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, concept name and which tables get one, example queries, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
+description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, concept name, example queries, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
 ---
 
 # Building and querying MetaTables
@@ -159,7 +159,7 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
 | --- | --- | --- |
 | `__tablename__` | Always | The table's name in the database: `application__concept` |
 | `__metatable_description__` | Always | What one row is, in words people search for |
-| `__metatable_concept_name__` | On every table people ask about | The name people use for what the table holds; see [Concept name](#concept-name) |
+| `__metatable_concept_name__` | Always | The name people use for what the table holds; see [Concept name](#concept-name) |
 | `__metatable_namespace__` | Always | The application or source that owns the table |
 | `__metatable_namespaces__` | Optional | More namespaces the table is also in |
 | `__metatable_labels__` | Always | Two to six labels to find it by |
@@ -253,49 +253,56 @@ Never:
 `__metatable_concept_name__` is the name people use for what the table holds, such as
 `Sales Order`, directly below the description.
 
-**Business tables get one. System tables do not.**
-
-- **A business table** holds something people in the business talk about: a customer, a sales
-  order, a daily price. Write a concept name.
-- **A system table** only helps the application run: a job log, sync runs, audit events,
-  settings. Write no concept name.
-
-To decide, ask: would someone who does not work on the application ask about one of these rows?
+**Every table gets one.** That includes a table that mostly serves the application, such as a job
+log, sync runs, audit events or settings. People ask about those too: "Who changed this order?"
+or "Did last night's job fail?"
 
 ```python
 # The columns are left out here.
 class SalesOrder(PlatformManagedMetaTable, Base):
     __tablename__ = "erp__sales_order"
     __metatable_description__ = "One row per customer order, from quotation to delivery."
-    __metatable_concept_name__ = "Sales Order"  # business table: it gets a concept
+    __metatable_concept_name__ = "Sales Order"
+
+
+class SalesAuditEvent(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp__sales_audit_event"
+    __metatable_description__ = "One row per change to a customer order: who made it, and when."
+    __metatable_concept_name__ = "Sales Order Change"
 
 
 class JobLog(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp__job_log"  # system table: no concept name, no concept
+    __tablename__ = "erp__job_log"
     __metatable_description__ = "One row per run of a background job, with its result."
+    __metatable_concept_name__ = "Job Run"
 ```
 
-**The name is never made up for you.** MetaTables does not create a concept for every table, only
-for those with a concept name:
+**The name is never made up for you.** Where Auto Ontology runs beside the API, each deployment
+creates or updates the concept there from what the table declares. For a table without a name,
+MetaTables sends no concept, and nothing warns about it. Agents that use Auto Ontology then:
 
-- **With a name:** where Auto Ontology runs beside the API, each deployment creates or updates
-  the concept there from what the table declares.
-- **Without one:** MetaTables sends no concept, and nothing warns about it. A business table whose
-  name was forgotten looks the same as a system table. So decide for every table you write, and
-  tell the user which ones you left without a name and why.
+- **are usually not told how to join it**, even when its foreign keys are declared. See
+  [Relationships between concepts](#relationships-between-concepts);
+- **find it less easily**: a search by meaning returns mostly concepts, and only a few tables
+  without one.
 
-Auto Ontology has an AI step of its own, off by default. When it is on, it can still draft a
-concept for a table without one. That does not come from MetaTables.
+Auto Ontology has an AI step of its own, off by default. When it is on, it drafts a concept for a
+table without one, with a name the AI chose.
+
+**The one exception** is a library class that each project turns into its own table. Every project
+would inherit the same name, and only the first would be accepted. Leave it out there, and write
+it on the project's own class.
 
 Rules for the name:
 
 - Write it for people: singular, with spaces and capitals. Not `erp_sales.order`.
 - Tables of one project that hold the same thing get the same name and become one concept.
-  Tables that hold different things need different names.
+  Tables that hold different things need different names: a log of changes to orders is a
+  `Sales Order Change`, not a `Sales Order`.
 - Two projects cannot use the same name: `Acme Order` and `Globex Order`, not `Order`.
 - There is no separate description for it. The table's description is used.
 
-It is a business name, so propose it and let the user decide. The
+The code does not contain the name people use, so propose one and let the user decide. The
 [concept names skill](../metatables-concept-names/SKILL.md#6-write-the-concept-names) has the
 rules with examples, and a check for clients that are too old to have the attribute.
 
@@ -333,8 +340,9 @@ class SalesOrder(PlatformManagedMetaTable, Base):
   order", not "Customer id". With two foreign keys to the same table, such as the customer who
   orders and the one who pays, the descriptions tell them apart.
 - **Both tables need a concept name.** Otherwise Auto Ontology gets the foreign key between the
-  tables, but the concepts are not linked. That includes a table that only connects two others: if
-  people talk about what it holds, give it a name.
+  tables, but the concepts are not linked, and its agent is not told how to join them. That
+  includes a table that only connects two others: `erp__sales_order_product` is an
+  `Ordered Product`.
 - **Point to the table that owns the key.** A foreign key to a column that is itself a foreign key
   does not link the concepts. Neither does one between two tables of the same concept.
 - **Another project's table** must already be in Auto Ontology, with its concept. If it is not, a

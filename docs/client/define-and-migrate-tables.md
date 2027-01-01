@@ -293,16 +293,18 @@ keys, labels and namespace. In a deployment without Auto Ontology they have no f
 
 - Tables of one provider with the same concept name become one concept. Two providers cannot
   use the same name: Auto Ontology refuses the second, and the API logs it.
-- Concepts are not made for every table. Write a name on a **business table**, which holds
-  something people in the business talk about, such as a sales order. Write none on a **system
-  table**, which only helps the application run, such as a job log. It then gets no concept.
-- Nothing warns about a business table without a name.
+- **Give every table a concept name**, also one that mostly serves the application, such as a job
+  log or an audit table, and one that only connects two others. MetaTables never makes a name up:
+  without one it sends no concept, and nothing warns about it. Auto Ontology's agent is then
+  usually not told how to join the table, and finds it less easily.
+- The one exception is a library class that each project turns into its own table. Write the name
+  on the project's own class instead.
 - A foreign key between two tables with a concept name becomes the relationship between the
   concepts: `customer_id` with `ForeignKey("erp__customer.id")` gives "Sales Order" → "Customer".
   Nothing else declares it, and a key column without `ForeignKey` sends none. Say what the
   relationship means in the column's description, such as "Customer who placed the order".
-- Auto Ontology's own AI step is off by default. When it is on, it can still draft a concept for
-  a table without one.
+- Auto Ontology's own AI step is off by default. When it is on, it drafts a concept for a table
+  without one, with a name the AI chose.
 - Write the full SQL of an example query, with the table name. Nothing is filled in.
 - The code is the source. An edit made by hand in Auto Ontology is overwritten by the next
   deployment; concepts, tags and examples people add there themselves stay.
