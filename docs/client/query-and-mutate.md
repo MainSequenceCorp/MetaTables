@@ -186,7 +186,7 @@ whose name contains the text; the CLI's `meta-table column-search` uses it. Meta
 has no search of its own: search by name, description, business term and question is
 served by the API's [`/ontology/` routes](../api/tables-and-migrations.md#search) in a
 deployment that runs Auto Ontology, and the Analyst uses them. Descriptions are sent
-there, so follow the table discovery skill when writing them.
+there, so follow the `metatables-meta-tables` skill when writing them.
 
 `table.patch(labels=[...], description=...)` updates supported metadata. The
 inherited separate add/remove-label and grant-action methods have no public route.

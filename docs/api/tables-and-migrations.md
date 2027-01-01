@@ -62,6 +62,15 @@ After a table's metadata is committed, the API sets the description of the table
 of its columns on Auto Ontology's catalog. A table Auto Ontology has not read yet is
 skipped until its next change.
 
+A table's `concept_name` and `example_queries` come from its model
+([ADR 0041](../adr/api/0041-a-project-declares-its-concepts-in-code.md)). Each time
+`POST /meta-tables/finalize-managed/` finalizes a provider's tables, the API sends that
+provider's concepts to Auto Ontology in the background, also when nothing changed. The request
+never waits for it or fails because of it. An outage is tried again for about 20 minutes; a
+refused concept or example is logged by the API with its tables and the reason. The account
+behind `METATABLES_ONTOLOGY_TOKEN` needs Auto Ontology's `admin` role. Concepts are sent only
+for PostgreSQL and TimescaleDB, which are what Auto Ontology reads here.
+
 ## Import and bounded relation reads
 
 `GET /data-sources/{source_uid}/relations/` lists the visible tables and views in

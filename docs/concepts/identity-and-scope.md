@@ -6,7 +6,8 @@ migrating, or deleting a resource.
 | Identity | Scope and purpose |
 | --- | --- |
 | `MetaTable.uid` | Public catalog UUID, used by HTTP resources and grants. |
-| `identifier` | Optional logical name, unique in the connected catalog when non-empty. |
+| Concept name | Optional name people use for what the table holds. Several tables can share one, so it identifies none. |
+| `identifier` | Older second name, unique in the connected catalog. No longer required: a table without one gets its table name. |
 | Physical binding | DataSource UID + SQL schema + table name identify one physical relation in the catalog. |
 | Update identity | Update hash + output table UID identify a configured producer record. |
 | Contract fingerprint | Optional deterministic utility output; it is not a table UID or an automatic table name. |
@@ -42,7 +43,7 @@ not create a different output table.
 ## Author physical names explicitly
 
 Use `schema_table_name("ledger", "account")` for an application/package-prefixed
-name such as `ledger__account`. Declare identifiers, descriptions, namespaces, and
+name such as `ledger__account`, or write the name itself. Declare descriptions, concept names, namespaces, and
 column metadata alongside the SQLAlchemy model. Authored Alembic-managed physical
 names are stable across contract changes; schema evolution uses revisions.
 

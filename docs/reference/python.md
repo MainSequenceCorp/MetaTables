@@ -9,7 +9,9 @@ Import application APIs from `metatables`. This list is generated from `metatabl
 | `AlembicManagementRequest` | `metatables.models.payloads` | class |
 | `AlembicMetaTableMigration` | `metatables.migrations` | class |
 | `AlembicVersionMetaTable` | `metatables.migrations` | class |
+| `ApiReadinessTimeout` | `metatables.client.endpoint` | class |
 | `ApiResolutionError` | `metatables.client.endpoint` | class |
+| `ApiStartingError` | `metatables.client.endpoint` | class |
 | `BOOL` | `metatables` | constant |
 | `BaseColumnMetaData` | `metatables.models.time_index` | class |
 | `BaseConfiguration` | `metatables.updaters.configuration` | class |

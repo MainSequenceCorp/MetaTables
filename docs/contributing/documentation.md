@@ -54,11 +54,12 @@ belong to their component documentation and project instructions.
 
 | Skill path | Client workflow |
 | --- | --- |
+| `src/metatables/_client_skills/metatables-concept-names/SKILL.md` | How an existing library moves from identifiers to concept names and table names written by hand (ADR 0041). |
 | `src/metatables/_client_skills/metatables-hosted-requests/SKILL.md` | Hosted client calls, automatic wake, caller deadlines, readiness errors and safe recovery. |
 | `src/metatables/_client_skills/metatables-local-development/SKILL.md` | Local-first application development, runtime/DataSource checks, isolated verification and explicit return to the environment. |
-| `src/metatables/_client_skills/metatables-meta-tables/SKILL.md` | SQLAlchemy contracts, external registration, governed queries and client access operations. |
+| `src/metatables/_client_skills/metatables-meta-tables/SKILL.md` | Every attribute of a table model and its rules, including names, descriptions, labels and column metadata (ADR 0018); external registration, governed queries and client access operations. |
 | `src/metatables/_client_skills/metatables-migrations/SKILL.md` | Application-owned Alembic providers, offline revisions, shared migration execution, timing diagnostics and recovery for managed application tables. |
-| `src/metatables/_client_skills/metatables-table-discovery/SKILL.md` | Table search, and the authoritative rules for table descriptions, labels and column metadata (ADR 0018). |
+| `src/metatables/_client_skills/metatables-table-discovery/SKILL.md` | Table search. |
 | `src/metatables/_client_skills/metatables-time-index-table-updates/SKILL.md` | Producers, dependencies, incremental frames and existing-table readers. |
 
 Keep invocation names stable and folder names aligned with their skill names.

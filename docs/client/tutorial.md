@@ -63,10 +63,9 @@ unique `Asset.symbol`, and the time-index mixin creates a unique index over the
 full grain. Their `1d` cadence describes daily observations; it does not promise
 rows on weekends or holidays.
 
-All four have descriptions, documented columns, explicit physical names, and
-logical identifiers under `metatables_market_tutorial`. A logical identifier
-finds a catalog resource; the catalog UID authorizes requests; the physical table
-name identifies database storage. These are distinct values.
+All four have descriptions, documented columns and table names written by hand, which
+start with `metatables_market_tutorial__`. The table name says where the data is and finds
+the table in the catalog; the catalog UID authorizes requests.
 
 The in-memory frames use the same grain as a pandas MultiIndex, with `time_index`
 first and dtype `datetime64[ns, UTC]`. `adjusted_close`, `daily_return`, and `annualized_volatility` are
@@ -280,14 +279,14 @@ python -m metatables.examples.tutorial read --root returns --symbol SPY
 python -m metatables.examples.tutorial read --root volatility --symbol SPY
 ```
 
-The reader resolves the published table by logical identifier and selects one
+The reader finds the published table by its table name and selects one
 symbol. Without `--prepare-data`, it does not construct or execute an updater:
 
 ```python
-from metatables import TimeIndexTableRef
-from metatables.examples.tutorial.tables import RETURN_IDENTIFIER
+from metatables.examples.tutorial.operations import published
+from metatables.examples.tutorial.tables import DailyReturn
 
-reference = TimeIndexTableRef.from_identifier(RETURN_IDENTIFIER)
+reference = published(DailyReturn)
 frame = reference.get_df_between_dates(
     start_date="2026-06-15T00:00:00Z",
     dimension_filters={"symbol": ["SPY"]},
@@ -296,9 +295,9 @@ frame = reference.get_df_between_dates(
 ```
 
 On the complete sample, SPY has 22 return rows ending July 17. The command displays
-the last six. The volatility reader selects `VOLATILITY_IDENTIFIER` and
+the last six. The volatility reader selects `RollingVolatility` and
 `annualized_volatility`, yielding 18 rows for SPY. `read --root average` selects
-`AVERAGE_IDENTIFIER` and `average_close`, yielding 19 rows, and `read --root together`
+`MovingAverage` and `average_close`, yielding 19 rows, and `read --root together`
 prints both. The caller still needs view access even though the reader does not
 know how to produce the data.
 
@@ -321,4 +320,4 @@ runs on explicit demand; see the [testing guide](../contributing/testing.md).
 
 To build your own pipeline, keep the same contract → migration → seed → producer
 → reader workflow. Replace the recorded-data loader with your data source and
-choose your own physical names, identifiers, grain, and configuration.
+choose your own table names, grain, and configuration.

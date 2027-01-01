@@ -4,18 +4,12 @@ from uuid import UUID
 
 from sqlalchemy import MetaData
 
-from metatables import MetaTable, TimeIndexTableRef
+from metatables import MetaTable, TimeIndexMetaTable, TimeIndexTableRef
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 from metatables.compiled_sql.v1 import dialect_insert as insert
 
 from .frames import START
-from .tables import (
-    ASSET_IDENTIFIER,
-    AVERAGE_IDENTIFIER,
-    RETURN_IDENTIFIER,
-    VOLATILITY_IDENTIFIER,
-    Asset,
-)
+from .tables import Asset, DailyReturn, MovingAverage, RollingVolatility
 
 INSTRUMENTS = (
     {
@@ -57,7 +51,7 @@ def seed_operation(resource: MetaTable, *, dialect=None):
 
 
 def seed_assets():
-    resource = MetaTable.get(identifier=ASSET_IDENTIFIER)
+    resource = MetaTable.get(physical_table_name=Asset.__table__.name)
     result = MetaTable.execute_operation(seed_operation(resource))
     rows = result.get("rows", [])
     if len(rows) != 3:
@@ -65,8 +59,14 @@ def seed_assets():
     return rows
 
 
+def published(model) -> TimeIndexTableRef:
+    """The catalog's table of a model, found by its table name."""
+    table = TimeIndexMetaTable.get(physical_table_name=model.__table__.name)
+    return TimeIndexTableRef(output_table=table)
+
+
 def read_returns(symbol: str = "SPY"):
-    return TimeIndexTableRef.from_identifier(RETURN_IDENTIFIER).get_df_between_dates(
+    return published(DailyReturn).get_df_between_dates(
         start_date=START,
         dimension_filters={"symbol": [symbol]},
         columns=["daily_return"],
@@ -74,7 +74,7 @@ def read_returns(symbol: str = "SPY"):
 
 
 def read_volatility(symbol: str = "SPY"):
-    return TimeIndexTableRef.from_identifier(VOLATILITY_IDENTIFIER).get_df_between_dates(
+    return published(RollingVolatility).get_df_between_dates(
         start_date=START,
         dimension_filters={"symbol": [symbol]},
         columns=["annualized_volatility"],
@@ -82,7 +82,7 @@ def read_volatility(symbol: str = "SPY"):
 
 
 def read_average(symbol: str = "SPY"):
-    return TimeIndexTableRef.from_identifier(AVERAGE_IDENTIFIER).get_df_between_dates(
+    return published(MovingAverage).get_df_between_dates(
         start_date=START,
         dimension_filters={"symbol": [symbol]},
         columns=["average_close"],

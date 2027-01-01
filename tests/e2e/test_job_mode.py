@@ -64,7 +64,7 @@ def _built_table(model, name):
     columns = {column.name: mapped_column(column.type, nullable=column.nullable) for column in model.__table__.columns}
     return type(name, (PlatformTimeIndexMetaTable, Base), {
         "__tablename__": model.__tablename__, "__metatable_namespace__": model.__metatable_namespace__,
-        "__metatable_identifier__": model.__metatable_identifier__, "__time_index_name__": "time_index",
+        "__time_index_name__": "time_index",
         "__index_names__": ["time_index", "symbol"], "__cadence__": "1d", **columns})
 
 

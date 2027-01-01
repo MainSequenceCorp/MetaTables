@@ -1,9 +1,9 @@
 ---
 name: metatables-meta-tables
-description: "Author and query application tables through the installed MetaTables Python client. Covers SQLAlchemy contracts, external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
+description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
 ---
 
-# MetaTables client contracts and queries
+# Building and querying MetaTables
 
 ## Client scope
 
@@ -43,35 +43,10 @@ A hosted API's deployment declares and initializes its runtime DataSource; Local
 Settings explicitly initializes or selects the SQLite file. Startup never runs
 Alembic. See [Initialize and upgrade the runtime database](https://mainsequencecorp.github.io/MetaTables/operations/catalog-migrations/).
 
-## Access rule: Teams for people, branches for workloads
-
-This is part of the MetaTables model, not a preference. Apply it whenever you set up,
-repair or explain access:
-
-- **An application's own Jobs, releases and Agents** get their roles from their code
-  repository branch. The branch owns the namespace its migration Job creates (`editor`,
-  for every workload of the branch, recreated ones included); declare other roles with
-  `branch_access` on the migration provider. Nobody grants anything for an application
-  to deploy.
-- **Another repository's workloads** get a role when an owner of the namespace grants
-  their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
-  Environment.
-- **People** get roles themselves or through a Team.
-- **A Team gives a workload User no role, even when it is a member.** Never add a
-  workload User to a Team for a role, and never propose it. A recreated or renamed
-  workload gets a new User that is in no Team; its branch does not change. `explain` and
-  `access/me` list a Team binding that would have applied to a workload under
-  `not_counted`: the fix is a grant to its branch.
-- A direct grant to one workload User is only for a workload that must hold a different
-  role from the rest of its branch. It has to be granted again after every recreation.
-- When a workload is refused (`namespace_access_required`, `table_not_editable`,
-  `table_access_required`), the fix is a grant to its branch, which the error names as
-  `caller_branch_uid`. Do not grant the `caller_user_uid`.
-
 ## Authoring decisions
 
 Establish row meaning, ownership, DataSource, physical schema/name, namespace,
-logical identifier, time grain if any, and foreign-key targets from the task and
+concept name, time grain if any, and foreign-key targets from the task and
 existing models. Clarify only unresolved choices that materially change the
 contract. Preserve the user's existing authorization and scope.
 
@@ -90,29 +65,297 @@ A physical binding is DataSource + schema + table name. A catalog
 namespace groups tables for access: a role on it applies to every table in it. It is not a SQL schema. Contract hashes
 are fingerprints, not table identity. See [Identity and scope](https://mainsequencecorp.github.io/MetaTables/concepts/identity-and-scope/).
 
-## SQLAlchemy contract rules
+## Build a table: every attribute
 
-Use `metatables/examples/tables.py` as the tested pattern. Declare an explicit
-application-prefixed physical name with `schema_table_name(app, concept)` and a
-stable logical identifier. Write the table description, labels and every column's
-`info={"label": ..., "description": ...}` by the rules in the
-[table discovery skill](../metatables-table-discovery/SKILL.md), which is
-authoritative for that metadata. Before authoring a new table, search for an
-existing one with that skill.
+This section has every attribute you write on a model. The tables in the example are made
+up; the attributes are all real.
 
-Keep foreign keys and indexes in SQLAlchemy metadata. Reference explicit physical
-names using `ForeignKey`/`ForeignKeyConstraint`; do not ask users to hand-author
-catalog target UIDs. Alembic renders physical DDL; catalog finalization introspects
-it. The client column contract does not itself serialize all FK/index metadata.
+```python
+from datetime import datetime
 
-For a `PlatformTimeIndexMetaTable`, declare time first in `__index_names__`, the
-full observation grain, and a timezone-aware time column. Prefer `time_index` as
-the time name for updater compatibility. The mixin automatically creates the
-unique index for the full grain; add only additional lookup indexes. Declare
-`__cadence__` when the stable observation interval is known. Changing or removing
-it needs no revision: the next `migrations upgrade` stores what the model declares,
-and removing it clears the stored cadence (client and API 0.1.74 or later; deploy
-the API first).
+from sqlalchemy import DateTime, Float, ForeignKey, MetaData, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from metatables import PlatformManagedMetaTable, PlatformTimeIndexMetaTable
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData()
+
+
+# An ordinary table.
+class Stock(PlatformManagedMetaTable, Base):
+    __tablename__ = "alpaca_connectors__stock"
+    __metatable_description__ = (
+        "One row per stock. US stocks and exchange-traded funds that can be traded at Alpaca, "
+        "from Alpaca's list of assets."
+    )
+    __metatable_concept_name__ = "Alpaca Stock"
+    __metatable_namespace__ = "alpaca-connectors"
+    __metatable_labels__ = ["equities", "us", "reference-data"]
+
+    symbol: Mapped[str] = mapped_column(
+        String(32), primary_key=True,
+        info={"label": "Symbol", "description": "Ticker of the stock on its US exchange."},
+    )
+    exchange: Mapped[str] = mapped_column(
+        String(16), nullable=False, index=True,
+        info={"label": "Exchange", "description": "US exchange that lists the stock: NYSE, NASDAQ or ARCA."},
+    )
+
+
+# A table with time.
+class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
+    __tablename__ = "alpaca_connectors__daily_stock_price"
+    __metatable_description__ = (
+        "One row per stock per US trading day. Daily closing and average prices of US stocks and "
+        "exchange-traded funds, from Alpaca's market data, adjusted for splits and dividends. "
+        "Each day's row is written after the US market closes."
+    )
+    __metatable_concept_name__ = "Alpaca Daily Stock Price"
+    __metatable_namespace__ = "alpaca-connectors"
+    __metatable_namespaces__ = ("market-data",)
+    __metatable_labels__ = ["equities", "us", "prices"]
+    __metatable_example_queries__ = [
+        {
+            "name": "What was each stock's last closing price?",
+            "description": "The latest daily close per stock, adjusted for splits and dividends.",
+            "sql": (
+                "SELECT DISTINCT ON (symbol) symbol, time_index, close "
+                "FROM alpaca_connectors__daily_stock_price ORDER BY symbol, time_index DESC"
+            ),
+        }
+    ]
+    __time_index_name__ = "time_index"
+    __index_names__ = ["time_index", "symbol"]
+    __cadence__ = "1d"
+
+    time_index: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        info={"label": "Trading day", "description": "US trading day the prices apply to, at 00:00 UTC."},
+    )
+    symbol: Mapped[str] = mapped_column(
+        ForeignKey("alpaca_connectors__stock.symbol"), nullable=False,
+        info={"label": "Symbol", "description": "Ticker of the stock the prices belong to."},
+    )
+    close: Mapped[float] = mapped_column(
+        Float, nullable=False,
+        info={"label": "Close", "description": "Closing price of the day, in USD per share."},
+    )
+    # Alpaca's own short name for this column, so it needs a logical_name.
+    vw: Mapped[float | None] = mapped_column(
+        Float, nullable=True,
+        info={
+            "label": "Average price",
+            "logical_name": "volume_weighted_average_price",
+            "description": "Average price weighted by volume, in USD per share; null on a day without trades.",
+        },
+    )
+```
+
+`metatables/examples/tables.py` is a second example, tested with the package.
+
+| Write | When | What it is |
+| --- | --- | --- |
+| `__tablename__` | Always | The table's name in the database: `application__concept` |
+| `__metatable_description__` | Always | What one row is, in words people search for |
+| `__metatable_concept_name__` | On every table people ask about | The name people use for what the table holds; see [Concept name](#concept-name) |
+| `__metatable_namespace__` | Always | The application or source that owns the table |
+| `__metatable_namespaces__` | Optional | More namespaces the table is also in |
+| `__metatable_labels__` | Always | Two to six labels to find it by |
+| `__metatable_example_queries__` | Optional | Questions about the table with the SQL that answers them; see [Example queries](#example-queries) |
+| `__time_index_name__` | Always, on tables with time | The time column |
+| `__index_names__` | Always, on tables with time | The columns that identify a row, time first |
+| `__cadence__` | On tables with time, when the interval is stable | How often rows come: `1m`, `5m`, `1h`, `1d`, `1w`, `1mo`, `1q` or `1y`, with any number |
+| `__storage_layout__` | Rarely, on tables with time | A shorter name for the lookup index |
+| `__table_args__` | Optional | SQLAlchemy's own: more indexes, constraints and the SQL schema |
+| `info` on each column | Always | `label` and `description`; `logical_name` only for an abbreviated column |
+| `EncryptedString` as a column's type | For secrets | See [Secrets in columns](#secrets-in-columns-application-encrypted-columns) |
+| `__metatable_identifier__` | Not on new tables | The older second name; see [Identifier](#identifier) |
+
+The client refuses a model without a table name or a namespace. Nothing warns you when another one is missing, so check them yourself. The worst one to forget
+is `__index_names__`: time alone then identifies a row, and the table can hold only one stock
+per day.
+
+Do not write:
+
+- `__metatable_provisioning__` and `__metatable_introspect__`. They belong to low-level API
+  provisioning, not to tables that migrations create.
+- `__metatable__`, `__metatable_uid__`, `__metatable_data_source_uid__`,
+  `__metatable_physical_schema__`, `__metatable_physical_table_name__` and
+  `__time_index_meta_table__`. MetaTables fills them in.
+- `__identity_dimensions__` and the `__dynamic_table_...__` names. They are other spellings of
+  the time attributes that the client still reads.
+- Metadata in SQLAlchemy `comment=` or `doc=`. They are fallbacks for imported tables, and
+  `info` wins over them.
+
+Before authoring a new table, search for an existing one with the
+[table discovery skill](../metatables-table-discovery/SKILL.md).
+
+### Table name
+
+`__tablename__` is `application__concept` wherever it is possible. It tells people whose table
+it is, and keeps two applications from using the same name.
+
+```python
+__tablename__ = "erp__sales_order"
+# the same as
+__tablename__ = schema_table_name("erp", "sales_order")
+```
+
+- `application` is the name of the application or library, the same for all its tables: `erp`.
+- A module is not an application. It belongs to the concept: `erp__sales_order` and
+  `erp__purchasing_order`, not `erp_sales__order` and `erp_purchasing__order`.
+- `concept` is in full words with underscores: `binance_connectors__market_cap`, not
+  `binance_connectors__mktcap`. Write `asset_category`, not `AssetCategory`, which
+  `schema_table_name` turns into `assetcategory`.
+- Do not repeat the application: `alpaca_connectors__account_details`, not
+  `alpaca_connectors__acct_alpaca`.
+- Keep the whole name within 63 characters. `schema_table_name` cuts a longer one and adds a
+  hash, so choose a shorter concept.
+- Write it by hand. Never build it from the identifier, the description or the concept name:
+  those can change, and the table name must not.
+
+Some tables cannot follow it: tables you do not own keep their owner's names, and a library may
+generate the names of the tables it creates for each project. For tables that already exist
+with another name, ask the user, as the
+[concept names skill](../metatables-concept-names/SKILL.md#4-ask-the-user-whether-to-rename-old-tables)
+says.
+
+### Table description
+
+Required on every table. One to three sentences, at most 500 characters, in
+English, in this order:
+
+1. **Grain.** What one row is: "One row per ISIN per valuation date."
+2. **Subject.** The plain English words a searcher would type, then the domain or
+   vendor terms: "End-of-day prices and yields of Mexican government bonds (M
+   Bonos, Udibonos and CETES)". Always include the plain English noun even when a
+   vendor term is standard: a search matches the words as written, and "Bonos"
+   does not match "bond".
+3. **Source and coverage.** Who produces it and from what: "from the vendor's daily
+   price vector".
+4. **Timing,** for time-index tables: when rows arrive, in words: "published after
+   the Mexican market close".
+
+Never:
+
+- start with "Table of", "This table contains" or "Data for";
+- repeat the concept name, the table name or the column list;
+- name another table. Say what the related thing is ("the asset each valuation
+  belongs to"). A table name in prose can reveal a table the reader may not see;
+- write placeholders (TBD, Unknown, n/a), ticket numbers, people's or customers'
+  names, credentials or URLs carrying tokens;
+- describe implementation: updater classes, hashes, Alembic.
+
+### Concept name
+
+`__metatable_concept_name__` is the name people use for what the table holds, such as
+`Sales Order`, directly below the description. Where Auto Ontology runs beside the API, each
+deployment creates or updates the concept there from what the table declares.
+
+- Write it for people: singular, with spaces and capitals. Not `erp_sales.order`.
+- Tables of one project that hold the same thing get the same name and become one concept.
+  Tables that hold different things need different names.
+- Two projects cannot use the same name: `Alpaca Order` and `Binance Order`, not `Order`.
+- Leave it out on technical tables, such as sync runs, audit events or settings.
+- There is no separate description for it. The table's description is used.
+
+It is a business name, so propose it and let the user decide. The
+[concept names skill](../metatables-concept-names/SKILL.md#6-write-the-concept-names) has the
+rules with examples, and a check for clients that are too old to have the attribute.
+
+### Example queries
+
+`__metatable_example_queries__` is a list. Each example has exactly `name`, `description` and
+`sql`, all filled in. Auto Ontology uses them as models when it writes SQL for a question.
+
+- `name` is the question, as a person asks it. No two examples can have the same name or the
+  same SQL, also across projects.
+- `sql` is the full PostgreSQL query, with the table name written out. Nothing is filled in, and
+  an example with an unknown table or column is refused and logged.
+- Run the SQL before you write it here. When a table is renamed, change the SQL too.
+- Write one for what the columns do not show, such as how to get the latest row per stock. Leave
+  them out where the question is obvious.
+
+An example removed from the code is removed from Auto Ontology by the next deployment.
+
+### Identifier
+
+Do not write `__metatable_identifier__` on a new table. It gets its table name as identifier. Find
+tables by `physical_table_name`.
+
+Older tables have one, unique in the connected catalog, and code may still find them by it. Leave
+it until the [concept names skill](../metatables-concept-names/SKILL.md#7-remove-the-identifier)
+says it can go. Migrations ignore a changed identifier on a table that exists, without a warning.
+
+There is one use left: a new table that has most columns of a table you removed from the models
+without dropping it. The migration takes it for a renamed one and stops. If both must stay, an
+identifier on the new model says that it is another table.
+
+### Namespaces
+
+- `__metatable_namespace__` is the owning application or source: one name. It groups tables for
+  access, because a role on it applies to every table in it. It is not a SQL schema. Its
+  description (one or two sentences about the application or source) is written once by someone
+  with `editor` on the namespace; do not repeat it in table descriptions.
+- `__metatable_namespaces__` lists further namespaces and only adds. A table is in every name
+  that it or any of its base classes lists there. Use it to share some of an application's
+  tables with a Team. See the
+  [migrations skill](../metatables-migrations/SKILL.md#namespaces-of-a-table).
+
+### Labels
+
+- Two to six labels, lowercase and hyphenated: `fixed-income`.
+- Draw them from these facets: domain or asset class (`fixed-income`, `fx`,
+  `equities`, `accounting`), geography (`mexico`, `global`), data kind (`prices`,
+  `reference-data`, `positions`, `transactions`, `risk`), and source (`vendor`,
+  `central-bank`) when the source is not the namespace.
+- Reuse labels you see on existing tables instead of creating
+  near-duplicates (`fixed_income` next to `fixed-income`).
+- Do not repeat the namespace or the cadence as a label.
+- For an external table, pass them as `labels=[...]` to `register_external_sqlalchemy_model`,
+  which does not read the attribute.
+
+### Columns
+
+Every column gets `info` with `label` and `description`, including the primary
+key, the time index and the identity dimensions.
+
+- `label`: one to four words, sentence case, no units: `"Clean price"`.
+- `description`: one sentence giving the meaning plus whatever a reader needs to
+  use the value correctly:
+  - unit, currency or scale: "per 100 of nominal", "in MXN", "in percent: 5.25
+    means 5.25%";
+  - identifier scheme: "ISIN", "Main Sequence asset UID";
+  - allowed values of a code: "M Bono, Udibono or CETE";
+  - for times, which moment and timezone: "valuation business day at 00:00 UTC";
+  - what null means, when the column is nullable;
+  - the sign convention, where one applies.
+- Foreign-key columns describe what the referenced thing is, never the referenced
+  table's name.
+- Name new columns in full snake_case words (`clean_price`, not `cln_px`), so a
+  search for the word finds the column.
+- `logical_name` only when the physical name is an abbreviation or vendor code you
+  cannot change, typically on an external table: a column `ytm` gets
+  `info={"logical_name": "yield_to_maturity", ...}`.
+
+### Tables with time
+
+Use `PlatformTimeIndexMetaTable`.
+
+- `__index_names__` has time first, then every other column that identifies a row. The
+  description's first sentence says the same: `["time_index", "isin"]` → "One row per ISIN per
+  valuation date."
+- The time column is timezone-aware, and no column in `__index_names__` can be null. Prefer
+  `time_index` as its name, for compatibility with updaters.
+- The time column's description says which moment it is (observation, valuation, publication or
+  effective date), its timezone and, for daily data, the day convention.
+- The unique index over `__index_names__` is created automatically. Add only other lookup
+  indexes.
+- Declare `__cadence__` whenever the interval is stable. Changing or removing it needs no
+  revision: the next `migrations upgrade` stores what the model declares, and removing it
+  clears the stored cadence (client and API 0.1.74 or later; deploy the API first).
 
 The default storage layout names its lookup index by joining the identity
 columns (`__index_names__[1:]`) with `_`. MetaTables never shortens that name: if
@@ -133,8 +376,26 @@ __storage_layout__ = {
 }
 ```
 
-Physical names remain stable across schema changes. Evolve through new Alembic
-revisions; do not recompute identity from columns or rewrite applied history.
+### Indexes, foreign keys and schema
+
+- Keep foreign keys and indexes in SQLAlchemy metadata: `index=True` on the column, or
+  `Index(...)` in `__table_args__`. Alembic renders the physical DDL, and catalog finalization
+  reads it back. The client column contract does not itself serialize all of it.
+- Name the referenced table by its table name, with `ForeignKey` or `ForeignKeyConstraint`. Do
+  not ask users for catalog target UIDs.
+- For a SQL schema other than the default, end `__table_args__` with `{"schema": "..."}`.
+- Evolve a table through new Alembic revisions. Do not recompute its name from its columns or
+  rewrite applied history.
+
+### When metadata changes
+
+The model is the source of truth. Edit the model and run `metatables migrations
+upgrade`: its catalog sync updates the description, labels and column metadata of
+tables that already exist. A metadata-only change needs no Alembic revision.
+Re-run the registration of an external table after changing its model. Do not
+`patch` the description of a table that has a model; the next sync replaces it.
+Use `table.patch(description=..., labels=[...])` only for imported tables with no
+model.
 
 ## Secrets in columns: application-encrypted columns
 
@@ -177,6 +438,31 @@ api_key: Mapped[str | None] = mapped_column(
 - Raw results from `run_query` or `execute_operation` stay sealed;
   `decrypt_values(values, secret=..., table=<physical name>, column=...)` opens one
   column by hand.
+
+## Access rule: Teams for people, branches for workloads
+
+This is part of the MetaTables model, not a preference. Apply it whenever you set up,
+repair or explain access:
+
+- **An application's own Jobs, releases and Agents** get their roles from their code
+  repository branch. The branch owns the namespace its migration Job creates (`editor`,
+  for every workload of the branch, recreated ones included); declare other roles with
+  `branch_access` on the migration provider. Nobody grants anything for an application
+  to deploy.
+- **Another repository's workloads** get a role when an owner of the namespace grants
+  their branch: `grant_role(<branch_uid>, "<role>", principal_kind="branch")`, once per
+  Environment.
+- **People** get roles themselves or through a Team.
+- **A Team gives a workload User no role, even when it is a member.** Never add a
+  workload User to a Team for a role, and never propose it. A recreated or renamed
+  workload gets a new User that is in no Team; its branch does not change. `explain` and
+  `access/me` list a Team binding that would have applied to a workload under
+  `not_counted`: the fix is a grant to its branch.
+- A direct grant to one workload User is only for a workload that must hold a different
+  role from the rest of its branch. It has to be granted again after every recreation.
+- When a workload is refused (`namespace_access_required`, `table_not_editable`,
+  `table_access_required`), the fix is a grant to its branch, which the error names as
+  `caller_branch_uid`. Do not grant the `caller_user_uid`.
 
 ## Queries and mutations
 
@@ -261,8 +547,11 @@ bootstrap Job. Retention permanently drops older chunks, including backfills.
 
 ## Validation
 
-Check authored models, normalization, physical naming, FK targets, and time grain
-against the actual workflow. Run relevant behavior tests and the example tests.
+Check every table and column you authored against
+[Build a table](#build-a-table-every-attribute): the table name, a four-part description, two to
+six labels, and `label` and `description` on every column. Check FK targets and time grain
+against the actual workflow. After `metatables migrations upgrade`, find each new table with
+`column_search` on one of its column names. Run relevant behavior tests and the example tests.
 State whether validation used local contracts, a disposable database, or a
 configured service. Never claim an end-to-end deployment result from an import
 check. Preserve published contracts unless the task authorizes their evolution.

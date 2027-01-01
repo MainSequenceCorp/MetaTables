@@ -36,7 +36,7 @@ Expected example output:
 ```
 
 The client runs the provider to create the table, then finalizes its catalog binding through the API.
-The example resolves that table by identifier, compiles bound SQL for the API's
+The example finds that table by its table name, compiles bound SQL for the API's
 selected dialect, upserts one note, and reads it back. Ordinary reads and writes use the API; only migrations open the environment database. Repeating it keeps one row. Stop and restart the launcher, then inspect
 the existing row before any write:
 

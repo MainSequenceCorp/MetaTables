@@ -107,6 +107,7 @@ class RevisionHistory:
     def __init__(self, script: Any, target_metadata: Any = None, config: Any = None, *,
                  revisions: list[Any] | None = None, downgrade: bool = False) -> None:
         self.table_events: list[TableEvent] = []
+        self.created: dict[tuple[str | None, str], str] = {}  # table -> the revision that creates it
         self.columns: dict[tuple[str | None, str], dict[str, sa.Column]] = {}
         self.indexes: dict[tuple[str | None, str], ops.CreateIndexOp] = {}
         self.uniques: dict[tuple[str | None, str, str], ops.CreateUniqueConstraintOp] = {}
@@ -203,6 +204,7 @@ class RevisionHistory:
                 return table
             self._drop_table(schema, table.name)
             self._declare(schema, table)
+            self.created[(schema, table.name)] = self._revision
             return table  # a revision may insert into what create_table returns
         if isinstance(operation, ops.AddColumnOp):
             if operation.if_not_exists and self.column(

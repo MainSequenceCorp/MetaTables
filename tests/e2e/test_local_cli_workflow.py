@@ -108,7 +108,7 @@ def test_local_cli_bootstrap_migrate_write_read_restart(tmp_path, with_admin):
                         example = subprocess.run([sys.executable, '-m', 'metatables.examples.local_app'], cwd=project, env=env, capture_output=True, text=True, timeout=30)
                         assert example.returncode == 0, example.stdout + example.stderr
                         assert json.loads(example.stdout) == [{'key': 'hello', 'message': 'My local MetaTables application'}]
-                        assert 'metatables_local_example.note' in cli('--local', 'meta-table', 'list').stdout
+                        assert 'metatables_local_example__note' in cli('--local', 'meta-table', 'list').stdout
                         assert requests.get(f'http://127.0.0.1:{api_port}/runtime-context/', timeout=5).status_code == 401
                     finally:
                         process.terminate()

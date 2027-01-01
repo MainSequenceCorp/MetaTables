@@ -114,6 +114,19 @@
             "title": "Columns",
             "type": "array"
           },
+          "concept_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concept Name"
+          },
           "description": {
             "anyOf": [
               {
@@ -124,6 +137,21 @@
               }
             ],
             "title": "Description"
+          },
+          "example_queries": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ExampleQuery"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Queries"
           },
           "labels": {
             "items": {
@@ -817,6 +845,35 @@
           "importable"
         ],
         "title": "DiscoveredRelation",
+        "type": "object"
+      },
+      "ExampleQuery": {
+        "additionalProperties": false,
+        "description": "An example the author wrote for Auto Ontology, sent there unchanged (ADR 0041).",
+        "properties": {
+          "description": {
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "sql": {
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "sql"
+        ],
+        "title": "ExampleQuery",
         "type": "object"
       },
       "ExistingContractValidationRequest": {

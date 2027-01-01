@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import DateTime, Float, ForeignKey, MetaData, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, PlatformTimeIndexMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable, PlatformTimeIndexMetaTable
 
 
 class Base(DeclarativeBase):
@@ -13,13 +13,13 @@ class Base(DeclarativeBase):
 
 
 class Account(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("ledger", "account")
-    __metatable_namespace__ = "ledger"
-    __metatable_identifier__ = "ledger.account"
+    __tablename__ = "ledger__account"
     __metatable_description__ = (
         "One row per ledger account. Accounts whose end-of-day balances the ledger "
         "observes, identified by a stable UID."
     )
+    __metatable_concept_name__ = "Ledger Account"
+    __metatable_namespace__ = "ledger"
     __metatable_labels__ = ["accounting", "reference-data"]
 
     uid: Mapped[UUID] = mapped_column(
@@ -31,14 +31,24 @@ class Account(PlatformManagedMetaTable, Base):
 
 
 class Balance(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = schema_table_name("ledger", "balance")
-    __metatable_namespace__ = "ledger"
-    __metatable_identifier__ = "ledger.balance"
+    __tablename__ = "ledger__balance"
     __metatable_description__ = (
         "One row per account per UTC day. End-of-day account balances observed by the "
         "ledger, in each account's reporting currency."
     )
+    __metatable_concept_name__ = "Account Balance"
+    __metatable_namespace__ = "ledger"
     __metatable_labels__ = ["accounting", "positions"]
+    __metatable_example_queries__ = [
+        {
+            "name": "What is each account's latest balance?",
+            "description": "The most recent end-of-day balance per account.",
+            "sql": (
+                "SELECT DISTINCT ON (account_uid) account_uid, time_index, balance "
+                "FROM ledger__balance ORDER BY account_uid, time_index DESC"
+            ),
+        }
+    ]
     __time_index_name__ = "time_index"
     __index_names__ = ["time_index", "account_uid"]
     __cadence__ = "1d"

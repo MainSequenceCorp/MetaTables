@@ -69,17 +69,19 @@ class Revisions:
 
     def events(self, revisions: Iterable[str], *, downgrade: bool = False) -> list[TableEvent]:
         """The table events of ``revisions``, in the order a run applies them."""
+        return self.replay(revisions, downgrade=downgrade).table_events
+
+    def replay(self, revisions: Iterable[str], *, downgrade: bool = False) -> RevisionHistory:
         wanted = set(revisions)
         order = [name for name in self._order if name in wanted]
         if downgrade:
             order.reverse()
         if not order:
-            return []
-        history = RevisionHistory(
+            return RevisionHistory(None)
+        return RevisionHistory(
             self.script, self._target_metadata, self._config,
             revisions=[self.script.get_revision(name) for name in order], downgrade=downgrade,
         )
-        return history.table_events
 
     def between(self, recorded: str | None, heads: Sequence[str], *,
                 downgrade: bool = False) -> frozenset[str] | None:

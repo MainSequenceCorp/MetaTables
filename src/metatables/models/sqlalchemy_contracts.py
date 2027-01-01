@@ -173,9 +173,12 @@ class PlatformManagedMetaTable:
     __metatable_physical_schema__: ClassVar[str | None] = None
     __metatable_physical_table_name__: ClassVar[str | None] = None
     __metatable_description__: ClassVar[str | None] = None
+    # The business concept the table holds data about, and example queries for it. Both are
+    # optional and used only where Auto Ontology is deployed (ADR 0041).
+    __metatable_concept_name__: ClassVar[str | None] = None
+    __metatable_example_queries__: ClassVar[Sequence[Mapping[str, str]] | None] = None
     __metatable_labels__: ClassVar[Sequence[str] | None] = None
     __metatable_provisioning__: ClassVar[Mapping[str, Any] | None] = None
-    __metatable_protect_from_deletion__: ClassVar[bool | None] = None
     __metatable_introspect__: ClassVar[bool | None] = None
 
     @classmethod
@@ -211,7 +214,6 @@ class PlatformManagedMetaTable:
         namespace: str | None = None,
         description: str | None = None,
         labels: Sequence[str] | None = None,
-        protect_from_deletion: bool | None = None,
         provisioning: Mapping[str, Any] | None = None,
         schema_management: SchemaManagementRequest | Mapping[str, Any] | None = None,
         introspect: bool | None = None,
@@ -228,7 +230,6 @@ class PlatformManagedMetaTable:
             namespace=namespace,
             description=description,
             labels=labels,
-            protect_from_deletion=protect_from_deletion,
             provisioning=provisioning,
             schema_management=schema_management,
             introspect=introspect,
@@ -384,7 +385,6 @@ class PlatformTimeIndexMetaTable(PlatformManagedMetaTable):
         namespace: str | None = None,
         description: str | None = None,
         labels: Sequence[str] | None = None,
-        protect_from_deletion: bool | None = None,
         provisioning: Mapping[str, Any] | None = None,
         schema_management: SchemaManagementRequest | Mapping[str, Any] | None = None,
         time_index_name: str | None = None,
@@ -403,7 +403,6 @@ class PlatformTimeIndexMetaTable(PlatformManagedMetaTable):
             namespace=namespace,
             description=description,
             labels=labels,
-            protect_from_deletion=protect_from_deletion,
             provisioning=provisioning,
             schema_management=schema_management,
             time_index_name=time_index_name,
@@ -496,7 +495,6 @@ def time_indexed_registration_request_from_sqlalchemy_model(
     namespace: str | None = None,
     description: str | None = None,
     labels: Sequence[str] | None = None,
-    protect_from_deletion: bool | None = None,
     provisioning: Mapping[str, Any] | None = None,
     schema_management: SchemaManagementRequest | Mapping[str, Any] | None = None,
     schema: str | None = None,
@@ -560,13 +558,6 @@ def time_indexed_registration_request_from_sqlalchemy_model(
         identifier=resolved_identifier,
         namespaces=resolved_namespaces,
         description=resolved_description,
-        protect_from_deletion=_resolve_bool_metadata(
-            model_or_table,
-            value=protect_from_deletion,
-            attr_name="__metatable_protect_from_deletion__",
-            info_key="protect_from_deletion",
-            default=False,
-        ),
         labels=_resolve_labels(model_or_table, labels=labels),
         provisioning=_resolve_provisioning(model_or_table, provisioning=provisioning),
         schema_management=schema_management,
@@ -610,7 +601,6 @@ def platform_managed_registration_request_from_sqlalchemy_model(
     namespace: str | None = None,
     description: str | None = None,
     labels: Sequence[str] | None = None,
-    protect_from_deletion: bool | None = None,
     provisioning: Mapping[str, Any] | None = None,
     schema_management: SchemaManagementRequest | Mapping[str, Any] | None = None,
     introspect: bool | None = None,
@@ -637,13 +627,6 @@ def platform_managed_registration_request_from_sqlalchemy_model(
         identifier=resolved_identifier,
         namespaces=resolved_namespaces,
         description=resolved_description,
-        protect_from_deletion=_resolve_bool_metadata(
-            model_or_table,
-            value=protect_from_deletion,
-            attr_name="__metatable_protect_from_deletion__",
-            info_key="protect_from_deletion",
-            default=False,
-        ),
         labels=_resolve_labels(model_or_table, labels=labels),
         provisioning=_resolve_provisioning(model_or_table, provisioning=provisioning),
         schema_management=schema_management,
@@ -666,7 +649,6 @@ def external_registered_registration_request_from_sqlalchemy_model(
     namespace: str | None = None,
     description: str | None = None,
     labels: Sequence[str] | None = None,
-    protect_from_deletion: bool = False,
     introspect: bool = True,
     schema: str | None = None,
 ) -> MetaTableRegistrationRequest:
@@ -682,7 +664,6 @@ def external_registered_registration_request_from_sqlalchemy_model(
         identifier=resolved_identifier,
         namespaces=resolved_namespaces,
         description=resolved_description,
-        protect_from_deletion=protect_from_deletion,
         labels=list(labels or []),
         introspect=introspect,
         table_contract=table_contract_from_sqlalchemy_model(
@@ -1068,6 +1049,44 @@ def _resolve_description(model_or_table: Any, *, description: str | None) -> str
     if resolved_description in (None, ""):
         return None
     return str(resolved_description)
+
+
+EXAMPLE_QUERY_KEYS = ("name", "description", "sql")
+
+
+def resolve_concept(model: Any) -> dict[str, Any]:
+    """The concept name and example queries a model declares (ADR 0041), checked.
+
+    Returns ``concept_name``, or None, and ``example_queries``, each with ``name``,
+    ``description`` and ``sql`` as the author wrote them.
+    """
+    where = getattr(model, "__qualname__", repr(model))
+    name = getattr(model, "__metatable_concept_name__", None)
+    if name is not None:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{where}.__metatable_concept_name__ must be a non-empty name.")
+        name = " ".join(name.split())
+        if len(name) > 255:
+            raise ValueError(f"{where}.__metatable_concept_name__ has more than 255 characters.")
+    examples = getattr(model, "__metatable_example_queries__", None)
+    if examples is None:
+        examples = []
+    if isinstance(examples, (str, Mapping)) or not isinstance(examples, Sequence):
+        raise ValueError(f"{where}.__metatable_example_queries__ must be a list of examples.")
+    resolved, names = [], set()
+    for example in examples:
+        if not isinstance(example, Mapping) or set(example) != set(EXAMPLE_QUERY_KEYS) or not all(
+                isinstance(value, str) and value.strip() for value in example.values()):
+            raise ValueError(
+                f"Each example in {where}.__metatable_example_queries__ needs exactly a name, "
+                "a description and sql, all non-empty text.")
+        example = {key: example[key].strip() for key in EXAMPLE_QUERY_KEYS}
+        if example["name"] in names:
+            raise ValueError(
+                f"{where}.__metatable_example_queries__ has two examples named {example['name']!r}.")
+        names.add(example["name"])
+        resolved.append(example)
+    return {"concept_name": name, "example_queries": resolved}
 
 
 def _resolve_labels(

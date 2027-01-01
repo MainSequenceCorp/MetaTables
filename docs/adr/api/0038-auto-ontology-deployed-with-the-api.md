@@ -12,6 +12,9 @@ its source at commit `77a3412`; nothing here has been run against it.
 
 Owner: MetaTables API. The Analyst and the Admin use what the API exposes.
 
+Amended by [ADR 0041](0041-a-project-declares-its-concepts-in-code.md): concepts named in a
+project's code come from the code, and are sent with the model import, never with `replace`.
+
 Supersedes [ADR 0018](0018-table-search.md) (table search). Related: [ADR 0007](0007-database-enforced-table-access.md),
 [ADR 0020](../agent/0020-analyst-reads-as-its-requester.md),
 [ADR 0021](../agent/0021-api-serves-the-analyst-tools-over-mcp.md),

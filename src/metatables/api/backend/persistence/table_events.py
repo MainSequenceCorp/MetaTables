@@ -1,4 +1,5 @@
-"""Tell listeners which tables' metadata a committed catalog transaction changed.
+"""Tell listeners which tables' metadata a committed catalog transaction changed, and
+which migration provider was deployed.
 
 Every catalog session collects the tables whose row or columns a flush touched and
 hands their uids to the listeners after the commit. A listener runs on the
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _CHANGED = "changed_tables"
 _listeners: list[Callable[[frozenset[UUID]], None]] = []
+_deployment_listeners: list[Callable[[str], None]] = []
 
 
 def subscribe(listener: Callable[[frozenset[UUID]], None]) -> None:
@@ -32,6 +34,26 @@ def subscribe(listener: Callable[[frozenset[UUID]], None]) -> None:
 def unsubscribe(listener: Callable[[frozenset[UUID]], None]) -> None:
     if listener in _listeners:
         _listeners.remove(listener)
+
+
+def subscribe_deployments(listener: Callable[[str], None]) -> None:
+    """Call ``listener`` with a provider's key each time its migration was finalized."""
+    if listener not in _deployment_listeners:
+        _deployment_listeners.append(listener)
+
+
+def unsubscribe_deployments(listener: Callable[[str], None]) -> None:
+    if listener in _deployment_listeners:
+        _deployment_listeners.remove(listener)
+
+
+def announce_deployment(provider_key: str) -> None:
+    """Say that ``provider_key``'s finalization committed, whether or not it changed a table."""
+    for listener in list(_deployment_listeners):
+        try:
+            listener(provider_key)
+        except Exception:  # a listener never fails the request that committed
+            logger.exception("deployment listener failed")
 
 
 def _collect(session: Session, _context) -> None:

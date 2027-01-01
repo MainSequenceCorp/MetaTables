@@ -197,7 +197,8 @@ PostgreSQL; the route does not change.
   descriptions, column `info`, labels and identifiers on `PlatformManagedMetaTable`,
   `PlatformTimeIndexMetaTable` and external models. The table, time-index and
   migrations skills link to it instead of carrying their own description
-  guidance, and drop "description search is not supported". The client example
+  guidance, and drop "description search is not supported". (Since 2027-01-01 the rule set is
+  in `metatables-meta-tables`, with every other attribute of a table.) The client example
   tables are rewritten to follow it.
 
 ## Not adopted

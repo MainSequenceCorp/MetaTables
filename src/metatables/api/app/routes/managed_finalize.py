@@ -52,6 +52,7 @@ from metatables.api.backend.operations.table_namespaces import (
     LastNamespaceError,
     reconcile_declared_namespaces,
 )
+from metatables.api.backend.persistence import table_events
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
 from metatables.api.backend.persistence.locking import lock_catalog
@@ -79,6 +80,8 @@ router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 
 # Inspections of one request before a table that changes during each of them fails.
 INSPECTION_ATTEMPTS = 3
+# Authored metadata the catalog keeps beside the table contract.
+NOT_IN_CONTRACT = {"namespaces", "concept_name", "example_queries"}
 
 
 class AuthoredColumnMetadata(BaseModel):
@@ -90,6 +93,16 @@ class AuthoredColumnMetadata(BaseModel):
     logical_name: str | None = None
     # Present (even as null) when the client's model says whether the column is encrypted.
     encryption: dict[str, Any] | None = None
+
+
+class ExampleQuery(BaseModel):
+    """An example the author wrote for Auto Ontology, sent there unchanged (ADR 0041)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=500)
+    description: str = Field(min_length=1)
+    sql: str = Field(min_length=1)
 
 
 class AuthoredTableMetadata(BaseModel):
@@ -106,6 +119,10 @@ class AuthoredTableMetadata(BaseModel):
     cadence: str | None = Field(
         default=None, max_length=32, pattern=r"^[1-9][0-9]*(mo|s|m|h|d|w|q|y)$"
     )
+    # The concept the table holds data about, and example queries for it (ADR 0041).
+    # Present only when they differ, null when the model declares none any more.
+    concept_name: str | None = Field(default=None, min_length=1, max_length=255)
+    example_queries: list[ExampleQuery] | None = Field(default=None, max_length=100)
 
     @field_validator("labels")
     @classmethod
@@ -551,7 +568,7 @@ def finalize_managed(
             authored = (payload.authored_metadata or {}).get(uid)
             contract = contract_from_physical_snapshot(
                 session=session, table=table, snapshot=snapshot,
-                authored_metadata=authored.model_dump(exclude_unset=True, exclude={"namespaces"}) if authored else None,
+                authored_metadata=authored.model_dump(exclude_unset=True, exclude=NOT_IN_CONTRACT) if authored else None,
                 registered=registered, renamed_columns=column_renames,
             )
             # The profile names the table's time and index columns; a revision renames them
@@ -596,6 +613,9 @@ def finalize_managed(
             }
             if authored is not None and authored.description and authored.description.strip():
                 updates["description"] = authored.description
+            if authored is not None:
+                updates.update(authored.model_dump(
+                    include={"concept_name", "example_queries"}, exclude_unset=True))
             if not same_contract_state(table.table_contract, contract):
                 updates["table_contract"] = contract
             if not same_contract_state(table.introspection_snapshot, snapshot):
@@ -733,6 +753,9 @@ def finalize_managed(
     for uid in corrected:
         if by_uid[str(uid)]["error"] is None:
             _rebuild_statistics(session, sources, source_uid, actor, uid)
+    if guards["migration_provider_key"] is not None:
+        # A deployment without changes is one too: its concepts are sent again (ADR 0041).
+        table_events.announce_deployment(guards["migration_provider_key"])
     rows = [by_uid[str(uid)] for uid in requested]
     finalized_count = sum(row["finalized"] for row in rows)
     active_count = sum(row["provisioning_status"] == "active" for row in rows)

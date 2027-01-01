@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 import pathlib
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -38,6 +39,8 @@ from metatables.models.sqlalchemy_contracts import (
     _table_name,
     _validate_time_index_contract,
     platform_managed_migration_registration_context,
+    resolve_concept,
+    resolve_metatable_identifier,
 )
 from metatables.models.time_index import TimeIndexMetaTable
 
@@ -56,6 +59,8 @@ from .scaffold import (
     MigrationScaffoldResult,
     scaffold_migration_package,
 )
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .renames import Revisions
@@ -256,7 +261,6 @@ class AlembicVersionMetaTable:
         namespace: str | None = None,
         description: str | None = None,
         labels: Sequence[str] | None = None,
-        protect_from_deletion: bool = False,
         introspect: bool = False,
         table_name: str | None = None,
         schema: str | None = None,
@@ -298,7 +302,6 @@ class AlembicVersionMetaTable:
             identifier=resolved_identifier,
             namespaces=[resolved_namespace],
             description=resolved_description,
-            protect_from_deletion=protect_from_deletion,
             labels=list(labels or []),
             introspect=introspect,
             schema_management=SchemaManagementRequest(
@@ -715,6 +718,7 @@ class AlembicMetaTableMigration:
         # metadata to finalization without trusting models for physical shape.
         authored_metadata = {}
         time_index_profiles = {}
+        not_stored: list[str] = []
         for model in self.metatable_models:
             uid = model.get_meta_table_uid()
             if uid in (None, "") or str(uid) in removed:
@@ -740,8 +744,19 @@ class AlembicMetaTableMigration:
                 metadata["cadence"] = request.cadence
             changes = _changed_authored_metadata(
                 _bound_meta_table_for_model(model), metadata, prepared.renamed_columns.get(str(uid)))
+            concept, stored = _changed_concept(model)
+            if not stored:
+                not_stored.append(_migration_table_name(model))
+            changes.update(concept)
             if changes:
                 authored_metadata[str(uid)] = changes
+        if not_stored:
+            message = (
+                "This MetaTables API does not store concept names and example queries yet, so "
+                f"those of {', '.join(not_stored)} were not saved. Upgrade the API and deploy again.")
+            logger.warning(message)
+            if on_metatable_finalize_status is not None:
+                on_metatable_finalize_status(message)
         response = _finalize_in_batches(
             finalize_meta_table_uids,
             lambda batch: MetaTable.finalize_managed(
@@ -908,6 +923,8 @@ class AlembicMetaTableMigration:
         owner_role_name: str | None = None
 
         ordered_models = list(dict.fromkeys(self.metatable_models))
+        for model in ordered_models:
+            resolve_concept(model)  # a wrong declaration is refused before any DDL
         target_table_names = {model: _migration_table_name(model) for model in ordered_models}
         target_identities = {
             model: _migration_physical_identity(model, data_source_uid=data_source_uid)
@@ -934,6 +951,10 @@ class AlembicMetaTableMigration:
                     existing_by_model, target_identities, data_source_uid=data_source_uid,
                     timeout=timeout, on_status=on_metatable_reservation_status,
                 )
+            self._refuse_unwritten_renames(
+                existing_by_model, target_identities, superseded=superseded,
+                data_source_uid=data_source_uid, timeout=timeout,
+            )
             pending_by_resource: dict[
                 type[MetaTable],
                 list[tuple[type[Any], dict[str, Any]]],
@@ -975,7 +996,7 @@ class AlembicMetaTableMigration:
 
                 request = model.build_registration_request(
                     data_source_uid=data_source_uid,
-                    identifier=getattr(model, "__metatable_identifier__", None) or table_name,
+                    identifier=resolve_metatable_identifier(model) or table_name,
                 )
 
                 resource_cls = _metatable_resource_class_for_model(model)
@@ -1185,6 +1206,74 @@ class AlembicMetaTableMigration:
                     "that point. Nothing was migrated."
                 )
         return claimed, superseded, self._check_time_index_columns(claimed, fate)
+
+    def _refuse_unwritten_renames(
+        self,
+        existing: Mapping[type[Any], MetaTable | None],
+        identities: Mapping[type[Any], tuple[str, str, str]],
+        *,
+        superseded: Sequence[str],
+        data_source_uid: str,
+        timeout: int | float | tuple[float, float] | None = None,
+    ) -> None:
+        """Refuse a new table that looks like a renamed one, before any DDL (ADR 0041).
+
+        After a table name changed in code without ``op.rename_table``, autogenerate writes a
+        new, empty table, and the rows stay in the old one. The identifier, already in use,
+        shows that. A model that writes none is compared with the provider's tables that no
+        model declares any more: one that has more than half of its columns in the new table
+        was probably renamed to it. A revision that renames it, or one that drops it and
+        leaves the new table to another revision, says what became of it.
+        """
+        new = [model for model, row in existing.items()
+               if row is None and _bound_meta_table_for_model(model) is None
+               and resolve_metatable_identifier(model) is None]
+        if not new:
+            return
+        from .history import schema_key as _schema_key
+
+        declared = {(_schema_key(schema), name) for _source, schema, name in identities.values()}
+        bound = {str(row.uid) for row in existing.values() if row is not None}
+        bound |= {str(self.alembic_registry.get_meta_table_uid()), *superseded}
+        orphans = [
+            row for row in MetaTable.filter_by_body(
+                timeout=timeout, data_source__uid__in=[data_source_uid],
+                migration_provider_key=self.migration_provider_key, limit=5000)
+            if str(row.uid) not in bound and self._owns(row)
+            and _meta_table_provisioning_status(row) != "reserved"
+            and (_schema_key(row.physical_schema), row.physical_table_name) not in declared
+        ]
+        if not orphans:
+            return
+        from .renames import follow, former_names
+
+        revisions = self.revisions()
+        history = revisions.replay(revisions.applied(revisions.heads) or ())
+        events = history.table_events
+        for model in new:
+            _source, schema, name = identities[model]
+            written = set(former_names(events, schema, name))
+            columns = {str(column.name) for column in model.__table__.columns}
+            for row in orphans:
+                old = str(row.physical_table_name)
+                held = {str(column["name"]) for column in row.table_contract.get("columns") or ()}
+                if old in written or 2 * len(held & columns) <= len(held):
+                    continue
+                later = follow(events, row.physical_schema, old,
+                               revisions.between(row.alembic_revision, revisions.heads))
+                if (later.lost is None and later.name is None
+                        and later.revision != history.created.get((_schema_key(schema), name))):
+                    continue
+                raise ValueError(
+                    f"{name} is new, no model of provider {self.migration_provider_key} declares "
+                    f"{old} any more, and {name} has {len(held & columns)} of its {len(held)} "
+                    f"columns, so {old} looks renamed. The migration would create an empty {name}, "
+                    f"not move the rows of {old}. If it is the same table, rename it in a revision "
+                    f"written by hand (--no-autogenerate) with op.rename_table({old!r}, {name!r}): "
+                    "it keeps its rows and its MetaTable. If it is another table, drop "
+                    f"{old} in one revision and create {name} in a later one, or keep both by "
+                    "giving the new model an __metatable_identifier__. Nothing was migrated."
+                )
 
     def _check_time_index_columns(self, claimed: Mapping[type[Any], MetaTable | None],
                                   fate: Callable[[MetaTable, str | None], Any] | None = None,
@@ -1525,6 +1614,22 @@ def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]
     if "cadence" in metadata and metadata["cadence"] != getattr(table, "cadence", None):
         changes["cadence"] = metadata["cadence"]
     return changes
+
+
+def _changed_concept(model: type[Any]) -> tuple[dict[str, Any], bool]:
+    """What the model's concept name and example queries change in the catalog (ADR 0041).
+
+    Also whether the API stores them. One that does not leaves both out of its tables and
+    refuses a request that has them. Unlike a description, one the model no longer
+    declares is sent, as null, to clear the stored one.
+    """
+    table = _bound_meta_table_for_model(model)
+    declared = resolve_concept(model)
+    stored = getattr(table, "model_fields_set", set())
+    if not set(declared) <= set(stored):
+        return {}, not any(declared.values())
+    return {key: value or None for key, value in declared.items()
+            if (value or None) != (getattr(table, key) or None)}, True
 
 
 def _collection_create_row_from_registration_request(

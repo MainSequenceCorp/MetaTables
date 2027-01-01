@@ -213,6 +213,12 @@ class MetaTable(Base):
     data_source_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     identifier: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text())
+    # What the table's model declares for Auto Ontology (ADR 0041).
+    concept_name: Mapped[str | None] = mapped_column(String(255))
+    example_queries: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    # What MetaTables last put into Auto Ontology for this table, and only that: what the
+    # code no longer declares is taken out there, and what people added stays.
+    ontology_sent: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     management_mode: Mapped[str] = mapped_column(String(32), nullable=False)
     schema_management_mode: Mapped[str] = mapped_column(String(32), nullable=False)
