@@ -85,13 +85,13 @@ class Base(DeclarativeBase):
 
 # An ordinary table.
 class Stock(PlatformManagedMetaTable, Base):
-    __tablename__ = "alpaca_connectors__stock"
+    __tablename__ = "acme_connectors__stock"
     __metatable_description__ = (
-        "One row per stock. US stocks and exchange-traded funds that can be traded at Alpaca, "
-        "from Alpaca's list of assets."
+        "One row per stock. US stocks and exchange-traded funds that can be traded at Acme, "
+        "from Acme's list of assets."
     )
-    __metatable_concept_name__ = "Alpaca Stock"
-    __metatable_namespace__ = "alpaca-connectors"
+    __metatable_concept_name__ = "Acme Stock"
+    __metatable_namespace__ = "acme-connectors"
     __metatable_labels__ = ["equities", "us", "reference-data"]
 
     symbol: Mapped[str] = mapped_column(
@@ -106,14 +106,14 @@ class Stock(PlatformManagedMetaTable, Base):
 
 # A table with time.
 class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = "alpaca_connectors__daily_stock_price"
+    __tablename__ = "acme_connectors__daily_stock_price"
     __metatable_description__ = (
         "One row per stock per US trading day. Daily closing and average prices of US stocks and "
-        "exchange-traded funds, from Alpaca's market data, adjusted for splits and dividends. "
+        "exchange-traded funds, from Acme's market data, adjusted for splits and dividends. "
         "Each day's row is written after the US market closes."
     )
-    __metatable_concept_name__ = "Alpaca Daily Stock Price"
-    __metatable_namespace__ = "alpaca-connectors"
+    __metatable_concept_name__ = "Acme Daily Stock Price"
+    __metatable_namespace__ = "acme-connectors"
     __metatable_namespaces__ = ("market-data",)
     __metatable_labels__ = ["equities", "us", "prices"]
     __metatable_example_queries__ = [
@@ -122,7 +122,7 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
             "description": "The latest daily close per stock, adjusted for splits and dividends.",
             "sql": (
                 "SELECT DISTINCT ON (symbol) symbol, time_index, close "
-                "FROM alpaca_connectors__daily_stock_price ORDER BY symbol, time_index DESC"
+                "FROM acme_connectors__daily_stock_price ORDER BY symbol, time_index DESC"
             ),
         }
     ]
@@ -135,14 +135,14 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
         info={"label": "Trading day", "description": "US trading day the prices apply to, at 00:00 UTC."},
     )
     symbol: Mapped[str] = mapped_column(
-        ForeignKey("alpaca_connectors__stock.symbol"), nullable=False,
+        ForeignKey("acme_connectors__stock.symbol"), nullable=False,
         info={"label": "Symbol", "description": "Ticker of the stock the prices belong to."},
     )
     close: Mapped[float] = mapped_column(
         Float, nullable=False,
         info={"label": "Close", "description": "Closing price of the day, in USD per share."},
     )
-    # Alpaca's own short name for this column, so it needs a logical_name.
+    # Acme's own short name for this column, so it needs a logical_name.
     vw: Mapped[float | None] = mapped_column(
         Float, nullable=True,
         info={
@@ -206,11 +206,11 @@ __tablename__ = schema_table_name("erp", "sales_order")
 - `application` is the name of the application or library, the same for all its tables: `erp`.
 - A module is not an application. It belongs to the concept: `erp__sales_order` and
   `erp__purchasing_order`, not `erp_sales__order` and `erp_purchasing__order`.
-- `concept` is in full words with underscores: `binance_connectors__market_cap`, not
-  `binance_connectors__mktcap`. Write `asset_category`, not `AssetCategory`, which
+- `concept` is in full words with underscores: `globex_connectors__market_cap`, not
+  `globex_connectors__mktcap`. Write `asset_category`, not `AssetCategory`, which
   `schema_table_name` turns into `assetcategory`.
-- Do not repeat the application: `alpaca_connectors__account_details`, not
-  `alpaca_connectors__acct_alpaca`.
+- Do not repeat the application: `acme_connectors__account_details`, not
+  `acme_connectors__acct_acme`.
 - Keep the whole name within 63 characters. `schema_table_name` cuts a longer one and adds a
   hash, so choose a shorter concept.
 - Write it by hand. Never build it from the identifier, the description or the concept name:
@@ -292,7 +292,7 @@ Rules for the name:
 - Write it for people: singular, with spaces and capitals. Not `erp_sales.order`.
 - Tables of one project that hold the same thing get the same name and become one concept.
   Tables that hold different things need different names.
-- Two projects cannot use the same name: `Alpaca Order` and `Binance Order`, not `Order`.
+- Two projects cannot use the same name: `Acme Order` and `Globex Order`, not `Order`.
 - There is no separate description for it. The table's description is used.
 
 It is a business name, so propose it and let the user decide. The

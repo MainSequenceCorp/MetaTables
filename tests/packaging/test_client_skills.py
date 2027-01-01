@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 from importlib.metadata import version
 from pathlib import Path
 
@@ -27,6 +28,9 @@ SKILLS = {
     "metatables-table-discovery",
     "metatables-time-index-table-updates",
 }
+# Real applications and data vendors the skills have named before (#151, #209).
+REAL_NAMES = re.compile(
+    r"alpaca|binance|valmer|banxico|\bms[-_]markets|\bmsm_|mainsequence[-_. ]?(crm|erp|markets)", re.IGNORECASE)
 
 
 @pytest.fixture(autouse=True)
@@ -59,6 +63,15 @@ def test_copy_delivers_the_packaged_skills_unchanged(tmp_path):
     delivered.pop(Path("PINNED_FROM.txt"))
     assert delivered == {path.relative_to(SKILLS_PATH): path.read_bytes() for path in SKILLS_PATH.rglob("*.md")}
     assert {path.parts[0] for path in delivered} == SKILLS
+
+
+def test_skills_name_no_real_application_or_vendor():
+    """A project copies the skills into its own repository, and must not get other projects' names."""
+    found = [f"{path.relative_to(SKILLS_PATH)}:{number}: {line.strip()}"
+             for path in sorted(SKILLS_PATH.rglob("*.md"))
+             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if REAL_NAMES.search(line)]
+    assert not found, "Use made-up names in examples, such as Acme and Globex:\n" + "\n".join(found)
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

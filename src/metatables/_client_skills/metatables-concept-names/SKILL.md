@@ -1,6 +1,6 @@
 ---
 name: metatables-concept-names
-description: "Move a library or application from `__metatable_identifier__` to two names written by hand: the table name, `application__concept` wherever possible, and the concept name people use for what the table holds. Covers fixing today's table names without renaming a table, naming new tables, asking the user whether to rename old ones, finding tables by table name instead of identifier, choosing concept names, and when the identifier can go. Use it first for libraries that build table names from the identifier, such as ms-markets. The migrations skill covers how to author the revisions."
+description: "Move a library or application from `__metatable_identifier__` to two names written by hand: the table name, `application__concept` wherever possible, and the concept name people use for what the table holds. Covers fixing today's table names without renaming a table, naming new tables, asking the user whether to rename old ones, finding tables by table name instead of identifier, choosing concept names, and when the identifier can go. Use it first for libraries that build table names from the identifier. The migrations skill covers how to author the revisions."
 ---
 
 # Table names and concept names
@@ -17,17 +17,17 @@ A table has two names, both written by hand:
 Before:
 
 ```python
-__tablename__ = "alpaca_connectors__bars_1d_sip_all"
-__metatable_identifier__ = "alpaca_stock_bars_1d_sip_all"
+__tablename__ = "acme_connectors__bars_1d_adjusted"
+__metatable_identifier__ = "acme_stock_bars_1d_adjusted"
 __metatable_description__ = "One row per asset per US trading day. Daily stock prices ..."
 ```
 
 After:
 
 ```python
-__tablename__ = "alpaca_connectors__bars_1d_sip_all"
+__tablename__ = "acme_connectors__bars_1d_adjusted"
 __metatable_description__ = "One row per asset per US trading day. Daily stock prices ..."
-__metatable_concept_name__ = "Alpaca Daily Stock Price"
+__metatable_concept_name__ = "Acme Daily Stock Price"
 ```
 
 ## Check the installed client
@@ -66,26 +66,26 @@ print(json.dumps(names, indent=2, sort_keys=True))
 Run it with each migration provider of the repository, for example:
 
 ```bash
-python table_names.py msm_migrations:migration > names_before.json
+python table_names.py acme_portfolio.migrations:migration > names_before.json
 ```
 
 ## 2. Write each table name by hand
 
 Write exactly the name in `names_before.json`, even if you would choose another one today:
-step 4 is where a name can change. In ms-markets the name comes from the identifier, so
-`Asset` gives `ms_markets__asset`:
+step 4 is where a name can change. For example, in a library `acme-portfolio` that
+builds the name from the identifier, `Asset` gives `acme_portfolio__asset`:
 
 ```python
-class AssetTable(MarketsMetaTableMixin, MarketsBase):
-    __tablename__ = "ms_markets__asset"  # written by hand from now on
+class AssetTable(PortfolioMetaTableMixin, PortfolioBase):
+    __tablename__ = "acme_portfolio__asset"  # written by hand from now on
     __metatable_identifier__ = "Asset"
 ```
 
 - A model that already has its own `__tablename__`, or passes a fixed concept to
   `schema_table_name`, needs no change.
 - Leave alone the tables a library creates for each project that uses it, such as the
-  `<Contract>Instance` classes of ms-markets. Their names are generated, and ms-markets
-  refuses a `__tablename__` on them.
+  `<Contract>Instance` classes of a library with one table per contract. Their names are
+  generated, and the library can refuse a `__tablename__` on them.
 
 **Why this comes first:** while the name is built from the identifier, changing that text
 changes the table's name. The generated migration then creates a new, empty table and points
@@ -172,13 +172,13 @@ MetaTable:
 
 ```python
 # before
-MetaTable.get(identifier="alpaca_stock_bars_1d_sip_all")
-TimeIndexTableRef.from_identifier("alpaca_stock_bars_1d_sip_all")
+MetaTable.get(identifier="acme_stock_bars_1d_adjusted")
+TimeIndexTableRef.from_identifier("acme_stock_bars_1d_adjusted")
 
 # after
-MetaTable.get(physical_table_name="alpaca_connectors__bars_1d_sip_all")
+MetaTable.get(physical_table_name="acme_connectors__bars_1d_adjusted")
 TimeIndexTableRef.from_physical_identity(
-    schema="public", table_name="alpaca_connectors__bars_1d_sip_all"
+    schema="public", table_name="acme_connectors__bars_1d_adjusted"
 )
 ```
 
@@ -187,7 +187,7 @@ TimeIndexTableRef.from_physical_identity(
 - A table name is unique only within one schema of one DataSource. If yours can be in several,
   also filter by `physical_schema` and `data_source__uid`.
 - Code that reads a fact out of the identifier must take it from where it is declared. For
-  example, ms-markets reads the cadence from `IndexValuesTS.1d`; use the table's `cadence`.
+  example, where code reads the cadence from `PriceHistory.1d`, use the table's `cadence`.
 
 ## 6. Write the concept names
 
@@ -234,7 +234,7 @@ Rules:
 - **Different things need different names, also inside one project.** Tables of a project with
   the same concept name become one concept, even when they are about different things.
 - **Two projects cannot use the same name.** Say whose it is when others have the same thing:
-  `Alpaca Order` and `Binance Order`.
+  `Acme Order` and `Globex Order`.
 - Do not put one on a library class that each project turns into its own table. Every project
   would inherit the same name, and only the first would be accepted.
 - The description stays in `__metatable_description__`. There is no separate one for the
@@ -282,21 +282,21 @@ __metatable_concept_name__ = "Purchase Order"
 ```
 
 **Tasks.** `erp__project_task` is "one delivery work item within a project", and
-`mainsequence_crm__task` is "one follow-up belonging to a contact". They cannot both be `Task`:
+`crm__task` is "one follow-up belonging to a contact". They cannot both be `Task`:
 use `Project Task` and `Contact Follow-up`.
 
 **Accounts.** `Account` alone says nothing, because three tables hold different ones:
 
 - `erp__ledger_account`, an account in a company's chart of accounts: `Ledger Account`
 - `erp__bank_account`: `Bank Account`
-- `alpaca_connectors__account_details`: `Alpaca Brokerage Account`
+- `acme_connectors__account_details`: `Acme Brokerage Account`
 
-**Daily prices, one thing in two tables.** `alpaca_connectors__bars_1d_sip_all` and
-`alpaca_connectors__bars_1d_iex_raw` both hold Alpaca's daily stock prices. Both get
-`Alpaca Daily Stock Price`, not `Bars 1d Sip All` and `Bars 1d Iex Raw`.
+**Daily prices, one thing in two tables.** `acme_connectors__bars_1d_adjusted` and
+`acme_connectors__bars_1d_raw` both hold Acme's daily stock prices. Both get
+`Acme Daily Stock Price`, not `Bars 1d Adjusted` and `Bars 1d Raw`.
 
 **System tables, without a concept name.** `erp__sales_audit_event` records who changed an order, and
-`alpaca_connectors__account_sync_operation` records each run of a sync. Only the application
+`acme_connectors__account_sync_operation` records each run of a sync. Only the application
 needs them.
 
 The next deployment saves the names, without a revision. If Auto Ontology runs beside the API,
