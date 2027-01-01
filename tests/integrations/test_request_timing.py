@@ -56,6 +56,7 @@ def test_each_request_logs_its_timings_through_the_app(platform_caller_assertion
     assert fields["thread_wait_ms"] > 0
     assert fields["connection_wait_ms"] == fields["db_ms"] == fields["db_statements"] == 0
     assert fields["admission_ms"] > 0
+    assert "commit_ms" not in fields  # it committed nothing
 
 
 def test_a_row_operation_logs_where_its_time_went(bootstrap_client, monkeypatch):
@@ -80,6 +81,8 @@ def test_a_row_operation_logs_where_its_time_went(bootstrap_client, monkeypatch)
     assert all(fields[name] > 0 for name in PHASES)
     # The caller's database identity is read from the catalog on every request.
     assert fields["db_statements"] >= 2 and fields["db_ms"] > 0
+    # A read ends its catalog transaction with a commit too (MetaTables #207).
+    assert 0 < fields["commit_ms"] <= fields["execution_ms"]
 
 
 def test_phases_partition_the_time_they_cover():
@@ -350,6 +353,183 @@ def test_lock_timings_stay_with_their_request(catalog, advance):
                 PostgreSQLCatalog().lock(catalog)
                 advance(3)
     assert lock_fields(outer) == {"catalog_lock_wait_ms": 1000, "catalog_lock_hold_ms": 6000}
+
+
+class SlowCommits(sqlite3.Connection):
+    """Each commit takes ``seconds`` and then raises ``error``, if any."""
+
+    advance, seconds, error = None, 0, None
+
+    def commit(self):
+        self.advance(self.seconds)
+        if self.error is not None:
+            raise self.error
+        super().commit()
+
+
+@pytest.fixture
+def slow(tmp_path, advance):
+    """Opens engines whose connecting, statements and commits take the given seconds."""
+    request_timing.time_statements()
+    connection_pool.configure(1)
+    opened = []
+
+    def engine(*, connecting=0, commit=0, error=None):
+        factory = type("Slow", (SlowCommits,), dict(
+            advance=staticmethod(advance), seconds=commit, error=error))
+        engine = connection_pool.limit_catalog_pool(sa.create_engine(
+            f"sqlite:///{tmp_path / 'slow.sqlite'}", connect_args={"factory": factory}))
+
+        @sa.event.listens_for(engine, "connect")
+        def connected(connection, record):
+            advance(connecting)
+            connection.create_function("pause", 1, lambda seconds: advance(seconds) or 0)
+
+        opened.append(engine)
+        return engine
+
+    yield engine
+    for each in opened:
+        each.dispose()
+
+
+@pytest.mark.parametrize("cause", ["connection_wait_ms", "catalog_lock_wait_ms", "db_ms", "commit_ms"])
+def test_equally_slow_requests_differ_in_the_field_of_their_cause(slow, advance, cause):
+    """Each takes seven seconds, four of them in one place (#207)."""
+    from metatables.api.backend.backends.catalog import PostgreSQLCatalog
+
+    fields = ["connection_wait_ms", "catalog_lock_wait_ms", "db_ms", "commit_ms"]
+    connecting, lock, query, commit = [4 if field == cause else 1 for field in fields]
+    with CatalogSession(slow(connecting=connecting, commit=commit)) as session:
+        session.answers(advance, lock, waited=lock)
+        with request_timing.recording() as timings:
+            started = request_timing._clock()
+            session.connection()
+            PostgreSQLCatalog().lock_shared(session)
+            session.connection().exec_driver_sql(f"SELECT pause({query})").all()
+            session.commit()
+            assert request_timing._clock() - started == 7
+    logged = timings.log_fields()
+    assert {field: logged[field] for field in fields} == {
+        field: 4000 if field == cause else 1000 for field in fields}
+
+
+def test_commits_add_up_and_leave_the_statement_fields_alone(slow):
+    with sa.orm.Session(slow(commit=2)) as session:
+        session.connection().exec_driver_sql("SELECT 1").all()
+        session.commit()  # outside a request: not counted
+        with request_timing.recording() as timings:
+            for _ in range(3):
+                session.connection().exec_driver_sql("SELECT pause(1)").all()
+                session.commit()
+            session.commit()  # no transaction is open, so nothing is sent
+            with session.begin_nested():  # nor does a savepoint's end commit
+                pass
+            session.rollback()
+    fields = timings.log_fields()
+    assert (fields["commit_ms"], fields["db_ms"], fields["db_statements"]) == (6000, 3000, 3)
+    with request_timing.recording() as outer:
+        for seconds in (1, 2):  # a route call made inside a request, such as an MCP tool's
+            with request_timing.recording(), slow(commit=seconds).begin() as connection:
+                connection.exec_driver_sql("SELECT 1").all()
+    assert outer.log_fields()["commit_ms"] == 3000
+
+
+def test_a_request_that_only_rolls_back_logs_no_commit(slow):
+    with request_timing.recording() as timings, sa.orm.Session(slow(commit=2)) as session:
+        session.connection().exec_driver_sql("SELECT pause(1)").all()
+        session.rollback()
+    assert timings.log_fields()["db_ms"] == 1000 and "commit_ms" not in timings.log_fields()
+
+
+def test_a_commit_that_fails_counts_in_full(slow):
+    with request_timing.recording() as timings, sa.orm.Session(
+            slow(commit=6, error=sqlite3.OperationalError("disk I/O error"))) as session:
+        session.connection().exec_driver_sql("SELECT 1").all()
+        with pytest.raises(sa.exc.OperationalError):
+            session.commit()
+    assert timings.log_fields()["commit_ms"] == 6000 and timings.statement_started is None
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("engine", ["postgresql", "timescale_db", "mysql", "mssql", "sqlite"])
+def test_caller_sql_counts_its_commit_on_every_engine(tmp_path, monkeypatch, advance, engine, fails):
+    """Caller SQL commits on the driver's own connection, outside SQLAlchemy."""
+    from contextlib import contextmanager
+
+    import psycopg
+
+    from metatables.api.backend.backends import connection_pool as pools
+    from metatables.api.backend.backends import sqlite_access
+    from metatables.api.backend.backends.adapters import postgresql_connection
+    from metatables.api.backend.backends.contracts import SQLExecutionError
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.integrations.runtime_data_sources import (
+        ConnectionSettings,
+        RuntimeDataSource,
+        SQLiteConnectionSettings,
+    )
+
+    def commit():
+        advance(2)
+        if fails:
+            raise psycopg.OperationalError("connection lost")
+
+    driver = SimpleNamespace(commit=commit, rollback=lambda: None, close=lambda: None, closed=False, is_valid=True)
+    settings = SQLiteConnectionSettings(tmp_path / "tables.sqlite") if engine == "sqlite" else ConnectionSettings(
+        host="db.example.test", port=5432, database_name="analytics", database_user="metatables",
+        password="owner-password", ssl_mode="require", default_schema="public",
+        default_charset=None, connection_timezone=None, tls_ca_certificate=None,
+        tls_client_certificate=None, tls_client_key=None)
+    access = backend_for(RuntimeDataSource(
+        uid=uuid4(), class_type=engine, status="AVAILABLE", storage_access_mode="read_write",
+        connection=settings)).access
+
+    @contextmanager
+    def session(*args, **kwargs):
+        yield driver
+
+    monkeypatch.setattr(postgresql_connection, "login_session", session)
+    monkeypatch.setattr(pools, "pooled_engine", lambda *args, **kwargs: SimpleNamespace(raw_connection=lambda: driver))
+    monkeypatch.setattr(type(access), "configure", lambda *args, **kwargs: None, raising=False)
+    if engine == "sqlite":
+        raw = sqlite3.connect(settings.path, isolation_level=None, factory=type("Slow", (SlowCommits,), dict(
+            advance=staticmethod(advance), seconds=2,
+            error=sqlite3.OperationalError("disk I/O error") if fails else None)))
+        monkeypatch.setattr(sqlite_access.sqlite3, "connect", lambda *args, **kwargs: raw)
+    identity = SimpleNamespace(role="caller", password="caller-password", readable=(), writable=())
+    with request_timing.recording() as timings, request_timing.phase("execution"):
+        try:
+            with access.connection(identity, write=True, timeout=1000):
+                advance(1)
+        except (SQLExecutionError, sqlite3.OperationalError) as exc:
+            assert fails and (engine == "sqlite" or exc.code == "sql_write_outcome_unknown")
+        else:
+            assert not fails
+    fields = timings.log_fields()
+    assert (fields["commit_ms"], fields["execution_ms"]) == (2000, 3000)
+    assert fields["db_ms"] == fields["db_statements"] == 0
+
+
+def test_table_sessions_count_their_commits(tmp_path, advance):
+    """Time-index inserts, deletes and table changes commit on these connections."""
+    from psycopg2 import InterfaceError, OperationalError
+
+    from metatables.api.backend.backends.adapters.postgresql_connection import RestrictedConnection
+    from metatables.api.backend.backends.adapters.sqlite_connection import SQLiteConnection
+
+    class Unconnected(RestrictedConnection):
+        def __init__(self):
+            with pytest.raises(OperationalError):
+                super().__init__(f"host={tmp_path}")  # no server's socket is there
+
+    with request_timing.recording() as timings:
+        with pytest.raises(InterfaceError, match="closed"):
+            Unconnected().commit()
+    assert timings.log_fields()["commit_ms"] == 0
+    with request_timing.recording() as timings:
+        SQLiteConnection(SimpleNamespace(commit=lambda: advance(2))).commit()
+    assert timings.log_fields()["commit_ms"] == 2000
 
 
 def test_table_session_cursors_count_their_database_calls(monkeypatch):

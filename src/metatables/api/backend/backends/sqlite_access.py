@@ -7,6 +7,7 @@ from time import monotonic
 from metatables.api.backend.backends.access import DatabaseAccess, referential_action
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
+from metatables.api.request_timing import commit_time
 
 # Referential actions that change the referencing rows.
 ACTIONS = {"CASCADE", "SET NULL", "SET DEFAULT"}
@@ -249,7 +250,7 @@ class SQLiteAccess(DatabaseAccess):
             yield raw
             raw.set_authorizer(None)
             if not borrowed:
-                raw.commit()
+                commit_time(raw.commit)()
         except BaseException:
             raw.set_authorizer(None)
             if not borrowed:

@@ -14,7 +14,7 @@ import psycopg2
 
 from metatables.api.backend.backends.contracts import PhysicalConnectionUnavailable
 from metatables.api.backend.domain.data_source_rules import require_data_source_access
-from metatables.api.request_timing import database_statement, database_time
+from metatables.api.request_timing import commit_time, database_statement, database_time
 
 DATABASE_ERRORS = (psycopg2.Error, sqlite3.Error)
 
@@ -79,7 +79,12 @@ def _timed_cursor(factory):
 
 
 class TimedConnection(psycopg2.extensions.connection):
-    """A table session's connection; every cursor it opens, of any factory, is timed."""
+    """A table session's connection; its commits and every cursor it opens, of any
+    factory, are timed."""
+
+    @commit_time
+    def commit(self):
+        return super().commit()
 
     def cursor(self, name=None, cursor_factory=None, *args, **kwargs):
         factory = cursor_factory or self.cursor_factory or psycopg2.extensions.cursor

@@ -108,8 +108,9 @@ A client call to the hosted API is a span of the caller's trace
    line, and any MetaTables error line it logged, carry the same `trace_id`.
 3. The `data` field of `http.request.completed` says where the API spent the time:
    `thread_wait_ms`, `connection_wait_ms`, `db_ms`, `db_statements`, one `<phase>_ms`
-   for each phase the route names, and `catalog_lock_wait_ms` and `catalog_lock_hold_ms`
-   when the request took the catalog lock. [Hosted runtime](hosted-runtime.md) explains each.
+   for each phase the route names, `commit_ms` when the request committed anything, and
+   `catalog_lock_wait_ms` and `catalog_lock_hold_ms` when it took the catalog lock.
+   [Hosted runtime](hosted-runtime.md) explains each.
 
 Each send is its own span, so a retried read has one line per attempt. Calls to a local
 development API write no line and carry no trace context.

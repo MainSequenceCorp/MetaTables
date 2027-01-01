@@ -15,7 +15,7 @@ from metatables.api.backend.backends.access import (
 )
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
-from metatables.api.request_timing import catalog_lock_wait
+from metatables.api.request_timing import catalog_lock_wait, commit_time
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ class HostedAccess(DatabaseAccess):
             if raw.is_valid is False and not write:
                 return
             try:
-                raw.commit()
+                commit_time(raw.commit)()
             except Exception as exc:
                 raise SQLExecutionError(
                     code="sql_write_outcome_unknown"

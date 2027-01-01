@@ -16,6 +16,9 @@ nobody reads them.
 - ``db_ms``: running statements and fetching their rows.
 - ``db_statements``: the statements sent, each at least one round trip, so a high
   ``db_ms`` with many statements points at latency to the database (issue 106).
+- ``commit_ms``: waiting for transactions to commit, of a request that committed any
+  (issue 207). ``db_ms`` and ``db_statements`` leave commits out; the phase around a
+  commit counts it too. What a session writes just before its commit is in ``db_ms``.
 - ``catalog_lock_wait_ms``: waiting for the catalog lock, shared or exclusive, of a
   request that asked for it (issue 207). ``db_ms`` and the phase around it count it too.
 - ``catalog_lock_hold_ms``: how long a request kept the exclusive catalog lock, which
@@ -42,7 +45,7 @@ class RequestTimings:
     """Seconds one request spent waiting, in the database and in each named phase."""
 
     __slots__ = ("arrived", "thread_wait", "connection_wait", "database", "statement_started",
-                 "statements", "catalog_lock_wait", "catalog_lock_hold", "phases", "open_phases")
+                 "statements", "commit", "catalog_lock_wait", "catalog_lock_hold", "phases", "open_phases")
 
     def __init__(self):
         self.arrived = _clock()
@@ -51,6 +54,7 @@ class RequestTimings:
         self.database = 0.0
         self.statement_started = None
         self.statements = 0
+        self.commit = None  # set once the request commits a transaction
         self.catalog_lock_wait = None  # set once the request asks for the catalog lock
         self.catalog_lock_hold = None  # set once a transaction that held it exclusively ends
         self.phases = {}
@@ -62,7 +66,7 @@ class RequestTimings:
         self.connection_wait += other.connection_wait
         self.database += other.database
         self.statements += other.statements
-        for field in ("catalog_lock_wait", "catalog_lock_hold"):
+        for field in ("commit", "catalog_lock_wait", "catalog_lock_hold"):
             if (seconds := getattr(other, field)) is not None:
                 self.add(field, seconds)
         for name, seconds in other.phases.items():
@@ -72,14 +76,15 @@ class RequestTimings:
         setattr(self, field, (getattr(self, field) or 0.0) + seconds)
 
     def log_fields(self):
-        locks = {"catalog_lock_wait_ms": self.catalog_lock_wait,
-                 "catalog_lock_hold_ms": self.catalog_lock_hold}
+        optional = {"commit_ms": self.commit,
+                    "catalog_lock_wait_ms": self.catalog_lock_wait,
+                    "catalog_lock_hold_ms": self.catalog_lock_hold}
         return {
             "thread_wait_ms": milliseconds(self.thread_wait or 0.0),
             "connection_wait_ms": milliseconds(self.connection_wait),
             "db_ms": milliseconds(self.database),
             "db_statements": self.statements,
-            **{name: milliseconds(seconds) for name, seconds in locks.items() if seconds is not None},
+            **{name: milliseconds(seconds) for name, seconds in optional.items() if seconds is not None},
             **{f"{name}_ms": milliseconds(seconds) for name, seconds in self.phases.items()},
         }
 
@@ -155,17 +160,19 @@ def _measured(field, *, counted=False):
             try:
                 return function(*args, **kwargs)
             finally:
-                setattr(timings, field, getattr(timings, field) + _clock() - started)
+                timings.add(field, _clock() - started)
         return measured
     return decorate
 
 
 # Each call of a decorated function counts toward the current request:
 # ``database_statement`` for a driver call that sends a statement, ``database_time``
-# for one that only waits on the database, such as fetching rows.
+# for one that only waits on the database, such as fetching rows, and ``commit_time``
+# for a driver connection's commit, which succeeds or fails only once it returns.
 connection_wait = _measured("connection_wait")
 database_time = _measured("database")
 database_statement = _measured("database", counted=True)
+commit_time = _measured("commit")
 
 
 # Where a session keeps the request and the time at which it took the exclusive lock.
@@ -238,7 +245,7 @@ class RequestTimingMiddleware:
 
 
 def install(app):
-    """Time every request of ``app`` and every SQLAlchemy statement it runs.
+    """Time every request of ``app`` and every SQLAlchemy statement and commit it runs.
 
     Add it before the other middleware, so it is the innermost: thread wait then
     starts after caller verification and data-request admission.
@@ -248,8 +255,8 @@ def install(app):
 
 
 def time_statements():
-    """Count every SQLAlchemy statement, on any engine, toward the current request, and
-    how long its transactions hold the exclusive catalog lock."""
+    """Count every SQLAlchemy statement and commit, on any engine, toward the current
+    request, and how long its transactions hold the exclusive catalog lock."""
     from sqlalchemy import event
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
@@ -258,6 +265,7 @@ def time_statements():
         event.listen(Engine, "before_cursor_execute", _statement_started)
         event.listen(Engine, "after_cursor_execute", _statement_finished)
         event.listen(Engine, "handle_error", _statement_failed)
+        event.listen(Engine, "commit", _commit_starting)
         # First: another listener publishes grants once the lock is released.
         event.listen(Session, "after_transaction_end", _transaction_ended, insert=True)
 
@@ -279,3 +287,14 @@ def _statement_finished(conn, cursor, statement, parameters, context, executeman
 
 def _statement_failed(context):
     _statement_finished(None, None, None, None, None, None)
+
+
+def _commit_starting(conn):
+    """SQLAlchemy reports a commit only before it, so time the driver call it makes next.
+
+    Each engine's dialect keeps the timed call. ``setdefault`` keeps it from being timed
+    twice when two threads make an engine's first commit at once.
+    """
+    dialect = conn.engine.dialect
+    if "do_commit" not in vars(dialect):
+        vars(dialect).setdefault("do_commit", commit_time(dialect.do_commit))

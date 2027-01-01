@@ -21,7 +21,7 @@ from metatables.api.backend.backends.catalog import POSTGRESQL_BATCH_SECONDS
 from metatables.api.backend.backends.contracts import SQLExecutionError
 from metatables.api.backend.operations.bootstrap_timing import bootstrap_phase
 from metatables.api.backend.persistence.models import SQLSecurityState
-from metatables.api.request_timing import catalog_lock_wait
+from metatables.api.request_timing import catalog_lock_wait, commit_time
 
 logger = logging.getLogger(__name__)
 
@@ -793,7 +793,7 @@ class PostgreSQLAccess(DatabaseAccess):
             if connection.closed and not write:
                 return
             try:
-                connection.commit()
+                commit_time(connection.commit)()
             except psycopg.OperationalError as exc:
                 raise SQLExecutionError(
                     code="sql_write_outcome_unknown" if write else "compiled_sql_database_error"

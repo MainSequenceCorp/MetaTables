@@ -285,6 +285,7 @@ returns `data` but no other field it does not know, so read them there:
 | `connection_wait_ms` | Getting database connections: waiting for one under the cap, or opening one when none can be reused. |
 | `db_ms` | Running statements and fetching their rows. |
 | `db_statements` | How many statements those were. Each is at least one round trip, so `db_ms` divided by it approximates the latency to the database. |
+| `commit_ms` | Waiting for transactions to commit, as the API saw it: at least one round trip each. Absent when the request committed nothing. |
 | `catalog_lock_wait_ms` | Waiting for the catalog lock. Data requests and most run starts and ends share it; permission, schema and registration changes, such as a migration's `finalize-managed`, take it exclusively. Absent when the request never asked for it. |
 | `catalog_lock_hold_ms` | How long the request kept the lock exclusively, until its transaction ended. Every other request that needs the lock waits meanwhile. Absent when it never held it exclusively. |
 | `admission_ms` | Admitting the caller: the verified identity and the Team memberships its grants need. |
@@ -292,9 +293,22 @@ returns `data` but no other field it does not know, so read them there:
 | `execution_ms` | SQL routes: running the caller's statements, from getting the connection to the commit. |
 | `serialization_ms` | SQL routes: rendering the JSON response. |
 
-The phases do not overlap and include their own database time, which `db_ms` also
-counts; a route without SQL logs only `admission_ms`. The rest of `duration_ms` is
-the API's other work, such as reading the body.
+The phases do not overlap and include their own database time, which `db_ms` and
+`commit_ms` also count; a route without SQL logs only `admission_ms`. The rest of
+`duration_ms` is the API's other work, such as reading the body.
+
+`commit_ms` and `db_ms` never count the same time, and commits are not in
+`db_statements`. A SQL request usually commits twice, the caller's transaction and the
+catalog's, even when it only reads, so a read's `commit_ms` is mostly latency to the
+database. Both commits are in `execution_ms`; one that stores a new or changed caller is
+in `resolution_ms`. Statements sent just before a commit, such as a permission refresh,
+count as `db_ms`. A commit that fails counts in full.
+
+Reusing a connection has two small costs without a field of their own. Checking that a
+catalog connection is still alive is part of `connection_wait_ms`. On PostgreSQL and
+TimescaleDB, checking a table operation's connection and resetting a session
+(`DISCARD ALL`) are statements, in `db_ms` and `db_statements`. On MySQL and SQL Server
+that work on the DataSource's own connections is only in `duration_ms`.
 
 The two lock fields overlap the others, so never add them to a total.
 `catalog_lock_wait_ms` is part of `db_ms`, and of `resolution_ms` on the SQL routes.
@@ -319,7 +333,8 @@ counted; local runtimes log nothing.
 | High connection wait | The connection cap or connecting | The connection budget, not T. |
 | High `catalog_lock_wait_ms` | Another request holds the catalog lock | Find the request with a high `catalog_lock_hold_ms` at that time, usually a migration's `finalize-managed`. If the waiting request takes the lock exclusively, it may instead be waiting for long data requests to finish. Neither T nor pods help. |
 | High `db_ms`, low `catalog_lock_wait_ms` | The database | Queries or database size; neither T nor pods help. |
-| High `db_ms` from many statements, each slow | Latency to the database | The network path between the pods and the database; neither T nor pods help. |
+| High `commit_ms` on writes, low on reads | The database finishing its commits | Its log storage, synchronous replicas or deferred constraints; neither T nor pods help. |
+| High `db_ms` from many statements, each slow, or `commit_ms` high on reads too | Latency to the database | The network path between the pods and the database; neither T nor pods help. |
 | `total` near `max_connections` | The database's connection limit | Neither T nor maximum pods can grow until the database allows more connections. |
 
 ## Application grants
