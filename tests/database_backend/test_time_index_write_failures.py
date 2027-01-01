@@ -24,7 +24,9 @@ INDEX = ("time_index", "entity_id", "event_id", "revision")
 COLUMNS = {
     "time_index": "datetime", "entity_id": "string", "event_id": "string", "revision": "string",
     "observed_at": "datetime", "measure_a": "float64", "measure_b": "float64", "kind": "string",
+    "batch_uid": "uuid",
 }
+OPTIONAL = {"batch_uid"}
 NATIVE = {"sqlite", "postgresql", "timescale_db"}  # Written through the database's own driver.
 
 
@@ -49,6 +51,7 @@ def events(api_client, engine, source, monkeypatch):
     metadata = sa.MetaData()
     parent = sa.Table("entities", metadata, sa.Column("identifier", sa.String(255), primary_key=True),
                       schema=schema)
+    batches = sa.Table("batches", metadata, sa.Column("uid", sa.Uuid, primary_key=True), schema=schema)
 
     def required(name, kind, *arguments):
         return sa.Column(name, kind, *arguments, nullable=False)
@@ -60,6 +63,7 @@ def events(api_client, engine, source, monkeypatch):
         required("event_id", sa.String(255)), required("revision", sa.String(64)),
         required("observed_at", sa.DateTime(timezone=True)),
         required("measure_a", sa.Float), required("measure_b", sa.Float), required("kind", sa.String(32)),
+        sa.Column("batch_uid", sa.Uuid, sa.ForeignKey(batches.c.uid, name="events_batch_fkey")),
         sa.Index("events_index", *INDEX, unique=True), schema=schema,
     )
     with catalog_migration_connection(engine) as connection:
@@ -73,7 +77,7 @@ def events(api_client, engine, source, monkeypatch):
             schema_management_mode="external_registered", provisioning_status="active",
             table_contract={
                 "physical": {"schema": source.connection.default_schema, "table_name": name},
-                "columns": [dict(name=column, data_type=kind, nullable=False, primary_key=column in keys)
+                "columns": [dict(name=column, data_type=kind, nullable=column in OPTIONAL, primary_key=column in keys)
                             for column, kind in columns.items()],
             }, **options))
 
@@ -124,7 +128,8 @@ def events(api_client, engine, source, monkeypatch):
             session.commit()
 
     return SimpleNamespace(
-        send=send, rows=rows, progress=progress, receipt=receipt, let_read_parent=let_read_parent)
+        send=send, rows=rows, progress=progress, receipt=receipt, let_read_parent=let_read_parent,
+        table=table)
 
 
 @pytest.mark.parametrize("reads_parent", [True, False])
@@ -142,8 +147,12 @@ def test_eight_rows_under_a_composite_index_persist_with_their_progress(events, 
         assert pd.Timestamp(recorded) == row.time_index
 
 
-def fail_step(monkeypatch, source, step):
-    """Make the database itself refuse a statement of one step, after the rows went in."""
+def fail_step(monkeypatch, source, table, step):
+    """Make the database itself refuse a statement of one step, after the rows went in.
+
+    MySQL and SQL Server are asked for a column the written table does not have. For a table
+    that does not exist, MySQL answers a login without access to it "denied" (#213).
+    """
     if source.class_type in NATIVE:
         import metatables.api.backend.backends.adapters.postgresql_time_index_write as adapter
 
@@ -159,13 +168,14 @@ def fail_step(monkeypatch, source, step):
         from metatables.api.backend.backends.relational import RelationalTables
 
         monkeypatch.setattr(RelationalTables, "extrema", lambda self, connection, *arguments, **options:
-                            connection.exec_driver_sql("SELECT private_column FROM missing_relation"))
+                            connection.execute(sa.select(sa.column("private_column")).select_from(table)))
     else:
         from metatables.api.backend.backends import relational
 
         original = sa.insert
-        monkeypatch.setattr(relational.sa, "insert", lambda table: original(
-            sa.table("missing_relation", *(sa.column(column.name) for column in table.c))))
+        monkeypatch.setattr(relational.sa, "insert", lambda written: original(
+            sa.table(written.name, *map(sa.column, (*written.c.keys(), "private_column")), schema=written.schema)
+        ).values(private_column=sa.literal_column("1")))
 
 
 @pytest.mark.parametrize("step", ["insert", "statistics"])
@@ -174,11 +184,11 @@ def test_a_failed_step_is_named_and_leaves_no_rows_and_no_progress(events, sourc
     monkeypatch.setattr(update_chunk_insert, "log_fields", lambda scope: logged)
     monkeypatch.setattr(update_chunk_insert, "current_trace_id", lambda: trace_id)
     with monkeypatch.context() as broken:
-        fail_step(broken, source, step)
+        fail_step(broken, source, events.table, step)
         with pytest.raises(TransferWriteError) as failed:
             events.send(eight_rows())
     error = failed.value
-    # SQLite has one code for every SQL error; the other databases say the table is missing.
+    # SQLite has one code for every SQL error; the others say what the statement names is missing.
     cause, transient = ("unknown", None) if source.class_type == "sqlite" else ("schema_mismatch", False)
     assert (error.step, error.cause, error.transient, error.trace_id) == (step, cause, transient, trace_id)
     assert error.database_code
@@ -201,6 +211,17 @@ def test_a_refused_row_keeps_its_structured_answer(events):
         events.send(frame)
     assert (refused.value.kind, refused.value.columns, refused.value.value) == (
         "foreign_key", ("entity_id",), "unregistered")
+    assert events.rows() == 0 and events.progress() == {}
+
+
+def test_a_refused_uuid_is_named_like_any_other_value(events):
+    frame, missing = eight_rows(), str(uuid4())
+    frame["batch_uid"] = None
+    frame.loc[7, "batch_uid"] = missing
+    with pytest.raises(TransferConstraintError) as refused:
+        events.send(frame)
+    assert (refused.value.kind, refused.value.constraint, refused.value.columns, refused.value.value) == (
+        "foreign_key", "events_batch_fkey", ("batch_uid",), missing)
     assert events.rows() == 0 and events.progress() == {}
 
 

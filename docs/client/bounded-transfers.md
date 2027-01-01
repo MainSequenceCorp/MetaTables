@@ -110,7 +110,8 @@ A chunk with a row that a constraint of the table refuses writes nothing and rai
 `TransferConstraintError`, a `TransferConflictError` that says which constraint and
 which value: `kind` (`foreign_key`, `unique`, `not_null`, `check` or `exclusion`),
 `constraint`, `columns` and the refused `value`, each when the database tells it.
-A foreign key's missing value is found on every engine; SQLite does not name a
+A foreign key's missing value is found on every engine, also when you have no access to
+the referenced table; a UUID or a timestamp comes as text. SQLite does not name a
 unique key's duplicate value. The API answers 409 with
 `{"detail": {"code": "time_index_constraint_violation", "kind": ..., "constraint": ...,
 "columns": [...], "value": ..., "message": ...}}`. Fix the data or register the
@@ -131,6 +132,9 @@ Any other database error while writing a chunk also writes nothing and raises
 | `database_code` | The database's own code when it gave one: a SQLSTATE such as `55P03`, or MySQL's, SQL Server's or SQLite's. |
 | `transient` | `True` when the cause can pass on its own (the first five), `False` when it cannot, `None` when it is unknown. |
 | `trace_id` | The API request's platform trace, to find its log; `None` when it had none. |
+
+MySQL answers `permission_denied` both for a table that the login may not use and for one
+that does not exist and that the login was never given access to.
 
 The error never carries the SQL, the rows, the table's name or the database's own
 message. The API answers 409 with `{"detail": {"code": "physical_time_index_write_failed",

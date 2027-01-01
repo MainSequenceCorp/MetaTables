@@ -4,8 +4,9 @@ A write that a constraint refuses answers ``TimeIndexConstraintError``: the kind
 constraint, its name, its columns and the offending value, each when it is known.
 The database says what it can. PostgreSQL names everything; SQLite, MySQL and
 SQL Server name some of it, and a foreign key's missing value is looked up in the
-referenced table the way enforcement looked it up. Only values the caller sent,
-and names from the written table's own definition, ever reach the answer.
+referenced table the way enforcement looked it up, whatever the caller may read
+(ADR 0007). Only values the caller sent, and names from the written table's own
+definition, ever reach the answer.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ _SQLITE_COLUMNS = re.compile(r"constraint failed: (?P<columns>.+)$")
 _MESSAGES = (
     ("unique", re.compile(r"Duplicate entry '(?P<value>.*)' for key '(?:[^'.]*\.)?(?P<constraint>[^']+)'", re.S)),
     ("foreign_key", re.compile(r"CONSTRAINT `(?P<constraint>[^`]+)` FOREIGN KEY \((?P<columns>[^)]*)\)")),
+    # All that MySQL says to a login that cannot read the referenced table (#211).
+    ("foreign_key", re.compile(r"Cannot add or update a child row: a foreign key constraint fails")),
     ("not_null", re.compile(r"Column '(?P<columns>[^']+)' cannot be null")),
     ("check", re.compile(r"Check constraint '(?P<constraint>[^']+)' is violated")),
     ("foreign_key", re.compile(r'conflicted with the FOREIGN KEY constraint "(?P<constraint>[^"]+)"')),
@@ -135,13 +138,17 @@ def with_reference(
     keys: Sequence[tuple[str | None, Sequence[str]]],
     found: tuple[int, tuple[object, ...]] | None,
 ) -> TimeIndexConstraintError:
+    from metatables.api.backend.backends.relational import json_value
+
     if found is None:
         return violation
     position, value = found
     name, columns = keys[position]
+    # The API made UUIDs and timestamps of the caller's text; the answer is JSON (#212).
+    value = json_value(value)
     return TimeIndexConstraintError(
         "foreign_key", name or violation.constraint, tuple(columns),
-        value[0] if len(value) == 1 else list(value),
+        value[0] if len(value) == 1 else value,
     )
 
 
@@ -209,15 +216,26 @@ def sqlite_reference_violation(raw, table: str, records, violation: TimeIndexCon
 
 
 def sqlalchemy_reference_violation(connection, table, records, violation: TimeIndexConstraintError):
-    """Find a refused foreign key's missing value through SQLAlchemy (MySQL, SQL Server)."""
+    """Find a refused foreign key's missing value through SQLAlchemy (MySQL, SQL Server).
+
+    ``connection`` must see the referenced tables, and the refused write is undone.
+    """
     import sqlalchemy as sa
 
     found = sa.inspect(connection).get_foreign_keys(table.name, schema=table.schema)
     if violation.constraint is not None:
         found = [key for key in found if key["name"] == violation.constraint] or found
     keys = [(key["name"], tuple(key["constrained_columns"])) for key in found]
+    # A row may reference another row of its own chunk, which is no longer in the table.
+    sent = [
+        {tuple(record.get(name) for name in key["referred_columns"]) for record in records}
+        if (key.get("referred_schema") or table.schema, key["referred_table"]) == (table.schema, table.name)
+        else () for key in found
+    ]
 
     def exists(position, value):
+        if value in sent[position]:
+            return True
         key = found[position]
         parent = sa.table(key["referred_table"], *(sa.column(n) for n in key["referred_columns"]),
                           schema=key.get("referred_schema") or table.schema)

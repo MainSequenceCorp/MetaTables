@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ from metatables.api.backend.backends.constraint_violations import (
     postgresql_violation,
     sqlite_reference_violation,
     sqlite_violation,
+    with_reference,
 )
 from metatables.api.backend.backends.contracts import TimeIndexConstraintError
 
@@ -138,3 +140,11 @@ def test_the_answer_carries_code_kind_and_message():
     error = TimeIndexConstraintError("not_null", None, ("amount",))
     assert error.code == "time_index_constraint_violation"
     assert error.detail()["message"] == "amount cannot be null."
+
+
+def test_a_looked_up_value_is_answered_as_text():
+    key = ("ledger_listing", ("at", "venue"))
+    found = with_reference(TimeIndexConstraintError("foreign_key"), [key],
+                           (0, (datetime(2026, 1, 1, 8, tzinfo=timezone.utc), "X")))
+    assert found.detail()["value"] == ["2026-01-01T08:00:00+00:00", "X"]
+    assert found.message.startswith("at, venue = ('2026-01-01T08:00:00+00:00', 'X') has no row")

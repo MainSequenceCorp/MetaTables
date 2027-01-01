@@ -10,6 +10,7 @@ import json
 import logging
 import re
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -29,6 +30,7 @@ from metatables.api.backend.backends.contracts import (
     PhysicalTableError,
     PhysicalTableOutcomeUnknown,
     SQLExecutionError,
+    TimeIndexConstraintError,
     TimeIndexDeleteError,
     TimeIndexDeleteOutcomeUnknown,
     TimeIndexDeleteSnapshot,
@@ -732,22 +734,38 @@ class RelationalTables(RelationTables):
             )
         return stats or {"_GLOBAL_": {"min": None, "max": None}, "index_progress": {}, "index_min": {}}
 
-    @staticmethod
-    def constraint_violation(connection, table, records, exc):
-        """The constraint that refused an insert, from the driver's message (#157)."""
+    @contextmanager
+    def naming_missing_reference(self, physical_schema, physical_table_name, records):
+        """Add the missing value to a foreign key's refusal of ``records`` (#157, #211).
+
+        MySQL and SQL Server hide a foreign key from a caller who cannot read the table it
+        references, but it belongs to the written table (ADR 0007), so the DataSource's own
+        login looks the value up. It does so once the caller's connection is closed: one
+        write never holds two connections to the server (ADR 0022).
+        """
         from metatables.api.backend.backends.constraint_violations import (
-            message_violation,
             sqlalchemy_reference_violation,
         )
 
-        violation = message_violation(str(exc.orig))
-        if violation is not None and violation.kind == "foreign_key":
-            # MySQL and SQL Server keep the transaction after a refused statement.
+        try:
+            yield
+        except TimeIndexConstraintError as refused:
+            if refused.kind != "foreign_key":
+                raise
+            cause, answer = refused.__cause__, refused
             try:
-                violation = sqlalchemy_reference_violation(connection, table, records, violation)
-            except SQLAlchemyError:
-                pass  # The kind is still known; the value stays unknown.
-        return violation
+                with self.backend.as_data_source().tables.connection(
+                    write=False, operation="time_index_reference_lookup",
+                    error=PhysicalIntrospectionError,
+                ) as connection:
+                    table = sa.table(physical_table_name, schema=self.backend.catalog.physical_schema(
+                        self.source, physical_schema))
+                    answer = sqlalchemy_reference_violation(connection, table, records, refused)
+            except Exception as exc:
+                # The write's answer is known already; only the value stays unknown. The
+                # error's text may hold rows, so only its kind is logged.
+                logger.warning("Looking up a refused foreign key's value failed: %s", type(exc).__name__)
+            raise answer from cause
 
     def write_chunk(
         self,
@@ -769,7 +787,10 @@ class RelationalTables(RelationTables):
             raise TimeIndexWriteError("invalid_time_index_columns")
         if any(set(row) != columns or any(row[n] is None for n in keys) for row in records):
             raise TimeIndexWriteError("invalid_time_index_identity")
-        with self.connection(
+        adapted = []
+        with self.naming_missing_reference(
+            physical_schema, physical_table_name, adapted,
+        ), self.connection(
             write=True,
             operation="time_index_chunk_write",
             error=TimeIndexWriteError,
@@ -787,7 +808,6 @@ class RelationalTables(RelationTables):
                         raise
                     raise TimeIndexWriteFailed("lock", "lock_timeout") from exc
             keys = (time_index_name, *identity_dimensions)
-            adapted = []
             for record in records:
                 if not set(keys) <= set(record) or not set(record) <= set(allowed_columns):
                     raise TimeIndexWriteError("invalid_chunk_columns")
@@ -830,10 +850,12 @@ class RelationalTables(RelationTables):
                             )
                         )
             with write_step("insert"):
+                from metatables.api.backend.backends.constraint_violations import message_violation
+
                 try:
                     connection.execute(sa.insert(table), adapted)
                 except sa.exc.IntegrityError as exc:
-                    violation = self.constraint_violation(connection, table, adapted, exc)
+                    violation = message_violation(str(exc.orig))
                     if violation is None:
                         raise
                     raise violation from exc
@@ -903,6 +925,10 @@ class RelationalBackend:
         self.sql = RestrictedSQL(self)
         self.access = self.access_type(self)
 
+    def as_data_source(self):
+        """The same backend with the DataSource's own login instead of the caller's."""
+        return type(self)(replace(self.source, execution_identity=None), self.descriptor)
+
     @contextmanager
     def connection(self):
         if self.source.status != "AVAILABLE":
@@ -912,7 +938,6 @@ class RelationalBackend:
         try:
             source = self.source
             if source.execution_identity is not None:
-                from dataclasses import replace
                 source = replace(source, connection=self.access.caller_settings(source.execution_identity))
             # One engine per (DataSource, login), counted against the server's cap.
             # A login role's connection closes after each use: these drivers cannot
