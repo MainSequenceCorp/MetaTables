@@ -9,6 +9,7 @@ from mainsequence.client import base as sdk_base
 from metatables import MetaTable
 from metatables.analyst import analysis
 from metatables.analyst.local import local_api
+from metatables.api.backend.persistence.models import MetaTable as CatalogTable
 from metatables.models import base
 from tests.e2e.test_ontology_api import ontology_api  # noqa: F401  (fixture)
 
@@ -43,6 +44,32 @@ def test_deep_search_finds_only_visible_tables_and_describes_them(ontology_api, 
     assert described["time_index"]["cadence"] == "1d"
     assert {c["name"] for c in described["columns"]} >= {"isin", "clean_price"}
     assert analysis.describe_table(local_api, ontology_api.uids["secret_bond_prices"]).get("error")
+
+
+def test_the_analyst_returns_the_concept_name_a_project_declared(ontology_api, monkeypatch):  # noqa: F811
+    route_client(monkeypatch, ontology_api.http)
+    uid = ontology_api.uids["valmer_mx_sovereign_eod"]
+
+    def returned():
+        """The name in each output, for a phrase that matches a term and for a question."""
+        phrase = analysis.deep_search(local_api, ["govvies"])
+        question = analysis.deep_search(local_api, question="latest clean prices")
+        for result in (phrase, question):
+            assert [c["uid"] for c in result["candidates"]] == [str(uid)]
+        assert phrase["candidates"][0]["terms"] == ["Sovereign Valuation"]
+        return [phrase["candidates"][0]["concept_name"], phrase["described"][0]["concept_name"],
+                question["candidates"][0]["concept_name"], question["described"][0]["concept_name"],
+                analysis.describe_table(local_api, uid)["concept_name"]]
+
+    # The identifier and the matched term never stand in for a name nobody declared.
+    assert returned() == [None] * 5
+
+    with ontology_api.factory() as session:
+        session.get(CatalogTable, uid).concept_name = "Sovereign Bond Price"
+        session.get(CatalogTable, ontology_api.uids["secret_bond_prices"]).concept_name = "Restricted Price"
+        session.commit()
+    # returned() also checks that the table the caller cannot see stays out.
+    assert returned() == ["Sovereign Bond Price"] * 5
 
 
 def test_deep_search_says_when_auto_ontology_is_not_deployed(ontology_api, monkeypatch):  # noqa: F811

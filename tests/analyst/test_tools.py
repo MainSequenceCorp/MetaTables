@@ -10,8 +10,9 @@ import pytest
 from metatables.analyst import analysis
 
 
-def table(uid, identifier, *, namespace="markets", time_indexed=False, schema="public"):
+def table(uid, identifier, *, namespace="markets", time_indexed=False, schema="public", **declared):
     return {
+        **declared,
         "uid": uid, "identifier": identifier, "namespace": namespace, "description": f"{identifier} rows",
         "physical_schema": schema, "physical_table_name": identifier, "time_indexed": time_indexed,
         "labels": ["fixed-income"], "data_source_uid": "source-1",
@@ -30,9 +31,9 @@ def table(uid, identifier, *, namespace="markets", time_indexed=False, schema="p
 
 TABLES = {
     "t-prices": table("t-prices", "bond_prices", time_indexed=True),
-    "t-bonds": table("t-bonds", "bonds"),
-    "t-quotes": table("t-quotes", "bond_quotes"),
-    "t-issuers": table("t-issuers", "issuers"),
+    "t-bonds": table("t-bonds", "bonds", concept_name="Government Bond"),
+    "t-quotes": table("t-quotes", "bond_quotes", concept_name="Bond Quote"),
+    "t-issuers": table("t-issuers", "issuers", concept_name=None),
 }
 GRAPHS = {
     "t-prices": {
@@ -129,6 +130,29 @@ def test_deep_search_asks_a_question_and_returns_the_sql_to_run(catalog):
     by_uid = {c["uid"]: c for c in result["candidates"]}
     assert by_uid["t-quotes"]["from_question"] is True
     assert ("GET", "/ontology/deep-search/", {"question": "What is the latest bond price?"}, None) in catalog.calls
+
+
+def test_the_declared_concept_name_is_returned_apart_from_the_matched_terms(catalog):
+    result = analysis.deep_search(catalog.api, ["sovereign debt"], question="What is the latest bond price?")
+
+    candidates = {c["uid"]: c for c in result["candidates"]}
+    assert candidates["t-bonds"]["concept_name"] == "Government Bond"
+    assert candidates["t-bonds"]["terms"] == ["Sovereign Valuation"]
+    assert candidates["t-quotes"]["concept_name"] == "Bond Quote" and candidates["t-quotes"]["from_question"] is True
+    assert {d["uid"]: d["concept_name"] for d in result["described"]} == {
+        "t-bonds": "Government Bond", "t-prices": None, "t-quotes": "Bond Quote"}
+    assert analysis.describe_table(catalog.api, "t-bonds")["concept_name"] == "Government Bond"
+
+
+def test_a_table_without_a_declared_concept_name_returns_null(catalog):
+    # An API that does not return the name yet, and a table whose project declared none.
+    assert "concept_name" not in TABLES["t-prices"] and TABLES["t-issuers"]["concept_name"] is None
+
+    for uid in ("t-prices", "t-issuers"):
+        detail = analysis.describe_table(catalog.api, uid)
+        assert detail["identifier"] and detail["concept_name"] is None
+    found = analysis.deep_search(catalog.api, ["bond prices"])["candidates"]
+    assert {c["uid"]: c["concept_name"] for c in found} == {"t-prices": None, "t-quotes": "Bond Quote"}
 
 
 def test_deep_search_reports_a_deployment_without_auto_ontology(catalog):
