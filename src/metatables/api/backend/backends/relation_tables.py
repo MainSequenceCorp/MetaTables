@@ -53,16 +53,27 @@ class RelationSnapshotBatch:
     failures: dict[str, RelationError]
 
 
-def protected(schema, name):
+SYSTEM_SCHEMAS = frozenset({"metatables", "information_schema", "sys", "mysql", "performance_schema"})
+
+
+def catalog_table(schema, name, default=None):
+    """Whether the name is one of the catalog's own tables. A namespace may have a table of
+    the same name: the catalog is never in one (ADR 0042)."""
     from metatables.api.backend.persistence.models import Base
 
+    # SQL Server ignores blanks at the end of a name.
+    return (schema or "").strip().lower() in {
+        "", "public", "main", "dbo", (default or "").lower()} and name.strip().lower() in (
+        set(Base.metadata.tables) | {"metatables_catalog_version", "metatables_bootstrap_progress"})
+
+
+def protected(schema, name, default=None):
+    """``default`` is the DataSource's own schema, where MySQL and SQL Server keep the catalog."""
     return (
-        name.lower()
-        in set(Base.metadata.tables)
-        | {"metatables_catalog_version", "metatables_bootstrap_progress"}
+        catalog_table(schema, name, default)
         or name.lower().startswith("sqlite_")
-        or (schema or "").lower().startswith(("pg_", "_timescaledb_"))
-        or (schema or "").lower() in {"metatables", "information_schema", "sys"}
+        or (schema or "").strip().lower().startswith(("pg_", "_timescaledb_"))
+        or (schema or "").strip().lower() in SYSTEM_SCHEMAS
     )
 
 
@@ -234,7 +245,8 @@ class RelationAdapter:
         inspector = inspector if inspector is not None else sa.inspect(connection)
         relations = {name: "table" for name in inspector.get_table_names(schema=schema)}
         relations.update({name: "view" for name in inspector.get_view_names(schema=schema)})
-        return {name: kind for name, kind in relations.items() if not protected(schema, name)}
+        default = self.source.connection.default_schema
+        return {name: kind for name, kind in relations.items() if not protected(schema, name, default)}
 
     def unique_constraints(self, inspector, options):
         return inspector.get_multi_unique_constraints(**options)
@@ -526,7 +538,14 @@ class MySQLRelations(RelationAdapter):
             if (schema, name) in seen:
                 continue
             seen.add((schema, name))
-            if schema != self.source.connection.database_name or protected(schema, name):
+            database = self.source.connection.database_name
+            if protected(schema, name, database) or schema != database and not connection.execute(
+                sa.text(
+                    f"SELECT 1 FROM {connection.dialect.identifier_preparer.quote(database)}.namespace "
+                    "WHERE name=:schema AND data_source_uid=:source AND container IN ('managed', 'external')"
+                ),
+                dict(schema=schema, source=self.source.uid.hex),
+            ).first():
                 raise RelationError("protected_view_dependency")
             row = connection.execute(
                 sa.text(
@@ -590,7 +609,7 @@ class MSSQLRelations(RelationAdapter):
             if (schema, name) in seen:
                 continue
             seen.add((schema, name))
-            if protected(schema, name):
+            if protected(schema, name, self.source.connection.default_schema):
                 raise RelationError("protected_view_dependency")
             row = connection.execute(
                 sa.text(

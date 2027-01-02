@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
@@ -149,6 +150,43 @@ def test_securable_fresh_database_still_requires_migrations(tmp_path):
         assert bootstrap.status == "migration_required" and bootstrap.error is None
     finally:
         bootstrap.close()
+
+
+@pytest.mark.parametrize("grants, problems", [
+    (["GRANT SELECT, INSERT, CREATE, DROP ON *.* TO `app`@`%` WITH GRANT OPTION",
+      "GRANT ROLE_ADMIN ON *.* TO `app`@`%`"], []),
+    (["GRANT USAGE ON *.* TO `app`@`%`", "GRANT ALL PRIVILEGES ON `%`.* TO `app`@`%` WITH GRANT OPTION"], []),
+    # What sufficed while every table was in the one runtime database.
+    (["GRANT CREATE USER ON *.* TO `app`@`%`", "GRANT ALL PRIVILEGES ON `my\\_app`.* TO `app`@`%` WITH GRANT OPTION"],
+     ["app@% cannot create databases (CREATE on *.*)",
+      "app@% cannot grant access to the databases it creates (GRANT OPTION on *.*)"]),
+    (["GRANT CREATE ON *.* TO `app`@`%`"],
+     ["app@% cannot grant access to the databases it creates (GRANT OPTION on *.*)"]),
+], ids=["every-database", "every-name", "one-database", "no-grant-option"])
+def test_mysql_prerequisites_cover_the_databases_of_namespaces(grants, problems):
+    from metatables.api.backend.backends.hosted_access import MySQLAccess
+
+    connection = SimpleNamespace(exec_driver_sql=lambda sql: SimpleNamespace(
+        scalar=lambda: "app@%", all=lambda: [(grant,) for grant in grants]))
+    assert MySQLAccess.__new__(MySQLAccess).prerequisite_problems(connection) == problems
+
+
+@pytest.mark.parametrize("tables, database", [
+    ({("ledger", "account")}, None),
+    ({("ledger", "account"), ("runtime", "note")}, "runtime"),
+    ({("public", "note")}, "runtime"),
+    (set(), None),
+], ids=["only-namespaces", "both", "default", "nothing"])
+def test_a_mysql_caller_selects_the_runtime_database_only_with_a_table_in_it(tables, database):
+    from metatables.api.backend.backends.access import ExecutionIdentity
+    from metatables.api.backend.backends.hosted_access import MySQLAccess
+    from metatables.api.backend.integrations.runtime_data_sources import ConnectionSettings
+
+    access = MySQLAccess.__new__(MySQLAccess)
+    access.source = SimpleNamespace(connection=ConnectionSettings(
+        "127.0.0.1", 3306, "runtime", "app", "x", "disable", "runtime", "utf8mb4", None, None, None, None))
+    settings = access.caller_settings(ExecutionIdentity(uuid4(), "mt_role", "y", frozenset(tables), frozenset()))
+    assert (settings.database_name, settings.database_user) == (database, "mt_role")
 
 
 def test_postgresql_prerequisites_name_only_what_metatables_needs():

@@ -8,6 +8,8 @@ from uuid import UUID
 
 from metatables.api.backend.contracts.storage_layouts import normalize_storage_layout
 from metatables.api.backend.contracts.table_contracts import IDENTIFIER_RE
+from metatables.contracts.namespaces import NamespaceNameError, split_sqlite_table_name
+from metatables.contracts.namespaces import namespace_name as clean_namespace_name
 
 
 class CatalogInvariantError(ValueError):
@@ -54,9 +56,7 @@ class TableRegistration:
     table_contract: dict = field(default_factory=dict)
     physical_schema: str | None = None
     identifier: str | None = None
-    # The namespaces the table is created in (ADR 0028), all with ``namespace_source``.
-    namespace_uids: tuple[UUID, ...] = ()
-    namespace_source: Literal["declared", "manual"] = "declared"
+    namespace_uid: UUID | None = None
     description: str | None = None
     migration_package: str | None = None
     migration_namespace: str | None = None
@@ -98,7 +98,9 @@ class TableRegistration:
             table_name = self.physical_table_name
             if not table_name or len(table_name) > 128 or "\x00" in table_name:
                 raise CatalogInvariantError("Invalid external relation name")
-        elif not table_name or len(table_name) > 63 or not IDENTIFIER_RE.fullmatch(table_name):
+        # On SQLite the stored name also holds the namespace, which has a limit of its own.
+        elif (not IDENTIFIER_RE.fullmatch(table_name)
+              or max(len(part or "") for part in split_sqlite_table_name(table_name)) > 63):
             raise CatalogInvariantError(
                 "physical_table_name must be an unqualified SQL identifier of 1–63 characters"
             )
@@ -156,13 +158,12 @@ class TableRegistration:
             self.time_index.normalized_layout()
 
 
-def normalize_namespace_name(name: str) -> str:
-    normalized = str(name).strip().casefold()
-    if not normalized:
-        raise CatalogInvariantError("Namespace name is required")
-    if len(normalized) > 255:
-        raise CatalogInvariantError("Namespace name exceeds 255 characters")
-    return normalized
+def namespace_name(name: object) -> str:
+    """The declared name as a schema, or a refusal the API answers with (ADR 0042)."""
+    try:
+        return clean_namespace_name(name)
+    except NamespaceNameError as exc:
+        raise CatalogInvariantError(str(exc)) from exc
 
 
 def assert_provisioning_transition(current: str, target: str) -> None:

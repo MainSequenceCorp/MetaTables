@@ -34,7 +34,7 @@ from metatables.api.backend.backends.timescale import (
 )
 from metatables.api.backend.contracts.storage_layouts import StorageLayoutValidationError
 from metatables.api.backend.contracts.table_contracts import ContractValidationError
-from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 from metatables.api.backend.domain.label_rules import LabelInvariantError, normalize_label_name
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
@@ -48,10 +48,6 @@ from metatables.api.backend.operations.finalize_managed import (
     renamed_keys,
 )
 from metatables.api.backend.operations.register_catalog import time_index_spec_from_contract
-from metatables.api.backend.operations.table_namespaces import (
-    LastNamespaceError,
-    reconcile_declared_namespaces,
-)
 from metatables.api.backend.persistence import table_events
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.labels import LabelRepository
@@ -81,7 +77,7 @@ router = APIRouter(prefix="/meta-tables", tags=["MetaTables"])
 # Inspections of one request before a table that changes during each of them fails.
 INSPECTION_ATTEMPTS = 3
 # Authored metadata the catalog keeps beside the table contract.
-NOT_IN_CONTRACT = {"namespaces", "concept_name", "example_queries"}
+NOT_IN_CONTRACT = {"concept_name", "example_queries"}
 
 
 class AuthoredColumnMetadata(BaseModel):
@@ -111,9 +107,6 @@ class AuthoredTableMetadata(BaseModel):
     description: str | None = None
     labels: list[str] = Field(default_factory=list)
     columns: list[AuthoredColumnMetadata] = Field(default_factory=list)
-    # The namespaces the application's code declares for the table (ADR 0028). Present
-    # only when they differ from the table's declared ones; absent changes nothing.
-    namespaces: list[str] | None = Field(default=None, max_length=50)
     # The cadence a time-index model declares, null when it declares none. Present only
     # when it differs; absent changes nothing (MetaTables #131).
     cadence: str | None = Field(
@@ -500,7 +493,7 @@ def finalize_managed(
             eligible.remove((uid, table, previous, specialization))
             rows.append(_row(table, uid, previous=previous, specialization=specialization, error=error))
             continue
-        # The uid, grants, namespaces, labels, updates and runs stay; only the binding moves.
+        # The uid, grants, namespace, labels, updates and runs stay; only the binding moves.
         for holder in session.scalars(select(MetaTable).where(
                 MetaTable.data_source_uid == table.data_source_uid,
                 MetaTable.physical_schema == table.physical_schema,
@@ -666,16 +659,9 @@ def finalize_managed(
                 and specialization.cadence != authored.cadence
             )
             labels = authored.labels if authored is not None else None
-            namespaces = authored.namespaces if authored is not None else None
-            if namespaces is not None and guards["migration_provider_key"] is None:
-                # Only the table's own provider decides its namespaces (ADR 0028).
-                raise CatalogAccessError(
-                    "provider_required",
-                    "Declared namespaces are applied only by a finalization that names the table's "
-                    "migration provider.")
             # Only a table with catalog writes needs a savepoint (two round trips).
             writes = bool(replace_projection or changes or labels or new_specialization is not None
-                          or namespaces is not None or cadence_changed or profile_changes)
+                          or cadence_changed or profile_changes)
             written += writes
             with session.begin_nested() if writes else nullcontext():
                 if replace_projection:
@@ -689,8 +675,6 @@ def finalize_managed(
                         kind="meta_table", target_uid=uid, mode="replace",
                         names=labels, created_by_user_uid=actor.user_uid,
                     )
-                if namespaces is not None:
-                    reconcile_declared_namespaces(session, actor, table, namespaces)
                 if new_specialization is not None:
                     specialization = new_specialization
                     session.add(specialization)
@@ -708,15 +692,6 @@ def finalize_managed(
             check_table_security_on_commit(session, table)
             rows.append(_row(table, uid, previous=previous, specialization=specialization,
                              exists=True, finalized=previous != "active"))
-        except CatalogAccessError as exc:
-            # A refused namespace says who to ask; the table keeps its namespaces.
-            rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
-                             error=exc.detail))
-            continue
-        except LastNamespaceError as exc:
-            rows.append(_row(table, uid, previous=previous, specialization=specialization, exists=True,
-                             error={"code": exc.code, "detail": str(exc)}))
-            continue
         except (CatalogInvariantError, ContractValidationError, StorageLayoutValidationError,
                 LabelInvariantError, IntegrityError) as exc:
             logger.warning("Physical table contract could not be reconciled", exc_info=True)

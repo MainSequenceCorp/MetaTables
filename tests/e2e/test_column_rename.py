@@ -18,7 +18,8 @@ from tests.e2e.test_application_owned_migrations import author, forget, scaffold
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 
 PACKAGE = "renamed_columns"
-SERIES = f"{PACKAGE}_series"
+SERIES = "series"
+STORED = f"{PACKAGE}__{SERIES}"  # what SQLite calls it, in SQL written by hand
 pytestmark = pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 
 
@@ -120,8 +121,8 @@ def test_a_renamed_index_column_stays_in_the_profile(api_runtime, provider, old,
     uid = series().uid
     migration = revise(
         provider,
-        f"    op.alter_column('{SERIES}', '{old}', new_column_name='{new}')",
-        f"    op.alter_column('{SERIES}', '{new}', new_column_name='{old}')",
+        f"    op.alter_column('{SERIES}', '{old}', new_column_name='{new}', schema='{PACKAGE}')",
+        f"    op.alter_column('{SERIES}', '{new}', new_column_name='{old}', schema='{PACKAGE}')",
         models=lambda: write_models(provider, **models),
     )
     result = upgrade_application(migration)
@@ -141,8 +142,8 @@ def test_a_renamed_index_column_stays_in_the_profile(api_runtime, provider, old,
 def test_a_rename_written_in_sql_is_followed(api_runtime, provider):
     migration = revise(
         provider,
-        f"    op.execute('ALTER TABLE {SERIES} RENAME COLUMN key TO symbol')",
-        f"    op.execute('ALTER TABLE {SERIES} RENAME symbol TO key')",
+        f"    op.execute('ALTER TABLE {STORED} RENAME COLUMN key TO symbol')",
+        f"    op.execute('ALTER TABLE {STORED} RENAME symbol TO key')",
         models=lambda: write_models(provider, key="symbol"),
     )
     result = upgrade_application(migration)
@@ -156,8 +157,8 @@ def test_a_downgrade_gives_the_columns_their_old_names_back(api_runtime, provide
     uid = series().uid
     migration = revise(
         provider,
-        f"    op.alter_column('{SERIES}', 'key', new_column_name='symbol')",
-        f"    op.alter_column('{SERIES}', 'symbol', new_column_name='key')",
+        f"    op.alter_column('{SERIES}', 'key', new_column_name='symbol', schema='{PACKAGE}')",
+        f"    op.alter_column('{SERIES}', 'symbol', new_column_name='key', schema='{PACKAGE}')",
         models=lambda: write_models(provider, key="symbol"),
     )
     assert upgrade_application(migration)["renamed_columns"] == {uid: {"key": "symbol"}}
@@ -181,10 +182,10 @@ def test_what_the_catalog_holds_about_a_column_follows_its_rename(api_runtime, p
     table.patch(table_contract=contract)
     migration = revise(
         provider,
-        f"    op.alter_column('{SERIES}', 'key', new_column_name='symbol')\n"
-        f"    op.alter_column('{SERIES}', 'close', new_column_name='last')",
-        f"    op.alter_column('{SERIES}', 'symbol', new_column_name='key')\n"
-        f"    op.alter_column('{SERIES}', 'last', new_column_name='close')",
+        f"    op.alter_column('{SERIES}', 'key', new_column_name='symbol', schema='{PACKAGE}')\n"
+        f"    op.alter_column('{SERIES}', 'close', new_column_name='last', schema='{PACKAGE}')",
+        f"    op.alter_column('{SERIES}', 'symbol', new_column_name='key', schema='{PACKAGE}')\n"
+        f"    op.alter_column('{SERIES}', 'last', new_column_name='close', schema='{PACKAGE}')",
         models=lambda: write_models(provider, key="symbol", value="last"),
     )
     result = upgrade_application(migration)
@@ -203,8 +204,8 @@ def test_what_the_catalog_holds_about_a_column_follows_its_rename(api_runtime, p
 
 
 @pytest.mark.parametrize("upgrade", [
-    f"    op.drop_column('{SERIES}', 'key')\n"
-    f"    op.add_column('{SERIES}', sa.Column('symbol', sa.String(16), nullable=False))",
+    f"    op.drop_column('{SERIES}', 'key', schema='{PACKAGE}')\n"
+    f"    op.add_column('{SERIES}', sa.Column('symbol', sa.String(16), nullable=False), schema='{PACKAGE}')",
     None,
 ], ids=["drop-and-add", "no-revision"])
 def test_a_model_whose_index_columns_the_revisions_do_not_rename_fails_before_any_ddl(
@@ -218,7 +219,7 @@ def test_a_model_whose_index_columns_the_revisions_do_not_rename_fails_before_an
                            models=lambda: write_models(provider, key="symbol"))
     with pytest.raises(ValueError, match=(
             r"declares the time-index columns \['time_index', 'symbol'\], but "
-            rf"{SERIES} has \['time_index', 'key'\].*op.alter_column")):
+            rf"{PACKAGE}.{SERIES} has \['time_index', 'key'\].*op.alter_column")):
         upgrade_application(migration)
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]
     assert profile_everywhere(api_runtime, series())["catalog"] == ("time_index", ["time_index", "key"])
@@ -230,7 +231,7 @@ def test_finalization_refuses_a_profile_naming_a_column_the_table_lacks(api_runt
     ran, and finalization says so instead of answering ok."""
     migration = revise(
         provider,
-        f"    op.get_bind().exec_driver_sql('ALTER TABLE {SERIES} RENAME COLUMN key TO symbol')",
+        f"    op.get_bind().exec_driver_sql('ALTER TABLE {STORED} RENAME COLUMN key TO symbol')",
         "    pass",
         models=lambda: write_models(provider),
     )

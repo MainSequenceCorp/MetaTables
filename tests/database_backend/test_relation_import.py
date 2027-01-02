@@ -30,7 +30,6 @@ from metatables.api.backend.persistence.models import (
     MetaTable,
     MetaTableForeignKey,
     MetaTableGrant,
-    MetaTableNamespace,
     NamespaceGrant,
     SQLSecurityState,
 )
@@ -362,8 +361,7 @@ def test_strict_failure_and_revocation(external_api, source):
         == 422
     )
     with external_api.factory() as session:
-        namespace_uid = session.scalar(sa.select(MetaTableNamespace.namespace_uid).where(
-            MetaTableNamespace.meta_table_uid == UUID(uid)))
+        namespace_uid = session.get(MetaTable, UUID(uid)).namespace_uid
         session.execute(sa.delete(MetaTableGrant).where(MetaTableGrant.meta_table_uid == UUID(uid)))
         session.execute(sa.delete(NamespaceGrant).where(NamespaceGrant.namespace_uid == namespace_uid))
         session.commit()
@@ -471,9 +469,13 @@ def test_python_client_import_read_and_writer_refresh(
     assert "note" in public.read_rows()["columns"]
     with external_api.factory() as session:
         assert session.get(MetaTable, UUID(uid)).uid == UUID(uid)
-        # The importer owns the namespace it created; its tables get no binding of their own.
-        assert session.scalar(sa.select(sa.func.count()).select_from(MetaTableGrant)) == 0
-        assert [g.access_level for g in session.scalars(sa.select(NamespaceGrant))] == ["owner"]
+        # The importer owns the namespace it created, which is the tables' schema; its tables get
+        # no binding of their own. SQLite has no schemas, so there it owns the table itself.
+        table_roles, namespace_roles = (
+            [grant.access_level for grant in session.scalars(sa.select(model))]
+            for model in (MetaTableGrant, NamespaceGrant))
+        assert (table_roles, namespace_roles) == (
+            (["owner"], []) if source.class_type == "sqlite" else ([], ["owner"]))
         assert not session.get(SQLSecurityState, 1).ready
 
 

@@ -89,14 +89,14 @@ def runtime(tmp_path):
         with Session(engine) as setup:
             catalog = CatalogRepository(setup)
             for number in range(tables):
-                namespace, _ = catalog.get_or_create_namespace(name=f"space_{number}")
+                namespace, _ = catalog.get_or_create_namespace(data_source_uid=source.uid, name=f"space_{number}")
                 for kind, uid, role in (("team", TEAM, "data_viewer"), ("team", OTHER_TEAM, "editor"),
                                         ("branch", BRANCH, "data_writer")):
                     GrantRepository(setup).set_namespace_grant(
                         namespace_uid=namespace.uid, principal_kind=kind, principal_uid=uid, role=role)
                 table = catalog.register_table(TableRegistration(
                     data_source_uid=source.uid, physical_table_name=f"table_{number}",
-                    namespace_uids=(namespace.uid,), management_mode="external_registered",
+                    namespace_uid=namespace.uid, management_mode="external_registered",
                     schema_management_mode="external_registered", provisioning_status="active"))
                 setup.add(SQLTablePolicy(table_uid=table.uid, schema_name="public",
                                          table_name=f"table_{number}", writable=True))

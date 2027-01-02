@@ -129,7 +129,9 @@ by registering its first table there, and declares its branch's roles
    `editor` on it, a recreated or renamed Job included. The namespace records the Job as
    its creating workload. Later runs, new tables and recreated Jobs need nothing more;
    nobody grants anything in MetaTables for the application to deploy. A provider whose tables
-   declare several namespaces creates each missing one the same way.
+   are in several namespaces creates each missing one the same way. The namespace is a schema of
+   the database: the API creates it before the first revision runs, and refuses one that exists
+   and that MetaTables did not create.
 3. **The migration gives the branch's workloads their roles.** The provider declares
    `branch_access`, and after each finalization the Job gives those roles to every
    workload of its own code repository branch. In the provider the scaffold wrote:
@@ -229,15 +231,20 @@ application, by a person or before this change, the first migration stops with
 namespace in advance, with **Create namespace** in the Admin or
 `Namespace.create("ledger")`, and grant the Job's branch `editor`; nothing requires it.
 
+**An application that moved to another repository.** Its old branch still owns the namespace,
+so the first migration from the new repository stops with `namespace_access_required`. An
+owner of the namespace or an Organization admin
+[moves it to the new branch](../security/ownership-and-sharing.md#move-a-namespace-to-another-branch).
+
 **Namespaces created before roles.** A namespace from before ADR 0024 has no owner: its
 former Writers hold `editor`. An Organization admin grants someone `owner` on it once;
 from then on that owner manages it.
 
 One namespace per application is the recommended layout, not a rule; see
 [Namespaces and applications](../security/ownership-and-sharing.md#namespaces-and-applications).
-To share part of the application's tables, declare a further namespace on those tables
-instead of scaffolding another provider; see
-[Put tables in namespaces](define-and-migrate-tables.md#put-tables-in-namespaces).
+To share part of the application's tables, put them in a namespace of their own. It needs no
+second provider; see
+[Put tables in a namespace](define-and-migrate-tables.md#put-tables-in-a-namespace).
 
 The Job also needs the platform's `reader` policy on the MetaTables branch, which
 gives it `viewer` on the branch's `metatables` release, to discover the API. Declare it
@@ -262,6 +269,13 @@ During migration, the runtime-context request is retried
 while the API answers 502, 503 or 504, for example while it cannot yet verify
 callers; the final error keeps the API's last detail.
 
+The migration's other requests are sent up to three times when they get no answer, or
+answer 429, 502, 503 or 504. The proxy in front of the API can lose the answer to a request
+the API finished, and repeating one changes nothing. Each repeat logs a warning with the
+route and the status. Finalizing a table whose columns this upgrade renamed is the
+exception: it is sent once. If its answer is lost the Job fails, and running it again
+finishes the migration.
+
 A grant to a branch takes effect on its workloads' next request, in the catalog and in
 the database.
 
@@ -271,20 +285,18 @@ the database.
   `caller_user_uid` the error names lacks `tables.create` on it. The error lists the
   namespace's owners when the caller can see the namespace. When another application's
   branch owns it, the error names that branch as `owning_branch_uid`: use a namespace of
-  your own, or have an owner share this one with your branch (`caller_branch_uid`). A
+  your own, or have an owner share this one with your branch (`caller_branch_uid`). If it
+  is your application's old branch, have them move the ownership to your branch. A
   namespace your own branch owns never refuses your Jobs, a recreated one included. An
   older namespace that MetaTables' deployment could not give an owner is listed, with the
   reason, under `namespace_owners` in the security check's record.
 - **`namespace_required`**: a workload tried to create a table outside any namespace.
   Set the table's namespace.
 - **`table_not_editable`**: the table already exists and the caller lacks
-  `tables.update` on it. An owner of the table or of one of its namespaces grants the
+  `tables.update` on it. An owner of the table or of its namespace grants the
   caller's branch (`caller_branch_uid`) `editor`.
-- **`last_namespace`**: the code no longer declares the only namespace the table is
-  in. Keep one namespace on the model, or grant a person or Team `owner` on the table.
-
-A refused namespace on an existing table fails that table's finalization and leaves its
-namespaces as they were; the other tables are finalized.
+- **`The database already has a schema named ...`**: something else created it, such as another
+  application. Use another namespace.
 
 After the grant, re-run the Job; it needs no wait. Do not run the Job as an Organization admin
 or change physical names to get around a refusal.

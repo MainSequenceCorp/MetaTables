@@ -11,12 +11,11 @@ from metatables.api.backend.contracts.table_contracts import normalize_table_con
 from metatables.api.backend.domain.catalog_rules import (
     CatalogInvariantError,
     TableRegistration,
-    normalize_namespace_name,
 )
 from metatables.api.backend.persistence.locking import lock_catalog
 from metatables.api.backend.persistence.models import (
+    DataSource,
     MetaTable,
-    MetaTableNamespace,
     Namespace,
     TimeIndexTable,
 )
@@ -36,73 +35,53 @@ class CatalogRepository:
     def __init__(self, session: Session):
         self.session = session
 
+    def runtime_source_uid(self) -> UUID:
+        """The DataSource whose database holds this catalog and every managed table."""
+        uid = self.session.scalar(select(DataSource.uid).where(DataSource.is_runtime.__eq__(True)))
+        if uid is None:
+            raise CatalogInvariantError("No runtime DataSource is registered.")
+        return uid
+
+    def namespace_named(self, *, data_source_uid: UUID, name: str) -> Namespace | None:
+        return self.session.scalar(select(Namespace).where(
+            Namespace.data_source_uid == data_source_uid, Namespace.name == name))
+
     def get_or_create_namespace(
         self,
         *,
+        data_source_uid: UUID,
         name: str,
         description: str | None = None,
+        container: str = "none",
         created_by_workload_uid=None,
     ) -> tuple[Namespace, bool]:
-        normalized = normalize_namespace_name(name)
+        """The row for ``name`` as the catalog stores it; no schema is created here."""
         lock_catalog(self.session)
-        existing = self.session.scalar(
-            select(Namespace).where(
-                Namespace.name == normalized,
-            )
-        )
+        existing = self.namespace_named(data_source_uid=data_source_uid, name=name)
         if existing is not None:
             return existing, False
         namespace = Namespace(
-            name=normalized,
+            data_source_uid=data_source_uid,
+            name=name,
             description=description,
+            container=container,
             created_by_workload_uid=created_by_workload_uid,
         )
         self.session.add(namespace)
         self.session.flush()
         return namespace, True
 
-    def rename_namespace(
-        self, *, namespace_uid: UUID, name: str
-    ) -> Namespace:
-        lock_catalog(self.session)
-        namespace = self.session.get(Namespace, namespace_uid, with_for_update=True)
-        if (
-            namespace is None
-        ):
-            raise CatalogInvariantError("Namespace does not exist in the catalog")
-        namespace.name = normalize_namespace_name(name)
-        self.session.flush()
-        return namespace
-
-    def delete_namespace(
-        self, *, namespace_uid: UUID
-    ) -> int:
-        """Remove a Namespace; its tables leave it and keep their data and other namespaces."""
-        lock_catalog(self.session)
-        namespace = self.session.get(Namespace, namespace_uid, with_for_update=True)
-        if (
-            namespace is None
-        ):
-            raise CatalogInvariantError("Namespace does not exist in the catalog")
-        assigned = list(
-            self.session.scalars(
-                select(MetaTableNamespace.meta_table_uid).where(
-                    MetaTableNamespace.namespace_uid == namespace_uid)
-            )
-        )
-        assigned_count = len(assigned)
-        self.session.delete(namespace)
-        self.session.flush()
-        return assigned_count
-
     def register_table(self, registration: TableRegistration) -> MetaTable:
         registration.validate()
         from metatables.api.backend.persistence.models import Base
-        if registration.physical_table_name.strip().lower() in set(Base.metadata.tables) | {"metatables_catalog_version"}:
-            raise CatalogInvariantError("Physical table name is reserved for MetaTables system tables")
         schema = registration.canonical_schema().lower()
+        # An application may have its own ``ledger.credential``: the catalog's is in no namespace.
+        in_namespace = registration.namespace_uid is not None and schema != "metatables"
+        if not in_namespace and registration.physical_table_name.strip().lower() in (
+                set(Base.metadata.tables) | {"metatables_catalog_version"}):
+            raise CatalogInvariantError("Physical table name is reserved for MetaTables system tables")
         name = registration.physical_table_name.strip().lower()
-        if schema.startswith("pg_") or schema in {"information_schema", "sys"} or name.startswith("sqlite_"):
+        if schema.startswith("pg_") or schema.strip() in {"information_schema", "sys", "mysql", "performance_schema"} or name.startswith("sqlite_"):
             raise CatalogInvariantError("Database system relations cannot be registered")
         lock_catalog(self.session)
         normalized_contract = None
@@ -117,13 +96,15 @@ class CatalogRepository:
                 data_source_uid=registration.data_source_uid,
                 contract=normalized_contract,
             )
-        for namespace_uid in registration.namespace_uids:
-            if self.session.get(Namespace, namespace_uid) is None:
-                raise CatalogInvariantError("Namespace does not exist")
+        if registration.namespace_uid is not None:
+            namespace = self.session.get(Namespace, registration.namespace_uid)
+            if namespace is None or namespace.data_source_uid != registration.data_source_uid:
+                raise CatalogInvariantError("Namespace does not exist in the table's DataSource")
 
         protected = registration.schema_management_mode == "alembic_managed"
         table = MetaTable(
             data_source_uid=registration.data_source_uid,
+            namespace_uid=registration.namespace_uid,
             identifier=registration.normalized_identifier(),
             description=registration.description,
             kind=registration.kind,
@@ -141,10 +122,6 @@ class CatalogRepository:
         )
         self.session.add(table)
         self.session.flush()
-        for namespace_uid in dict.fromkeys(registration.namespace_uids):
-            self.session.add(MetaTableNamespace(
-                meta_table_uid=table.uid, namespace_uid=namespace_uid,
-                source=registration.namespace_source, added_by_user_uid=registration.created_by_user_uid))
         if normalized_contract is not None:
             materialize_contract_projection(
                 self.session,

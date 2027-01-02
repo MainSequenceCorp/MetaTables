@@ -54,9 +54,9 @@ router = APIRouter(tags=["Security"])
 @router.get("/security/database-permissions/")
 def database_permission_status(actor=Depends(require_admin_actor), session: Session = Depends(catalog_session)):
     """Read durable permission/admission state without resolving Secrets or repairing grants."""
-    source = session.scalar(select(DataSource).where(DataSource.is_runtime.is_(True)))
+    source = session.scalar(select(DataSource).where(DataSource.is_runtime.__eq__(True)))
     if source is None:
-        source = session.scalar(select(DataSource).where(DataSource.is_default.is_(True)))
+        source = session.scalar(select(DataSource).where(DataSource.is_default.__eq__(True)))
     if source is None:
         raise HTTPException(503, "No runtime DataSource is registered.")
     state = session.get(SQLSecurityState, 1)
@@ -134,6 +134,13 @@ class AccessChanges(BaseModel):
     revision: str
     grant: list[RoleGrant] = Field(default_factory=list, max_length=500)
     revoke: list[PrincipalRef] = Field(default_factory=list, max_length=500)
+
+
+class OwningBranch(BaseModel):
+    """The branch that owns a namespace from now on, against the revision the caller read."""
+    model_config = ConfigDict(extra="forbid")
+    revision: str
+    branch_uid: UUID
 
 
 def managed_workloads(session, actor, workload_uids):
@@ -265,9 +272,9 @@ def not_counted(session, actor, kind, row):
 def access_document(session, actor, kind, row):
     rows = grant_rows(session, kind, row.uid)
     inherited = []
-    if kind == "table":
-        inherited = [binding(g, "namespace") | {"namespace_uid": str(g.namespace_uid)}
-                     for g in GrantRepository(session).namespace_grants_of_table(row.uid)]
+    if kind == "table" and row.namespace_uid:
+        inherited = [binding(g, "namespace") | {"namespace_uid": str(row.namespace_uid)}
+                     for g in grant_rows(session, "namespace", row.namespace_uid)]
     can_manage = holds(session, actor, kind, row.uid, SET_ACCESS[kind])
     users, teams = directory_candidates() if can_manage else ([], [])
     named = {str(g.principal_uid) for g in rows if g.principal_kind == "user"}
@@ -295,7 +302,9 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     owner = owning_branch(session, uid) if kind == "namespace" else None
     if owner is not None and ("branch", owner) in grants.keys() | revokes:
         # The application owns its namespace through its branch (#182).
-        raise HTTPException(409, f"Branch {owner} owns this namespace and keeps editor; its binding cannot change.")
+        raise HTTPException(409, f"Branch {owner} owns this namespace and keeps editor; its binding cannot change. "
+                                 "If the application moved to another branch, move the ownership there "
+                                 "(Namespace.set_owning_branch).")
     manager = holds(session, actor, kind, uid, SET_ACCESS[kind])
     # The managers of a namespace's creating workload grant any role, owner included, to
     # people and Teams (ADR 0024).
@@ -358,6 +367,27 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     return result
 
 
+def move_ownership(session, actor, uid, body: OwningBranch):
+    """Make another branch the namespace's owner (ADR 0029, section 3d).
+
+    Whoever decides the namespace's access may. The platform cannot name a branch for the
+    caller, so its UID is taken as given, as in a grant; a wrong one is corrected by moving
+    the ownership again.
+    """
+    if is_workload(actor):
+        raise HTTPException(403, "Workloads never grant or revoke roles.")
+    row = authorize(session, actor, "namespace", uid, SET_ACCESS["namespace"])
+    lock_catalog(session)
+    session.expire_all()
+    if revision(grant_rows(session, "namespace", uid)) != body.revision:
+        raise HTTPException(409, "Access changed. Reload before saving.")
+    GrantRepository(session).move_ownership(namespace_uid=uid, branch_uid=body.branch_uid,
+                                            actor_user_uid=actor.user_uid)
+    result = access_document(session, actor, "namespace", row)
+    session.commit()
+    return result
+
+
 def explain(session, actor, kind, row, user_uid, action):
     """Why ``user_uid`` can or cannot do ``action``: the bindings that apply to them."""
     from metatables.api.backend.domain.permission_rules import TrustedActorFacts
@@ -372,8 +402,8 @@ def explain(session, actor, kind, row, user_uid, action):
             raise HTTPException(422, str(exc)) from exc
         branch = workload_branch(principal)
         bound = grant_rows(session, kind, row.uid)
-        if kind == "table":
-            bound += GrantRepository(session).namespace_grants_of_table(row.uid)
+        if kind == "table" and row.namespace_uid:
+            bound += grant_rows(session, "namespace", row.namespace_uid)
         granted = sorted({g.principal_uid for g in bound if g.principal_kind == "team"}, key=str)
         # Another User's Teams follow the caller's directory: the members of each Team bound
         # here that the caller can see.
@@ -421,6 +451,17 @@ def change_table_access(uid: UUID, body: AccessChanges, actor=Depends(trusted_ac
 def change_namespace_access(uid: UUID, body: AccessChanges, actor=Depends(trusted_actor_facts),
                             session: Session = Depends(catalog_session)):
     return apply_changes(session, actor, "namespace", uid, body)
+
+
+@router.post("/namespaces/{uid}/access/owning-branch/")
+def set_owning_branch(uid: UUID, body: OwningBranch, actor=Depends(trusted_actor_facts),
+                      session: Session = Depends(catalog_session)):
+    """Move a namespace to the code repository branch that owns it from now on (ADR 0029).
+
+    For an application that moved to another repository or branch. Its workloads hold
+    ``editor`` there; the branch that owned the namespace loses its role on it.
+    """
+    return move_ownership(session, actor, uid, body)
 
 
 @router.get("/meta-tables/{uid}/access/me/")

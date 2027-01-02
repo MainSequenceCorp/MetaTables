@@ -47,10 +47,7 @@ def list_namespaces(api: Api, search: str | None = None, *, limit: int = 100) ->
 
 
 def list_tables(api: Api, namespace: str | None = None, *, limit: int = 200) -> dict[str, Any]:
-    """List the visible tables, optionally in one namespace, grouped by namespace.
-
-    A table in several namespaces appears under each of them and is counted once.
-    """
+    """List the visible tables, optionally in one namespace, grouped by namespace."""
     limit = _bounded(limit, "limit", MAX_LISTED_TABLES)
     path, params = "/meta-tables/", {"limit": limit + 1, **({"namespace": namespace} if namespace else {})}
     tables: list[dict[str, Any]] = []
@@ -63,10 +60,7 @@ def list_tables(api: Api, namespace: str | None = None, *, limit: int = 200) -> 
         return _error(exc)
     namespaces: dict[str, list[dict[str, Any]]] = {}
     for table in tables[:limit]:
-        summary = _summary(table)
-        # Asked for one namespace, the answer has that group only.
-        for name in ([namespace] if namespace else summary["namespaces"] or [""]):
-            namespaces.setdefault(name, []).append(summary)
+        namespaces.setdefault(table.get("namespace") or "", []).append(_summary(table))
     return {"namespaces": namespaces, "count": min(len(tables), limit), "truncated": len(tables) > limit}
 
 
@@ -366,8 +360,8 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         "list_tables", "List tables",
-        "List the tables you can read, grouped by namespace. A table in several namespaces "
-        "appears under each. Use it to browse; use deep_search to answer a question.",
+        "List the tables you can read, grouped by namespace. Use it to browse; use "
+        "deep_search to answer a question.",
         {
             "type": "object",
             "properties": {
@@ -445,7 +439,7 @@ def _summary(table: dict[str, Any]) -> dict[str, Any]:
     return {
         "uid": table["uid"],
         "identifier": table.get("identifier"),
-        "namespaces": [item["name"] for item in table.get("namespaces") or []],
+        "namespace": table.get("namespace"),
         "physical_name": name,
         "time_indexed": bool(table.get("time_indexed")),
         "description": table.get("description"),

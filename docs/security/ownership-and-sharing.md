@@ -28,8 +28,8 @@ grant themselves a role. A workload with no branch, such as an external workload
 
 An application owns its namespace through its branch: nobody grants anything in
 MetaTables for the application to deploy. The owning binding (source `owning`) is never
-changed or revoked through the access routes, and a namespace has at most one owning
-branch. Workload Users never create tables outside a namespace, never grant roles through
+changed or revoked by a grant or a revoke, and a namespace has at most one owning
+branch. It can be [moved to another branch](#move-a-namespace-to-another-branch). Workload Users never create tables outside a namespace, never grant roles through
 the access routes and are never granted `owner`. A migration Job declares roles only for
 its own branch's workloads ([Branches](#branches)). See
 [Namespaces and applications](#namespaces-and-applications).
@@ -57,7 +57,7 @@ A **binding** grants one role to one principal on one object:
 | object | The namespace or table |
 | `principal_kind` | `user` (a person or a workload User), `team` or `branch` |
 | `principal_uid` | Platform User, Team or code repository branch UID |
-| `grant_source` | `explicit` (granted by a person), `creator` (given to the object's creator), `converted` (rewritten from an older role) or `declared` (a branch's role declared by its own migration) |
+| `grant_source` | `explicit` (granted by a person), `creator` (given to the object's creator), `converted` (rewritten from an older role), `declared` (a branch's role declared by its own migration) or `owning` (the branch that owns the namespace) |
 | `role` | One of the five roles |
 | `granted_by_user_uid` | Who granted it or last changed it |
 | `created_at`, `updated_at` | When it was created or changed |
@@ -180,8 +180,9 @@ Environment is bound to one branch, so a binding never matches another Environme
 workloads.
 
 - **Owning.** The branch whose workload created the namespace, or the one MetaTables'
-  deployment found for an older namespace, holds `editor` on it. Nothing but ownership
-  writes, changes or removes this binding; a declaration leaves it as it is.
+  deployment found for an older namespace, holds `editor` on it. Only
+  [moving the ownership](#move-a-namespace-to-another-branch) replaces this binding; a
+  declaration leaves it as it is.
 - **Declared.** A migration provider's `branch_access` declares roles for its own branch
   after each finalization. Each is at most the Job's own role and never `owner`, and needs
   `tables.create` on the namespace. The next declaration replaces it. These bindings are
@@ -200,6 +201,28 @@ a workload that holds no roles: it reads as the person it is answering
 ([ADR 0020](../adr/agent/0020-analyst-reads-as-its-requester.md)) and never writes.
 Do not grant its workload User a role: everyone who can use the Analyst could then
 read those tables through it.
+
+### Move a namespace to another branch
+
+When an application moves to another repository or git branch, its workloads are on a new
+branch, and the old one still owns the namespace, also after it is deleted. Name the new
+branch as the owner, once in each Environment:
+
+```python
+orders = Namespace.get_by_uid(namespace_uid)
+orders.set_owning_branch(new_branch_uid)
+```
+
+Every workload of the new branch holds `editor` from its next request, and the old branch
+loses its role on the namespace. Bindings of people, Teams and other branches stay. This
+needs `namespaces.set_access`: an `owner`, an Organization admin or a manager of the
+creating workload. When the people who managed that workload are gone, an admin moves the
+namespace and grants the application's Team `owner`.
+
+While both repositories still run, grant the new branch `editor` first and move the
+ownership once the old one is retired. MetaTables cannot check a branch UID with the
+platform; if it was the wrong one, move the ownership again. The Admin does not offer this
+yet.
 
 ## Who you can find
 
@@ -256,7 +279,7 @@ What MetaTables enforces:
   without that action is refused with `namespace_access_required`, naming the caller,
   the action and, when visible, the namespace's owners.
 - **Reading or writing a table** needs `tables.get_data` or `tables.update_data`
-  through a role on the table or one of its namespaces. The API checks it, and the database
+  through a role on the table or its namespace. The API checks it, and the database
   enforces it through the caller's own role
   ([ADR 0007](../adr/api/0007-database-enforced-table-access.md)).
 - **A table created in a namespace gets no binding of its own.**
@@ -280,63 +303,46 @@ changes. Another application gets read access through one `data_viewer` binding 
 its branch on the namespace; revoking it removes access to every table at once. See
 [Migrate in the deployment workflow](../client/deploy-application-migrations.md#give-the-job-access).
 
-## A table in several namespaces
+## Share some of an application's tables
 
-A table can be in any number of namespaces
-([ADR 0028](../adr/api/0028-tables-in-several-namespaces.md)). All of them are equal:
-a caller's role on the table is the strongest it gets from any of them. Use a second
-namespace to share part of an application's tables without naming them one by one.
+A table is in exactly one namespace, which is its schema in the database
+([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)). To share only some tables of
+an application, put them in a namespace of their own:
 
 ```text
-namespace my-provider                namespace my-provider-market-data
-  bars  quotes  orders  positions      bars  quotes
+namespace my_provider                namespace my_provider_market_data
+  orders  positions                    bars  quotes
 
-branch my-provider: editor            Team research: data_viewer
+branch my-provider: editor           branch my-provider: editor
+                                     Team research: data_viewer
 ```
 
 Team research reads `bars` and `quotes` and nothing else. A market-data table added
 later is covered as soon as its migration runs.
 
-**Declare the namespaces in code.** `__metatable_namespace__` is the application's
-namespace: one name, which a subclass replaces. `__metatable_namespaces__` lists
-further ones and only adds: a table is in every name that it or any of its base classes
-lists there, so a table joins a subset by having the base that declares it.
-
 ```python
 class ProviderBase(PlatformManagedMetaTable):
     __abstract__ = True
-    __metatable_namespace__ = "my-provider"
+    __metatable_namespace__ = "my_provider"
 
-class MarketData:
-    __metatable_namespaces__ = ("my-provider-market-data",)
+class MarketData(ProviderBase):
+    __abstract__ = True
+    __metatable_namespace__ = "my_provider_market_data"
 
-class Bars(MarketData, ProviderBase, Base): ...    # in both
-class Orders(ProviderBase, Base): ...              # only my-provider
+class Bars(MarketData, Base): ...          # my_provider_market_data.bars
+class Orders(ProviderBase, Base): ...      # my_provider.orders
 ```
 
-The application's migration applies the declaration: `metatables migrations upgrade
---provider <provider> head` adds the namespaces the code declares, creating a missing
-one, and removes the ones it no longer declares. No revision and no new migration
-folder are needed. The Job needs `tables.create` on each namespace; one it creates
-gives it `editor`.
-
-**Add a table by hand.** A person with `tables.update` on the table and `tables.create`
-on the namespace adds it from the Admin or the client; removing needs `tables.create`
-on the namespace. No migration removes a membership added this way.
+One provider migrates both, and foreign keys between them work. The application's migration
+creates a missing namespace, whose branch then owns it.
 
 What to know:
 
-- **A second namespace only adds access.** There is no deny. Someone with a role on
-  `my-provider` reaches every table whatever `my-provider-market-data` says. A subset
-  works for principals that hold no role on the larger namespace.
-- **Its owners are owners of the table.** Adding a table to a namespace gives that
-  namespace's roles on the table, `owner` included.
-- **Removing a name from the code removes access** at the next migration, with no
-  binding revoked.
-- **The last namespace** can be removed only when the table has a direct `owner`.
-- **A table with no migration**, such as an imported external table, gets its
-  namespaces when it is created. Registering or importing it again changes none; the
-  answer lists them in `namespaces_not_applied`. Add or remove them by hand.
+- **For a few tables that do not belong together**, grant a role on each table instead.
+- **Moving a table that exists** to another namespace changes its name in SQL, so it is a
+  migration, and it is another table to the catalog: roles and labels set by hand on the old one
+  do not move. See
+  [Put tables in a namespace](../client/define-and-migrate-tables.md#put-tables-in-a-namespace).
 
 ## The Access panels
 
@@ -358,10 +364,7 @@ crm = Namespace.create("crm")                       # you become its owner
 crm.grant_role(migration_job_user_uid, "editor")
 crm.grant_role(team_uid, "data_viewer", principal_kind="team")
 
-prices = MetaTable.get(identifier="prices")
-prices.namespace_names                              # every namespace it is in
-prices.add_to_namespace("research")                 # it stays in the others
-prices.remove_from_namespace("research")
+prices = MetaTable.get(namespace="crm", physical_table_name="prices")
 prices.get_access()                                 # bindings, inherited ones, revision
 prices.allowed_actions()                            # e.g. ["tables.get", "tables.get_data"]
 prices.explain("tables.update_data", user_uid=bob_uid)
@@ -380,18 +383,16 @@ and review intervening changes.
 | `POST /namespaces/` | Any person (`namespaces.create`); never a workload |
 | `GET /meta-tables/{uid}/access/`, `GET /namespaces/{uid}/access/` | `get_access` on the object, or a manager of the namespace's creating workload |
 | `POST /meta-tables/{uid}/access/changes/`, `POST /namespaces/{uid}/access/changes/` | `set_access`, a manager of the namespace's creating workload, or a workload's manager for that workload; never a workload |
+| `POST /namespaces/{uid}/access/owning-branch/` | `namespaces.set_access`, or a manager of the namespace's creating workload; never a workload |
 | `POST /namespaces/branch-access/` | A workload with a branch, for its own branch only: `tables.create` on each namespace, roles up to its own, never `owner` |
 | `GET .../access/me/` | Any caller who can see the object |
 | `GET .../access/explain/?action=...&user_uid=...` | Yourself: anyone who can see the object; another User: `get_access` |
-| `POST /meta-tables/{uid}/namespaces/changes/` | Add: `tables.update` on the table and `tables.create` on the namespace. Remove: `tables.create` on the namespace |
 | `GET /meta-tables/{uid}/access-history/` | `tables.get_access` |
 | `GET /security/principals/?search=` | Any caller; searches the caller's own platform directory |
 | `GET /security/resources/`, `GET /security/access-history/?kind=...&uid=...` | Organization admin |
 
-`namespaces/changes/` takes `add` and `remove`, two lists of namespace names applied
-together, and returns the table's `namespaces`. The names must exist. The access history
-records each change with the namespace as the principal (`principal_kind` `ns`).
-
 `access/changes/` takes the `revision` from `access/` plus lists of `grant`
 (`principal_kind`, `principal_uid`, `role`) and `revoke` (`principal_kind`,
 `principal_uid`), applied together. It returns the new access document.
+`access/owning-branch/` takes the `revision` and the `branch_uid` of the new owner, and
+returns the same document.

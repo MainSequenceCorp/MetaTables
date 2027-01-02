@@ -31,7 +31,7 @@ Base = declarative_base(metadata=MetaData())
 
 
 class Item(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = '{PACKAGE}_series'
+    __tablename__ = 'series'
     __metatable_identifier__ = '{PACKAGE}.series'
     __metatable_namespace__ = '{PACKAGE}'
     __metatable_description__ = 'First description.'

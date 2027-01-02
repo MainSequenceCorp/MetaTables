@@ -17,6 +17,8 @@ from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import Base, Namespace
 
+SOURCE = uuid4()
+
 
 @pytest.fixture
 def namespaces_app(tmp_path, stub_source_metadata):
@@ -30,7 +32,7 @@ def namespaces_app(tmp_path, stub_source_metadata):
             ("Alpha", env), ("Beta", env), ("Hidden", env),
             ("Other workspace", uuid4()),
         ):
-            row = Namespace(name=name)
+            row = Namespace(data_source_uid=SOURCE, name=name)
             session.add(row)
             session.flush()
             rows[name] = row.uid
@@ -60,8 +62,8 @@ def namespaces_app(tmp_path, stub_source_metadata):
 def add_table(f, *, namespace="Alpha", name="prices", visible=True):
     with Session(f.engine) as session:
         table = CatalogRepository(session).register_table(TableRegistration(
-             data_source_uid=uuid4(),
-            physical_table_name=name, namespace_uids=(f.rows[namespace],),
+             data_source_uid=SOURCE,
+            physical_table_name=name, namespace_uid=f.rows[namespace],
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active",
         ))

@@ -325,6 +325,22 @@ class PostgreSQLAccess(DatabaseAccess):
             statements.append('GRANT USAGE, CREATE ON SCHEMA public TO "mt_owner"')
         if row.catalog_public:
             statements.append("REVOKE ALL ON SCHEMA metatables FROM PUBLIC")
+        # The schemas of namespaces MetaTables created (ADR 0042): the owner creates in them.
+        # The catalog has no ``container`` before the system migration that adds it.
+        if connection.execute(text(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'metatables' "
+            "AND table_name = 'namespace' AND column_name = 'container')"
+        )).scalar():
+            statements.extend(
+                f'GRANT USAGE, CREATE ON SCHEMA {quote(schema)} TO "mt_owner"'
+                for schema in connection.execute(text(
+                    "SELECT s.name FROM metatables.namespace s JOIN pg_namespace n ON n.nspname = s.name "
+                    "WHERE s.container = 'managed' AND (SELECT count(DISTINCT acl.privilege_type) "
+                    "FROM aclexplode(n.nspacl) acl JOIN pg_roles r ON r.oid = acl.grantee "
+                    "WHERE r.rolname = 'mt_owner' AND acl.privilege_type IN ('USAGE', 'CREATE')) <> 2 "
+                    "ORDER BY s.name"
+                )).scalars()
+            )
         return statements
 
     def _roles(self, connection, names, logins, *, passwords):

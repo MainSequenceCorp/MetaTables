@@ -56,7 +56,7 @@ class MetaTableCascadeDeletedTimeIndexMetaTable(BasePydanticModel):
     time_indexed: Literal[True]
     uid: str
     identifier: str | None = None
-    namespaces: list[str] = Field(default_factory=list)
+    namespace: str | None = None
     physical_schema: str | None = None
     physical_table_name: str | None = None
 
@@ -82,7 +82,7 @@ class MetaTableImpactNode(BasePydanticModel):
     type: OpenValueSet[Literal["meta_table", "relation", "update", "hidden"]]
     uid: str | None = None
     identifier: str | None = None
-    namespaces: list[str] = Field(default_factory=list)
+    namespace: str | None = None
     table_kind: str | None = None
     physical_schema: str | None = None
     physical_table_name: str | None = None

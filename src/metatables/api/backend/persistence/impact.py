@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import names_by_table
 from metatables.api.backend.persistence.models import (
     DataSource,
     MetaTable,
@@ -170,6 +169,8 @@ class _Graph:
         self.blockers: list[Blocker] = []
         # The caller was shown the root, so it is loaded and visible.
         self.tables: dict[UUID, MetaTable] = {root.uid: root}
+        space = self.session.get(Namespace, root.namespace_uid) if root.namespace_uid else None
+        self.namespaces: dict[UUID, str] = {space.uid: space.name} if space else {}
         self.visible: set[UUID] = {root.uid}
         self.hidden: dict[UUID, str] = {}
         self.writable: set[UUID] = set()
@@ -184,6 +185,10 @@ class _Graph:
             self.tables.update(
                 {row.uid: row for row in self.session.scalars(select(MetaTable).where(MetaTable.uid.in_(missing)))}
             )
+            spaces = {self.tables[uid].namespace_uid for uid in missing if uid in self.tables} - {None, *self.namespaces}
+            if spaces:
+                self.namespaces.update({uid: name for uid, name in self.session.execute(
+                    select(Namespace.uid, Namespace.name).where(Namespace.uid.in_(spaces)))})
             self.visible |= self.planner._uids(missing)
 
     def table(self, uid: UUID, effect: str | None = None) -> str:
@@ -208,7 +213,7 @@ class _Graph:
             "type": "meta_table",
             "uid": str(table.uid),
             "identifier": table.identifier,
-            "namespaces": [],  # payload() reads every node's at once
+            "namespace": self.namespaces.get(table.namespace_uid),
             "table_kind": "time_indexed" if table.kind == "time_index" else "relational",
             "physical_schema": table.physical_schema,
             "physical_table_name": table.physical_table_name,
@@ -400,9 +405,6 @@ class _Graph:
         return self.hidden.get(UUID(node), node)
 
     def payload(self, action: str) -> dict:
-        tables = {UUID(n["id"]): n for n in self.nodes.values() if n["type"] == "meta_table"}
-        for uid, names in names_by_table(self.session, tables).items():
-            tables[uid]["namespaces"] = names
         return {
             "root_uid": str(self.root.uid),
             "action": action,

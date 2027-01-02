@@ -1,5 +1,9 @@
 # ADR 0041: A project declares its concepts in code
 
+> Amendment (2027-01-01): with [ADR 0042](0042-a-namespace-is-a-database-schema.md), the application is the table's namespace and no longer part of
+> its name. Where this record recommends `application__concept`, read the concept in the
+> application's namespace: `erp.sales_order`. `schema_table_name` is removed.
+
 Status: Accepted (2027-01-01).
 
 Implementation status: implemented on development, except concept owners. See

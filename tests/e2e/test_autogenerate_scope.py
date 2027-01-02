@@ -1,4 +1,7 @@
-"""Autogenerate never proposes dropping a table outside the provider's target (issue #125)."""
+"""Autogenerate never proposes dropping a table outside the provider's target (issue #125).
+
+``other`` is a second namespace. In SQLite's one file its tables are ``other__<name>``.
+"""
 
 import importlib
 import sys
@@ -10,6 +13,7 @@ from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, 
 from typer.testing import CliRunner
 
 from metatables.cli.app import app
+from metatables.compiled_sql.sqlite import DRIVER
 from metatables.migrations import alembic_config_for_provider
 from metatables.migrations.scaffold import scaffold_migration_package
 
@@ -33,7 +37,7 @@ class OtherBase(DeclarativeBase):
 
 
 class Item(PlatformManagedMetaTable, OtherBase):
-    __tablename__ = "autogenerate_scope__item"
+    __tablename__ = "item"
     __metatable_identifier__ = "autogenerate_scope.item"
     __metatable_namespace__ = "autogenerate_scope"
     id = Column(Integer, primary_key=True)
@@ -42,7 +46,7 @@ class Item(PlatformManagedMetaTable, OtherBase):
 
 @pytest.fixture
 def application(tmp_path, monkeypatch):
-    """Scaffold an application with the CLI's defaults, a ``public`` version schema included."""
+    """Scaffold an application with the CLI's defaults."""
 
     def scaffold(models=NO_MODELS, registered=None):
         root = scaffold_migration_package(
@@ -71,7 +75,7 @@ def application(tmp_path, monkeypatch):
 
 @pytest.fixture
 def database(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'shared.sqlite'}")
+    engine = create_engine(f"{DRIVER}:///{tmp_path / 'shared.sqlite'}", namespaces=["other"])
     yield engine
     engine.dispose()
 
@@ -90,10 +94,10 @@ def target(*tables):
 
 
 def upgrade_operations(provider, database, *existing):
-    """Autogenerate through MetaTables' Alembic environment; ``other`` is a second schema."""
+    """Autogenerate through MetaTables' Alembic environment, in a file with ``existing`` tables."""
     with database.connect() as connection:
-        connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS other")
         for name in existing:
+            name = name.removeprefix("main.").replace(".", "__")
             connection.exec_driver_sql(f"CREATE TABLE {name} (id INTEGER NOT NULL PRIMARY KEY)")
         connection.commit()
         config = alembic_config_for_provider(provider, sqlalchemy_url=str(database.url))
@@ -205,7 +209,8 @@ def test_name_hook_still_owns_the_scope_it_declares(application, database):
         application(),
         include_name_hook=lambda name, kind, _parents: kind != "table" or name == "retired",
     )
-    assert upgrade_operations(provider, database, "main.retired", "main.ledger") == [
-        "op.drop_table('retired')"
+    existing = (f"{PACKAGE}.retired", f"{PACKAGE}.ledger", "main.retired", "other.retired")
+    assert upgrade_operations(provider, database, *existing) == [
+        f"op.drop_table('retired', schema='{PACKAGE}')"
     ]
-    assert inspect(database).has_table("retired")  # authoring changes no table
+    assert inspect(database).has_table("retired", schema=PACKAGE)  # authoring changes no table

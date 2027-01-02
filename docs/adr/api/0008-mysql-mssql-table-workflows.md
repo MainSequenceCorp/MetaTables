@@ -1,5 +1,9 @@
 # ADR 0008: Implement MySQL and MSSQL table workflows
 
+> Amendment (2027-01-01): [ADR 0042](0042-a-namespace-is-a-database-schema.md) puts managed tables in the schema of their namespace: on SQL Server a
+> schema, on MySQL a database. The MySQL login therefore needs its privileges on every database,
+> with `GRANT OPTION`, and each Environment needs a MySQL server of its own.
+
 > Amendment (2026-10-01): [ADR 0013](0013-application-owned-migrations.md) establishes application-owned
 > client Alembic execution using the configured environment connection. Its DDL
 > privileges belong to the environment database role. It supersedes this ADR's

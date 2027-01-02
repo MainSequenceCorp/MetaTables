@@ -23,8 +23,7 @@ def scaffold_provider(root, name, *, models=1):
         module=f"{name}.migrations",
         namespace=name,
         metadata_ref=f"{name}.models:Base.metadata",
-        alembic_version_schema=None,
-        alembic_version_table_name=f"{name}_version",
+        alembic_version_table_name="version",
         alembic_version_identifier=f"{name}.version",
     )
     (scaffold.root.parent / "__init__.py").touch()
@@ -36,7 +35,7 @@ from metatables import PlatformManagedMetaTable
 Base = declarative_base(metadata=MetaData())
 """ + "".join(f"""
 class {cls}(PlatformManagedMetaTable, Base):
-    __tablename__ = '{name}_{cls.lower()}'
+    __tablename__ = '{cls.lower()}'
     __metatable_identifier__ = '{name}.{cls.lower()}'
     __metatable_namespace__ = '{name}'
     id = Column(Integer, primary_key=True)
@@ -111,22 +110,22 @@ def test_two_client_only_providers_evolve_downgrade_and_preserve_system_history(
             assert first["revision"] == "0001" and first["migrated"]
             assert run_migration(migration)["migrated"] is False
         ledger, inventory = providers
-        ledger.target_metadata.tables["client_ledger_item"].append_column(
+        ledger.target_metadata.tables["client_ledger.item"].append_column(
             Column("note", String(32))
         )
         author(ledger, message="add note")
         assert run_migration(ledger)["revision"] == "0002"
-        assert {c["name"] for c in inspect(engine).get_columns("client_ledger_item")} == {
+        assert {c["name"] for c in inspect(engine).get_columns("client_ledger__item")} == {
             "id",
             "note",
         }
         assert run_migration(ledger, operation="current")["revisions"] == ["0002"]
         assert run_migration(ledger, operation="downgrade", revision="0001")["revision"] == "0001"
-        assert {c["name"] for c in inspect(engine).get_columns("client_ledger_item")} == {"id"}
+        assert {c["name"] for c in inspect(engine).get_columns("client_ledger__item")} == {"id"}
         base = run_migration(ledger, operation="downgrade", revision="base")
         assert base["revision"] is None and base["deleted_count"] == 1
-        assert not inspect(engine).has_table("client_ledger_item")
-        assert inspect(engine).has_table("client_inventory_item")
+        assert not inspect(engine).has_table("client_ledger__item")
+        assert inspect(engine).has_table("client_inventory__item")
         assert run_migration(inventory, operation="current")["revisions"] == ["0001"]
         root = MetaTable.get(identifier="client_ledger.version")
         assert root.alembic_revision is None
@@ -176,7 +175,7 @@ def test_unchanged_upgrade_has_no_metadata_writes_and_refreshes_security(
         assert statements == []
         # A trigger changes write safety without changing the table contract.
         with engine.begin() as connection:
-            connection.exec_driver_sql("CREATE TRIGGER observed_trigger AFTER INSERT ON client_ledger_item "
+            connection.exec_driver_sql("CREATE TRIGGER observed_trigger AFTER INSERT ON client_ledger__item "
                                        "BEGIN SELECT 1; END")
         run_migration(migration)
         with Session(engine) as session:
@@ -325,7 +324,7 @@ def test_current_revision_still_refreshes_physical_shape_and_rejects_missing_tab
     engine = create_engine(f"sqlite:///{source.connection.path}")
     try:
         with engine.begin() as connection:
-            connection.exec_driver_sql("ALTER TABLE client_ledger_item ADD COLUMN observed_note TEXT")
+            connection.exec_driver_sql("ALTER TABLE client_ledger__item ADD COLUMN observed_note TEXT")
         caplog.set_level("INFO", logger="metatables.migrations.runner")
         result = run_migration(migration)
         assert result["ok"] and not result["migrated"]
@@ -335,7 +334,7 @@ def test_current_revision_still_refreshes_physical_shape_and_rejects_missing_tab
                       "table presence after Alembic", "catalog finalization"):
             assert f"{phase} took" in caplog.text
         with engine.begin() as connection:
-            connection.exec_driver_sql("DROP TABLE client_ledger_item")
+            connection.exec_driver_sql("DROP TABLE client_ledger__item")
         # Scoped policy reflection lets the route return the precise missing-table
         # failure without deleting the unexpectedly missing binding.
         with pytest.raises(AlembicProviderPhysicalStateError, match="physical_table_missing"):
@@ -357,8 +356,8 @@ def test_unversioned_storage_still_blocks_migration(api_runtime, providers, kind
     try:
         with engine.begin() as connection:
             connection.exec_driver_sql(
-                "CREATE TABLE client_ledger_item (id INTEGER)" if kind == "table"
-                else "CREATE VIEW client_ledger_item AS SELECT 1 AS id"
+                "CREATE TABLE client_ledger__item (id INTEGER)" if kind == "table"
+                else "CREATE VIEW client_ledger__item AS SELECT 1 AS id"
             )
         with pytest.raises(RuntimeError, match="Unversioned application tables exist"):
             run_migration(migration)
@@ -495,7 +494,7 @@ def test_removed_models_are_reconciled_from_provider_catalog(api_runtime, provid
     directory = Path(importlib.import_module("client_ledger.migrations").__file__).parent
     revision = next(directory.rglob("0002_*.py"))
     revision.write_text(
-        revision.read_text().replace("    pass", '    op.drop_table("client_ledger_item")', 1)
+        revision.read_text().replace("    pass", '    op.drop_table("item", schema="client_ledger")', 1)
     )
     migration.metatable_models = []
     migration.target_metadata.clear()

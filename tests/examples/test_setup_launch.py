@@ -26,7 +26,6 @@ def _local_endpoint(monkeypatch):
 @pytest.mark.parametrize("root, label", [("returns", "DailyReturns"), ("volatility", "RollingVolatility")])
 def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, target, root, label):
     from metatables.api.app import development_client
-    from metatables.client import endpoint
     from metatables.examples.scripts import setup_metatables
     from metatables.examples.tutorial import operations, updaters
 
@@ -62,7 +61,6 @@ def test_checked_in_launch_runs_migration_seed_update_then_read(monkeypatch, tar
 
 @pytest.mark.parametrize("root", ["returns", "volatility", "average", "together"])
 def test_prepare_update_invokes_only_one_root(monkeypatch, root):
-    from metatables.client import endpoint
     from metatables.examples.scripts import setup_metatables
     from metatables.examples.tutorial import operations, updaters
 
@@ -82,7 +80,6 @@ def test_prepare_update_invokes_only_one_root(monkeypatch, root):
 
 
 def test_failed_preparation_does_not_read_existing_results(monkeypatch):
-    from metatables.client import endpoint
     from metatables.examples.scripts import setup_metatables
     from metatables.examples.tutorial import operations, updaters
 
@@ -102,7 +99,6 @@ def test_failed_preparation_does_not_read_existing_results(monkeypatch):
 
 
 def test_migration_failure_prevents_populating_or_running_example(monkeypatch):
-    from metatables.client import endpoint
     from metatables.examples.scripts import setup_metatables
 
     _local_endpoint(monkeypatch)

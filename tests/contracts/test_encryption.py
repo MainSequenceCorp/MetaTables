@@ -6,7 +6,7 @@ import json
 
 import pandas as pd
 import pytest
-from sqlalchemy import DateTime, ForeignKey, Integer, MetaData, String
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, MetaData, String, Table
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from typer.testing import CliRunner
@@ -57,20 +57,20 @@ def keyrings():
 
 def test_envelope_round_trips_and_binds_to_its_column():
     ring = Keyring.new("k1")
-    sealed = encrypt_value("hunter2", keyring=ring, context=column_context("ledger__account", "api_key"))
+    sealed = encrypt_value("hunter2", keyring=ring, context=column_context("ledger.account", "api_key"))
     assert is_envelope(sealed) and sealed.startswith("mt1.k1.") and "hunter2" not in sealed
     assert envelope_key_id(sealed) == "k1"
-    assert decrypt_value(sealed, keyring=ring, context=column_context("ledger__account", "api_key")) == "hunter2"
+    assert decrypt_value(sealed, keyring=ring, context=column_context("ledger.account", "api_key")) == "hunter2"
     # Every write uses a fresh nonce, so equal values never look equal.
-    assert sealed != encrypt_value("hunter2", keyring=ring, context=column_context("ledger__account", "api_key"))
+    assert sealed != encrypt_value("hunter2", keyring=ring, context=column_context("ledger.account", "api_key"))
     with pytest.raises(EncryptionError) as moved:
-        decrypt_value(sealed, keyring=ring, context=column_context("ledger__account", "password"))
+        decrypt_value(sealed, keyring=ring, context=column_context("ledger.account", "password"))
     assert moved.value.code == "invalid_envelope"
     tampered = sealed[:-4] + ("AAAA" if not sealed.endswith("AAAA") else "BBBB")
     with pytest.raises(EncryptionError):
-        decrypt_value(tampered, keyring=ring, context=column_context("ledger__account", "api_key"))
+        decrypt_value(tampered, keyring=ring, context=column_context("ledger.account", "api_key"))
     with pytest.raises(EncryptionError) as other:
-        decrypt_value(sealed, keyring=Keyring.new("k2"), context=column_context("ledger__account", "api_key"))
+        decrypt_value(sealed, keyring=Keyring.new("k2"), context=column_context("ledger.account", "api_key"))
     assert other.value.code == "unknown_key_id"
     with pytest.raises(EncryptionError) as text:
         encrypt_value(42, keyring=ring, context="t.c")
@@ -125,7 +125,7 @@ class Base(DeclarativeBase):
 
 
 class Account(PlatformManagedMetaTable, Base):
-    __tablename__ = "ledger__account"
+    __tablename__ = "account"
     __metatable_namespace__ = "ledger"
     __metatable_identifier__ = "ledger.account"
     uid: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -142,18 +142,24 @@ def test_model_contract_records_encryption_and_binds_the_type_to_its_column():
     assert api_key.encryption.model_dump() == {"secret": SECRET}
     assert api_key.label == "API key"
     assert next(c for c in contract.columns if c.name == "name").encryption is None
-    assert Account.__table__.c.api_key.type.context == "ledger__account.api_key"
+    assert Account.__table__.c.api_key.type.context == "ledger.account.api_key"
     payload = contract.model_dump(mode="json")["columns"][2]
     assert payload["encryption"] == {"secret": SECRET}
 
 
 def test_type_binds_to_its_column_without_the_platform_mixins():
-    from sqlalchemy import Column, Table
-
     table = Table("plain_table", MetaData(), Column("id", Integer, primary_key=True),
                   Column("token", EncryptedString(secret=SECRET)))
     assert table.c.token.type.context == "plain_table.token"
     assert EncryptedString(secret=SECRET).context is None
+
+
+def test_a_table_built_by_hand_is_bound_with_its_namespace_too():
+    """``ledger.credential`` and ``sales.credential`` never share a binding (ADR 0042)."""
+    ledger = Table("credential", MetaData(), Column("token", EncryptedString(secret="K")), schema="ledger")
+    assert ledger.c.token.type.context == "ledger.credential.token"
+    copied = ledger.to_metadata(MetaData(), schema="sales")
+    assert copied.c.token.type.context == "sales.credential.token"
 
 
 def test_type_encrypts_on_bind_and_decrypts_on_result_for_every_dialect(keyrings):
@@ -213,8 +219,6 @@ def test_values_of_an_in_list_leave_encrypted_on_every_dialect(keyrings):
     ("Column(ForeignKey('ledger__account.uid'))", "foreign key"),
 ])
 def test_encrypted_columns_cannot_be_keys(definition, message):
-    from sqlalchemy import Column, Table
-
     metadata = MetaData()
     Table("ledger__account", metadata, Column("uid", Integer, primary_key=True))
     kwargs = {}

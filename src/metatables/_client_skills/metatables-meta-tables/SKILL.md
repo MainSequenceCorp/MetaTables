@@ -1,6 +1,6 @@
 ---
 name: metatables-meta-tables
-description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, concept name, example queries, identifier, namespaces, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
+description: "Build and query application tables through the installed MetaTables Python client. Explains every attribute of a MetaTable or time-index table model, with a complete example: table name, description, concept name, example queries, identifier, namespace, labels, columns, time index, cadence, indexes, foreign keys and encrypted columns. Authoritative for all of them. Also covers external registration and governed SQL in consuming applications. Excludes client-library implementation, API/server changes and repository tooling."
 ---
 
 # Building and querying MetaTables
@@ -61,8 +61,8 @@ contract. Preserve the user's existing authorization and scope.
   as a substitute for ordinary managed application-table migrations.
 
 A UID is catalog identity. An optional identifier is unique in the connected catalog.
-A physical binding is DataSource + schema + table name. A catalog
-namespace groups tables for access: a role on it applies to every table in it. It is not a SQL schema. Contract hashes
+A physical binding is DataSource + schema + table name. A namespace is a schema of the
+database, and a role on it applies to every table in it. Contract hashes
 are fingerprints, not table identity. See [Identity and scope](https://mainsequencecorp.github.io/MetaTables/concepts/identity-and-scope/).
 
 ## Build a table: every attribute
@@ -85,13 +85,13 @@ class Base(DeclarativeBase):
 
 # An ordinary table.
 class Stock(PlatformManagedMetaTable, Base):
-    __tablename__ = "acme_connectors__stock"
+    __tablename__ = "stock"
     __metatable_description__ = (
         "One row per stock. US stocks and exchange-traded funds that can be traded at Acme, "
         "from Acme's list of assets."
     )
     __metatable_concept_name__ = "Acme Stock"
-    __metatable_namespace__ = "acme-connectors"
+    __metatable_namespace__ = "acme_connectors"
     __metatable_labels__ = ["equities", "us", "reference-data"]
 
     symbol: Mapped[str] = mapped_column(
@@ -106,15 +106,14 @@ class Stock(PlatformManagedMetaTable, Base):
 
 # A table with time.
 class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = "acme_connectors__daily_stock_price"
+    __tablename__ = "daily_stock_price"
     __metatable_description__ = (
         "One row per stock per US trading day. Daily closing and average prices of US stocks and "
         "exchange-traded funds, from Acme's market data, adjusted for splits and dividends. "
         "Each day's row is written after the US market closes."
     )
     __metatable_concept_name__ = "Acme Daily Stock Price"
-    __metatable_namespace__ = "acme-connectors"
-    __metatable_namespaces__ = ("market-data",)
+    __metatable_namespace__ = "acme_connectors"
     __metatable_labels__ = ["equities", "us", "prices"]
     __metatable_example_queries__ = [
         {
@@ -122,7 +121,7 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
             "description": "The latest daily close per stock, adjusted for splits and dividends.",
             "sql": (
                 "SELECT DISTINCT ON (symbol) symbol, time_index, close "
-                "FROM acme_connectors__daily_stock_price ORDER BY symbol, time_index DESC"
+                "FROM acme_connectors.daily_stock_price ORDER BY symbol, time_index DESC"
             ),
         }
     ]
@@ -135,7 +134,7 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
         info={"label": "Trading day", "description": "US trading day the prices apply to, at 00:00 UTC."},
     )
     symbol: Mapped[str] = mapped_column(
-        ForeignKey("acme_connectors__stock.symbol"), nullable=False,
+        ForeignKey("acme_connectors.stock.symbol"), nullable=False,
         info={"label": "Symbol", "description": "Ticker of the stock the prices belong to."},
     )
     close: Mapped[float] = mapped_column(
@@ -157,18 +156,17 @@ class DailyStockPrice(PlatformTimeIndexMetaTable, Base):
 
 | Write | When | What it is |
 | --- | --- | --- |
-| `__tablename__` | Always | The table's name in the database: `application__concept` |
+| `__tablename__` | Always | The table's name in its namespace: the concept, such as `sales_order`; see [Table name](#table-name) |
 | `__metatable_description__` | Always | What one row is, in words people search for |
 | `__metatable_concept_name__` | Always | The name people use for what the table holds; see [Concept name](#concept-name) |
-| `__metatable_namespace__` | Always | The application or source that owns the table |
-| `__metatable_namespaces__` | Optional | More namespaces the table is also in |
+| `__metatable_namespace__` | Always | The application or source that owns the table: its schema in the database; see [Namespace](#namespace) |
 | `__metatable_labels__` | Always | Two to six labels to find it by |
 | `__metatable_example_queries__` | Optional | Questions about the table with the SQL that answers them; see [Example queries](#example-queries) |
 | `__time_index_name__` | Always, on tables with time | The time column |
 | `__index_names__` | Always, on tables with time | The columns that identify a row, time first |
 | `__cadence__` | On tables with time, when the interval is stable | How often rows come: `1m`, `5m`, `1h`, `1d`, `1w`, `1mo`, `1q` or `1y`, with any number |
 | `__storage_layout__` | Rarely, on tables with time | A shorter name for the lookup index |
-| `__table_args__` | Optional | SQLAlchemy's own: more indexes, constraints and the SQL schema |
+| `__table_args__` | Optional | SQLAlchemy's own: more indexes and constraints. Never `schema`: the namespace sets it |
 | `info` on each column | Always | `label` and `description`; `logical_name` only for an abbreviated column |
 | `EncryptedString` as a column's type | For secrets | See [Secrets in columns](#secrets-in-columns-application-encrypted-columns) |
 | `__metatable_identifier__` | Not on new tables | The older second name; see [Identifier](#identifier) |
@@ -194,25 +192,20 @@ Before authoring a new table, search for an existing one with the
 
 ### Table name
 
-`__tablename__` is `application__concept` wherever it is possible. It tells people whose table
-it is, and keeps two applications from using the same name.
+`__tablename__` is the concept, such as `sales_order`. The namespace says whose table it is, so
+the application is not in the name:
 
 ```python
-__tablename__ = "erp__sales_order"
-# the same as
-__tablename__ = schema_table_name("erp", "sales_order")
+__tablename__ = "sales_order"
+__metatable_namespace__ = "erp"  # erp.sales_order
 ```
 
-- `application` is the name of the application or library, the same for all its tables: `erp`.
-- A module is not an application. It belongs to the concept: `erp__sales_order` and
-  `erp__purchasing_order`, not `erp_sales__order` and `erp_purchasing__order`.
-- `concept` is in full words with underscores: `globex_connectors__market_cap`, not
-  `globex_connectors__mktcap`. Write `asset_category`, not `AssetCategory`, which
-  `schema_table_name` turns into `assetcategory`.
-- Do not repeat the application: `acme_connectors__account_details`, not
-  `acme_connectors__acct_acme`.
-- Keep the whole name within 63 characters. `schema_table_name` cuts a longer one and adds a
-  hash, so choose a shorter concept.
+- A module is part of the concept when the bare word would be unclear: `sales_order` and
+  `purchasing_order`, not two tables that are both an "order".
+- Write full words with underscores: `market_cap`, not `mktcap`, and `asset_category`, not
+  `AssetCategory`.
+- Do not repeat the namespace: `account_details` in `acme_connectors`, not `acme_account_details`.
+- At most 63 characters, lowercase letters, digits and underscores.
 - Write it by hand. Never build it from the identifier, the description or the concept name:
   those can change, and the table name must not.
 
@@ -260,19 +253,22 @@ or "Did last night's job fail?"
 ```python
 # The columns are left out here.
 class SalesOrder(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp__sales_order"
+    __tablename__ = "sales_order"
+    __metatable_namespace__ = "erp"
     __metatable_description__ = "One row per customer order, from quotation to delivery."
     __metatable_concept_name__ = "Sales Order"
 
 
 class SalesAuditEvent(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp__sales_audit_event"
+    __tablename__ = "sales_audit_event"
+    __metatable_namespace__ = "erp"
     __metatable_description__ = "One row per change to a customer order: who made it, and when."
     __metatable_concept_name__ = "Sales Order Change"
 
 
 class JobLog(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp__job_log"
+    __tablename__ = "job_log"
+    __metatable_namespace__ = "erp"
     __metatable_description__ = "One row per run of a background job, with its result."
     __metatable_concept_name__ = "Job Run"
 ```
@@ -315,7 +311,8 @@ connected and which columns to join.
 ```python
 # The other columns are left out here.
 class Customer(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp__customer"
+    __tablename__ = "customer"
+    __metatable_namespace__ = "erp"
     __metatable_description__ = "One row per company or person that buys from us."
     __metatable_concept_name__ = "Customer"
 
@@ -323,13 +320,14 @@ class Customer(PlatformManagedMetaTable, Base):
 
 
 class SalesOrder(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp__sales_order"
+    __tablename__ = "sales_order"
+    __metatable_namespace__ = "erp"
     __metatable_description__ = "One row per customer order, from quotation to delivery."
     __metatable_concept_name__ = "Sales Order"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     customer_id: Mapped[int] = mapped_column(  # Sales Order -> Customer
-        ForeignKey("erp__customer.id"), nullable=False, index=True,
+        ForeignKey("erp.customer.id"), nullable=False, index=True,
         info={"label": "Customer", "description": "Customer who placed the order."},
     )
 ```
@@ -341,7 +339,7 @@ class SalesOrder(PlatformManagedMetaTable, Base):
   orders and the one who pays, the descriptions tell them apart.
 - **Both tables need a concept name.** Otherwise Auto Ontology gets the foreign key between the
   tables, but the concepts are not linked, and its agent is not told how to join them. That
-  includes a table that only connects two others: `erp__sales_order_product` is an
+  includes a table that only connects two others: `erp.sales_order_product` is an
   `Ordered Product`.
 - **Point to the table that owns the key.** A foreign key to a column that is itself a foreign key
   does not link the concepts. Neither does one between two tables of the same concept.
@@ -355,7 +353,8 @@ class SalesOrder(PlatformManagedMetaTable, Base):
 
 - `name` is the question, as a person asks it. No two examples can have the same name or the
   same SQL, also across projects.
-- `sql` is the full PostgreSQL query, with the table name written out. Nothing is filled in, and
+- `sql` is the full PostgreSQL query, with the namespace and table name written out, as in
+  `FROM erp.sales_order`. Nothing is filled in, and
   an example with an unknown table or column is refused and logged.
 - Run the SQL before you write it here. When a table is renamed, change the SQL too.
 - Write one for what the columns do not show, such as how to get the latest row per stock. Leave
@@ -365,8 +364,9 @@ An example removed from the code is removed from Auto Ontology by the next deplo
 
 ### Identifier
 
-Do not write `__metatable_identifier__` on a new table. It gets its table name as identifier. Find
-tables by `physical_table_name`.
+Do not write `__metatable_identifier__` on a new table. It gets its namespace and table name as
+identifier, such as `erp__sales_order`. Find a table with
+`MetaTable.get(namespace="erp", physical_table_name="sales_order")`, which works on every engine.
 
 Older tables have one, unique in the connected catalog, and code may still find them by it. Leave
 it until the [concept names skill](../metatables-concept-names/SKILL.md#7-remove-the-identifier)
@@ -376,16 +376,26 @@ There is one use left: a new table that has most columns of a table you removed 
 without dropping it. The migration takes it for a renamed one and stops. If both must stay, an
 identifier on the new model says that it is another table.
 
-### Namespaces
+### Namespace
 
-- `__metatable_namespace__` is the owning application or source: one name. It groups tables for
-  access, because a role on it applies to every table in it. It is not a SQL schema. Its
-  description (one or two sentences about the application or source) is written once by someone
-  with `editor` on the namespace; do not repeat it in table descriptions.
-- `__metatable_namespaces__` lists further namespaces and only adds. A table is in every name
-  that it or any of its base classes lists there. Use it to share some of an application's
-  tables with a Team. See the
-  [migrations skill](../metatables-migrations/SKILL.md#namespaces-of-a-table).
+`__metatable_namespace__` is the owning application or source. It is a schema of the database,
+and a role on it applies to every table in it. A table is in exactly one.
+
+- Write it on the application's abstract base class, so that every table has it.
+- Lowercase letters, digits and underscores, at most 63 characters. `acme-connectors` is read as
+  `acme_connectors`; write the second. Names that an engine uses itself, such as `public`, are
+  refused.
+- Models and revisions are the same on every engine. PostgreSQL and SQL Server store
+  `erp.sales_order`, MySQL uses a database `erp`, and local SQLite has one file with the table
+  `erp__sales_order`.
+- In SQL you write by hand, take the name from the model: `f"SELECT ... FROM
+  {SalesOrder.sql_name()}"`. It is `erp.sales_order` when hosted and `erp__sales_order` on SQLite.
+  SQL that contains either name itself runs only on that kind of engine. Always name the
+  namespace; a short name is not looked up in it.
+- To share some of an application's tables with a Team, put them in a namespace of their own. See
+  the [migrations skill](../metatables-migrations/SKILL.md#namespace-of-a-table).
+- Its description (one or two sentences about the application or source) is written once by
+  someone with `editor` on the namespace; do not repeat it in table descriptions.
 
 ### Labels
 
@@ -460,15 +470,18 @@ __storage_layout__ = {
 }
 ```
 
-### Indexes, foreign keys and schema
+### Indexes and foreign keys
 
 - Keep foreign keys and indexes in SQLAlchemy metadata: `index=True` on the column, or
   `Index(...)` in `__table_args__`. Alembic renders the physical DDL, and catalog finalization
   reads it back. The client column contract does not itself serialize all of it.
-- Name the referenced table by its table name, with `ForeignKey` or `ForeignKeyConstraint`. Do
+- Name the referenced table with its namespace, as in `ForeignKey("erp.customer.id")`, or use
+  `f"{Customer.__table__.fullname}.id"`. It may be in another namespace, on every engine. Do
   not ask users for catalog target UIDs. A foreign key is also the
   [relationship between two concepts](#relationships-between-concepts).
-- For a SQL schema other than the default, end `__table_args__` with `{"schema": "..."}`.
+- A name you give an index or constraint yourself should contain the namespace, as in
+  `ix__erp__sales_order__code`. Local SQLite has one set of index names for all namespaces, so
+  the same short name in two of them fails there.
 - Evolve a table through new Alembic revisions. Do not recompute its name from its columns or
   rewrite applied history.
 
@@ -598,15 +611,13 @@ granted to a User, a Team or a code repository branch (ADR 0029):
 workload of that branch, never `owner`. Give workloads their roles through their
 branch and people theirs through a Team; a Team gives its workload members no role. Each binding has a `grant_source`: `explicit`,
 `creator`, `converted`, `declared` by a migration's `branch_access`, or `owning`: the
-branch that owns the namespace, which nobody changes. Registering a table into a missing
+branch that owns the namespace, which no grant or revoke changes. When the application moved to
+another repository, a person who decides the namespace's access moves it with
+`Namespace.set_owning_branch(<branch_uid>)`; the old branch loses its role. Registering a table into a missing
 namespace also creates it: a person gets `owner`, a workload's branch owns it (`editor`)
-(see the [migrations skill](../metatables-migrations/SKILL.md)). A table can be in
-several namespaces: `table.namespaces` lists each with its `source` (`declared` by the
-application's code, or `manual`), and `table.namespace_names` their names. A table an
-application declares gets its namespaces from the model and its migration. For any
-other table, `add_to_namespace(name)` and `remove_from_namespace(name)` change them;
-adding needs `tables.update` on the table and `tables.create` on the namespace,
-removing needs `tables.create` on the namespace. PATCH does not accept a namespace.
+(see the [migrations skill](../metatables-migrations/SKILL.md)). A table is in one
+namespace, `table.namespace`, and no call changes it: another namespace is a migration. An
+imported table's namespace is the schema it is in.
 Labels can be changed through the documented table PATCH path. Authorization is owned by the API
 catalog; see [Ownership, roles, and inheritance](https://mainsequencecorp.github.io/MetaTables/security/ownership-and-sharing/).
 

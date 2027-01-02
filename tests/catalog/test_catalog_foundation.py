@@ -13,7 +13,6 @@ from metatables.api.backend.domain.catalog_rules import (
     TimeIndexSpec,
 )
 from metatables.api.backend.persistence.catalog import CatalogRepository
-from metatables.api.backend.persistence.memberships import add_membership, namespace_uids
 from metatables.api.backend.persistence.models import (
     Base,
     MetaTable,
@@ -52,32 +51,29 @@ def registration(*, data_source_uid, **changes):
     return TableRegistration(**values)
 
 
-def test_namespace_identity_and_assignment_are_catalog_wide(session):
-    source_uid = uuid4()
+def test_a_namespace_belongs_to_one_data_source_and_so_do_its_tables(session):
+    source_uid, other_source = uuid4(), uuid4()
     repo = CatalogRepository(session)
-    namespace, created = repo.get_or_create_namespace(
-        name="  Prices.Equities  ",
-    )
-    repeated, created_again = repo.get_or_create_namespace(
-        name="prices.equities",
-    )
-    assert created and not created_again
-    assert repeated.uid == namespace.uid
-    assert namespace.name == "prices.equities"
+    namespace, created = repo.get_or_create_namespace(data_source_uid=source_uid, name="prices")
+    repeated, created_again = repo.get_or_create_namespace(data_source_uid=source_uid, name="prices")
+    assert created and not created_again and repeated.uid == namespace.uid
+    elsewhere, _ = repo.get_or_create_namespace(data_source_uid=other_source, name="prices")
+    assert elsewhere.uid != namespace.uid
 
-    other_namespace, _ = repo.get_or_create_namespace(
-        name="prices.equities",
-    )
-    table = repo.register_table(
-        registration(
-            data_source_uid=source_uid,
-            namespace_uids=(namespace.uid,),
-        )
-    )
-    assert other_namespace.uid == namespace.uid
-    # Adding the namespace it is already in changes nothing.
-    assert not add_membership(session, table_uid=table.uid, namespace_uid=other_namespace.uid, source="declared")
-    assert namespace_uids(session, table.uid) == [namespace.uid]
+    table = repo.register_table(registration(data_source_uid=source_uid, namespace_uid=namespace.uid))
+    assert table.namespace_uid == namespace.uid
+    with pytest.raises(CatalogInvariantError, match="DataSource"):
+        repo.register_table(registration(data_source_uid=source_uid, namespace_uid=elsewhere.uid,
+                                         physical_table_name="other"))
+
+
+def test_a_namespace_with_tables_cannot_be_deleted(session):
+    repo, source_uid = CatalogRepository(session), uuid4()
+    namespace, _ = repo.get_or_create_namespace(data_source_uid=source_uid, name="prices")
+    repo.register_table(registration(data_source_uid=source_uid, namespace_uid=namespace.uid))
+    session.delete(namespace)
+    with pytest.raises(IntegrityError):
+        session.flush()
 
 
 def test_physical_identity_is_unique_even_when_schema_is_default(session):
@@ -388,33 +384,3 @@ def test_registration_rejects_unsafe_or_malformed_physical_identity(session, cha
             )
         )
     assert session.query(MetaTable).count() == 0
-
-
-def test_namespace_rename_and_deletion_preserve_assigned_table(session):
-    source_uid = uuid4()
-    repo = CatalogRepository(session)
-    namespace, _ = repo.get_or_create_namespace(
-        name="Original",
-    )
-    table = repo.register_table(
-        registration(
-            data_source_uid=source_uid,
-            namespace_uids=(namespace.uid,),
-        )
-    )
-    renamed = repo.rename_namespace(
-        namespace_uid=namespace.uid,
-        name="  New.Name  ",
-    )
-    assert renamed.name == "new.name"
-    with pytest.raises(CatalogInvariantError, match="catalog"):
-        repo.delete_namespace(namespace_uid=uuid4())
-    assert (
-        repo.delete_namespace(
-            namespace_uid=namespace.uid,
-        )
-        == 1
-    )
-    session.expire_all()
-    assert namespace_uids(session, table.uid) == []
-    assert session.get(MetaTable, table.uid) is not None

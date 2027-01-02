@@ -25,7 +25,8 @@ def test_managed_contracts_have_physical_identity_foreign_key_and_unique_grain()
             contract.model_dump(mode="json", exclude_none=True), management_mode="platform_managed",
             allow_platform_managed_physical_table_name=True,
         )
-        assert normalized["physical"]["table_name"].startswith("ledger__")
+        assert normalized["physical"]["schema"] == "ledger"
+    assert (account.physical.table_name, balance.physical.table_name) == ("account", "balance")
     assert next(iter(Balance.__table__.c.account_uid.foreign_keys)).column is Account.__table__.c.uid
     assert any(
         index.unique and [column.name for column in index.columns] == ["time_index", "account_uid"]
@@ -35,7 +36,7 @@ def test_managed_contracts_have_physical_identity_foreign_key_and_unique_grain()
 
 def test_external_registration_preserves_physical_name_and_lifecycle():
     request = external_registered_registration_request_from_sqlalchemy_model(
-        positions, data_source_uid=str(uuid4()), namespace="positions",
+        positions, data_source_uid=str(uuid4()),
     )
     assert request.management_mode == "external_registered"
     assert request.table_contract.physical.table_name == "external_positions"

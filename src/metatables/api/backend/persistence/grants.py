@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import and_, exists, false, func, or_, select, true
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session
 
 from metatables.api.backend.domain.access_roles import ROLES, strongest
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
@@ -16,7 +16,6 @@ from metatables.api.backend.persistence.models import (
     GrantAudit,
     MetaTable,
     MetaTableGrant,
-    MetaTableNamespace,
     Namespace,
     NamespaceGrant,
 )
@@ -27,6 +26,8 @@ PRINCIPAL_KINDS = ("user", "team", "branch")
 # ``editor`` because they own it. Nothing but ownership writes, changes or removes it.
 OWNING = "owning"
 OWNING_ROLE = "editor"
+# The reason the history gives for both branches of a move (#190).
+OWNERSHIP_MOVED = "ownership_moved"
 
 
 def owning_branch(session: Session, namespace_uid) -> UUID | None:
@@ -64,7 +65,8 @@ class GrantRepository:
             raise CatalogInvariantError("Resource does not exist in the catalog")
         return target
 
-    def _set(self, kind, uid, principal_kind, principal_uid, role, granted_by_user_uid, source="explicit"):
+    def _set(self, kind, uid, principal_kind, principal_uid, role, granted_by_user_uid, source="explicit",
+             reason="grant_change"):
         if principal_kind not in PRINCIPAL_KINDS or not isinstance(principal_uid, UUID):
             raise CatalogInvariantError("Invalid grant principal")
         if role not in ROLES:
@@ -85,9 +87,11 @@ class GrantRepository:
         elif previous != role or grant.source != source:
             # A person's change makes a declared binding explicit: finalization leaves it alone.
             grant.access_level, grant.granted_by_user_uid, grant.source = role, granted_by_user_uid, source
-        if previous != role:
+        # A branch that already held editor gains ownership with the same role: that is recorded too.
+        if previous != role or reason == OWNERSHIP_MOVED:
             self.session.add(GrantAudit(target_kind=kind, target_uid=uid, principal_kind=principal_kind,
-                principal_uid=principal_uid, previous_access=previous, new_access=role, actor_user_uid=granted_by_user_uid))
+                principal_uid=principal_uid, previous_access=previous, new_access=role,
+                actor_user_uid=granted_by_user_uid, reason=reason))
         self.session.flush()
         return grant
 
@@ -121,8 +125,8 @@ class GrantRepository:
     def set_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, role, granted_by_user_uid=None,
                             source="explicit"):
         grant = self._set("namespace", namespace_uid, principal_kind, principal_uid, role, granted_by_user_uid, source)
-        return grant, self.session.scalar(select(func.count()).select_from(MetaTableNamespace).where(
-            MetaTableNamespace.namespace_uid == namespace_uid))
+        return grant, self.session.scalar(select(func.count()).select_from(MetaTable).where(
+            MetaTable.namespace_uid == namespace_uid))
 
     def set_owning_branch(self, *, namespace_uid, branch_uid, granted_by_user_uid=None):
         """Record ``branch_uid`` as the namespace's owner. A binding the branch already has
@@ -135,6 +139,23 @@ class GrantRepository:
                                             principal_uid=branch_uid, role=OWNING_ROLE,
                                             granted_by_user_uid=granted_by_user_uid, source=OWNING)
         return grant
+
+    def move_ownership(self, *, namespace_uid, branch_uid, actor_user_uid):
+        """Make ``branch_uid`` the namespace's owner; the branch that owned it loses its
+        binding there (#190). A namespace with no owner gets one."""
+        lock_catalog(self.session)
+        owner = self.session.scalar(select(NamespaceGrant).where(
+            NamespaceGrant.namespace_uid == namespace_uid, NamespaceGrant.source == OWNING).with_for_update())
+        if owner is not None:
+            if owner.principal_uid == branch_uid:
+                return
+            self.session.add(GrantAudit(target_kind="namespace", target_uid=namespace_uid, principal_kind="branch",
+                principal_uid=owner.principal_uid, previous_access=owner.access_level, new_access=None,
+                actor_user_uid=actor_user_uid, reason=OWNERSHIP_MOVED))
+            self.session.delete(owner)
+            self.session.flush()
+        self._set("namespace", namespace_uid, "branch", branch_uid, OWNING_ROLE, actor_user_uid, OWNING,
+                  reason=OWNERSHIP_MOVED)
 
     def revoke_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, actor_user_uid=None):
         return self._revoke("namespace", namespace_uid, principal_kind, principal_uid, actor_user_uid)
@@ -153,10 +174,8 @@ class GrantRepository:
 
     @staticmethod
     def namespace_view_predicate(actor):
-        membership = aliased(MetaTableNamespace)
-        return or_(GrantRepository.namespace_access_predicate(actor), exists(select(MetaTable.uid).join(
-            membership, membership.meta_table_uid == MetaTable.uid).where(
-            membership.namespace_uid == Namespace.uid, GrantRepository.table_access_predicate(actor))))
+        return or_(GrantRepository.namespace_access_predicate(actor), exists(select(MetaTable.uid).where(
+            MetaTable.namespace_uid == Namespace.uid, GrantRepository.table_access_predicate(actor))))
 
     def may_access_namespace(self, *, namespace_uid, actor, action):
         return self.session.scalar(select(Namespace.uid).where(
@@ -165,8 +184,7 @@ class GrantRepository:
     @staticmethod
     def table_access_predicate(actor: TrustedActorFacts, action="tables.get"):
         """SQL over ``MetaTable``: the actor holds ``action`` on it, through a binding on the
-        table or the table role of the same name from any namespace it is in (ADR 0028). Admins
-        hold every action."""
+        table or the table role of the same name from its namespace. Admins hold every action."""
         if not actor.user_active:
             return false()
         if actor.is_admin:
@@ -175,12 +193,8 @@ class GrantRepository:
             MetaTableGrant.meta_table_uid == MetaTable.uid,
             MetaTableGrant.allowing(action),
             principal_predicate(MetaTableGrant, actor)))
-        # An alias per call: an enclosing query that also reads memberships must not
-        # capture this one.
-        membership = aliased(MetaTableNamespace)
-        inherited = exists(select(NamespaceGrant.uid).join(
-            membership, membership.namespace_uid == NamespaceGrant.namespace_uid).where(
-            membership.meta_table_uid == MetaTable.uid,
+        inherited = exists(select(NamespaceGrant.uid).where(
+            NamespaceGrant.namespace_uid == MetaTable.namespace_uid,
             NamespaceGrant.inherited_allowing(action),
             principal_predicate(NamespaceGrant, actor)))
         return or_(direct, inherited)
@@ -202,7 +216,7 @@ class GrantRepository:
         return self.table_roles(table_uids=[table.uid], actor=actor)[table.uid]
 
     def table_roles(self, *, table_uids, actor):
-        """The strongest role the actor holds on each table, directly or through its namespaces."""
+        """The strongest role the actor holds on each table, directly or through its namespace."""
         table_uids = list(table_uids)
         if actor.is_admin:
             return {uid: "owner" for uid in table_uids}
@@ -213,18 +227,15 @@ class GrantRepository:
                         MetaTableGrant.meta_table_uid.in_(table_uids), principal_predicate(MetaTableGrant, actor))):
                 held[uid].append(role)
             for uid, role in self.session.execute(
-                    select(MetaTableNamespace.meta_table_uid, NamespaceGrant.access_level)
-                    .join(NamespaceGrant, NamespaceGrant.namespace_uid == MetaTableNamespace.namespace_uid)
-                    .where(MetaTableNamespace.meta_table_uid.in_(table_uids),
-                           principal_predicate(NamespaceGrant, actor))):
+                    select(MetaTable.uid, NamespaceGrant.access_level)
+                    .join(NamespaceGrant, NamespaceGrant.namespace_uid == MetaTable.namespace_uid)
+                    .where(MetaTable.uid.in_(table_uids), principal_predicate(NamespaceGrant, actor))):
                 held[uid].append(role)
         return {uid: strongest(held.get(uid, ())) for uid in table_uids}
 
     def contributions(self, *, table, actor=None):
         direct = select(MetaTableGrant).where(MetaTableGrant.meta_table_uid == table.uid)
-        inherited = select(NamespaceGrant).join(
-            MetaTableNamespace, MetaTableNamespace.namespace_uid == NamespaceGrant.namespace_uid).where(
-            MetaTableNamespace.meta_table_uid == table.uid).order_by(NamespaceGrant.namespace_uid, NamespaceGrant.uid)
+        inherited = select(NamespaceGrant).where(NamespaceGrant.namespace_uid == table.namespace_uid)
         if actor is not None:
             direct = direct.where(principal_predicate(MetaTableGrant, actor))
             inherited = inherited.where(principal_predicate(NamespaceGrant, actor))
@@ -232,10 +243,3 @@ class GrantRepository:
                  "principal_kind": g.principal_kind, "principal_uid": str(g.principal_uid), "role": g.access_level,
                  "grant_source": g.source}
                 for source, query in (("direct", direct), ("namespace", inherited)) for g in self.session.scalars(query)]
-
-    def namespace_grants_of_table(self, table_uid):
-        """Every binding on a namespace the table is in, ordered by namespace."""
-        return list(self.session.scalars(select(NamespaceGrant).join(
-            MetaTableNamespace, MetaTableNamespace.namespace_uid == NamespaceGrant.namespace_uid).where(
-            MetaTableNamespace.meta_table_uid == table_uid).order_by(
-            NamespaceGrant.namespace_uid, NamespaceGrant.principal_kind, NamespaceGrant.principal_uid)))

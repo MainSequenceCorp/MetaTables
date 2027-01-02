@@ -1,4 +1,4 @@
-"""How a table declares its namespaces in code (ADR 0028)."""
+"""How a table declares its namespace in code: the schema it is in (ADR 0042)."""
 
 from types import SimpleNamespace
 
@@ -7,139 +7,170 @@ import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable, compute_metatable_contract_hash
+from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
+from metatables.contracts.namespaces import NamespaceNameError
 from metatables.migrations import (
-    _changed_authored_metadata,
     _validate_alembic_registry_catalog_state,
     build_alembic_version_metatable,
+    build_metatable_model_registry,
 )
-from metatables.models.namespace import MetaTableNamespaceRef
+from metatables.models.encryption import bound_name
+from metatables.models.schema_names import sqlalchemy_naming_convention
 from metatables.models.sqlalchemy_contracts import (
-    _resolve_namespaces,
     external_registered_registration_request_from_sqlalchemy_model,
+    platform_managed_registration_request_from_sqlalchemy_model,
 )
+
+SOURCE = "00000000-0000-0000-0000-000000000001"
 
 
 class Base(DeclarativeBase):
-    pass
+    metadata = sa.MetaData(naming_convention=sqlalchemy_naming_convention())
 
 
-class AlpacaBase(PlatformManagedMetaTable):
+class LedgerBase(PlatformManagedMetaTable):
     __abstract__ = True
-    __metatable_namespace__ = "alpaca-connectors"
+    __metatable_namespace__ = "ledger"
 
 
-class MarketData:
-    __metatable_namespaces__ = ("alpaca-market-data",)
-
-
-class Tradable:
-    __metatable_namespaces__ = "alpaca-tradable"
-
-
-class Bars(MarketData, AlpacaBase, Base):
-    __tablename__ = "declaration__bars"
-    __metatable_identifier__ = "declaration.bars"
+class Account(LedgerBase, Base):
+    __tablename__ = "account"
     id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(index=True)
 
 
-class Quotes(Tradable, MarketData, AlpacaBase, Base):
-    __tablename__ = "declaration__quotes"
-    __metatable_identifier__ = "declaration.quotes"
-    __metatable_namespaces__ = ("alpaca-realtime", "alpaca-market-data")
+class Archive(LedgerBase, Base):
+    __tablename__ = "archive"
+    __metatable_namespace__ = "ERP-archive"
     id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(sa.ForeignKey("ledger.account.id"))
 
 
-class Orders(AlpacaBase, Base):
-    __tablename__ = "declaration__orders"
-    __metatable_identifier__ = "declaration.orders"
-    id: Mapped[int] = mapped_column(primary_key=True)
+def test_a_namespace_is_the_tables_schema():
+    assert (Account.__table__.schema, Account.__table__.name) == ("ledger", "account")
+    request = Account.build_registration_request(data_source_uid=SOURCE)
+    assert (request.namespace, request.physical_schema) == ("ledger", "ledger")
+    assert request.table_contract.physical.schema_ == "ledger"
+    assert request.table_contract.physical.table_name == "account"
 
 
-class Moved(MarketData, AlpacaBase, Base):
-    __tablename__ = "declaration__moved"
-    __metatable_identifier__ = "declaration.moved"
-    __metatable_namespace__ = "alpaca-archive"
-    id: Mapped[int] = mapped_column(primary_key=True)
+def test_a_declared_name_is_cleaned_as_the_api_cleans_it():
+    """A model replaces the namespace its base set, and ``ERP-archive`` is one schema everywhere."""
+    request = Archive.build_registration_request(data_source_uid=SOURCE)
+    assert (Archive.__table__.schema, request.namespace, request.physical_schema) == (
+        "erp_archive", "erp_archive", "erp_archive")
 
 
-def test_a_table_joins_a_subset_by_having_its_base():
-    assert _resolve_namespaces(Orders, namespace=None) == ["alpaca-connectors"]
-    assert _resolve_namespaces(Bars, namespace=None) == ["alpaca-connectors", "alpaca-market-data"]
-    # A table adds names of its own; the names of every base are collected once.
-    assert _resolve_namespaces(Quotes, namespace=None) == [
-        "alpaca-connectors", "alpaca-realtime", "alpaca-market-data", "alpaca-tradable"]
-    # __metatable_namespace__ still replaces what the base set, as it always did.
-    assert _resolve_namespaces(Moved, namespace=None) == ["alpaca-archive", "alpaca-market-data"]
+def test_index_names_carry_the_namespace():
+    assert {index.name for index in Account.__table__.indexes} == {"ix__ledger__account__code"}
 
 
-def test_the_registration_request_carries_every_namespace():
-    request = Bars.build_registration_request(data_source_uid="00000000-0000-0000-0000-000000000001")
-    assert request.namespaces == ["alpaca-connectors", "alpaca-market-data"]
-    assert "namespace" not in request.model_dump()
+@pytest.mark.parametrize("name", ["public", "pg_audit", "9lives", "--"])
+def test_a_name_no_engine_can_use_is_refused(name):
+    class Base(DeclarativeBase):
+        pass
+
+    with pytest.raises(NamespaceNameError):
+        type("Refused", (LedgerBase, Base), {
+            "__module__": __name__, "__tablename__": "refused", "__metatable_namespace__": name,
+            "id": mapped_column(sa.Integer, primary_key=True)})
 
 
-def test_a_version_table_stays_in_its_applications_namespace():
-    """Its base class sets a default namespace that every application replaces."""
-    version = build_alembic_version_metatable(
-        class_name="DeclarationVersion", namespace="alpaca-connectors",
-        identifier="declaration.alembic_version", schema="public", table_name="declaration__alembic_version")
-    request = version.build_registration_request(
-        migration_package="declaration", migration_namespace="alpaca-connectors",
-        data_source_uid="00000000-0000-0000-0000-000000000001")
-    assert request.namespaces == ["alpaca-connectors"]
+def test_a_schema_that_is_not_the_namespace_is_refused():
+    with pytest.raises(ValueError, match="ledger"):
+        type("Elsewhere", (LedgerBase, Base), {
+            "__module__": __name__, "__tablename__": "elsewhere", "__table_args__": {"schema": "sales"},
+            "id": mapped_column(sa.Integer, primary_key=True)})
 
 
-def test_a_core_table_declares_namespaces_in_its_info():
-    positions = sa.Table(
-        "declaration_positions", sa.MetaData(), sa.Column("id", sa.Integer, primary_key=True),
-        info={"namespace": "positions", "namespaces": ["risk"]})
+def test_hand_written_sql_gets_the_name_the_engine_knows():
+    assert Account.sql_name(dialect="postgresql") == "ledger.account"
+    assert Account.sql_name(dialect="sqlite") == "ledger__account"
+    order = sa.Table("order", sa.MetaData(), sa.Column("id", sa.Integer), schema="sales")
+    statement = sa.select(order.c.id)
+    compiled = {
+        dialect: compile_sqlalchemy_statement(
+            statement, operation="select", data_source_uid=SOURCE, dialect=dialect).statement.sql
+        for dialect in ("postgresql", "sqlite", "mysql")}
+    assert 'sales."order"' in compiled["postgresql"]
+    assert 'main."sales__order"' in compiled["sqlite"]
+    assert "sales.`order`" in compiled["mysql"]
+
+
+def test_a_core_table_is_registered_in_its_namespace():
+    def request(**options):
+        positions = sa.Table("positions", sa.MetaData(), sa.Column("id", sa.Integer, primary_key=True),
+                             info={"namespace": "risk"}, **options)
+        return platform_managed_registration_request_from_sqlalchemy_model(
+            positions, data_source_uid=SOURCE, identifier="risk.positions")
+
+    registered = request(schema="risk")
+    assert (registered.namespace, registered.physical_schema) == ("risk", "risk")
+    # Its statements and revisions would be about a table of the default schema.
+    with pytest.raises(ValueError, match="names no schema.*schema='risk'"):
+        request()
+
+
+def test_an_external_table_needs_no_declared_namespace():
+    """Its namespace is the schema it is in, which the API reads."""
+    positions = sa.Table("positions", sa.MetaData(), sa.Column("id", sa.Integer, primary_key=True), schema="warehouse")
     request = external_registered_registration_request_from_sqlalchemy_model(
-        positions, data_source_uid="00000000-0000-0000-0000-000000000001", identifier="declaration.positions")
-    assert request.namespaces == ["positions", "risk"]
+        positions, data_source_uid=SOURCE, identifier="positions")
+    assert (request.namespace, request.physical_schema) == (None, "warehouse")
 
 
-def test_one_namespace_keeps_the_contract_fingerprint_it_had():
-    one = compute_metatable_contract_hash(Orders)
-    assert one == compute_metatable_contract_hash(Orders, namespace="alpaca-connectors")
-    assert compute_metatable_contract_hash(Bars) != compute_metatable_contract_hash(Bars, namespace="other")
+def test_a_version_table_is_in_its_applications_namespace():
+    version = build_alembic_version_metatable(
+        class_name="LedgerVersion", namespace="ledger", identifier="ledger.alembic_version")
+    request = version.build_registration_request(
+        migration_package="ledger", migration_namespace="ledger", data_source_uid=SOURCE)
+    assert (request.namespace, request.physical_schema, request.table_contract.physical.table_name) == (
+        "ledger", "ledger", "alembic_version")
 
 
-def _table(*namespaces):
-    return SimpleNamespace(
-        description=None, labels=[], table_contract={"columns": []},
-        namespaces=[MetaTableNamespaceRef(uid=str(i), name=name, source=source)
-                    for i, (name, source) in enumerate(namespaces)])
+def test_tables_of_one_name_in_two_namespaces_are_two_models():
+    models = [type(f"Event{i}", (PlatformManagedMetaTable, Base), {
+        "__module__": __name__, "__tablename__": "audit_event", "__metatable_namespace__": name,
+        "id": mapped_column(sa.Integer, primary_key=True)}) for i, name in enumerate(("billing", "payroll"))]
+    assert build_metatable_model_registry(models) == models
 
 
-def test_a_migration_sends_namespaces_only_when_the_code_and_the_catalog_differ():
-    metadata = {"description": None, "labels": [], "columns": [],
-                "namespaces": ["Alpaca-Connectors", "alpaca-market-data"]}
-    same = _table(("alpaca-connectors", "declared"), ("alpaca-market-data", "declared"), ("risk", "manual"))
-    assert _changed_authored_metadata(same, metadata) == {}
-    # A membership a person added does not count as declared: the code still has to claim it.
-    by_hand = _table(("alpaca-connectors", "declared"), ("alpaca-market-data", "manual"))
-    assert _changed_authored_metadata(by_hand, metadata) == {"namespaces": metadata["namespaces"]}
-    dropped = _table(("alpaca-connectors", "declared"), ("alpaca-market-data", "declared"),
-                     ("alpaca-old", "declared"))
-    assert _changed_authored_metadata(dropped, metadata) == {"namespaces": metadata["namespaces"]}
+def test_a_contract_fingerprint_follows_the_namespace():
+    assert compute_metatable_contract_hash(Account) == compute_metatable_contract_hash(Account, namespace="ledger")
+    assert compute_metatable_contract_hash(Account) != compute_metatable_contract_hash(Archive)
 
 
-def test_the_version_table_check_accepts_further_namespaces():
+@pytest.mark.parametrize("row", [
+    {"physical_schema": "ledger", "physical_table_name": "account", "namespace": "ledger",
+     "data_source": {"class_type": "timescale_db"}},
+    {"physical_schema": "public", "physical_table_name": "ledger__account", "namespace": "ledger",
+     "data_source": {"class_type": "sqlite"}},
+])
+def test_an_encrypted_value_is_bound_to_one_name_on_every_engine(row):
+    assert bound_name(row) == "ledger.account"
+
+
+def test_a_hosted_table_that_is_really_called_that_keeps_its_name():
+    row = {"physical_schema": "public", "physical_table_name": "ledger__account", "namespace": "ledger",
+           "data_source": {"class_type": "timescale_db"}}
+    assert bound_name(row) == "ledger__account"
+
+
+def test_the_version_table_check_refuses_another_namespace():
     request = SimpleNamespace(
-        identifier="declaration.alembic_version", namespaces=["alpaca-connectors"], data_source_uid="source",
-        table_contract={"physical": {"schema": "public", "table_name": "declaration__alembic_version"}})
+        identifier="ledger.alembic_version", namespace="ledger", physical_schema="ledger", data_source_uid="source",
+        table_contract={"physical": {"schema": "ledger", "table_name": "alembic_version"}})
 
-    def row(*names):
+    def row(name):
         return SimpleNamespace(
-            uid="uid", identifier="declaration.alembic_version", management_mode="platform_managed",
+            uid="uid", identifier="ledger.alembic_version", management_mode="platform_managed",
             schema_management_mode="alembic_managed", alembic_version_meta_table_uid=None, provisioning_status="active",
-            migration_package="declaration", migration_namespace="alpaca-connectors",
-            migration_provider_key="declaration:alpaca-connectors", physical_schema="public",
-            physical_table_name="declaration__alembic_version",
-            namespaces=[MetaTableNamespaceRef(uid=name, name=name) for name in names])
+            migration_package="ledger", migration_namespace="ledger", migration_provider_key="ledger:ledger",
+            physical_schema="ledger", physical_table_name="alembic_version", namespace=name,
+            relation=("ledger", "alembic_version"))
 
-    arguments = dict(request=request, migration_package="declaration", migration_namespace="alpaca-connectors",
-                     migration_provider_key="declaration:alpaca-connectors")
-    _validate_alembic_registry_catalog_state(row("alpaca-connectors", "audit"), **arguments)
-    with pytest.raises(RuntimeError, match="expected to include"):
+    arguments = dict(request=request, migration_package="ledger", migration_namespace="ledger",
+                     migration_provider_key="ledger:ledger")
+    _validate_alembic_registry_catalog_state(row("ledger"), **arguments)
+    with pytest.raises(RuntimeError, match="namespace='audit'"):
         _validate_alembic_registry_catalog_state(row("audit"), **arguments)

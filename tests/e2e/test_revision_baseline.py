@@ -35,7 +35,7 @@ def declare(provider, *classes):
 
 
 def catalog():
-    rows = MetaTable.filter_by_body(physical_table_name__contains=f"{PACKAGE}_item")
+    rows = MetaTable.filter_by_body(physical_table_name__contains=f"{PACKAGE}__item")
     return {row.physical_table_name: row.provisioning_status for row in rows}
 
 
@@ -73,9 +73,9 @@ def test_adding_a_table_autogenerates_only_its_creation(api_runtime, provider, t
     declare(provider, *models)
     author(provider, message="add")
     [operation] = upgrade_operations(tmp_path, "0002")
-    assert operation.startswith("op.create_table('revision_baseline_item1'")
+    assert operation.startswith("op.create_table('item1'")
     assert run_migration(provider)["revision"] == "0002"
-    assert catalog()["revision_baseline_item1"] == "active"
+    assert catalog()["revision_baseline__item1"] == "active"
 
 
 def test_a_provider_left_without_tables_can_add_one(api_runtime, provider, tmp_path):
@@ -85,7 +85,7 @@ def test_a_provider_left_without_tables_can_add_one(api_runtime, provider, tmp_p
     author(provider, message="drop", autogenerate=False)
     [path] = tmp_path.glob(f"src/{PACKAGE}/migrations/versions/*/0002_*.py")
     path.write_text(
-        path.read_text().replace("    pass", "    op.drop_table('revision_baseline_item')", 1)
+        path.read_text().replace("    pass", "    op.drop_table('item', schema='revision_baseline')", 1)
     )
     declare(provider)
     run_migration(provider)
@@ -93,24 +93,24 @@ def test_a_provider_left_without_tables_can_add_one(api_runtime, provider, tmp_p
     declare(provider, "Item1")
     author(provider, message="add")
     [operation] = upgrade_operations(tmp_path, "0003")
-    assert operation.startswith("op.create_table('revision_baseline_item1'")
+    assert operation.startswith("op.create_table('item1'")
 
 
 def test_invisible_tables_are_refused_and_nothing_is_reserved(api_runtime, provider):
     declare(provider, "Item")
     author(provider)
     run_migration(provider)
-    drop_physically(api_runtime, "revision_baseline_item")
+    drop_physically(api_runtime, "revision_baseline__item")
     declare(provider, "Item", "Item1")
     refused("none of its active tables")
-    assert catalog() == {"revision_baseline_item": "active"}
+    assert catalog() == {"revision_baseline__item": "active"}
 
 
 def test_an_invisible_baseline_is_refused_when_no_table_is_added(api_runtime, provider):
     declare(provider, "Item")
     author(provider)
     run_migration(provider)
-    drop_physically(api_runtime, "revision_baseline_item")
+    drop_physically(api_runtime, "revision_baseline__item")
     refused("none of its active tables")
 
 
@@ -118,10 +118,10 @@ def test_invisible_version_table_is_refused_and_nothing_is_reserved(api_runtime,
     declare(provider, "Item")
     author(provider)
     run_migration(provider)
-    drop_physically(api_runtime, f"{PACKAGE}_version")
+    drop_physically(api_runtime, f"{PACKAGE}__version")
     declare(provider, "Item", "Item1")
     refused("at <none>, not at 0001")
-    assert catalog() == {"revision_baseline_item": "active"}
+    assert catalog() == {"revision_baseline__item": "active"}
 
 
 def test_unapplied_revision_is_refused_and_nothing_is_reserved(api_runtime, provider):
@@ -132,7 +132,7 @@ def test_unapplied_revision_is_refused_and_nothing_is_reserved(api_runtime, prov
     author(provider, message="add")
     declare(provider, "Item", "Item1", "Item2")
     refused("at 0001, not at 0002")
-    assert "revision_baseline_item2" not in catalog()
+    assert "revision_baseline__item2" not in catalog()
 
 
 def test_the_refusals_advice_unblocks_the_revision(api_runtime, provider, tmp_path):
@@ -140,11 +140,11 @@ def test_the_refusals_advice_unblocks_the_revision(api_runtime, provider, tmp_pa
     author(provider)
     declare(provider, "Item", "Item1")
     refused("at <none>, not at 0001")
-    assert "revision_baseline_item1" not in catalog()
+    assert "revision_baseline__item1" not in catalog()
     # The models are ahead of the history, so finalization reports the table still to author.
     with pytest.raises(AlembicProviderPhysicalStateError, match="physical_table_missing"):
         run_migration(provider)
     author(provider, message="add")
     [operation] = upgrade_operations(tmp_path, "0002")
-    assert operation.startswith("op.create_table('revision_baseline_item1'")
+    assert operation.startswith("op.create_table('item1'")
     assert run_migration(provider)["revision"] == "0002"

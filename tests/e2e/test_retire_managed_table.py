@@ -54,7 +54,7 @@ def test_a_drop_revision_of_the_provider_retires_the_table(api_runtime, provider
     author(provider, message="retire", autogenerate=False)
     [path] = tmp_path.glob(f"src/{PACKAGE}/migrations/versions/*/0002_*.py")
     path.write_text(
-        path.read_text().replace("    pass", f"    op.drop_table('{PACKAGE}_item1')", 1)
+        path.read_text().replace("    pass", f"    op.drop_table('item1', schema='{PACKAGE}')", 1)
     )
     assert upgrade_application(provider)["revision"] == "0002"
     assert tables() == {f"{PACKAGE}.item", f"{PACKAGE}.version"}

@@ -15,6 +15,7 @@ from metatables.api.backend.backends.contracts import (
     PhysicalTableError,
     SQLExecutionError,
 )
+from metatables.api.backend.backends.mssql_cursor import with_cancellable_cursors
 from metatables.api.request_timing import catalog_lock_wait
 
 
@@ -86,7 +87,27 @@ class HostedCatalog(PostgreSQLCatalog):
 
 
 class MySQLCatalog(HostedCatalog):
+    """A namespace is a database here, and ``schema`` names a database (ADR 0042)."""
+
     transactional_ddl = False
+
+    def container_exists(self, connection, name):
+        return bool(connection.execute(
+            sa.text("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=:name"),
+            {"name": name}).scalar())
+
+    def container_is_empty(self, connection, name):
+        return not connection.execute(
+            sa.text("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=:name"),
+            {"name": name}).scalar()
+
+    def create_container(self, connection, name):
+        """Commits by itself; one begun earlier is completed. It compares text as the runtime
+        database does, so that a foreign key can join the two."""
+        charset, collation = connection.exec_driver_sql(
+            "SELECT @@character_set_database, @@collation_database").one()
+        connection.exec_driver_sql(
+            f"CREATE DATABASE IF NOT EXISTS `{name}` CHARACTER SET {charset} COLLATE {collation}")
 
     def index_definitions(self, inspector, table):
         definitions = {}
@@ -147,10 +168,15 @@ class MySQLCatalog(HostedCatalog):
         return None if name in (None, "", "public") else name
 
     def physical_schema(self, source, schema):
-        result = source.connection.database_name
-        if schema not in (None, "", "public", result):
+        return source.connection.database_name if schema in (None, "", "public") else schema
+
+    def external_schema(self, source, name):
+        """Only the DataSource's own database. Every other one on the server belongs to another
+        application, another Environment or the server, and the login can grant access to them all."""
+        schema = self.physical_schema(source, name)
+        if schema != source.connection.database_name:
             raise PhysicalTableError("physical_schema_outside_runtime")
-        return result
+        return schema
 
     def open_engine(self, source, resources, *, create=False, workspace=None):
         from metatables.api.backend.backends.adapters.postgresql_connection import _tls_file
@@ -264,10 +290,6 @@ class MySQLCatalog(HostedCatalog):
         quoted = connection.dialect.identifier_preparer.quote(name)
         return connection.exec_driver_sql(f"SHOW CREATE TABLE {quoted}").one()[1]
 
-    def ensure_schema(self, connection, schema):
-        if schema != connection.engine.url.database:
-            raise PhysicalTableError("physical_schema_outside_runtime")
-
     def configure_operation(self, connection, *, write, timeout=15000):
         from metatables.contracts.transfer import remaining_seconds
         timeout = min(timeout, max(1, int(remaining_seconds() * 1000)))
@@ -288,8 +310,6 @@ class MySQLCatalog(HostedCatalog):
         database = connection.engine.url.database
         for schema, table in relations:
             schema = database if schema in (None, "", "public") else schema
-            if schema != database:
-                raise SQLExecutionError(code="sql_scope_denied")
             kind = connection.execute(
                 sa.text(
                     "SELECT TABLE_TYPE FROM information_schema.TABLES "
@@ -303,13 +323,14 @@ class MySQLCatalog(HostedCatalog):
                 # TRIGGER visibility is privilege-dependent in MySQL. An empty
                 # metadata result is proof only with an explicit disclosure grant.
                 grants = [row[0] for row in connection.exec_driver_sql("SHOW GRANTS").all()]
-                allowed = {"*.*", f"`{database}`.*", f"`{database}`.`{table}`"}
+                allowed = {"*.*", f"`{schema}`.*", f"`{schema}`.`{table}`"}
                 visible = False
                 for grant in grants:
                     match = re.match(r"GRANT (.+?) ON (.+?) TO ", grant, re.I)
                     if (
                         match
-                        and match[2] in allowed
+                        # A database's underscore may be granted escaped: `_` alone is a wildcard.
+                        and match[2].replace(r"\_", "_") in allowed
                         and any(
                             value.strip() in {"ALL PRIVILEGES", "TRIGGER"}
                             for value in match[1].split(",")
@@ -330,6 +351,15 @@ class MySQLCatalog(HostedCatalog):
 
 
 class MSSQLCatalog(HostedCatalog):
+    # ``LEDGER`` and ``ledger`` are one schema under the usual collations.
+    schema_case_sensitive = False
+
+    def container_exists(self, connection, name):
+        return connection.execute(sa.text("SELECT SCHEMA_ID(:name)"), {"name": name}).scalar() is not None
+
+    def create_container(self, connection, name):
+        connection.exec_driver_sql(f"CREATE SCHEMA [{name}]")
+
     def index_predicate(self, expected, dialect):
         return {
             "uq_source_default": "is_default = 1",
@@ -404,12 +434,12 @@ class MSSQLCatalog(HostedCatalog):
         return self.create_engine(url)
 
     def create_engine(self, url, *, native_values=False):
-        return sa.create_engine(
+        return with_cancellable_cursors(sa.create_engine(
             url,
             pool_pre_ping=True,
             connect_args={"timeout": 10},
             execution_options={"schema_translate_map": {"public": "dbo"}},
-        )
+        ))
 
     def _lock_timeout(self, session):
         from metatables.contracts.transfer import remaining_seconds
@@ -444,12 +474,6 @@ class MSSQLCatalog(HostedCatalog):
                 yield lock
             finally:
                 lock.release()
-
-    def ensure_schema(self, connection, schema):
-        if schema not in sa.inspect(connection).get_schema_names():
-            from sqlalchemy.schema import CreateSchema
-
-            connection.execute(CreateSchema(schema))
 
     def configure_operation(self, connection, *, write, timeout=15000):
         from metatables.contracts.transfer import remaining_seconds

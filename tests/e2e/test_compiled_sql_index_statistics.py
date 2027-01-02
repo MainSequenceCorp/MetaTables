@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 import pytest
 import requests
-from sqlalchemy import MetaData, delete, insert, select, update
+from sqlalchemy import delete, insert, select, update
 
 from metatables import MetaTable
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sqlalchemy_statements
@@ -36,7 +36,7 @@ class Base(DeclarativeBase):
 
 
 class Price(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = "stat_app_price"
+    __tablename__ = "price"
     __metatable_identifier__ = "stat_app.price"
     __metatable_namespace__ = "stat_app"
     __time_index_name__ = "time_index"
@@ -47,7 +47,7 @@ class Price(PlatformTimeIndexMetaTable, Base):
 
 
 class Note(PlatformManagedMetaTable, Base):
-    __tablename__ = "stat_app_note"
+    __tablename__ = "note"
     __metatable_identifier__ = "stat_app.note"
     __metatable_namespace__ = "stat_app"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
@@ -60,8 +60,8 @@ DAY = [datetime(2026, 1, day, tzinfo=timezone.utc) for day in range(1, 8)]
 def application(tmp_path, monkeypatch):
     scaffold = scaffold_migration_package(
         code_repository_root=tmp_path, package=PACKAGE, module=f"{PACKAGE}.migrations", namespace=PACKAGE,
-        metadata_ref=f"{PACKAGE}.models:Base.metadata", alembic_version_schema=None,
-        alembic_version_table_name=f"{PACKAGE}_version", alembic_version_identifier=f"{PACKAGE}.version",
+        metadata_ref=f"{PACKAGE}.models:Base.metadata",
+        alembic_version_identifier=f"{PACKAGE}.version",
     )
     (scaffold.root.parent / "__init__.py").touch()
     (tmp_path / "src" / PACKAGE / "models.py").write_text(MODELS)
@@ -91,8 +91,7 @@ def test_compiled_writes_rebuild_the_statistics_of_the_time_index_tables_they_ch
     author(application)
     assert run_migration(f"{PACKAGE}.migrations:migration")["migrated"]
     models = sys.modules[f"{PACKAGE}.models"]
-    physical = MetaData()
-    price, note = (model.__table__.to_metadata(physical, schema=None) for model in (models.Price, models.Note))
+    price, note = models.Price.__table__, models.Note.__table__
     uid = str(MetaTable.get(identifier="stat_app.price").uid)
 
     def write(statement, operation="insert"):

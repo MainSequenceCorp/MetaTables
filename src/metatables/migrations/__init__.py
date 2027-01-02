@@ -11,6 +11,12 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from mainsequence.client.exceptions import ConflictError
 
+from metatables.contracts.namespaces import (
+    is_default_schema,
+    qualified_name,
+    relation_filters,
+    sqlite_table_name,
+)
 from metatables.contracts.time_index_profile import profile_is_stale
 from metatables.models.data_source import DataSource, get_session_data_source, operation_data_source
 from metatables.models.meta_table import MetaTable
@@ -36,6 +42,7 @@ from metatables.models.sqlalchemy_contracts import (
     _resolve_table,
     _resolve_time_index_name,
     _resolve_time_index_names,
+    _schema_of_namespace,
     _table_name,
     _validate_time_index_contract,
     platform_managed_migration_registration_context,
@@ -68,7 +75,6 @@ if TYPE_CHECKING:
 DEFAULT_ALEMBIC_VERSION_IDENTIFIER = "alembic_version"
 DEFAULT_ALEMBIC_VERSION_NAMESPACE = "mainsequence.migrations"
 DEFAULT_ALEMBIC_VERSION_TABLE_NAME = "alembic_version"
-DEFAULT_ALEMBIC_VERSION_SCHEMA = "public"
 DEFAULT_ALEMBIC_VERSION_COLUMN_NAME = "version_num"
 DEFAULT_ALEMBIC_PROVIDER_REFERENCE = "mainsequence_migrations:migration"
 # Each finalize-managed request holds the catalog lock and must finish within the
@@ -236,10 +242,14 @@ class AlembicVersionMetaTable:
     The platform owns the catalog lifecycle while Alembic owns the physical DDL.
     The registry is reserved before migration and finalized with its provider
     tables after Alembic creates or updates the physical relations.
+
+    The version table is in the provider's namespace, as its other tables are: for
+    ``ledger`` it is ``ledger.alembic_version`` (ADR 0042).
     """
 
     __alembic_version_table_name__: ClassVar[str] = DEFAULT_ALEMBIC_VERSION_TABLE_NAME
-    __alembic_version_schema__: ClassVar[str] = DEFAULT_ALEMBIC_VERSION_SCHEMA
+    # Needs no value: the namespace is the schema, and another one is refused.
+    __alembic_version_schema__: ClassVar[str | None] = None
     __alembic_version_column_name__: ClassVar[str] = DEFAULT_ALEMBIC_VERSION_COLUMN_NAME
     __metatable_namespace__: ClassVar[str | None] = DEFAULT_ALEMBIC_VERSION_NAMESPACE
     __metatable_identifier__: ClassVar[str | None] = DEFAULT_ALEMBIC_VERSION_IDENTIFIER
@@ -266,7 +276,6 @@ class AlembicVersionMetaTable:
         schema: str | None = None,
     ) -> MetaTableRegistrationRequest:
         resolved_identifier = identifier or cls.__metatable_identifier__
-        resolved_namespace = namespace or cls.__metatable_namespace__
         resolved_description = (
             description if description is not None else cls.__metatable_description__
         )
@@ -275,18 +284,14 @@ class AlembicVersionMetaTable:
             or getattr(cls, "__alembic_version_table_name__", None)
             or DEFAULT_ALEMBIC_VERSION_TABLE_NAME
         )
-        resolved_schema = (
-            schema
-            or getattr(cls, "__alembic_version_schema__", None)
-            or DEFAULT_ALEMBIC_VERSION_SCHEMA
-        )
         resolved_column_name = (
             getattr(cls, "__alembic_version_column_name__", None)
             or DEFAULT_ALEMBIC_VERSION_COLUMN_NAME
         )
         if not resolved_identifier:
             raise ValueError("AlembicVersionMetaTable requires a MetaTable identifier.")
-        if not resolved_namespace:
+        resolved_schema = cls.version_schema(namespace=namespace, schema=schema)
+        if not resolved_schema:
             raise ValueError("AlembicVersionMetaTable requires a MetaTable namespace.")
 
         resolved_data_source_uid = _resolve_model_data_source_uid(
@@ -300,7 +305,7 @@ class AlembicVersionMetaTable:
             physical_schema=resolved_schema,
             management_mode="platform_managed",
             identifier=resolved_identifier,
-            namespaces=[resolved_namespace],
+            namespace=resolved_schema,
             description=resolved_description,
             labels=list(labels or []),
             introspect=introspect,
@@ -413,10 +418,15 @@ class AlembicVersionMetaTable:
         return cls.__metatable_data_source_uid__
 
     @classmethod
+    def version_schema(cls, *, namespace: str | None = None, schema: str | None = None) -> str | None:
+        """The schema the version table is in: the provider's namespace."""
+        return _schema_of_namespace(
+            namespace or cls.__metatable_namespace__, schema or cls.__alembic_version_schema__,
+            where=cls.__qualname__)
+
+    @classmethod
     def alembic_table_path(cls) -> str:
-        schema = cls.__alembic_version_schema__
-        table_name = cls.__alembic_version_table_name__
-        return f"{schema}.{table_name}" if schema else table_name
+        return qualified_name(cls.version_schema(), cls.__alembic_version_table_name__)
 
 
 @dataclass(slots=True)
@@ -475,7 +485,7 @@ class AlembicMetaTableMigration:
 
     @property
     def version_table_schema(self) -> str | None:
-        return self.alembic_registry.__alembic_version_schema__
+        return self.alembic_registry.version_schema()
 
     def resolved_version_locations(self) -> tuple[str, ...]:
         return _normalize_alembic_version_locations(self.version_locations)
@@ -505,7 +515,15 @@ class AlembicMetaTableMigration:
                 "of the provider's last table, use --no-autogenerate."
             )
 
+    def include_schema(self, name: str | None) -> bool:
+        """Whether autogenerate reads a schema: only those of the provider's own tables (ADR 0042)."""
+        own = {None if is_default_schema(schema) else schema for schema in (
+            self.version_table_schema, *(table.schema for table in _metadata_tables(self.target_metadata)))}
+        return (None if is_default_schema(name) else name) in own
+
     def include_name(self, name: str | None, type_: str, parent_names: dict[str, Any]) -> bool:
+        if type_ == "schema" and not self.include_schema(name):
+            return False
         if self.include_name_hook is not None:
             return bool(self.include_name_hook(name, type_, parent_names))
         if type_ != "table":
@@ -733,8 +751,6 @@ class AlembicMetaTableMigration:
             metadata = {
                 "description": request.description,
                 "labels": list(request.labels or []),
-                # The model's declared namespaces; sent only when they differ (ADR 0028).
-                "namespaces": list(request.namespaces or []),
                 "columns": [
                     {key: column.get(key) for key in ("name", "description", "label", "logical_name", "encryption")}
                     for column in contract.get("columns") or []
@@ -746,7 +762,7 @@ class AlembicMetaTableMigration:
                 _bound_meta_table_for_model(model), metadata, prepared.renamed_columns.get(str(uid)))
             concept, stored = _changed_concept(model)
             if not stored:
-                not_stored.append(_migration_table_name(model))
+                not_stored.append(qualified_name(*_physical_identity_from_model(model)))
             changes.update(concept)
             if changes:
                 authored_metadata[str(uid)] = changes
@@ -819,7 +835,9 @@ class AlembicMetaTableMigration:
             )
             item = finalized_by_uid.get(model_uid)
             if item is None:
-                item = finalized_by_identity.get(_physical_identity_from_model(model))
+                schema, table_name = _physical_identity_from_model(model)
+                item = (finalized_by_identity.get((schema, table_name))
+                        or finalized_by_identity.get(("public", sqlite_table_name(schema, table_name))))
             if item is not None and item.deleted:
                 model.__metatable__ = None
                 model.__metatable_uid__ = None
@@ -925,7 +943,9 @@ class AlembicMetaTableMigration:
         ordered_models = list(dict.fromkeys(self.metatable_models))
         for model in ordered_models:
             resolve_concept(model)  # a wrong declaration is refused before any DDL
-        target_table_names = {model: _migration_table_name(model) for model in ordered_models}
+        default_identifiers = {
+            model: sqlite_table_name(_physical_identity_from_model(model)[0], _migration_table_name(model))
+            for model in ordered_models}
         target_identities = {
             model: _migration_physical_identity(model, data_source_uid=data_source_uid)
             for model in ordered_models
@@ -960,7 +980,6 @@ class AlembicMetaTableMigration:
                 list[tuple[type[Any], dict[str, Any]]],
             ] = {}
             for model in ordered_models:
-                table_name = target_table_names[model]
                 physical_identity = target_identities[model]
                 existing_meta_table = existing_by_model.get(model)
                 if existing_meta_table is not None:
@@ -996,7 +1015,7 @@ class AlembicMetaTableMigration:
 
                 request = model.build_registration_request(
                     data_source_uid=data_source_uid,
-                    identifier=resolve_metatable_identifier(model) or table_name,
+                    identifier=resolve_metatable_identifier(model) or default_identifiers[model],
                 )
 
                 resource_cls = _metatable_resource_class_for_model(model)
@@ -1072,10 +1091,13 @@ class AlembicMetaTableMigration:
         """The provider's revision scripts; only their files are read, never a database."""
         from alembic.script import ScriptDirectory
 
+        from .connection import provider_schemas
         from .renames import Revisions
 
         config = config or alembic_config_for_provider(self, sqlalchemy_url="sqlite://")
-        return Revisions(ScriptDirectory.from_config(config), self.target_metadata, config)
+        on_sqlite = getattr(self.alembic_registry.get_meta_table(), "_is_on_sqlite", False)
+        return Revisions(ScriptDirectory.from_config(config), self.target_metadata, config,
+                         sqlite_namespaces=provider_schemas(self) if on_sqlite else ())
 
     def _owns(self, meta_table: MetaTable) -> bool:
         return (meta_table.migration_provider_key == self.migration_provider_key
@@ -1120,21 +1142,21 @@ class AlembicMetaTableMigration:
         model_by_name = {(_schema_key(schema), name): model
                          for model, (_source, schema, name) in identities.items()}
 
-        def fate(row: MetaTable, schema: str | None):
-            return follow(events, schema, str(row.physical_table_name),
-                          revisions.between(row.alembic_revision, heads))
+        def fate(row: MetaTable):
+            return follow(events, *row.relation, revisions.between(row.alembic_revision, heads))
 
         claimed, superseded = dict(existing), []
         for model, row in existing.items():
             if row is None or not self._owns(row):
                 continue
             _source, schema, name = identities[model]
-            later = fate(row, schema)
+            later = fate(row)
             if later.lost is None and later.name not in (None, name):
                 other = model_by_name.get((_schema_key(schema), later.name))
+                old = qualified_name(schema, name)
                 raise ValueError(
-                    f"Revision {later.revision} renames {name} to {later.name}, but the provider "
-                    f"{self.migration_provider_key} still declares a model for {name}. "
+                    f"Revision {later.revision} renames {old} to {qualified_name(schema, later.name)}, "
+                    f"but the provider {self.migration_provider_key} still declares a model for {old}. "
                     + ("A renamed table keeps its MetaTable, so a new table with the old name must "
                        "be released after the rename." if other is not None else
                        f"Rename the model's table to {later.name} as well.")
@@ -1150,26 +1172,27 @@ class AlembicMetaTableMigration:
             for (_source, schema, old), row in found.items():
                 if not self._owns(row):
                     continue
-                later = fate(row, schema)
+                later = fate(row)
                 model = model_by_name.get((_schema_key(schema), later.name))
                 if later.lost is not None or model is None:
                     continue
                 holder = claimed[model]
+                old, new_name = qualified_name(schema, old), qualified_name(schema, later.name)
                 if holder is not None and str(holder.uid) != str(row.uid):
                     # Only this provider's own reservation gives way; finalization refuses
                     # any other, and by then the rename has run.
                     if _meta_table_provisioning_status(holder) != "reserved" or not self._owns(holder):
                         raise ValueError(
-                            f"Revision {later.revision} renames {old} to {later.name}, which "
+                            f"Revision {later.revision} renames {old} to {new_name}, which "
                             f"MetaTable {holder.uid} already names. Drop or rename that table in "
                             "a release before the rename."
                         )
                     superseded.append(str(holder.uid))  # reserved, so nothing is attached yet
                 claimed[model] = row
                 if on_status is not None:
-                    on_status(f"Revision {later.revision} renames {old} to {later.name}; "
+                    on_status(f"Revision {later.revision} renames {old} to {new_name}; "
                               f"MetaTable {row.uid} keeps its uid.")
-        new = [identities[model][2] for model, row in claimed.items() if row is None]
+        new = [qualified_name(*identities[model][1:]) for model, row in claimed.items() if row is None]
         renames = any(event.kind == "rename" for event in events)
         if renames or (new and unfollowed(events)):
             bound = {str(row.uid) for row in claimed.values() if row is not None}
@@ -1181,20 +1204,21 @@ class AlembicMetaTableMigration:
             ):
                 if str(row.uid) in bound or not self._owns(row):
                     continue
-                later = fate(row, row.physical_schema)
-                declared = (_schema_key(row.physical_schema), later.name) in model_by_name
-                if not declared and later.lost is None and later.name not in (
-                        None, row.physical_table_name):
+                later = fate(row)
+                row_schema, row_name = row.relation
+                declared = (_schema_key(row_schema), later.name) in model_by_name
+                if not declared and later.lost is None and later.name not in (None, row_name):
                     # Finalization would delete it as a removed table while its rows live on
                     # under a name no model declares.
+                    new_name = qualified_name(row_schema, later.name)
                     raise ValueError(
-                        f"Revision {later.revision} renames {row.physical_table_name} to "
-                        f"{later.name}, but the provider {self.migration_provider_key} declares no "
-                        f"model for {later.name}. Rename the model's table to {later.name}, or drop "
+                        f"Revision {later.revision} renames {qualified_name(row_schema, row_name)} to "
+                        f"{new_name}, but the provider {self.migration_provider_key} declares no "
+                        f"model for {new_name}. Rename the model's table to {later.name}, or drop "
                         "the table with op.drop_table. Nothing was migrated."
                     )
                 if new and later.lost is not None and not declared:
-                    unknown.append((row.physical_table_name, later))
+                    unknown.append((qualified_name(row_schema, row_name), later))
             if unknown:
                 old = ", ".join(sorted(str(name) for name, _later in unknown))
                 reasons = "; ".join(sorted({str(later.lost) for _name, later in unknown}))
@@ -1241,7 +1265,7 @@ class AlembicMetaTableMigration:
                 migration_provider_key=self.migration_provider_key, limit=5000)
             if str(row.uid) not in bound and self._owns(row)
             and _meta_table_provisioning_status(row) != "reserved"
-            and (_schema_key(row.physical_schema), row.physical_table_name) not in declared
+            and (_schema_key(row.relation[0]), row.relation[1]) not in declared
         ]
         if not orphans:
             return
@@ -1253,30 +1277,38 @@ class AlembicMetaTableMigration:
         for model in new:
             _source, schema, name = identities[model]
             written = set(former_names(events, schema, name))
+            new_name = qualified_name(schema, name)
             columns = {str(column.name) for column in model.__table__.columns}
             for row in orphans:
-                old = str(row.physical_table_name)
+                old_schema, old = row.relation
                 held = {str(column["name"]) for column in row.table_contract.get("columns") or ()}
-                if old in written or 2 * len(held & columns) <= len(held):
+                same_schema = _schema_key(old_schema) == _schema_key(schema)
+                if (same_schema and old in written) or 2 * len(held & columns) <= len(held):
                     continue
-                later = follow(events, row.physical_schema, old,
+                later = follow(events, old_schema, old,
                                revisions.between(row.alembic_revision, revisions.heads))
                 if (later.lost is None and later.name is None
                         and later.revision != history.created.get((_schema_key(schema), name))):
                     continue
+                old_name = qualified_name(old_schema, old)
+                in_schema = "" if _schema_key(schema) is None else f", schema={schema!r}"
+                same_table = (
+                    "If it is the same table, rename it in a revision written by hand "
+                    f"(--no-autogenerate) with op.rename_table({old!r}, {name!r}{in_schema}): it "
+                    "keeps its rows and its MetaTable. " if same_schema else
+                    "A table cannot be renamed into another namespace, so if it is the same table, "
+                    "copy its rows in a revision before one that drops it. ")
                 raise ValueError(
-                    f"{name} is new, no model of provider {self.migration_provider_key} declares "
-                    f"{old} any more, and {name} has {len(held & columns)} of its {len(held)} "
-                    f"columns, so {old} looks renamed. The migration would create an empty {name}, "
-                    f"not move the rows of {old}. If it is the same table, rename it in a revision "
-                    f"written by hand (--no-autogenerate) with op.rename_table({old!r}, {name!r}): "
-                    "it keeps its rows and its MetaTable. If it is another table, drop "
-                    f"{old} in one revision and create {name} in a later one, or keep both by "
-                    "giving the new model an __metatable_identifier__. Nothing was migrated."
+                    f"{new_name} is new, no model of provider {self.migration_provider_key} declares "
+                    f"{old_name} any more, and {new_name} has {len(held & columns)} of its {len(held)} "
+                    f"columns, so {old_name} looks renamed. The migration would create an empty "
+                    f"{new_name}, not move the rows of {old_name}. {same_table}If it is another table, "
+                    f"drop {old_name} in one revision and create {new_name} in a later one, or keep "
+                    "both by giving the new model an __metatable_identifier__. Nothing was migrated."
                 )
 
     def _check_time_index_columns(self, claimed: Mapping[type[Any], MetaTable | None],
-                                  fate: Callable[[MetaTable, str | None], Any] | None = None,
+                                  fate: Callable[[MetaTable], Any] | None = None,
                                   ) -> dict[str, dict[str, list[str]]]:
         """Refuse, before any DDL, a time-index model whose time and index columns are not
         the table's once the pending revisions have run.
@@ -1294,7 +1326,7 @@ class AlembicMetaTableMigration:
                 continue
             declared = _declared_index_names(model)
             stored = [str(name) for name in profile.index_names or ()]
-            later = fate(row, row.physical_schema) if fate is not None else None
+            later = fate(row) if fate is not None else None
             renames = later.columns if later is not None else {}
             expected = [renames.get(name, name) for name in stored]
             if declared == expected:
@@ -1308,13 +1340,13 @@ class AlembicMetaTableMigration:
             if later is not None and later.lost is not None:
                 raise ValueError(
                     f"Cannot tell whether provider {self.migration_provider_key} renames the "
-                    f"time-index columns {stored} of {row.physical_table_name} to {declared}: "
+                    f"time-index columns {stored} of {qualified_name(*row.relation)} to {declared}: "
                     f"{later.lost}. Nothing was migrated."
                 )
             model_name = getattr(model, "__qualname__", repr(model))
             raise ValueError(
                 f"Model {model_name} declares the time-index columns {declared}, but "
-                f"{row.physical_table_name} has {expected} once the pending revisions have "
+                f"{qualified_name(*row.relation)} has {expected} once the pending revisions have "
                 "run. A time-index table's time and index columns change only by renaming "
                 "them in a revision with op.alter_column(table, old, new_column_name=new); "
                 "a different grain is a new table. Nothing was migrated."
@@ -1346,18 +1378,19 @@ class AlembicMetaTableMigration:
             uid = _meta_table_uid(row) if row is not None else None
             if uid in (None, "") or str(uid) not in prepared.meta_table_uids:
                 continue
-            name = str(row.physical_table_name)
+            schema, name = row.relation
             revisions = revisions or self.revisions(config)
             between = revisions.between(row.alembic_revision, heads, downgrade=downgrade)
             if not between:
                 continue
             if between not in events:
                 events[between] = revisions.events(between, downgrade=downgrade)
-            later = follow(events[between], row.physical_schema, name, between)
+            later = follow(events[between], schema, name, between)
             if later.lost is not None or later.name is None:
                 continue
             if later.name != name:
-                renamed[str(uid)] = (name, str(later.name))
+                # As the catalog and the database name them.
+                renamed[str(uid)] = (str(row.physical_table_name), row._stored_name(str(later.name)))
             if later.columns:
                 columns[str(uid)] = dict(later.columns)
         return renamed, columns
@@ -1394,9 +1427,7 @@ class AlembicMetaTableMigration:
         """Reserve and bind provider-scoped models before Alembic runs."""
 
         prepared = self.prepare_for_alembic(timeout=timeout)
-        reserved_by_table_name = {
-            _meta_table_physical_table_name(item) or "": item for item in prepared.reserved_tables
-        }
+        reserved_by_relation = {item.relation: item for item in prepared.reserved_tables}
         if on_metatable_resolution is not None:
             for model in self.metatable_models:
                 table_name = _migration_table_name(model)
@@ -1404,7 +1435,8 @@ class AlembicMetaTableMigration:
                     model,
                     table_name,
                     "reserved",
-                    reserved_by_table_name.get(table_name) or _bound_meta_table_for_model(model),
+                    reserved_by_relation.get(_physical_identity_from_model(model))
+                    or _bound_meta_table_for_model(model),
                 )
         return prepared.reserved_tables
 
@@ -1564,11 +1596,6 @@ def resolve_alembic_revision_metadata(
     return str(resolved.revision), _normalize_down_revision(resolved.down_revision)
 
 
-def _namespace_key(name: str) -> str:
-    """A namespace name as the catalog stores it."""
-    return str(name).strip().casefold()
-
-
 def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any],
                                renamed_columns: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Compare with the fresh reservation lookup, never a cached prior deployment.
@@ -1580,12 +1607,6 @@ def _changed_authored_metadata(table: MetaTable | None, metadata: dict[str, Any]
     if table is None:
         return metadata
     changes = {}
-    # Only the declared memberships follow the code; ones a person added are not its to change.
-    declared = {_namespace_key(namespace.name) for namespace in getattr(table, "namespaces", None) or ()
-                if namespace.source == "declared"}
-    namespaces = metadata.get("namespaces") or []
-    if namespaces and {_namespace_key(name) for name in namespaces} != declared:
-        changes["namespaces"] = namespaces
     description = metadata.get("description")
     if description and description.strip() and description != table.description:
         changes["description"] = description
@@ -1657,7 +1678,7 @@ def _collection_create_row_from_registration_request(
     row: dict[str, Any] = {
         "data_source_uid": str(data_source_uid),
         "identifier": getattr(request, "identifier", None),
-        "namespaces": list(getattr(request, "namespaces", None) or []),
+        "namespace": getattr(request, "namespace", None),
         "description": getattr(request, "description", None),
         "labels": list(getattr(request, "labels", None) or []),
         "management_mode": "platform_managed",
@@ -1930,23 +1951,22 @@ def _get_metatables_by_physical_identity(
         return {}
 
     data_source_uids = list(dict.fromkeys(identity[0] for identity in unique_identities))
-    schemas = list(dict.fromkeys(identity[1] for identity in unique_identities))
-    table_names = list(dict.fromkeys(identity[2] for identity in unique_identities))
+    names = relation_filters(identity[1:] for identity in unique_identities)
     matches = meta_table_cls.filter_by_body(
         timeout=timeout,
         data_source__uid__in=data_source_uids,
-        physical_schema__in=schemas,
-        physical_table_name__in=table_names,
-        limit=max(
-            len(unique_identities) * len(data_source_uids) * len(schemas),
-            len(unique_identities),
-            1,
-        ),
+        **names,
+        # Every name in every schema, up to what the API returns at once.
+        limit=min(len(data_source_uids) * len(names["physical_schema__in"])
+                  * len(names["physical_table_name__in"]), 5000),
     )
     if not matches:
         return {}
 
     target_identities = set(unique_identities)
+    # An external table without a namespace can hold the name SQLite gives a namespace's table.
+    stored_on_sqlite = {(source, sqlite_table_name(schema, name)): (source, schema, name)
+                        for source, schema, name in unique_identities}
     matched_by_identity: dict[tuple[str, str, str], MetaTable] = {}
     for meta_table in matches:
         identity = _meta_table_full_physical_identity(meta_table)
@@ -1955,6 +1975,8 @@ def _get_metatables_by_physical_identity(
                 f"Backend returned a {meta_table_cls.__name__} row without complete "
                 "physical identity while resolving migration provider models."
             )
+        if meta_table._is_on_sqlite:
+            identity = stored_on_sqlite.get((identity[0], str(meta_table.physical_table_name)), identity)
         if identity not in target_identities:
             continue
         if identity in matched_by_identity:
@@ -2005,27 +2027,6 @@ def _find_existing_alembic_registry(
         data_source_uid=request.data_source_uid,
     )
     return meta_table
-
-
-def _meta_table_identifier(meta_table: MetaTable) -> str | None:
-    identifier = meta_table.identifier
-    if identifier in (None, ""):
-        return None
-    return str(identifier)
-
-
-def _meta_table_physical_table_name(meta_table: MetaTable) -> str | None:
-    physical_table_name = meta_table.physical_table_name
-    if physical_table_name in (None, ""):
-        return None
-    return str(physical_table_name)
-
-
-def _meta_table_physical_schema(meta_table: MetaTable) -> str | None:
-    identity = _physical_identity_from_metatable(meta_table)
-    if identity is None:
-        return None
-    return identity[0]
 
 
 def _meta_table_data_source_uid(meta_table: MetaTable) -> str | None:
@@ -2098,19 +2099,13 @@ def _validate_alembic_registry_catalog_state(
     expected_physical_schema, expected_physical_table_name = (
         _request_contract_physical_identity(request)
     )
-    # The version table must be in the namespace its application gives it. It may be in
-    # others too: someone can add it to a further namespace (ADR 0028).
-    current_namespaces = {_namespace_key(namespace.name) for namespace in meta_table.namespaces}
-    missing_namespaces = [name for name in request.namespaces if _namespace_key(name) not in current_namespaces]
-    if missing_namespaces:
-        errors.append(f"namespaces={sorted(current_namespaces)!r}, expected to include {missing_namespaces!r}")
-    expected_identity_fields = {
-        "identifier": request.identifier,
-        "physical_schema": expected_physical_schema,
-        "physical_table_name": expected_physical_table_name,
-    }
-    for field_name, expected in expected_identity_fields.items():
-        actual = getattr(meta_table, field_name, None)
+    actual_physical_schema, actual_physical_table_name = meta_table.relation
+    for field_name, actual, expected in (
+        ("identifier", meta_table.identifier, request.identifier),
+        ("namespace", meta_table.namespace, request.namespace),
+        ("physical_schema", actual_physical_schema, expected_physical_schema),
+        ("physical_table_name", actual_physical_table_name, expected_physical_table_name),
+    ):
         if actual != expected:
             errors.append(f"{field_name}={actual!r}, expected {expected!r}")
 
@@ -2274,7 +2269,6 @@ __all__ = [
     "DEFAULT_ALEMBIC_VERSION_COLUMN_NAME",
     "DEFAULT_ALEMBIC_VERSION_IDENTIFIER",
     "DEFAULT_ALEMBIC_VERSION_NAMESPACE",
-    "DEFAULT_ALEMBIC_VERSION_SCHEMA",
     "DEFAULT_ALEMBIC_VERSION_TABLE_NAME",
     "PreparedAlembicMetaTableMigration",
     "alembic_config_for_provider",

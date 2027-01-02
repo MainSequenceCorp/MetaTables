@@ -10,7 +10,6 @@ from sqlalchemy import select
 
 from metatables.api.backend.domain.catalog_rules import CatalogInvariantError
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import names_by_table
 from metatables.api.backend.persistence.models import (
     MetaTable,
     Namespace,
@@ -130,21 +129,21 @@ def build_snapshot(session, actor, plan):
     _require(context_updates.keys() == outside, "Run input producer is unavailable")
     table_uids = {row.output_table_uid for row in [*updates.values(), *context_updates.values()]}
     table_uids.update(UUID(uid) for values in inputs.values() for uid in values)
-    namespaces = names_by_table(session, table_uids)
-    tables = {str(row.uid): (row, namespaces[row.uid])
-              for row in session.scalars(select(MetaTable).where(MetaTable.uid.in_(table_uids)))}
+    rows = session.execute(select(MetaTable, Namespace.name).outerjoin(
+        Namespace, Namespace.uid == MetaTable.namespace_uid).where(MetaTable.uid.in_(table_uids)))
+    tables = {str(row.uid): (row, namespace) for row, namespace in rows}
     _require(len(tables) == len(table_uids), "Run plan contains unavailable tables")
     _require(grants.may_access_tables(table_uids=table_uids, actor=actor, action="tables.get_data"),
              "Run input is unavailable")
     nodes, edges = [], []
-    for uid, (table, table_namespaces) in sorted(tables.items()):
+    for uid, (table, namespace) in sorted(tables.items()):
         nodes.append({"id": f"table:{uid}", "uid": uid,
                       "kind": "time_index_table" if table.kind == "time_index" else "table",
-                      "label": table.physical_table_name or table.identifier or uid, "namespaces": table_namespaces})
+                      "label": table.physical_table_name or table.identifier or uid, "namespace": namespace})
     for uid, update in sorted(updates.items()):
         nodes.append({"id": f"update:{uid}", "uid": uid, "kind": "update", "label": updater_label(update),
                       "update_hash": update.update_hash, "output_table_uid": str(update.output_table_uid),
-                      "namespaces": tables[str(update.output_table_uid)][1]})
+                      "namespace": tables[str(update.output_table_uid)][1]})
         edges.append({"source": f"update:{uid}", "target": f"table:{update.output_table_uid}", "kind": "writes"})
         for parent in sorted(upstream[uid]):
             if parent in declared:

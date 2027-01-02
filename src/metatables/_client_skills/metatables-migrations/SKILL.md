@@ -143,8 +143,8 @@ migrations. Read [Migrate in the deployment workflow](https://mainsequencecorp.g
    owner until an Organization admin grants one. Recommend one namespace per
    application; it is not required (see "Namespaces and applications" in
    [Ownership, roles, and inheritance](https://mainsequencecorp.github.io/MetaTables/security/ownership-and-sharing/)). To share part of the application's
-   tables, add a namespace to those tables; see
-   [Namespaces of a table](#namespaces-of-a-table).
+   tables, put them in a namespace of their own; see
+   [Namespace of a table](#namespace-of-a-table).
 
 Rules:
 
@@ -173,46 +173,52 @@ Rules:
   owns the namespaces it creates, so it has `editor` there; resources that only read
   and write rows need `data_writer`, which `branch_access` gives them through the branch.
 
-## Namespaces of a table
+## Namespace of a table
 
-A table can be in several namespaces (ADR 0028). A role on a namespace applies to every
-table in it; a table's role for a caller is the strongest across its namespaces.
+A namespace is a schema of the database (ADR 0042). A table is in exactly one, the one its model
+declares with `__metatable_namespace__`, and a role on it applies to every table in it.
 
-- `__metatable_namespace__` is the application's namespace: one name. A subclass that
-  sets it replaces what its base set.
-- `__metatable_namespaces__` lists further namespaces and only adds. A table is in
-  every name that it or any of its base classes lists there. Put the attribute on a
-  mixin and give that base to the tables of the subset:
+- **The API creates the schema**, when the client registers the tables and before the first
+  revision runs. Never write `CREATE SCHEMA` in a revision. A schema that exists and that
+  MetaTables did not create is refused: use another namespace.
+- **Every operation in a revision names the schema**, as autogenerate writes it:
+
+  ```python
+  op.create_table("posting", ..., schema="ledger")
+  op.create_index("ix__ledger__posting__code", "posting", ["code"], schema="ledger")
+  op.add_column("posting", sa.Column("note", sa.Text()), schema="ledger")
+  with op.batch_alter_table("posting", schema="ledger") as batch: ...
+  op.execute(sa.table("posting", sa.column("code"), schema="ledger").update().values(code=""))
+  ```
+
+  A foreign key names it too: `["ledger.account.id"]`, or `source_schema=` and
+  `referent_schema=` in `op.create_foreign_key`.
+- **The same revision runs on every engine.** On local SQLite, which has one file without
+  schemas, MetaTables turns `schema="ledger"` into the table name `ledger__posting`. SQL written
+  as text is not changed: `UPDATE ledger.posting ...` fails on SQLite. Use SQLAlchemy as above,
+  or branch on `op.get_context().dialect.name`.
+- **Put the namespace in the names of indexes you write**, because SQLite has one set of index
+  names for the whole file. `sqlalchemy_naming_convention()` from `metatables` does it.
+- **To share some tables of an application with a Team**, put them in a namespace of their own,
+  by giving them a base class that declares it, and have an owner grant the Team a role there.
+  One provider migrates both namespaces:
 
   ```python
   class LedgerTable(PlatformManagedMetaTable):
       __abstract__ = True
       __metatable_namespace__ = "ledger"
 
-  class Reporting:
-      __metatable_namespaces__ = ("ledger-reporting",)
-
-  class Statement(Reporting, LedgerTable, Base): ...   # ledger and ledger-reporting
-  class Posting(LedgerTable, Base): ...                # ledger only
+  class ReportingTable(LedgerTable):
+      __abstract__ = True
+      __metatable_namespace__ = "ledger_reporting"
   ```
 
-- To share some tables of an application with a Team, declare a second namespace on
-  those tables and have an owner grant the Team a role on it once. Do not grant table
-  by table, do not split the application's namespace in two, and do not move tables.
-- A namespace is not a schema change. Do not create a revision, a versions folder or a
-  second provider for it, and do not list a model in two providers' registries: a table
-  belongs to one provider. `upgrade head` applies the declaration at finalization, also
-  when no revision is pending.
-- The migration adds the namespaces the code declares, creating a missing one (the Job
-  gets `editor` and is its creating workload), and removes the declared ones the code
-  no longer lists. Removing a name therefore removes access for that namespace's
-  principals at the next deployment. A namespace a person added by hand is never
-  removed by a migration.
-- A subset restricts only principals that hold no role on the application's namespace:
-  roles add up and there is no deny. Tell the user this when they design a subset.
-- The owners of every namespace a table is in are owners of the table.
-- Never change `__metatable_namespace__` of the Alembic version table; the migration
-  stops if the version table is not in the namespace its provider gives it.
+- **Moving a table that exists to another namespace** is a migration, and to the catalog it is a
+  new table: roles and labels set by hand on the old one do not move. Write one revision that
+  creates the table in the new namespace and copies the rows, and a later one that drops the old
+  table. Changing only the model stops with `cannot be renamed into another namespace` before any
+  DDL. Ask the user first: SQL in other projects that names the table breaks.
+- Do not list a model in two providers' registries: a table belongs to one provider.
 
 ## Source and runtime context
 
@@ -228,9 +234,9 @@ table in it; a table's role for a caller is the strongest across its namespaces.
 
 ## Author the migration
 
-1. Define the SQLAlchemy models with stable, application-prefixed physical names.
+1. Define the SQLAlchemy models with stable physical names, in the application's namespace.
 2. Identify one provider module, migration namespace, target `MetaData`, model
-   registry, and prefixed Alembic version-table binding.
+   registry, and Alembic version-table binding.
 3. Choose a provider module name that no other installed package uses (see
    [Provider placement](#provider-placement)).
 4. Keep provider scope explicit. Do not scan all imported models or installed
@@ -243,20 +249,19 @@ table in it; a table's role for a caller is the strongest across its namespaces.
      --module ledger.migrations \
      --namespace ledger \
      --base ledger.tables:Base \
-     --metadata ledger.tables:Base.metadata \
-     --alembic-version-table-name ledger__alembic_version
+     --metadata ledger.tables:Base.metadata
    ```
 
-   Always pass `--module` and `--alembic-version-table-name`. Without them the
-   scaffold creates a top-level `migrations` module and the shared
-   `public.alembic_version` table. Pass `--branch-access NAMESPACE=ROLE` for each
+   Always pass `--module`. Without it the scaffold creates a top-level `migrations`
+   module. The version table is `ledger.alembic_version`; when two providers share a
+   namespace, give the second one another name with `--alembic-version-table-name`. Pass `--branch-access NAMESPACE=ROLE` for each
    namespace the application's workloads use (step 4 of the recommended workflow);
    without it the provider carries a comment showing where `branch_access` goes.
 
    `--namespace` names the provider: its migration namespace, its revisions folder
-   `versions/<namespace>/` and the catalog namespace of its Alembic version table.
-   It does not decide which namespaces the tables are in; the models do (see
-   [Namespaces of a table](#namespaces-of-a-table)).
+   `versions/<namespace>/` and the namespace of its Alembic version table.
+   It does not decide which namespace the tables are in; the models do (see
+   [Namespace of a table](#namespace-of-a-table)).
 6. Edit the generated `registry.py` so it returns exactly the models owned by
    that migration stream. Scaffolding alone selects no models and creates no
    tables.
@@ -268,8 +273,8 @@ table in it; a table's role for a caller is the strongest across its namespaces.
      --message "create ledger"
    ```
 
-   Autogenerate compares only the target's tables, by schema and name, and never
-   proposes dropping a table. Write a table's drop by hand in a revision created with
+   Autogenerate reads only the schemas of the provider's own tables, compares only the
+   target's tables, by schema and name, and never proposes dropping a table. Write a table's drop by hand in a revision created with
    `--no-autogenerate`. Do not set `include_name_hook` to get drops generated: the
    hook replaces that protection, and one that admits another owner's table lets a
    revision delete it.
@@ -313,13 +318,13 @@ See "Retire a table" in [Define and migrate managed tables](https://mainsequence
 A renamed table keeps its MetaTable and uid (ADR 0037) only when a revision renames it:
 
 - Change the model's `__tablename__` and every `ForeignKey` that names it, then write
-  `op.rename_table("old", "new")` in a `--no-autogenerate` revision, with the reverse
+  `op.rename_table("old", "new", schema="ledger")` in a `--no-autogenerate` revision, with the reverse
   rename in `downgrade()`. Autogenerate never writes a rename: it would write a new, empty
   table while the rows stay in the old one.
 - If `revision` or `upgrade` stops with `... looks renamed`, a model has a new table name and
   no revision renames the old table. Write the rename. Only if it really is another table, drop
   the old one in one revision and create the new one in a later one.
-- `ALTER TABLE old RENAME TO new` in `op.execute` is followed too. Do not rename through
+- `ALTER TABLE ledger.old RENAME TO new` in `op.execute` is followed too. Do not rename through
   `op.get_bind()` or in a revision that cannot run without a database: the upgrade stops
   before any DDL and names the tables.
 - The new name must be the model's `__tablename__` and free: a name no model declares,
@@ -327,7 +332,7 @@ A renamed table keeps its MetaTable and uid (ADR 0037) only when a revision rena
 - A new table with the old name goes in a later release than the rename.
 - Renaming a column changes no MetaTable identity, and the column keeps what the catalog
   holds about it (ADR 0039). Rename it with `op.alter_column(table, old,
-  new_column_name=new)` in a `--no-autogenerate` revision, with the reverse in
+  new_column_name=new, schema="ledger")` in a `--no-autogenerate` revision, with the reverse in
   `downgrade()`; autogenerate writes a drop and an add. For a time-index table's time or
   index column, change `__time_index_name__` or `__index_names__` in the same change:
   the profile changes only by such a rename, and an upgrade whose models declare other
@@ -493,17 +498,18 @@ Read [Recovery, deletion, and observability](https://mainsequencecorp.github.io/
   identity and applied revision history. Do not edit files in `site-packages`.
 - If reservation fails with `namespace_access_required` (403), the namespace already
   exists and the Job's branch does not own it. With `owning_branch_uid` in the error,
-  another application owns it: choose a namespace of your own. Without it, it is an
+  another application owns it: choose a namespace of your own. If that branch is this
+  application's old repository, ask a person who decides the namespace's access to run
+  `Namespace.set_owning_branch(<caller_branch_uid>)`; a workload never can. Without it, it is an
   older namespace MetaTables could not give an owner; the security check's record lists
   why under `namespace_owners`. A namespace the Job's own branch owns never refuses it,
   even after the Job is recreated. With `namespace_required`, set the table's namespace. With
-  `table_not_editable`, an owner of the table or of one of its namespaces grants the
+  `table_not_editable`, an owner of the table or of its namespace grants the
   caller's branch `editor` the same way. Do not change code or physical names to get around it.
-- If finalization reports `namespace_access_required` for a table, the code declares a
-  namespace that exists and the Job lacks `tables.create` on it. The table keeps its
-  namespaces and the other tables are finalized. An owner of that namespace grants the
-  Job's branch `editor`, then the Job is re-run. With `last_namespace`, the code no longer
-  declares the only namespace the table is in: keep one on the model.
+- If registration says that the database `already has a schema named ...`, something else created
+  it. Use another namespace; do not drop or adopt that schema.
+- If an index or table is missing in a revision, check that the operation has `schema=`. Without
+  it, Alembic looks outside every namespace.
 - If a Job or FastAPI of the application suddenly sees no tables after a deploy, and
   its role was granted to its workload User, a Job or release key was probably
   renamed in the workflow file: the platform recreated it with a new workload User

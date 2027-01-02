@@ -16,6 +16,7 @@ from alembic import command
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
+from metatables.compiled_sql.sqlite import DRIVER
 from metatables.migrations import (
     AlembicMetaTableMigration,
     PreparedAlembicMetaTableMigration,
@@ -40,10 +41,13 @@ class StandInCursor:
             sql, parameters = "SELECT 'read committed'", {}
         elif "pg_catalog.pg_class" in sql:  # has_table
             name = next(v for key, v in parameters.items() if key.startswith("table_name"))
+            if PACKAGE in parameters.values():
+                name = f"{PACKAGE}__{name}"
             sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = :name"
             parameters = {"name": name}
         else:
-            sql = re.sub(r"%\((\w+)\)s", r":\1", sql.replace("public.", ""))
+            # The stand-in file has no schemas, so it stores them in the name, as SQLite does.
+            sql = re.sub(r"%\((\w+)\)s", r":\1", sql.replace("public.", "").replace(f"{PACKAGE}.", f"{PACKAGE}__"))
         if not self.connection.autocommit and not self.connection.database.in_transaction:
             self.connection.database.execute("BEGIN")  # as psycopg2 does, before DDL too
         self.cursor.execute(sql, parameters)
@@ -128,7 +132,7 @@ def write(root, *upgrades, first=1, downgrade="    pass\n"):
 def state(path):
     with sqlite3.connect(path) as database:
         tables = {name for name, in database.execute("SELECT name FROM sqlite_master")}
-        version = f"{PACKAGE}_version"
+        version = f"{PACKAGE}__version"
         recorded = (
             [row for row, in database.execute(f"SELECT version_num FROM {version}")]
             if version in tables
@@ -170,7 +174,7 @@ def migrate(request, provider, path, monkeypatch):
         if how.endswith("url"):
             getattr(command, operation)(config, revision)
             return None
-        engine = stand_in_engine(path) if how.startswith("pg") else create_engine(url)
+        engine = stand_in_engine(path) if how.startswith("pg") else create_engine(f"{DRIVER}:///{path}")
         with engine.connect() as connection:
             config.attributes["connection"] = connection
             getattr(command, operation)(config, revision)

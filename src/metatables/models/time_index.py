@@ -95,9 +95,8 @@ class TimeIndexMetaTableRegistrationRequest(BasePydanticModel):
             "unique per catalog."
         ),
     )
-    namespaces: list[str] = Field(
-        default_factory=list, description="Every namespace the table is created in (ADR 0028)."
-    )
+    namespace: str | None = Field(
+        default=None, description="The namespace the table is created in (ADR 0042).")
     description: str | None = Field(None, description="Optional storage description")
     labels: list[str] = Field(default_factory=list)
     protect_from_deletion: bool = False

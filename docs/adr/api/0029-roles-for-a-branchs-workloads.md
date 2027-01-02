@@ -30,6 +30,12 @@
 > is not part of this decision: what a migration Job can resolve on the platform for other
 > repositories' branches and for Teams has not been verified.
 
+> Amended 2027-01-02 for [#190](https://github.com/MainSequenceCorp/MetaTables/issues/190):
+> **a namespace's ownership can be moved to another branch.** An application that moves to
+> another repository has a new branch, and its old one may be deleted. Until now the old
+> branch stayed the owner for good. The people who decide the namespace's access now name
+> the branch that owns it from then on (section 3d).
+
 Status: Accepted.
 
 Implementation status: implemented in the API, the Python client and the client skills. The
@@ -175,8 +181,8 @@ branch.
 A namespace has at most one owning branch, recorded as a `branch` binding with source
 `owning` and role `editor`. Because it is an ordinary branch binding, the evaluator, the
 database plan (ADR 0007), `access/me`, `explain` and the access map treat it like any other;
-only who may change it differs. Nothing but ownership writes, changes or removes it: the
-access routes refuse it with 409, and a declaration that names the branch's own namespace
+only who may change it differs. Nothing but ownership writes, changes or removes it: a grant
+or a revoke answers 409, only a move replaces it (section 3d), and a declaration that names the branch's own namespace
 answers `owned` and leaves it as it is. Registering a table into a free name as a workload
 with a branch creates the namespace with this binding and none for the Job's User. A
 workload with no branch, such as an external workload, gets `editor` itself, as before. A
@@ -210,6 +216,27 @@ namespace's access (ADR 0024). The platform keeps that management after the work
 deleted: people with edit on the branch it was declared on still manage its User. Its list
 read returns only workloads the caller can view, which a deleted one no longer is, so
 MetaTables reads the rest by UID, where the platform answers `managed_by_caller`.
+
+### 3d. Moving the ownership
+
+`POST /namespaces/{uid}/access/owning-branch/` (`Namespace.set_owning_branch`) names the
+branch that owns the namespace from then on. In one transaction the branch that owned it
+loses its binding, and the named branch gets the `owning` one in place of any binding it
+had there. A namespace with no owner (section 3b) gets one the same way.
+
+- It needs `namespaces.set_access`: an `owner`, an admin, or a manager of the creating
+  workload. Workloads are refused, those of the owning branch included. Every one of these
+  callers can already grant another branch `editor`.
+- It takes the access `revision` the caller read, like every change of access.
+- The history records both branches with the reason `ownership_moved`.
+- Nothing moves by itself. The API cannot read branches from the platform, and a failed
+  read must never cost an application its namespace.
+- There is no release without a new owner: the next deployment would read the old branch
+  again from who registered the tables (section 3b).
+- The branch UID is taken as given, as in a grant (section 5). Moving the ownership again
+  corrects a wrong one.
+- `created_by_workload_uid` does not change. Where nobody manages that workload any longer,
+  an admin moves the ownership and grants the application's people `owner`.
 
 ### 4. Why a workload may do this
 
@@ -373,6 +400,9 @@ role (see Consequences).
 
 - A renamed workload of a branch with a `declared` binding has the role on its first
   request. A person, a workload of another branch and an inactive workload do not.
+- A moved namespace belongs to the named branch: its migration Job declares and creates
+  tables there, and the previous branch has no role left. A workload, an `editor` and a stale
+  revision are refused, and a later deployment leaves the new owner as it is.
 - Finalization writes, changes and removes only its own branch's `declared` bindings. It
   refuses `owner`, a role above the caller's own, and a namespace where the caller lacks
   `tables.create`. It leaves an `explicit` binding unchanged.

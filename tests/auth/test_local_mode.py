@@ -188,7 +188,7 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
         try:
             with Session(engine) as session:
                 shown, empty, hidden, foreign = [Namespace(
-                    name=name,
+                    data_source_uid=identity.workspace.data_source.uid, name=name,
                 ) for name in ("Shown", "Empty", "Hidden", "Foreign")]
                 session.add_all((shown, empty, hidden, foreign))
                 session.flush()
@@ -198,7 +198,7 @@ def test_browser_registries_use_real_routes_and_permission_filtered_namespaces(m
                 for name, granted in (("visible", True), ("inaccessible", False)):
                     table = CatalogRepository(session).register_table(TableRegistration(
                          data_source_uid=identity.workspace.data_source.uid, physical_table_name=name,
-                        namespace_uids=(shown.uid,), identifier=name,
+                        namespace_uid=shown.uid, identifier=name,
                         management_mode="external_registered", schema_management_mode="external_registered",
                         provisioning_status="active", table_contract={"version": "relational-table.v1",
                             "physical": {"schema": "public", "table_name": name},

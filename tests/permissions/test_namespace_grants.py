@@ -12,11 +12,6 @@ from metatables.api.backend.domain.catalog_rules import CatalogInvariantError, T
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import (
-    add_membership,
-    namespace_uids,
-    remove_membership,
-)
 from metatables.api.backend.persistence.models import Base
 
 
@@ -34,13 +29,15 @@ def catalog():
     engine.dispose()
 
 
+SOURCE = uuid4()
+
+
 def register(repo, name, *, namespace_uid=None):
-    """Register a table in ``namespace_uid``, or in no namespace."""
     return repo.register_table(
         TableRegistration(
-            data_source_uid=uuid4(),
+            data_source_uid=SOURCE,
             physical_table_name=name,
-            namespace_uids=(namespace_uid,) if namespace_uid else (),
+            namespace_uid=namespace_uid,
             management_mode="external_registered",
             schema_management_mode="external_registered",
             provisioning_status="active",
@@ -59,11 +56,8 @@ def actor(*, user_uid=None, team_uid=None):
 def test_namespace_grant_applies_existing_and_new_tables(catalog):
     catalog_repo = CatalogRepository(catalog)
     grant_repo = GrantRepository(catalog)
-    namespace, _ = catalog_repo.get_or_create_namespace(
-        name="market.data",
-    )
-    existing = register(catalog_repo, "existing")
-    add_membership(catalog, table_uid=existing.uid, namespace_uid=namespace.uid, source="manual")
+    namespace, _ = catalog_repo.get_or_create_namespace(data_source_uid=SOURCE, name="market_data")
+    existing = register(catalog_repo, "existing", namespace_uid=namespace.uid)
     team_uid = uuid4()
     namespace_grant, table_count = grant_repo.set_namespace_grant(
         namespace_uid=namespace.uid,
@@ -93,12 +87,10 @@ def test_namespace_grant_applies_existing_and_new_tables(catalog):
     assert grant_repo.may_access_table(table_uid=second.uid, actor=person, action="tables.update")
 
 
-def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
+def test_direct_grant_survives_namespace_revoke(catalog):
     catalog_repo = CatalogRepository(catalog)
     grant_repo = GrantRepository(catalog)
-    namespace, _ = catalog_repo.get_or_create_namespace(
-        name="market.data",
-    )
+    namespace, _ = catalog_repo.get_or_create_namespace(data_source_uid=SOURCE, name="market_data")
     table = register(
         catalog_repo,
         "prices",
@@ -122,23 +114,11 @@ def test_direct_grant_survives_namespace_revoke_unlink_and_deletion(catalog):
     assert grant_repo.revoke_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team_uid)
     assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, action="tables.update")
     assert grant_repo.may_access_table(table_uid=table.uid, actor=person)
-    grant_repo.set_namespace_grant(namespace_uid=namespace.uid, principal_kind="team", principal_uid=team_uid, role="editor")
-    remove_membership(catalog, table_uid=table.uid, namespace_uid=namespace.uid)
-    assert not grant_repo.may_access_table(table_uid=table.uid, actor=person, action="tables.update")
-    assert grant_repo.may_access_table(table_uid=table.uid, actor=person)
-    catalog_repo.delete_namespace(namespace_uid=namespace.uid)
     grant_repo.revoke_table_grant(table_uid=table.uid, principal_kind="user", principal_uid=user_uid)
     assert not grant_repo.may_access_table(table_uid=table.uid, actor=person)
 
 
-def test_namespace_assignment_uses_catalog_resources(catalog):
-    catalog_repo = CatalogRepository(catalog)
-    grant_repo = GrantRepository(catalog)
-    namespace, _ = catalog_repo.get_or_create_namespace(
-        name="market.data",
-    )
-    foreign_table = register(catalog_repo, "foreign_table")
-    add_membership(catalog, table_uid=foreign_table.uid, namespace_uid=namespace.uid, source="manual")
-    assert namespace_uids(catalog, foreign_table.uid) == [namespace.uid]
+def test_a_role_needs_a_namespace_of_the_catalog(catalog):
     with pytest.raises(CatalogInvariantError):
-        grant_repo.set_namespace_grant(namespace_uid=uuid4(), principal_kind="user", principal_uid=uuid4(), role="data_viewer")
+        GrantRepository(catalog).set_namespace_grant(
+            namespace_uid=uuid4(), principal_kind="user", principal_uid=uuid4(), role="data_viewer")

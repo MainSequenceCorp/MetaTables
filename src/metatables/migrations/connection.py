@@ -6,6 +6,8 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
+from metatables.compiled_sql.sqlite import DRIVER, SQLiteNamespaces
+
 from . import sqlite as _sqlite  # Registers SQLite DDL and batch rules.
 from .tls import migration_tls_arguments
 
@@ -53,6 +55,30 @@ def require_default_schema_session(connection, migration, config):
         )
 
 
+def provider_schemas(migration):
+    """The schemas a provider names: those of its tables, its version table and its keys' targets."""
+    schemas = {migration.version_table_schema}
+    for table in migration.target_metadata.tables.values():
+        schemas.add(table.schema)
+        for key in table.foreign_keys:
+            schema, _dot, _table = key.target_fullname.rpartition(".")[0].rpartition(".")
+            schemas.add(schema or None)
+    return schemas
+
+
+def require_namespaces(connection, migration):
+    """A caller's own SQLite connection has to name ``ledger.account`` as MetaTables does."""
+    if connection.dialect.name != "sqlite":
+        return
+    if not isinstance(connection.dialect, SQLiteNamespaces):
+        raise RuntimeError(
+            "This SQLite connection does not know namespaces, so the provider's tables would get "
+            f"the wrong names. Create its engine with create_engine('{DRIVER}:///...'), or pass "
+            "MetaTables a URL instead of a connection."
+        )
+    connection.dialect.namespaces |= {schema for schema in provider_schemas(migration) if schema}
+
+
 @contextmanager
 def migration_engine(config):
     url = make_url(config.get_main_option("sqlalchemy.url"))
@@ -66,14 +92,15 @@ def migration_engine(config):
     ) as args:
         if dialect == "mssql":
             args["timeout"] = 10
-        engine = create_engine(url, poolclass=NullPool, connect_args=args, hide_parameters=True)
+        options = {}
+        if dialect == "sqlite":
+            # One file, in which ``ledger.account`` is ``ledger__account`` (ADR 0042).
+            url = url.set(drivername=DRIVER)
+            options["namespaces"] = tuple(provider_schemas(migration))
+        engine = create_engine(
+            url, poolclass=NullPool, connect_args=args, hide_parameters=True, **options)
         try:
             if dialect == "sqlite":
-                schemas = {table.schema for table in migration.target_metadata.tables.values()}
-                schemas.add(migration.version_table_schema)
-                if schemas - {None, "public"}:
-                    raise ValueError("SQLite supports only the default schema.")
-
                 @event.listens_for(engine, "connect")
                 def sqlite_connect(connection, _record):
                     connection.isolation_level = None
@@ -86,10 +113,7 @@ def migration_engine(config):
                 def sqlite_begin(connection):
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
 
-                engine = engine.execution_options(
-                    schema_translate_map={"public": None},
-                    **{_sqlite.TRANSACTIONAL_DDL_OPTION: True},
-                )
+                engine = engine.execution_options(**{_sqlite.TRANSACTIONAL_DDL_OPTION: True})
             elif dialect == "mysql":
                 engine = engine.execution_options(schema_translate_map={"public": None})
 

@@ -72,6 +72,22 @@ def test_vite_registries_through_real_local_api(api_runtime, tmp_path):
                 process.wait()
 
 
+def empty_physical_database(url):
+    """Without the catalog, and without the schemas of namespaces that an earlier test left (ADR 0042)."""
+    from sqlalchemy import create_engine
+
+    assert url.host == "127.0.0.1" and url.database == "metatables_test_physical"
+    engine = create_engine(url.set(drivername="postgresql+psycopg2"))
+    with engine.begin() as connection:
+        connection.exec_driver_sql("SET LOCAL lock_timeout = '10s'")
+        for name in connection.exec_driver_sql(
+                "SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'"
+        ).scalars().all():
+            connection.exec_driver_sql(f'DROP SCHEMA "{name}" CASCADE')
+        connection.exec_driver_sql("CREATE SCHEMA public")
+    engine.dispose()
+
+
 @pytest.fixture(params=["sqlite", "sqlite_override", "postgresql"])
 def api_runtime(request, tmp_path, monkeypatch):
     from metatables.examples.tutorial import updaters as tutorial_updaters
@@ -160,18 +176,12 @@ def api_runtime(request, tmp_path, monkeypatch):
         if not url or not catalog_url:
             listener.close()
             pytest.skip("Run scripts/test_postgresql.py for the PostgreSQL adapter")
-        from sqlalchemy import create_engine
         from sqlalchemy.engine import make_url
 
         parsed = make_url(url)
-        assert parsed.host == "127.0.0.1" and parsed.database == "metatables_test_physical"
         monkeypatch.setattr("mainsequence.client.Secret.get_by_uid", lambda uid, **kwargs: SimpleNamespace(value=__import__('pydantic').SecretStr('test-caller-password-seed')))
-        cleanup_engine = create_engine(parsed.set(drivername="postgresql+psycopg2"))
-        with cleanup_engine.begin() as connection:
-            connection.exec_driver_sql("DROP SCHEMA IF EXISTS metatables CASCADE")
-            connection.exec_driver_sql("DROP SCHEMA public CASCADE")
-            connection.exec_driver_sql("CREATE SCHEMA public")
-        cleanup_engine.dispose()
+        empty_physical_database(parsed)
+        request.addfinalizer(lambda: empty_physical_database(parsed))
         # Hosted ingress: the SDK request identity verifies real signed assertions.
         platform = request.getfixturevalue("platform_caller_assertions")
         from mainsequence.client.models_user import OrganizationEnvironment
@@ -327,6 +337,14 @@ def api_runtime(request, tmp_path, monkeypatch):
             engine.dispose()
 
 
+def catalog_table(model):
+    """The catalog's table of a tutorial model, found the same way on every engine."""
+    from metatables import MetaTable, TimeIndexMetaTable
+
+    resource = TimeIndexMetaTable if hasattr(model, "__time_index_name__") else MetaTable
+    return resource.get(namespace=model.__table__.schema, physical_table_name=model.__table__.name)
+
+
 def test_real_tutorial(api_runtime):
     from alembic import command
 
@@ -367,8 +385,7 @@ def test_real_tutorial(api_runtime):
             assert any(any(row.event == "metatables.update.completed" for row in page.rows) for page in captured)
             assert all(page.availability == "available" for page in captured)
         for model, expected in ((Asset, 3), (DailyClose, 69), (DailyReturn, 66)):
-            table = MetaTable.get(physical_table_name=model.__table__.name)
-            result = table.run_query(f'SELECT COUNT(*) AS n FROM "{table.physical_table_name}"')
+            result = catalog_table(model).run_query(f"SELECT COUNT(*) AS n FROM {model.sql_name()}")
             assert result["ok"], result
             assert result["results"][0]["n"] == expected
         assert len(read_returns("SPY")) == 22
@@ -376,22 +393,19 @@ def test_real_tutorial(api_runtime):
     from datetime import datetime, timezone
 
     from mainsequence.client.exceptions import BadRequestError
-    from sqlalchemy import MetaData
 
-    from metatables import TimeIndexMetaTable
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 
-    price = TimeIndexMetaTable.get(physical_table_name=DailyClose.__table__.name)
+    price = catalog_table(DailyClose)
     latest = price.get_last_observation()
     assert len(latest) == 3
     assert all("_mt_rank" not in row for row in latest)
-    physical = DailyClose.__table__.to_metadata(MetaData(), schema=price.physical_schema)
     precise = datetime(2026, 8, 1, 12, 30, 1, 123456, tzinfo=timezone.utc)
 
     def insert_price(symbol):
         return MetaTable.execute_operation(
             compile_sqlalchemy_statement(
-                physical.insert().values(time_index=precise, symbol=symbol, adjusted_close=12.5),
+                DailyClose.__table__.insert().values(time_index=precise, symbol=symbol, adjusted_close=12.5),
                 operation="insert",
                 data_source_uid=str(price.data_source_uid),
             )
@@ -401,7 +415,7 @@ def test_real_tutorial(api_runtime):
     from metatables import TimeIndexTableRef
 
     frame = TimeIndexTableRef.from_physical_identity(
-        schema=price.physical_schema, table_name=DailyClose.__table__.name
+        schema=DailyClose.__table__.schema, table_name=DailyClose.__table__.name
     ).get_df_between_dates(
         start_date=precise, end_date=precise, dimension_filters={"symbol": ["SPY"]}
     )
@@ -413,7 +427,7 @@ def test_real_tutorial(api_runtime):
         insert_price("MISSING")  # Foreign keys are enforced by both engines.
     deleted = price.delete_after_date(precise, dimension_filters={"symbol": ["SPY"]})
     assert deleted["deleted_count"] == 1
-    rows = price.run_query(f'SELECT COUNT(*) AS n FROM "{price.physical_table_name}"')
+    rows = price.run_query(f"SELECT COUNT(*) AS n FROM {DailyClose.sql_name()}")
     assert rows["results"][0]["n"] == 69
     if api_runtime.kind == "sqlite":
         original_source = context.data_source["uid"]
@@ -422,7 +436,7 @@ def test_real_tutorial(api_runtime):
         current = get_runtime_context(refresh=True)
         assert current.git_source != context.git_source
         assert current.data_source["uid"] == original_source
-        assert len(MetaTable.filter(physical_table_name=Asset.__table__.name)) == 1
+        assert len(MetaTable.filter(identifier="metatables_market_tutorial__asset")) == 1
         assert len(read_returns("SPY")) == 22
         api_runtime.restart(branch="test")
         assert get_runtime_context().data_source["uid"] == original_source
@@ -437,6 +451,7 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     from metatables.api.backend.persistence.models import MetaTableGrant, NamespaceGrant
     from metatables.examples.scripts.setup_metatables import setup_metatables
     from metatables.examples.tutorial.operations import read_returns, seed_assets
+    from metatables.examples.tutorial.tables import Asset
     from metatables.examples.tutorial.updaters import run_pipeline
 
     assert MetaTable.filter() == []
@@ -446,8 +461,8 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
     assert len(first['tables']) == 6
     assert all(table['provisioning_status'] == 'active' for table in first['tables'])
     # The migration script creates no sample rows or producers.
-    asset = MetaTable.get(physical_table_name='metatables_market_tutorial__asset')
-    assert asset.run_query(f'SELECT COUNT(*) AS n FROM "{asset.physical_table_name}"')['results'][0]['n'] == 0
+    asset = MetaTable.get(identifier='metatables_market_tutorial__asset')
+    assert asset.run_query(f'SELECT COUNT(*) AS n FROM {Asset.sql_name()}')['results'][0]['n'] == 0
     assert len(seed_assets()) == 3
     assert run_pipeline()['completed']
     from metatables import TableUpdateRun
@@ -516,7 +531,7 @@ def test_example_setup_migrates_in_client_and_reuses_the_selected_runtime(api_ru
 def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_states(
     api_runtime, monkeypatch
 ):
-    from metatables import MetaTable, TableUpdateRun
+    from metatables import TableUpdateRun
     from metatables.client.runtime_context import get_runtime_context
     from metatables.examples.scripts.setup_metatables import setup_metatables
     from metatables.examples.tutorial import updaters
@@ -529,7 +544,7 @@ def test_tutorial_selected_roots_use_library_dependency_execution_and_failure_st
     first = setup_metatables()
     assert first['revision'] == '0003' and first['data_source_uid'] == source_uid
     for model in (DailyClose, DailyReturn, RollingVolatility):
-        assert str(MetaTable.get(physical_table_name=model.__table__.name).data_source_uid) == source_uid
+        assert str(catalog_table(model).data_source_uid) == source_uid
     seed_assets()
     snapshots = {}
     return_update_uids = set()

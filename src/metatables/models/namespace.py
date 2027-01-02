@@ -9,25 +9,12 @@ from uuid import UUID
 
 from mainsequence.client.base import BasePydanticModel
 from mainsequence.client.exceptions import raise_for_response
-from mainsequence.client.value_sets import OpenValueSet
 
 from metatables.client.endpoint import pin_api_endpoint
 from metatables.models import base
 from metatables.models.base import _MetaTablesBaseObjectOrm
 
 Role = Literal["metadata_viewer", "data_viewer", "data_writer", "editor", "owner"]
-
-
-class MetaTableNamespaceRef(BasePydanticModel):
-    """One namespace a table is in (ADR 0028).
-
-    ``source`` is ``declared`` when the application's code put the table there, and its
-    migration keeps it so, or ``manual`` when a person added it.
-    """
-
-    uid: str
-    name: str
-    source: OpenValueSet[Literal["declared", "manual"]] = "declared"
 
 
 class _AccessRoles:
@@ -83,8 +70,13 @@ class _AccessRoles:
 
 
 class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
-    """A group of tables whose roles apply to every table in it (ADR 0024)."""
+    """A database schema, whose roles apply to every table in it (ADR 0024 and ADR 0042).
+
+    On MySQL it is a database. SQLite has no schemas: there the namespace only begins the
+    names of its tables, as in ``ledger__account``.
+    """
     uid: str
+    data_source_uid: str | None = None
     name: str
     description: str | None = None
     created_at: datetime.datetime | None = None
@@ -98,7 +90,10 @@ class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
     @classmethod
     @pin_api_endpoint
     def create(cls, name: str, *, description: str | None = None, timeout=None) -> "Namespace":
-        """Create a namespace whose name is free; you become its owner."""
+        """Create a namespace whose name is free, with its schema; you become its owner.
+
+        The name is cleaned: ``erp-base`` is ``erp_base``. Use the returned ``name``.
+        """
         payload = {"json": {"name": name, **({"description": description} if description else {})}}
         response = base.make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
                                 url=f"{cls.get_object_url().rstrip('/')}/", payload=payload, time_out=timeout)
@@ -111,15 +106,29 @@ class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
         """Declare the roles of every workload on the caller's own branch (ADR 0029).
 
         ``roles`` maps namespace names to roles below ``owner``. It replaces the branch's
-        previous declaration. A caller that is not a workload with a branch changes nothing
-        and gets ``applied: False``. Migration providers call this through ``branch_access``.
+        previous declaration, so a lost answer is sent again (MetaTables #189). A caller that
+        is not a workload with a branch changes nothing and gets ``applied: False``.
+        Migration providers call this through ``branch_access``.
         """
         payload = {"json": {"roles": dict(roles)}}
-        response = base.make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
-                                url=f"{cls.get_object_url().rstrip('/')}/branch-access/", payload=payload,
-                                time_out=timeout)
+        response = base.resend_unanswered(
+            base.make_request, s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
+            url=f"{cls.get_object_url().rstrip('/')}/branch-access/", payload=payload, time_out=timeout)
         raise_for_response(response, payload=payload)
         return response.json()
+
+    @pin_api_endpoint
+    def set_owning_branch(self, branch_uid: str, *, timeout=None) -> dict[str, Any]:
+        """Move this namespace to the code repository branch that owns it from now on (ADR 0029).
+
+        For an application that moved to another repository or branch: every workload of
+        ``branch_uid`` holds ``editor`` here, and the branch that owned the namespace loses
+        its role on it. Needs ``namespaces.set_access``; workloads never move a namespace.
+        """
+        uid = str(UUID(str(branch_uid)))
+        current = self._access_request("GET", "access/me/", timeout=timeout)
+        return self._access_request("POST", "access/owning-branch/", body={
+            "revision": current["revision"], "branch_uid": uid}, timeout=timeout)
 
     def _public_uid(self) -> str:
         return str(UUID(str(self.uid)))

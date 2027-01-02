@@ -92,11 +92,11 @@ def test_sqlite_downgrade_removes_later_batch_tables_and_recovers_at_head(
 
     def add_table(number):
         model = type(f"Extra{number}", (PlatformManagedMetaTable, base), {
-            "__tablename__": f"client_ledger_extra_{number}",
+            "__tablename__": f"extra_{number}",
             "__metatable_identifier__": f"client_ledger.extra_{number}",
             "__metatable_namespace__": "client_ledger",
             "id": Column(Integer, primary_key=True),
-            "parent_id": Column(Integer, ForeignKey("client_ledger_item.id", ondelete="CASCADE")),
+            "parent_id": Column(Integer, ForeignKey("client_ledger.item.id", ondelete="CASCADE")),
         })
         migration.metatable_models = [*migration.metatable_models, model]
         return model
@@ -110,9 +110,9 @@ def test_sqlite_downgrade_removes_later_batch_tables_and_recovers_at_head(
     directory = Path(importlib.import_module("client_ledger.migrations").__file__).parent
     revision = next(directory.rglob("0002_*.py"))
     script = revision.read_text()
-    creates = "\n".join(f"    op.create_table('{model.__tablename__}', sa.Column('id', sa.Integer(), primary_key=True), sa.Column('parent_id', sa.Integer(), sa.ForeignKey('client_ledger_item.id', ondelete='CASCADE')))"
+    creates = "\n".join(f"    op.create_table('{model.__tablename__}', sa.Column('id', sa.Integer(), primary_key=True), sa.Column('parent_id', sa.Integer(), sa.ForeignKey('client_ledger.item.id', ondelete='CASCADE')), schema='client_ledger')"
                         for model in dropped)
-    drops = "\n".join(f"    op.drop_table('{model.__tablename__}')" for model in reversed(dropped))
+    drops = "\n".join(f"    op.drop_table('{model.__tablename__}', schema='client_ledger')" for model in reversed(dropped))
     revision.write_text(script.replace("    pass", creates, 1).replace("    pass", drops, 1))
     upgrade_application(migration)
     removed_uids = {model.get_meta_table_uid() for model in dropped}
@@ -142,14 +142,14 @@ def test_sqlite_downgrade_removes_later_batch_tables_and_recovers_at_head(
     assert scopes and all(scope is not None for scope in scopes)
     engine = api_runtime.app.state.runtime.bootstrap.engine
     for model in dropped:
-        assert not inspect(engine).has_table(model.__tablename__)
+        assert not inspect(engine).has_table(f"client_ledger__{model.__tablename__}")
         assert not MetaTable.filter(identifier=model.__metatable_identifier__)
     with Session(engine) as session:
         assert all(session.get(SQLTablePolicy, UUID(uid)) is None for uid in removed_uids)
         parent = session.get(SQLTablePolicy, UUID(survivor.uid))
         assert parent is not None
         assert {target["table"] for target in parent.cascade_targets} == {
-            f"client_ledger_extra_{number}" for number in range(8)
+            f"client_ledger__extra_{number}" for number in range(8)
         }
     assert MetaTable.get_by_uid(survivor.uid).alembic_revision == "0001"
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]

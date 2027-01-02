@@ -48,6 +48,7 @@ _LAZY_IMPORTS = {
     "TransferConflictError": (".contracts.transfer", "TransferConflictError"),
     "TransferConstraintError": (".contracts.transfer", "TransferConstraintError"),
     "TransferOutcomeUnknown": (".contracts.transfer", "TransferOutcomeUnknown"),
+    "TransferWriteError": (".contracts.transfer", "TransferWriteError"),
     "running_server": (".local.connection", "running_server"),
     "read_development_client": (".local.connection", "read_development_client"),
     "publish_development_client": (".local.connection", "publish_development_client"),
@@ -71,7 +72,6 @@ _LAZY_IMPORTS = {
         "compute_metatable_contract_hash",
     ),
     "POSTGRES_IDENTIFIER_MAX_LENGTH": (".models.hashing", "POSTGRES_IDENTIFIER_MAX_LENGTH"),
-    "SchemaTableNameParts": (".models.schema_names", "SchemaTableNameParts"),
     "BaseConfiguration": (".updaters", "BaseConfiguration"),
     "TableDependency": (".updaters", "TableDependency"),
     "TimeIndexTableRef": (".updaters.time_index_table_refs", "TimeIndexTableRef"),
@@ -96,7 +96,6 @@ _LAZY_IMPORTS = {
         "external_registered_registration_request_from_sqlalchemy_model",
     ),
     "normalize_identifier_part": (".models.schema_names", "normalize_identifier_part"),
-    "parse_schema_table_name": (".models.schema_names", "parse_schema_table_name"),
     "DEFAULT_ALEMBIC_VERSION_IDENTIFIER": (
         ".migrations",
         "DEFAULT_ALEMBIC_VERSION_IDENTIFIER",
@@ -108,10 +107,6 @@ _LAZY_IMPORTS = {
     "DEFAULT_ALEMBIC_VERSION_NAMESPACE": (
         ".migrations",
         "DEFAULT_ALEMBIC_VERSION_NAMESPACE",
-    ),
-    "DEFAULT_ALEMBIC_VERSION_SCHEMA": (
-        ".migrations",
-        "DEFAULT_ALEMBIC_VERSION_SCHEMA",
     ),
     "DEFAULT_ALEMBIC_VERSION_TABLE_NAME": (
         ".migrations",
@@ -158,7 +153,6 @@ _LAZY_IMPORTS = {
     "schema_foreign_key_name": (".models.schema_names", "schema_foreign_key_name"),
     "schema_index_name": (".models.schema_names", "schema_index_name"),
     "schema_primary_key_name": (".models.schema_names", "schema_primary_key_name"),
-    "schema_table_name": (".models.schema_names", "schema_table_name"),
     "schema_unique_constraint_name": (".models.schema_names", "schema_unique_constraint_name"),
     "slugify_identifier": (".models.hashing", "slugify_identifier"),
     "sqlalchemy_naming_convention": (".models.schema_names", "sqlalchemy_naming_convention"),

@@ -21,9 +21,9 @@ from metatables.api.backend.integrations import platform_principals as principal
 from metatables.api.backend.operations.security_check import run_security_check
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import add_membership, remove_membership
 from metatables.api.backend.persistence.models import (
     Base,
+    GrantAudit,
     Namespace,
     SQLPrincipal,
     SQLSecurityState,
@@ -68,9 +68,9 @@ def runtime(tmp_path):
     branch, bound, alive, gone = (uuid4() for _ in range(4))
     with Session(engine, expire_on_commit=False) as session:
         catalog = CatalogRepository(session)
-        orders, _ = catalog.get_or_create_namespace(name="orders")
+        orders, _ = catalog.get_or_create_namespace(data_source_uid=server.source.uid, name="orders")
         table = catalog.register_table(TableRegistration(
-            data_source_uid=server.source.uid, physical_table_name="orders", namespace_uids=(orders.uid,),
+            data_source_uid=server.source.uid, physical_table_name="orders", namespace_uid=orders.uid,
             management_mode="external_registered", schema_management_mode="external_registered",
             provisioning_status="active"))
         session.add(SQLTablePolicy(table_uid=table.uid, schema_name="public", table_name="orders", writable=True))
@@ -202,7 +202,7 @@ def test_roles_that_left_the_plan_before_are_found_by_name_and_never_by_prefix(r
         grants = GrantRepository(session)
         grants.set_namespace_grant(namespace_uid=r.orders, principal_kind="team", principal_uid=team, role="data_viewer")
         grants.revoke_namespace_grant(namespace_uid=r.orders, principal_kind="team", principal_uid=team)
-        session.add(Namespace(uid=dropped_namespace, name="dropped"))
+        session.add(Namespace(uid=dropped_namespace, data_source_uid=r.server.source.uid, name="dropped"))
         session.flush()
         grants.set_namespace_grant(namespace_uid=dropped_namespace, principal_kind="user", principal_uid=r.alive,
                                    role="data_viewer")
@@ -210,10 +210,11 @@ def test_roles_that_left_the_plan_before_are_found_by_name_and_never_by_prefix(r
         session.delete(session.get(Namespace, dropped_namespace))
         # A namespace nobody was given a role on is named only by the tables it held.
         table = session.scalar(select(SQLTablePolicy.table_uid))
-        session.add(Namespace(uid=unshared, name="unshared"))
+        session.add(Namespace(uid=unshared, data_source_uid=r.server.source.uid, name="unshared"))
         session.flush()
-        add_membership(session, table_uid=table, namespace_uid=unshared, source="manual")
-        remove_membership(session, table_uid=table, namespace_uid=unshared)
+        # Until ADR 0042 the history recorded each table that joined or left a namespace.
+        session.add(GrantAudit(target_kind="table", target_uid=table, principal_kind="ns", principal_uid=unshared,
+                               previous_access="manual", new_access=None, reason="namespace_removed"))
         session.delete(session.get(Namespace, unshared))
         session.commit()
     left = set().union(r.server.roles_of("team", team), r.server.roles_of("namespace", dropped_namespace),

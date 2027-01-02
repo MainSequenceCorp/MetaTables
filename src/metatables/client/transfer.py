@@ -14,6 +14,7 @@ from metatables.contracts.transfer import (
     TransferLimits,
     TransferOutcomeUnknown,
     TransferRetryExhausted,
+    TransferWriteError,
     operation_deadline,
     operation_started,
     remaining_seconds,

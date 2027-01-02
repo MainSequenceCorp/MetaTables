@@ -170,27 +170,36 @@ Removing a registration never provisions, drops or deletes a database or Secret.
 The runtime database must already exist. Its API database user needs permission
 to create and alter system tables, constraints and indexes during explicit setup,
 and the corresponding privileges for approved application migrations. MySQL 8.4
-uses the selected database as its SQL schema. SQL Server 2022 uses `dbo` for the
-system schema; application providers may use approved schemas in that database.
+keeps the system tables in the selected database, and SQL Server 2022 in `dbo`. Application
+tables are in the schema of their namespace, which the API creates
+([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)).
 
 The API database login manages native caller identities as well as schema. PostgreSQL
-requires `CREATEROLE`, permission to create the `metatables` schema in the runtime
-database and tables in its default schema, and management rights on `mt_owner` if
+requires `CREATEROLE`, permission to create schemas in the runtime
+database (`metatables` and one per namespace) and tables in its default schema, and management rights on `mt_owner` if
 it already exists. It does not need to own the database. It stores the catalog in the private `metatables`
-schema. MySQL requires account/role administration, privilege disclosure and grant
-rights on the selected database, `TRIGGER` visibility, and permission to cancel
-other caller sessions. SQL Server requires login/user/role administration,
-`VIEW DEFINITION` and grant management. Managed database services must provide
+schema. On MySQL a namespace is a database, so the login needs its privileges on every
+database, with `GRANT OPTION`: `CREATE`, the privileges of its tables and migrations, and
+`TRIGGER`. It also needs account/role administration, privilege disclosure and permission to
+cancel other caller sessions. SQL Server requires login/user/role administration,
+`CREATE SCHEMA`, `VIEW DEFINITION` and grant management. Managed database services must provide
 these capabilities; missing permissions leave caller SQL disabled.
 
 Preparing the database, its login and these privileges is the database
-administrator's responsibility. On every deployment, the hosted migration Job checks
-the PostgreSQL requirements before any migration runs: `CREATEROLE`, `CREATE` on the
-database or ownership of the `metatables` schema, and `CREATE` on the default schema.
+administrator's responsibility. Before it sets up a database, the hosted migration Job checks
+these requirements. On PostgreSQL they are `CREATEROLE`, `CREATE` on
+the database and on the default schema, and ownership of the `metatables` schema if it exists;
+on MySQL `CREATE` and `GRANT OPTION` on every database; on SQL Server `CREATE SCHEMA`.
 A missing one fails the Job with the reason, for example `metatables lacks
-CREATEROLE`; nothing is written and the API does not roll out. The hosted login is
+CREATEROLE`; nothing is written and the API does not roll out. An installation that was set up
+before namespaces were schemas is not checked again: there, a login that may not create schemas is
+reported when the first namespace is created. The hosted login is
 always `metatables`, one per database server; see
 [Set up a hosted runtime database](../operations/hosted-runtime.md#set-up-a-hosted-runtime-database).
+
+Each Environment on MySQL needs a server of its own. Databases belong to the whole server, so a
+second Environment cannot create a namespace the first one has: it is refused, because the
+database exists and is not its own.
 
 The database may be shared with other applications. Setup revokes `PUBLIC` access
 only on objects MetaTables owns: its `metatables` schema, the tables it manages and

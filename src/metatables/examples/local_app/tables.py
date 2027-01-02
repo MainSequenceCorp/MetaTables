@@ -11,7 +11,7 @@ class Base(DeclarativeBase):
 
 
 class Note(PlatformManagedMetaTable, Base):
-    __tablename__ = 'metatables_local_example__note'
+    __tablename__ = 'note'
     __metatable_namespace__ = 'metatables_local_example'
     __metatable_description__ = 'Notes written through the local API example.'
 

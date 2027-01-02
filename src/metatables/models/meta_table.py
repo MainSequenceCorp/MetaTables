@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from mainsequence.client.value_sets import OpenValueSet
 from pydantic import ConfigDict, Field, model_validator
 
 from metatables.client.endpoint import pin_api_endpoint, resolve_api_endpoint
+from metatables.contracts.namespaces import declared_relation, sqlite_table_name
 from metatables.models import base
 from metatables.models.base import (
     MetaTableTransactionGuardError,
@@ -29,7 +31,7 @@ from metatables.models.impact import (
     MetaTableImpact,
     MetaTableImpactAction,
 )
-from metatables.models.namespace import MetaTableNamespaceRef, _AccessRoles
+from metatables.models.namespace import _AccessRoles
 from metatables.models.payloads import (
     ManagedMetaTableCollectionCreateRow,
     ManagedMetaTableFinalizeRequest,
@@ -46,6 +48,22 @@ from metatables.models.payloads import (
     MetaTableSchemaManagementMode,
     MetaTableValidateContractRequest,
 )
+
+
+def _accept_already_removed(result: dict[str, Any], removed: set[str]) -> None:
+    """Count a table the request removes as removed when its MetaTable is already gone.
+
+    A finalization whose answer was lost may have deleted it, and the repeat no longer
+    finds it (MetaTables #189).
+    """
+    gone = [row for row in result["tables"] if row["meta_table_uid"] in removed
+            and (row.get("error") or {}).get("code") == "meta_table_not_found"]
+    for row in gone:
+        row.update(error=None, deleted=True, provisioning_status="deleted")
+    if gone:
+        result["failed_count"] -= len(gone)
+        result["deleted_count"] = result.get("deleted_count", 0) + len(gone)
+        result["ok"] = not result["failed_count"] and not result["reserved_count"]
 
 
 class MetaTable(
@@ -116,10 +134,9 @@ class MetaTable(
             "unique per catalog. Provider reconciliation uses physical identity."
         ),
     )
-    namespaces: list[MetaTableNamespaceRef] = Field(
-        default_factory=list,
-        description="Every namespace the table is in, each with who put it there (ADR 0028).",
-    )
+    namespace: str | None = Field(
+        default=None, description="The namespace the table is in: its database schema (ADR 0042).")
+    namespace_uid: str | None = None
     description: str | None = None
     concept_name: str | None = Field(
         default=None, description="The business concept the table holds data about (ADR 0041).")
@@ -187,10 +204,13 @@ class MetaTable(
         if isinstance(payload, Mapping):
             payload = MetaTableMigrationConnectionRequest(**payload)
         payload = base._with_current_metatable_code_repository_context(payload)
+        # A lost answer leaves its runtime hold behind. Only a Local API reads holds, and no
+        # proxy stands in front of it.
         response = self._post_detail_action(
             "migration-connection",
             payload,
             timeout=timeout,
+            resend=True,
         )
         connection = MetaTableMigrationConnection(**response)
         connection._api_endpoint = resolve_api_endpoint()
@@ -221,7 +241,9 @@ class MetaTable(
         timeout: int | float | tuple[float, float] | None = None,
         expected_statuses: tuple[int, ...] = (200,),
         on_status: Callable[[str], Any] | None = None,
+        resend: bool = False,
     ) -> dict[str, Any]:
+        """POST a collection action; ``resend`` one that is safe to repeat (MetaTables #189)."""
         url = f"{cls.get_object_url().rstrip('/')}/{action_name.strip('/')}/"
         if on_status is not None:
             on_status(f"Serializing POST {url} payload...")
@@ -236,6 +258,8 @@ class MetaTable(
         if on_status is not None:
             on_status(f"Sending HTTP POST {url}...")
         request = base.data_request if action_name.strip("/").split("/")[-1] in {"read", "run-query", "execute-operation", "execute-transaction"} else base.make_request
+        if resend:
+            request = partial(base.resend_unanswered, request)
         response = request(
             s=session,
             loaders=cls.LOADERS,
@@ -265,6 +289,7 @@ class MetaTable(
             {**filters, **cls._sdk_owned_query_context(operation)},
             timeout=timeout,
             expected_statuses=(200,),
+            resend=True,
         )
         if isinstance(response_json, dict) and isinstance(
             response_json.get("results"),
@@ -282,14 +307,17 @@ class MetaTable(
         payload: Mapping[str, Any] | BasePydanticModel | None = None,
         *,
         timeout: int | float | tuple[float, float] | None = None,
+        resend: bool = False,
     ) -> dict[str, Any]:
+        """POST an action of this table; ``resend`` one that is safe to repeat (MetaTables #189)."""
         url = f"{type(self).get_object_url().rstrip('/')}/{self._public_uid()}/{action_name.strip('/')}/"
         if payload is None:
             payload_json: dict[str, Any] = {}
         else:
             payload_json = _payload_json(payload)
         request_payload = {"json": payload_json}
-        response = base.make_request(
+        request = partial(base.resend_unanswered, base.make_request) if resend else base.make_request
+        response = request(
             s=type(self).build_session(),
             loaders=type(self).LOADERS,
             r_type="POST",
@@ -328,35 +356,25 @@ class MetaTable(
         return type(self)(**response.json())
 
     @property
-    def namespace_names(self) -> list[str]:
-        """The names of every namespace this table is in (ADR 0028)."""
-        return [namespace.name for namespace in self.namespaces]
+    def relation(self) -> tuple[str, str]:
+        """This table's schema and name as a model declares them (ADR 0042).
 
-    @pin_api_endpoint
-    def add_to_namespace(self, *names: str, timeout=None) -> dict[str, Any]:
-        """Add this table to existing namespaces; it stays in the ones it is already in.
-
-        Needs ``tables.update`` on the table and ``tables.create`` on each namespace
-        (``editor`` or ``owner``). Every role on those namespaces then applies to this
-        table. A table an application declares gets its namespaces from the code instead:
-        list them in ``__metatable_namespaces__`` and run the migration.
+        ``("ledger", "account")`` on every engine, although SQLite, which has no schemas,
+        stores the table as ``ledger__account``. ``public`` is the schema of a table
+        without a namespace.
         """
-        return self._change_namespaces(add=names, timeout=timeout)
+        contract = self.table_contract if isinstance(self.table_contract, Mapping) else {}
+        return declared_relation(
+            self.physical_schema or (contract.get("physical") or {}).get("schema"),
+            str(self.physical_table_name or ""), namespace=self.namespace, sqlite=self._is_on_sqlite)
 
-    @pin_api_endpoint
-    def remove_from_namespace(self, *names: str, timeout=None) -> dict[str, Any]:
-        """Remove this table from namespaces; their roles stop applying to it.
+    @property
+    def _is_on_sqlite(self) -> bool:
+        return getattr(self.data_source, "class_type", None) == "sqlite"
 
-        Needs ``tables.create`` on each namespace. The last namespace can be removed only
-        when the table has a direct ``owner``.
-        """
-        return self._change_namespaces(remove=names, timeout=timeout)
-
-    def _change_namespaces(self, *, add=(), remove=(), timeout=None) -> dict[str, Any]:
-        document = self._access_request(
-            "POST", "namespaces/changes/", body={"add": list(add), "remove": list(remove)}, timeout=timeout)
-        self.namespaces = [MetaTableNamespaceRef(**item) for item in document.get("namespaces") or []]
-        return document
+    def _stored_name(self, name: str) -> str:
+        """What a table of this one's namespace is called in the database."""
+        return sqlite_table_name(self.relation[0], name) if self._is_on_sqlite else name
 
     @classmethod
     @pin_api_endpoint
@@ -513,7 +531,9 @@ class MetaTable(
         request_payload = {"json": payload_json}
         if on_status is not None:
             on_status(f"Sending HTTP POST {url}...")
-        response = base.make_request(
+        # Reserving a table again answers the same MetaTable (MetaTables #189).
+        response = base.resend_unanswered(
+            base.make_request,
             s=session,
             loaders=cls.LOADERS,
             r_type="POST",
@@ -555,7 +575,11 @@ class MetaTable(
             timeout=timeout,
             expected_statuses=(200, 409),
             on_status=on_status,
+            # Finalizing again changes nothing, except for a renamed column: the repeat would
+            # drop what the catalog keeps under its new name, so that request is sent once.
+            resend=not payload.get("renamed_columns"),
         )
+        _accept_already_removed(response_json, set(payload.get("removed_meta_table_uids") or ()))
         return ManagedMetaTableFinalizeResponse(**response_json)
 
     @classmethod
@@ -594,7 +618,6 @@ class MetaTable(
         *,
         relation_names: list[str] | None = None,
         physical_schema: str | None = None,
-        namespace: str | None = None,
         exclude_relation_names: list[str] | None = None,
         include_views: bool = True,
         follow_foreign_keys: bool = True,
@@ -603,14 +626,16 @@ class MetaTable(
         strict: bool = True,
         timeout=None,
     ) -> dict[str, Any]:
-        """Preview or import external definitions; never change the source database."""
+        """Preview or import external definitions; never change the source database.
+
+        Each relation's namespace is the schema it is in (ADR 0042).
+        """
         return MetaTable._post_action(
             "import-from-data-source",
             dict(
                 data_source_uid=str(data_source_uid),
                 relation_names=relation_names,
                 physical_schema=physical_schema,
-                namespace=namespace,
                 exclude_relation_names=exclude_relation_names or [],
                 include_views=include_views,
                 follow_foreign_keys=follow_foreign_keys,

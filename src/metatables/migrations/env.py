@@ -38,7 +38,11 @@ def run_mainsequence_alembic_env(
 
     from metatables.migrations import apply_mainsequence_migration_role
     from metatables.migrations.authoring import SQLiteAuthoring, render_for_both_dialects
-    from metatables.migrations.connection import migration_engine, require_default_schema_session
+    from metatables.migrations.connection import (
+        migration_engine,
+        require_default_schema_session,
+        require_namespaces,
+    )
     from metatables.migrations.sqlite import (
         AUTO_BATCH_OPTION,
         TRANSACTIONAL_DDL_OPTION,
@@ -86,9 +90,10 @@ def run_mainsequence_alembic_env(
         if type_ == "schema":
             # Alembic asks about schemas first, and only to autogenerate.
             migration_provider().require_autogenerate_target()
-            if authoring:
-                authoring.autogenerating = True
-            return schema_is_included(name)
+            if authoring and not authoring.autogenerating:
+                authoring.start_autogenerating()
+            # Another application's tables are not read, so nothing is proposed for them (#125).
+            return schema_is_included(name) and migration_provider().include_name(name, type_, parent_names)
         schema_name = parent_names.get("schema_name") if parent_names else None
         if not schema_is_included(schema_name):
             return False
@@ -149,7 +154,8 @@ def run_mainsequence_alembic_env(
             "target_metadata": migration.target_metadata,
             "render_item": render_item,
             "version_table": migration.version_table,
-            "version_table_schema": context.config.attributes.get("metatables_version_table_schema", None if connection is not None and connection.dialect.name == "sqlite" else migration.version_table_schema),
+            "version_table_schema": context.config.attributes.get(
+                "metatables_version_table_schema", migration.version_table_schema),
             "include_schemas": uses_named_schemas(),
             "include_name": include_name,
             "include_object": include_object,
@@ -187,8 +193,13 @@ def run_mainsequence_alembic_env(
             event.remove(connection, "rollback", record_rollback)
 
     def run_migrations_offline() -> None:
+        from sqlalchemy.engine import make_url
+
+        from metatables.compiled_sql.sqlite import DRIVER
+
+        url = make_url(context.config.get_main_option("sqlalchemy.url"))
         context.configure(
-            url=context.config.get_main_option("sqlalchemy.url"),
+            url=url.set(drivername=DRIVER) if url.get_backend_name() == "sqlite" else url,
             **configure_kwargs(),
             literal_binds=True,
         )
@@ -201,6 +212,7 @@ def run_mainsequence_alembic_env(
         if connection is not None:
             apply_mainsequence_migration_role(connection, config)
             require_default_schema_session(connection, migration_provider(), config)
+            require_namespaces(connection, migration_provider())
             context.configure(connection=connection, **configure_kwargs(connection))
             run(connection)
             return

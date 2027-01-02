@@ -6,24 +6,20 @@ from metatables import configure_local_client
 
 
 def write_and_read(*, write: bool = True):
-    from sqlalchemy import MetaData, select
+    from sqlalchemy import select
 
     from metatables import MetaTable
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, dialect_insert
     from metatables.examples.local_app.tables import Note
 
-    resource = MetaTable.get(physical_table_name=Note.__table__.name)
-    table = Note.__table__.to_metadata(MetaData(), schema=resource.physical_schema,
-                                       name=resource.physical_table_name)
+    table = Note.__table__
     if write:
         statement = dialect_insert(table).values(key='hello', message='My local MetaTables application')
         statement = statement.on_conflict_do_update(
             index_elements=[table.c.key], set_={'message': statement.excluded.message})
-        MetaTable.execute_operation(compile_sqlalchemy_statement(
-            statement, operation='insert', data_source_uid=str(resource.data_source_uid)))
+        MetaTable.execute_operation(compile_sqlalchemy_statement(statement, operation='insert'))
     result = MetaTable.execute_operation(compile_sqlalchemy_statement(
-        select(table).order_by(table.c.key), operation='select',
-        data_source_uid=str(resource.data_source_uid)))
+        select(table).order_by(table.c.key), operation='select'))
     return result['rows']
 
 

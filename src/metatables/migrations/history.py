@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -23,6 +24,8 @@ from alembic.operations import BatchOperations, Operations, ops
 from alembic.runtime.environment import EnvironmentContext
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy.dialects import postgresql
+
+from metatables.contracts.namespaces import SQLITE_SEPARATOR, is_default_schema
 
 from .sqlite import unnamed_constraint_name
 
@@ -56,7 +59,7 @@ _NO_SHAPE_CHANGE = re.compile(
 
 
 def schema_key(schema: str | None) -> str | None:
-    return None if schema in (None, "", "public", "main") else str(schema)
+    return None if is_default_schema(schema) else str(schema)
 
 
 @dataclass(frozen=True)
@@ -102,18 +105,24 @@ class RevisionHistory:
     ``downgrade()`` instead. ``table_events`` keeps every rename and drop of a table and every
     point where the replay lost track, in the order the revisions make them (ADR 0037), and
     every rename and drop of a column.
+
+    ``sqlite_namespaces`` are the provider's own, given when its tables are on SQLite: there
+    a revision's SQL has to call ``ledger.account`` ``ledger__account`` (ADR 0042).
     """
 
     def __init__(self, script: Any, target_metadata: Any = None, config: Any = None, *,
-                 revisions: list[Any] | None = None, downgrade: bool = False) -> None:
+                 revisions: list[Any] | None = None, downgrade: bool = False,
+                 sqlite_namespaces: Iterable[str] = ()) -> None:
+        self._sqlite_namespaces = tuple(sqlite_namespaces)
         self.table_events: list[TableEvent] = []
         self.created: dict[tuple[str | None, str], str] = {}  # table -> the revision that creates it
+        self.schemas: set[str] = set()  # every one that an operation names, of a key's target too
         self.columns: dict[tuple[str | None, str], dict[str, sa.Column]] = {}
         self.indexes: dict[tuple[str | None, str], ops.CreateIndexOp] = {}
         self.uniques: dict[tuple[str | None, str, str], ops.CreateUniqueConstraintOp] = {}
         self.altered_types: dict[tuple[str | None, str, str], Any] = {}
-        self.renamed: set[str] = set()
-        self._reasons: dict[str, str] = {}
+        self.renamed: set[tuple[str | None, str]] = set()
+        self._reasons: dict[tuple[str | None, str], str] = {}
         self._reason: str | None = None
         self._revision = ""
         if script is not None:
@@ -132,9 +141,9 @@ class RevisionHistory:
         """The type a revision gave the column, known even where the rest of it is not."""
         return self.altered_types.get((schema_key(schema), table, name))
 
-    def why_unknown(self, table: str) -> str:
+    def why_unknown(self, schema: str | None, table: str) -> str:
         return (
-            self._reasons.get(table.lower())
+            self._reasons.get((schema_key(schema), table.lower()))
             or self._reason
             or "no revision of this provider declares it through Alembic operations"
         )
@@ -196,7 +205,21 @@ class RevisionHistory:
             if installed_context is not None:
                 installed_context._install_proxy()
 
+    def _name_schemas(self, operation: Any) -> None:
+        named = {getattr(operation, "schema", None)}
+        keys = []
+        if isinstance(operation, ops.CreateForeignKeyOp):
+            named |= {operation.kw.get("source_schema"), operation.kw.get("referent_schema")}
+        elif isinstance(operation, ops.AddColumnOp):
+            keys = operation.column.foreign_keys
+        elif isinstance(operation, ops.CreateTableOp):
+            for item in operation.columns:
+                keys += getattr(item, "elements" if isinstance(item, sa.ForeignKeyConstraint) else "foreign_keys", ())
+        named |= {key.target_fullname.rpartition(".")[0].rpartition(".")[0] for key in keys}
+        self.schemas |= {str(schema) for schema in named if not is_default_schema(schema)}
+
     def _record(self, operation: Any, context: MigrationContext) -> Any:
+        self._name_schemas(operation)
         schema = schema_key(getattr(operation, "schema", None))
         if isinstance(operation, ops.CreateTableOp):
             table = operation.to_table(context)
@@ -323,7 +346,7 @@ class RevisionHistory:
 
     def _rename_indexed_column(self, schema: str | None, operation: ops.AlterColumnOp) -> None:
         old, new = str(operation.column_name), str(operation.modify_name)
-        self.renamed.add(operation.table_name)
+        self.renamed.add((schema, operation.table_name))
         for key, index in list(self.indexes.items()):
             if key[0] != schema or index.table_name != operation.table_name:
                 continue
@@ -332,14 +355,14 @@ class RevisionHistory:
                 isinstance(column, str) for column in index.columns
             ):
                 del self.indexes[key]
-                self._reasons[operation.table_name.lower()] = (
+                self._reasons[(schema, operation.table_name.lower())] = (
                     f"revision {self._revision} renames a column of its table"
                 )
             else:
                 index.columns = [new if column == old else column for column in index.columns]
 
     def _rename_table(self, schema: str | None, old: str, new: str) -> None:
-        self.renamed.add(new)
+        self.renamed.add((schema, new))
         for key in [key for key in self.altered_types if key[:2] == (schema, old)]:
             self.altered_types[(schema, new, key[2])] = self.altered_types.pop(key)
         if (schema, old) in self.columns:
@@ -380,20 +403,24 @@ class RevisionHistory:
                 if table[2]:  # DROP TABLE one, another
                     self._forget_everything(reason)
                     continue
-                self._forget_table(table[1], reason)
-                schema, name = written_table(table[1])
+                schema, name = self._written_table(table[1])
+                self._forget_table(schema, name, reason)
                 if statement[:4].upper() == "DROP":
                     self._event("drop", schema, name)
                 elif renamed := _TABLE_RENAME.search(statement):
-                    self._event("rename", schema, name, written_table(renamed[1])[1])
-                    self._forget_table(renamed[1], reason)
+                    new_schema, new = self._written_table(renamed[1])
+                    self._forget_table(new_schema or schema, new, reason)
+                    if new_schema in (None, schema):  # PostgreSQL writes it without its schema
+                        self._event("rename", schema, name, new)
+                    else:
+                        self._lose(f"revision {self._revision} moves {name} to {new_schema} with SQL")
                 elif renamed := _COLUMN_RENAME.search(statement):
                     self._event("rename_column", schema, name, written_table(renamed[2])[1],
                                 column=written_table(renamed[1])[1])
                 elif _SCHEMA_MOVE.search(statement):
                     self._lose(f"revision {self._revision} moves {name} to another schema with SQL")
             elif column := _COLUMN_COMMENT.match(statement):
-                self._forget_table(column[1].rpartition(".")[0], reason)
+                self._forget_table(*self._written_table(column[1].rpartition(".")[0]), reason)
             elif _INDEX_STATEMENT.match(statement):
                 self.indexes.clear()
                 self._reason = f"revision {self._revision} changes indexes with SQL"
@@ -403,19 +430,25 @@ class RevisionHistory:
                     f"({' '.join(statement.split()[:2])})"
                 )
 
-    def _forget_table(self, written: str, reason: str) -> None:
-        name = written.rpartition(".")[2].strip('"').lower()
-        self._reasons[name] = reason
-        for schema, table in list(self.columns):
-            if table.lower() == name:
-                self._drop_table(schema, table)
+    def _written_table(self, written: str) -> tuple[str | None, str]:
+        schema, name = written_table(written)
+        namespace, separator, table = name.partition(SQLITE_SEPARATOR)
+        if schema is None and separator and table and namespace in self._sqlite_namespaces:
+            return namespace, table
+        return schema, name
+
+    def _forget_table(self, schema: str | None, name: str, reason: str) -> None:
+        name = name.lower()
+        self._reasons[(schema, name)] = reason
+        for key in list(self.columns):
+            if key[0] == schema and key[1].lower() == name:
+                self._drop_table(*key)
         for key, index in list(self.indexes.items()):
-            if index.table_name.lower() == name:
+            if key[0] == schema and index.table_name.lower() == name:
                 del self.indexes[key]
-        for key in [key for key in self.uniques if key[1].lower() == name]:
-            del self.uniques[key]
-        for key in [key for key in self.altered_types if key[1].lower() == name]:
-            del self.altered_types[key]
+        for known in (self.uniques, self.altered_types):
+            for key in [key for key in known if key[0] == schema and key[1].lower() == name]:
+                del known[key]
 
     def _event(self, kind: str, schema: str | None, name: str, new_name: str | None = None, *,
                column: str | None = None) -> None:

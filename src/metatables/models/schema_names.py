@@ -2,20 +2,13 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any
 
+from metatables.contracts.namespaces import sqlite_table_name
 from metatables.models.hashing import POSTGRES_IDENTIFIER_MAX_LENGTH, slugify_identifier
 
 _IDENTIFIER_HASH_LENGTH = 10
 _PART_SEPARATOR = "__"
-
-
-@dataclass(frozen=True)
-class SchemaTableNameParts:
-    app: str
-    concept: str
-    suffix: str | None = None
 
 
 def normalize_identifier_part(value: str, *, field_name: str = "identifier part") -> str:
@@ -46,53 +39,6 @@ def bounded_identifier(
 
     head = candidate[:head_budget].rstrip("_") or candidate[:1]
     return f"{head}{digest_marker}"
-
-
-def schema_table_name(
-    app: str,
-    concept: str,
-    suffix: str | None = None,
-) -> str:
-    """Return a PostgreSQL-safe table name using the ``app__concept`` convention."""
-
-    app_name = normalize_identifier_part(app, field_name="table name app")
-    concept_name = normalize_identifier_part(concept, field_name="table name concept")
-    suffix_name = None
-    if suffix is not None:
-        suffix_name = normalize_identifier_part(suffix, field_name="table name suffix")
-
-    if suffix_name is None:
-        candidate = f"{app_name}{_PART_SEPARATOR}{concept_name}"
-    else:
-        candidate = f"{app_name}{_PART_SEPARATOR}{concept_name}{_PART_SEPARATOR}{suffix_name}"
-
-    if len(candidate) <= POSTGRES_IDENTIFIER_MAX_LENGTH:
-        return candidate
-    return _truncate_table_name(
-        app=app_name,
-        concept=concept_name,
-        suffix=suffix_name,
-        candidate=candidate,
-    )
-
-
-def parse_schema_table_name(table_name: str) -> SchemaTableNameParts:
-    raw_table_name = str(table_name).strip()
-    if not raw_table_name:
-        raise ValueError("Schema table name is required.")
-    parts = [
-        normalize_identifier_part(part, field_name="table name part")
-        for part in raw_table_name.split(_PART_SEPARATOR)
-    ]
-    if len(parts) < 2:
-        raise ValueError("Schema table names must use the app__concept convention.")
-
-    suffix = _PART_SEPARATOR.join(parts[2:]) if len(parts) > 2 else None
-    return SchemaTableNameParts(
-        app=parts[0],
-        concept=parts[1],
-        suffix=suffix or None,
-    )
 
 
 def schema_index_name(
@@ -149,49 +95,6 @@ def sqlalchemy_naming_convention() -> dict[str, Any]:
     }
 
 
-def _truncate_table_name(
-    *,
-    app: str,
-    concept: str,
-    suffix: str | None,
-    candidate: str,
-) -> str:
-    digest = hashlib.md5(candidate.encode()).hexdigest()[:_IDENTIFIER_HASH_LENGTH]
-    digest_marker = f"_{digest}"
-    app_prefix = f"{app}{_PART_SEPARATOR}"
-
-    if suffix is None:
-        concept_budget = POSTGRES_IDENTIFIER_MAX_LENGTH - len(app_prefix) - len(digest_marker)
-        if concept_budget < 1:
-            raise ValueError(f"Schema table name app is too long: {app!r}.")
-        concept_part = concept[:concept_budget].rstrip("_") or concept[:1]
-        return f"{app_prefix}{concept_part}{digest_marker}"
-
-    suffix_separator = _PART_SEPARATOR
-    remaining = (
-        POSTGRES_IDENTIFIER_MAX_LENGTH
-        - len(app_prefix)
-        - len(digest_marker)
-        - len(suffix_separator)
-    )
-    if remaining < 2:
-        raise ValueError(f"Schema table name app is too long: {app!r}.")
-
-    suffix_budget = min(len(suffix), max(1, remaining // 2))
-    concept_budget = remaining - suffix_budget
-
-    if concept_budget > len(concept):
-        suffix_budget = min(len(suffix), suffix_budget + concept_budget - len(concept))
-        concept_budget = len(concept)
-    if suffix_budget > len(suffix):
-        concept_budget = min(len(concept), concept_budget + suffix_budget - len(suffix))
-        suffix_budget = len(suffix)
-
-    concept_part = concept[:concept_budget].rstrip("_") or concept[:1]
-    suffix_part = suffix[-suffix_budget:].strip("_") or suffix[-1]
-    return f"{app_prefix}{concept_part}{digest_marker}{suffix_separator}{suffix_part}"
-
-
 def _required_columns(
     columns: Sequence[str],
     *,
@@ -212,9 +115,18 @@ def _normalize_identifier_payload(value: str, *, field_name: str) -> str:
     )
 
 
+def table_name_with_namespace(table: Any) -> str:
+    """``ledger__account`` for the table ``ledger.account``: what its indexes' names contain.
+
+    An index's name is unique in a schema on PostgreSQL and in the whole file on SQLite, and
+    it tells a reader which table it is of on both (ADR 0042).
+    """
+    return sqlite_table_name(getattr(table, "schema", None), str(table.name))
+
+
 def _sqlalchemy_index_name(index: Any, table: Any) -> str:
     return schema_index_name(
-        str(table.name),
+        table_name_with_namespace(table),
         _sqlalchemy_expression_names(index),
         unique=bool(getattr(index, "unique", False)),
     )
@@ -223,7 +135,7 @@ def _sqlalchemy_index_name(index: Any, table: Any) -> str:
 def _sqlalchemy_fk_name(constraint: Any, table: Any) -> str:
     target_table, target_columns = _foreign_key_target(constraint)
     return schema_foreign_key_name(
-        str(table.name),
+        table_name_with_namespace(table),
         _sqlalchemy_constraint_column_names(constraint),
         target_table,
         target_columns,
@@ -231,18 +143,19 @@ def _sqlalchemy_fk_name(constraint: Any, table: Any) -> str:
 
 
 def _sqlalchemy_pk_name(constraint: Any, table: Any) -> str:
-    return schema_primary_key_name(str(table.name))
+    return schema_primary_key_name(table_name_with_namespace(table))
 
 
 def _sqlalchemy_uq_name(constraint: Any, table: Any) -> str:
     return schema_unique_constraint_name(
-        str(table.name),
+        table_name_with_namespace(table),
         _sqlalchemy_constraint_column_names(constraint),
     )
 
 
 def _sqlalchemy_ck_name(constraint: Any, table: Any) -> str:
-    return schema_check_constraint_name(str(table.name), getattr(constraint, "name", None))
+    return schema_check_constraint_name(
+        table_name_with_namespace(table), getattr(constraint, "name", None))
 
 
 def _sqlalchemy_constraint_column_names(constraint: Any) -> list[str]:
@@ -274,13 +187,13 @@ def _foreign_key_target(constraint: Any) -> tuple[str, list[str]]:
 
         if target_column is not None:
             target_columns.append(str(target_column.name))
-            target_table = str(target_column.table.name)
+            target_table = table_name_with_namespace(target_column.table)
             continue
 
         target_fullname = str(element.target_fullname)
         target_parts = target_fullname.split(".")
         if len(target_parts) >= 2:
-            target_table = target_parts[-2]
+            target_table = sqlite_table_name(".".join(target_parts[:-2]) or None, target_parts[-2])
             target_columns.append(target_parts[-1])
 
     if target_table in (None, ""):
@@ -290,15 +203,12 @@ def _foreign_key_target(constraint: Any) -> tuple[str, list[str]]:
 
 
 __all__ = [
-    "SchemaTableNameParts",
     "bounded_identifier",
     "normalize_identifier_part",
-    "parse_schema_table_name",
     "schema_check_constraint_name",
     "schema_foreign_key_name",
     "schema_index_name",
     "schema_primary_key_name",
-    "schema_table_name",
     "schema_unique_constraint_name",
     "sqlalchemy_naming_convention",
 ]

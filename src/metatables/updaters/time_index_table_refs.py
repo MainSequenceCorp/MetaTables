@@ -10,6 +10,7 @@ import structlog.contextvars as cvars
 from mainsequence.client.utils import DoesNotExist
 from mainsequence.logconf import logger
 
+from metatables.contracts.namespaces import relation_filters
 from metatables.models.dtype_codec import TIMESTAMP_TZ, token_to_pandas_series
 from metatables.models.meta_table import MetaTable
 from metatables.models.time_index import TimeIndexMetaTable
@@ -252,9 +253,8 @@ class TimeIndexTableRef(TimeIndexTableAccessMixin):
                 "TimeIndexTableRef.from_physical_identity requires schema and table_name."
             )
         filters: dict[str, Any] = {
-            "physical_schema": str(schema),
-            "physical_table_name": str(table_name),
-            "limit": 2,
+            **relation_filters([(str(schema), str(table_name))]),
+            "limit": 10,
         }
         if data_source_uid not in (None, ""):
             filters["data_source__uid"] = str(data_source_uid)
@@ -262,8 +262,7 @@ class TimeIndexTableRef(TimeIndexTableAccessMixin):
         exact_matches = [
             match
             for match in matches
-            if str(getattr(match, "physical_schema", "")) == str(schema)
-            and str(getattr(match, "physical_table_name", "")) == str(table_name)
+            if match.relation == (str(schema), str(table_name))
             and (
                 data_source_uid in (None, "")
                 or _data_source_uid(

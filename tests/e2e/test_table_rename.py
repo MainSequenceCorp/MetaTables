@@ -16,7 +16,18 @@ from tests.e2e.test_application_owned_migrations import author, forget, scaffold
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 
 PACKAGE = "renamed_tables"
-OLD, NEW = f"{PACKAGE}_item", f"{PACKAGE}_renamed"
+OLD, NEW = "item", "renamed"
+
+
+def stored(name):
+    """What SQLite calls the namespace's table ``name`` (ADR 0042)."""
+    return f"{PACKAGE}__{name}"
+
+
+def moved(old, new):
+    return {"from": stored(old), "to": stored(new)}
+
+
 pytestmark = pytest.mark.parametrize("api_runtime", ["sqlite"], indirect=True)
 
 
@@ -47,11 +58,11 @@ class Item(PlatformManagedMetaTable, Base):
 """ + (f"""
 
 class Child(PlatformManagedMetaTable, Base):
-    __tablename__ = '{PACKAGE}_child'
+    __tablename__ = 'child'
     __metatable_identifier__ = '{PACKAGE}.child'
     __metatable_namespace__ = '{PACKAGE}'
     id = Column(Integer, primary_key=True)
-    item_id = Column(Integer, ForeignKey('{item_table}.id'))
+    item_id = Column(Integer, ForeignKey('{PACKAGE}.{item_table}.id'))
 """ if child else "") + extra)
     (root / "src" / PACKAGE / "migrations" / "registry.py").write_text(
         f"from {PACKAGE}.models import {', '.join(models)}\n"
@@ -96,7 +107,7 @@ def test_autogenerate_refuses_a_renamed_model_that_keeps_its_identifier(api_runt
         "--message", "rename", "--autogenerate"])
     assert result.exit_code != 0
     assert f"Identifier {PACKAGE}.item is already in use" in f"{result.output}{result.exception}"
-    assert not MetaTable.filter(physical_table_name=NEW)
+    assert not MetaTable.filter(physical_table_name=stored(NEW))
 
 
 def test_a_reservation_made_while_authoring_gives_way_to_the_rename(api_runtime, provider):
@@ -104,16 +115,16 @@ def test_a_reservation_made_while_authoring_gives_way_to_the_rename(api_runtime,
     write_models(provider, NEW, identifier="renamed")
     migration = load()
     author(migration, message="rename")  # autogenerate against the runtime reserves NEW
-    [reserved] = MetaTable.filter(physical_table_name=NEW)
+    [reserved] = MetaTable.filter(physical_table_name=stored(NEW))
     assert reserved.provisioning_status == "reserved" and reserved.uid != uid
     directory = Path(importlib.import_module(f"{PACKAGE}.migrations").__file__).parent
     revision = next(directory.rglob("0002_*.py"))
     script = revision.read_text()  # autogenerate wrote a drop and a create: write the rename
     revision.write_text(script[:script.index("def upgrade")] + (
-        f"def upgrade():\n    op.rename_table('{OLD}', '{NEW}')\n\n\n"
-        f"def downgrade():\n    op.rename_table('{NEW}', '{OLD}')\n"))
+        f"def upgrade():\n    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')\n\n\n"
+        f"def downgrade():\n    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')\n"))
     result = upgrade_application(load())
-    assert result["ok"] and result["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
+    assert result["ok"] and result["renamed_tables"] == {uid: moved(OLD, NEW)}
     assert one_item(NEW).uid == uid
     assert not MetaTable.filter(uid=reserved.uid)
 
@@ -125,7 +136,7 @@ def autogenerate(message="next"):
 
 
 def table_named(name):
-    found = MetaTable.filter(physical_table_name=name)
+    found = MetaTable.filter(physical_table_name=stored(name))
     return found[0] if found else None
 
 
@@ -144,7 +155,7 @@ def without_identifier(tmp_path, monkeypatch):
 
 def test_a_table_without_an_identifier_gets_its_table_name(api_runtime, without_identifier):
     table = table_named(OLD)
-    assert table.identifier == OLD and table.provisioning_status == "active"
+    assert table.identifier == stored(OLD) and table.provisioning_status == "active"
     assert upgrade_application(load())["ok"]
     assert table_named(OLD).uid == table.uid
 
@@ -162,21 +173,21 @@ def test_authoring_refuses_an_unwritten_rename_without_an_identifier(api_runtime
     result = autogenerate()
     assert result.exit_code != 0
     message = str(result.exception)
-    assert f"op.rename_table('{OLD}', '{NEW}')" in message and "looks renamed" in message
+    assert f"op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')" in message and "looks renamed" in message
     assert table_named(NEW) is None
 
 
-@pytest.mark.parametrize("drop", ["", f"\n    op.drop_table('{OLD}')"], ids=["create", "drop"])
+@pytest.mark.parametrize("drop", ["", f"\n    op.drop_table('{OLD}', schema='{PACKAGE}')"], ids=["create", "drop"])
 def test_an_unwritten_rename_in_a_release_fails_before_any_ddl(api_runtime, without_identifier, drop):
     uid = table_named(OLD).uid
     # Autogenerate writes only the new table; dropping the old one as well loses its rows.
     migration = revise(
         without_identifier,
         f"    op.create_table('{NEW}', sa.Column('id', sa.Integer(), primary_key=True), "
-        f"sa.Column('name', sa.String(32)))" + drop,
+        f"sa.Column('name', sa.String(32)), schema='{PACKAGE}')" + drop,
         "    pass",
         models=lambda: write_models(without_identifier, NEW, identifier=None, child=False))
-    with pytest.raises(ValueError, match=f"{OLD} looks renamed.*Nothing was migrated"):
+    with pytest.raises(ValueError, match=f"{PACKAGE}.{OLD} looks renamed.*Nothing was migrated"):
         upgrade_application(migration)
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]
     assert has_table(api_runtime, OLD) and not has_table(api_runtime, NEW)
@@ -186,24 +197,24 @@ def test_an_unwritten_rename_in_a_release_fails_before_any_ddl(api_runtime, with
 def test_a_written_rename_without_an_identifier_keeps_the_metatable(api_runtime, without_identifier):
     uid = table_named(OLD).uid
     migration = revise(
-        without_identifier, f"    op.rename_table('{OLD}', '{NEW}')",
-        f"    op.rename_table('{NEW}', '{OLD}')",
+        without_identifier, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+        f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')",
         models=lambda: write_models(without_identifier, NEW, identifier=None, child=False))
-    assert upgrade_application(migration)["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
+    assert upgrade_application(migration)["renamed_tables"] == {uid: moved(OLD, NEW)}
     renamed = table_named(NEW)
-    assert renamed.uid == uid and renamed.identifier == OLD  # an identifier never changes
+    assert renamed.uid == uid and renamed.identifier == stored(OLD)  # an identifier never changes
     down = run_migration(migration, operation="downgrade", revision="0001")
-    assert down["renamed_tables"] == {uid: {"from": NEW, "to": OLD}}
+    assert down["renamed_tables"] == {uid: moved(NEW, OLD)}
     assert upgrade_application(migration)["ok"] and table_named(NEW).uid == uid
 
 
 def test_a_drop_and_a_create_in_two_revisions_are_deliberate(api_runtime, without_identifier):
     uid = table_named(OLD).uid
-    revise(without_identifier, f"    op.drop_table('{OLD}')", "    pass")
+    revise(without_identifier, f"    op.drop_table('{OLD}', schema='{PACKAGE}')", "    pass")
     migration = revise(
         without_identifier,
         f"    op.create_table('{NEW}', sa.Column('id', sa.Integer(), primary_key=True), "
-        "sa.Column('name', sa.String(32)))", "    pass", number="0003",
+        f"sa.Column('name', sa.String(32)), schema='{PACKAGE}')", "    pass", number="0003",
         models=lambda: write_models(without_identifier, NEW, identifier=None, child=False))
     assert upgrade_application(migration)["ok"]
     assert table_named(OLD) is None and table_named(NEW).uid != uid
@@ -231,8 +242,8 @@ def test_a_new_table_with_other_columns_is_no_rename(api_runtime, without_identi
 
 def one_item(name):
     [item] = MetaTable.filter(identifier=f"{PACKAGE}.item")
-    assert item.physical_table_name == name
-    assert not MetaTable.filter(physical_table_name=OLD if name == NEW else NEW)
+    assert item.physical_table_name == stored(name)
+    assert not MetaTable.filter(physical_table_name=stored(OLD if name == NEW else NEW))
     return item
 
 
@@ -241,27 +252,27 @@ def has_table(api_runtime, name):
         UUID(get_runtime_context().data_source["uid"]))
     engine = create_engine(f"sqlite:///{source.connection.path}")
     try:
-        return inspect(engine).has_table(name)
+        return inspect(engine).has_table(stored(name))
     finally:
         engine.dispose()
 
 
 @pytest.mark.parametrize("upgrade", [
-    f"    op.rename_table('{OLD}', '{NEW}')",
-    f"    op.execute('ALTER TABLE {OLD} RENAME TO {NEW}')",
+    f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+    f"    op.execute('ALTER TABLE {stored(OLD)} RENAME TO {stored(NEW)}')",
 ], ids=["rename_table", "sql"])
 def test_a_renamed_table_keeps_its_metatable(api_runtime, provider, upgrade):
     before = one_item(OLD)
     child = MetaTable.get(identifier=f"{PACKAGE}.child")
-    migration = revise(provider, upgrade, f"    op.rename_table('{NEW}', '{OLD}')")
+    migration = revise(provider, upgrade, f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')")
 
     result = upgrade_application(migration)
     assert result["ok"] and result["revision"] == "0002"
-    assert result["renamed_tables"] == {before.uid: {"from": OLD, "to": NEW}}
+    assert result["renamed_tables"] == {before.uid: moved(OLD, NEW)}
     after = one_item(NEW)
     assert after.uid == before.uid
-    assert after.table_contract["physical"]["table_name"] == NEW
-    assert {namespace.name for namespace in after.namespaces} == {PACKAGE}
+    assert after.table_contract["physical"]["table_name"] == stored(NEW)
+    assert after.namespace == PACKAGE
     assert after.description == "Items."
     # The table that references it still resolves it by uid.
     [foreign_key] = MetaTable.get_by_uid(child.uid).table_contract["foreign_keys"]
@@ -275,14 +286,14 @@ def test_a_renamed_table_keeps_its_metatable(api_runtime, provider, upgrade):
 
 def test_a_downgrade_gives_the_metatable_its_old_name_back(api_runtime, provider):
     uid = one_item(OLD).uid
-    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}')",
-                       f"    op.rename_table('{NEW}', '{OLD}')")
+    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+                       f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')")
     upgrade_application(migration)
     down = run_migration(migration, operation="downgrade", revision="0001")
     assert down["ok"] and down["deleted_count"] == 0
-    assert down["renamed_tables"] == {uid: {"from": NEW, "to": OLD}}
+    assert down["renamed_tables"] == {uid: moved(NEW, OLD)}
     assert one_item(OLD).uid == uid
-    assert upgrade_application(migration)["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
+    assert upgrade_application(migration)["renamed_tables"] == {uid: moved(OLD, NEW)}
     assert one_item(NEW).uid == uid
 
 
@@ -290,24 +301,24 @@ def test_a_rename_the_revisions_do_not_show_fails_before_any_ddl(api_runtime, pr
     uid = one_item(OLD).uid
     migration = revise(
         provider,
-        f"    op.get_bind().exec_driver_sql('ALTER TABLE {OLD} RENAME TO {NEW}')",
+        f"    op.get_bind().exec_driver_sql('ALTER TABLE {stored(OLD)} RENAME TO {stored(NEW)}')",
         "    pass",
     )
-    with pytest.raises(ValueError, match=f"renames {OLD} to {NEW}") as raised:
+    with pytest.raises(ValueError, match=f"renames {PACKAGE}.{OLD} to {PACKAGE}.{NEW}") as raised:
         upgrade_application(migration)
     assert "op.rename_table" in str(raised.value)
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]
     assert has_table(api_runtime, OLD) and not has_table(api_runtime, NEW)
     assert one_item(OLD).uid == uid
-    assert not MetaTable.filter(physical_table_name=NEW)
+    assert not MetaTable.filter(physical_table_name=stored(NEW))
 
 
 def test_a_rename_the_models_do_not_follow_fails_before_any_ddl(api_runtime, provider):
     uid = one_item(OLD).uid
-    revise(provider, f"    op.rename_table('{OLD}', '{NEW}')", "    pass")
+    revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')", "    pass")
     write_models(provider, OLD)
     migration = load()
-    with pytest.raises(ValueError, match=f"renames {OLD} to {NEW}.*still declares"):
+    with pytest.raises(ValueError, match=f"renames {PACKAGE}.{OLD} to {PACKAGE}.{NEW}.*still declares"):
         upgrade_application(migration)
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]
     assert one_item(OLD).uid == uid
@@ -350,65 +361,65 @@ def test_what_hangs_off_the_uid_stays_and_the_sql_policy_follows(api_runtime, pr
             table_uid=UUID(uid), principal_kind="user", principal_uid=uuid4(), role="data_viewer")
         session.commit()
     before = attached(api_runtime, uid)
-    assert {"meta_table_namespace", "meta_table_grant", "meta_table_label"} <= set(before)
-    assert upgrade_application(revise(provider, f"    op.rename_table('{OLD}', '{NEW}')",
-                                      f"    op.rename_table('{NEW}', '{OLD}')"))["ok"]
+    assert {"meta_table_grant", "meta_table_label"} <= set(before)
+    assert upgrade_application(revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+                                      f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')"))["ok"]
     assert attached(api_runtime, uid) == before
     assert one_item(NEW).labels == ["inventory"]
     with catalog(api_runtime) as session:
-        assert session.get(SQLTablePolicy, UUID(uid)).table_name == NEW
+        assert session.get(SQLTablePolicy, UUID(uid)).table_name == stored(NEW)
 
 
 def test_a_rename_with_a_new_column_in_the_same_revision(api_runtime, provider):
     uid = one_item(OLD).uid
     migration = revise(
         provider,
-        f"    op.rename_table('{OLD}', '{NEW}')\n"
-        f"    op.add_column('{NEW}', sa.Column('weight', sa.Float(), nullable=True))",
-        f"    op.drop_column('{NEW}', 'weight')\n    op.rename_table('{NEW}', '{OLD}')",
+        f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')\n"
+        f"    op.add_column('{NEW}', sa.Column('weight', sa.Float(), nullable=True), schema='{PACKAGE}')",
+        f"    op.drop_column('{NEW}', 'weight', schema='{PACKAGE}')\n    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')",
         models=lambda: write_models(provider, NEW, item_columns="    weight = Column(Float)"),
     )
-    assert upgrade_application(migration)["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
+    assert upgrade_application(migration)["renamed_tables"] == {uid: moved(OLD, NEW)}
     item = one_item(NEW)
     assert item.uid == uid
     assert [column["name"] for column in item.table_contract["columns"]] == ["id", "name", "weight"]
 
 
-MIDDLE = f"{PACKAGE}_middle"
+MIDDLE = "middle"
 
 
 def test_a_rename_chain_in_one_revision(api_runtime, provider):
     uid = one_item(OLD).uid
     migration = revise(
         provider,
-        f"    op.rename_table('{OLD}', '{MIDDLE}')\n    op.rename_table('{MIDDLE}', '{NEW}')",
-        f"    op.rename_table('{NEW}', '{OLD}')",
+        f"    op.rename_table('{OLD}', '{MIDDLE}', schema='{PACKAGE}')\n    op.rename_table('{MIDDLE}', '{NEW}', schema='{PACKAGE}')",
+        f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')",
     )
-    assert upgrade_application(migration)["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
-    assert one_item(NEW).uid == uid and not MetaTable.filter(physical_table_name=MIDDLE)
+    assert upgrade_application(migration)["renamed_tables"] == {uid: moved(OLD, NEW)}
+    assert one_item(NEW).uid == uid and not MetaTable.filter(physical_table_name=stored(MIDDLE))
 
 
 def test_a_rename_chain_across_revisions_the_catalog_has_not_seen(api_runtime, provider):
     uid = one_item(OLD).uid
-    revise(provider, f"    op.rename_table('{OLD}', '{MIDDLE}')",
-           f"    op.rename_table('{MIDDLE}', '{OLD}')",
+    revise(provider, f"    op.rename_table('{OLD}', '{MIDDLE}', schema='{PACKAGE}')",
+           f"    op.rename_table('{MIDDLE}', '{OLD}', schema='{PACKAGE}')",
            models=lambda: write_models(provider, MIDDLE))
-    migration = revise(provider, f"    op.rename_table('{MIDDLE}', '{NEW}')",
-                       f"    op.rename_table('{NEW}', '{MIDDLE}')", number="0003")
+    migration = revise(provider, f"    op.rename_table('{MIDDLE}', '{NEW}', schema='{PACKAGE}')",
+                       f"    op.rename_table('{NEW}', '{MIDDLE}', schema='{PACKAGE}')", number="0003")
     result = upgrade_application(migration)
     assert result["ok"] and result["revision"] == "0003"
-    assert result["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
-    assert one_item(NEW).uid == uid and not MetaTable.filter(physical_table_name=MIDDLE)
+    assert result["renamed_tables"] == {uid: moved(OLD, NEW)}
+    assert one_item(NEW).uid == uid and not MetaTable.filter(physical_table_name=stored(MIDDLE))
 
 
 def test_a_drop_and_an_unrelated_create_are_not_a_rename(api_runtime, provider):
     item, child = one_item(OLD).uid, MetaTable.get(identifier=f"{PACKAGE}.child").uid
-    other = f"{PACKAGE}_other"
+    other = "other"
     migration = revise(
         provider,
-        f"    op.drop_table('{PACKAGE}_child')\n"
-        f"    op.create_table('{other}', sa.Column('id', sa.Integer(), primary_key=True))",
-        f"    op.drop_table('{other}')",
+        f"    op.drop_table('child', schema='{PACKAGE}')\n"
+        f"    op.create_table('{other}', sa.Column('id', sa.Integer(), primary_key=True), schema='{PACKAGE}')",
+        f"    op.drop_table('{other}', schema='{PACKAGE}')",
         models=lambda: write_models(provider, OLD, child=False, extra=f"""
 
 class Other(PlatformManagedMetaTable, Base):
@@ -421,7 +432,7 @@ class Other(PlatformManagedMetaTable, Base):
     assert result["ok"] and result["renamed_tables"] == {} and result["deleted_count"] == 1
     assert one_item(OLD).uid == item
     assert not MetaTable.filter(uid=child)
-    [created] = MetaTable.filter(physical_table_name=other)
+    [created] = MetaTable.filter(physical_table_name=stored(other))
     assert created.uid not in (item, child)
 
 
@@ -429,9 +440,9 @@ def test_a_rename_no_model_follows_fails_before_any_ddl(api_runtime, provider):
     """The models drop the table's model instead of renaming it: without the check the
     MetaTable is deleted as removed while its rows live on under the new name."""
     uid = one_item(OLD).uid
-    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}')", "    pass",
-                       models=lambda: write_models(provider, f"{PACKAGE}_typo", identifier="typo"))
-    with pytest.raises(ValueError, match=f"renames {OLD} to {NEW}.*declares no model"):
+    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')", "    pass",
+                       models=lambda: write_models(provider, "typo", identifier="typo"))
+    with pytest.raises(ValueError, match=f"renames {PACKAGE}.{OLD} to {PACKAGE}.{NEW}.*declares no model"):
         upgrade_application(migration)
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]
     assert has_table(api_runtime, OLD) and one_item(OLD).uid == uid
@@ -443,16 +454,16 @@ def test_a_rename_to_a_name_an_external_metatable_holds_fails_before_any_ddl(api
     uid = one_item(OLD).uid
     with catalog(api_runtime) as session:
         external = CatalogRepository(session).register_table(TableRegistration(
-            data_source_uid=UUID(get_runtime_context().data_source["uid"]), physical_table_name=NEW,
+            data_source_uid=UUID(get_runtime_context().data_source["uid"]), physical_table_name=stored(NEW),
             physical_schema="public", management_mode="external_registered",
             schema_management_mode="external_registered", provisioning_status="active",
-            table_contract={"physical": {"schema": "public", "table_name": NEW},
+            table_contract={"physical": {"schema": "public", "table_name": stored(NEW)},
                             "columns": [{"name": "id", "data_type": "int64"}]},
         )).uid
         session.commit()
-    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}')",
-                       f"    op.rename_table('{NEW}', '{OLD}')")
-    with pytest.raises(ValueError, match=f"renames {OLD} to {NEW}, which MetaTable {external}"):
+    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+                       f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')")
+    with pytest.raises(ValueError, match=f"renames {PACKAGE}.{OLD} to {PACKAGE}.{NEW}, which MetaTable {external}"):
         upgrade_application(migration)
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]
     assert has_table(api_runtime, OLD) and one_item_named(OLD).uid == uid
@@ -460,7 +471,7 @@ def test_a_rename_to_a_name_an_external_metatable_holds_fails_before_any_ddl(api
 
 def one_item_named(name):
     [item] = MetaTable.filter(identifier=f"{PACKAGE}.item")
-    assert item.physical_table_name == name
+    assert item.physical_table_name == stored(name)
     return item
 
 
@@ -480,18 +491,18 @@ Base = declarative_base(metadata=MetaData())
 class Rival(PlatformManagedMetaTable, Base):
     __tablename__ = '{NEW}'
     __metatable_identifier__ = '{other}.rival'
-    __metatable_namespace__ = '{other}'
+    __metatable_namespace__ = '{PACKAGE}'
     id = Column(Integer, primary_key=True)
 """)
     (tmp_path / "src" / other / "migrations" / "registry.py").write_text(
         f"from {other}.models import Rival\ndef metatable_provider_models():\n    return [Rival]\n")
     forget([other])
     author(importlib.import_module(f"{other}.migrations").migration)
-    [rival] = MetaTable.filter(physical_table_name=NEW)
+    [rival] = MetaTable.filter(physical_table_name=stored(NEW))
     assert rival.provisioning_status == "reserved"
     uid = one_item_named(OLD).uid
-    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}')",
-                       f"    op.rename_table('{NEW}', '{OLD}')")
+    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+                       f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')")
     try:
         with pytest.raises(ValueError, match=f"which MetaTable {rival.uid} already names"):
             upgrade_application(migration)
@@ -510,7 +521,7 @@ def test_a_schema_move_with_a_rename_fails_before_any_ddl(api_runtime, provider)
         f"    op.rename_table('{OLD}', '{NEW}', schema='archive')",
         "    pass",
     )
-    with pytest.raises(ValueError, match=f"Cannot tell whether .* renames {OLD}.*another schema"):
+    with pytest.raises(ValueError, match=f"Cannot tell whether .* renames {PACKAGE}.{OLD}.*another schema"):
         upgrade_application(migration)
     assert run_migration(migration, operation="current")["revisions"] == ["0001"]
     assert has_table(api_runtime, OLD) and one_item(OLD).uid == uid
@@ -518,8 +529,8 @@ def test_a_schema_move_with_a_rename_fails_before_any_ddl(api_runtime, provider)
 
 def test_a_retry_after_a_failed_finalization_finishes_the_rename(api_runtime, provider, monkeypatch):
     uid = one_item(OLD).uid
-    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}')",
-                       f"    op.rename_table('{NEW}', '{OLD}')")
+    migration = revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+                       f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')")
     with monkeypatch.context() as patched:
         patched.setattr(type(migration), "finalize_metatable_catalog",
                         lambda *args, **kwargs: (_ for _ in ()).throw(ConnectionError("down")))
@@ -529,24 +540,24 @@ def test_a_retry_after_a_failed_finalization_finishes_the_rename(api_runtime, pr
     assert one_item_named(OLD).uid == uid
     result = upgrade_application(load())
     assert result["ok"] and not result["migrated"]
-    assert result["renamed_tables"] == {uid: {"from": OLD, "to": NEW}}
+    assert result["renamed_tables"] == {uid: moved(OLD, NEW)}
     assert one_item(NEW).uid == uid
 
 
 def test_patch_still_owns_the_physical_name(api_runtime, provider):
     """A managed table's contract never names its table; the rename alone moves it."""
     uid = one_item(OLD).uid
-    upgrade_application(revise(provider, f"    op.rename_table('{OLD}', '{NEW}')",
-                               f"    op.rename_table('{NEW}', '{OLD}')"))
+    upgrade_application(revise(provider, f"    op.rename_table('{OLD}', '{NEW}', schema='{PACKAGE}')",
+                               f"    op.rename_table('{NEW}', '{OLD}', schema='{PACKAGE}')"))
     item = MetaTable.get_by_uid(uid)
     contract = {**item.table_contract}
-    for name in (OLD, NEW):
+    for name in (stored(OLD), stored(NEW)):
         with pytest.raises(Exception, match="backend-owned"):
             item.patch(table_contract={**contract, "physical": {"table_name": name}})
-    assert MetaTable.get_by_uid(uid).physical_table_name == NEW
+    assert MetaTable.get_by_uid(uid).physical_table_name == stored(NEW)
 
 
-SERIES = f"{PACKAGE}_series"
+SERIES = "series"
 SERIES_MODEL = '''
 
 class Series(PlatformTimeIndexMetaTable, Base):
@@ -578,17 +589,17 @@ def test_a_renamed_time_index_table_keeps_its_updates_and_runs(api_runtime, tmp_
         session.add(run)
         session.commit()
         node_uid, run_uid = node.uid, run.uid
-    renamed = f"{PACKAGE}_prices"
+    renamed = "prices"
     migration = revise(
-        tmp_path, f"    op.rename_table('{SERIES}', '{renamed}')",
-        f"    op.rename_table('{renamed}', '{SERIES}')",
+        tmp_path, f"    op.rename_table('{SERIES}', '{renamed}', schema='{PACKAGE}')",
+        f"    op.rename_table('{renamed}', '{SERIES}', schema='{PACKAGE}')",
         models=lambda: write_models(tmp_path, OLD, extra=SERIES_MODEL.format(
             name=renamed, package=PACKAGE)))
     try:
         result = upgrade_application(migration)
-        assert result["ok"] and result["renamed_tables"] == {series.uid: {"from": SERIES, "to": renamed}}
+        assert result["ok"] and result["renamed_tables"] == {series.uid: moved(SERIES, renamed)}
         [after] = MetaTable.filter(identifier=f"{PACKAGE}.series")
-        assert after.uid == series.uid and after.physical_table_name == renamed
+        assert after.uid == series.uid and after.physical_table_name == stored(renamed)
         with catalog(api_runtime) as session:
             assert session.get(TimeIndexTable, UUID(series.uid)).index_names == ["time_index", "symbol"]
             assert session.get(UpdateNode, node_uid).output_table_uid == UUID(series.uid)

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,10 +21,12 @@ from sqlalchemy.orm import Session
 from metatables.api.app.auth.boundary import trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_introspection import data_source_provider
+from metatables.api.app.tracing import current_trace_id
 from metatables.api.backend.backends.operations import (
     PhysicalConnectionUnavailable,
     TimeIndexConstraintError,
     TimeIndexWriteError,
+    TimeIndexWriteFailed,
     TimeIndexWriteOutcomeUnknown,
     TimeIndexWriteSnapshot,
     write_time_index_chunk,
@@ -40,6 +42,7 @@ from metatables.api.backend.persistence.models import (
     TimeIndexTable,
     UpdateNode,
 )
+from metatables.api.request_timing import log_fields
 
 router = APIRouter(prefix="/time-index-table-updates", tags=["TimeIndexTableUpdates"])
 
@@ -123,6 +126,7 @@ def _decode_chunk(encoded: str) -> list[dict]:
 def insert_data_into_table(
     update_uid: UUID,
     payload: ChunkUpload,
+    request: Request,
     actor: TrustedActorFacts = Depends(trusted_actor_facts),
     session: Session = Depends(catalog_session),
     sources: DataSourceProvider = Depends(data_source_provider),
@@ -209,12 +213,22 @@ def insert_data_into_table(
         finish(session, payload.chunk_key, "failed")
         session.commit()
         raise HTTPException(status_code=409, detail=exc.detail()) from exc
+    except TimeIndexWriteFailed as exc:
+        session.rollback()
+        finish(session, payload.chunk_key, "failed")
+        session.commit()
+        log_fields(request.scope).update(
+            write_failed_step=exc.step, write_failed_cause=exc.cause,
+            write_failed_database_code=exc.database_code,
+        )
+        raise HTTPException(
+            status_code=409, detail={**exc.detail(), "trace_id": current_trace_id()},
+        ) from exc
     except TimeIndexWriteError as exc:
         session.rollback()
         finish(session, payload.chunk_key, "failed")
         session.commit()
-        status = 409 if exc.code == "physical_time_index_write_failed" else 422
-        raise HTTPException(status_code=status, detail=exc.code) from exc
+        raise HTTPException(status_code=422, detail=exc.code) from exc
     index_stats = snapshot.multi_index_stats
     if payload.update_statistics is not None:
         from metatables.api.app.routes.update_statistics import _decode_statistics

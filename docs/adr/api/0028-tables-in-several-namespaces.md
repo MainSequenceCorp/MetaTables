@@ -1,6 +1,8 @@
 # ADR 0028: A table can be in several namespaces
 
-Status: Accepted.
+Status: Superseded by [ADR 0042](0042-a-namespace-is-a-database-schema.md) (2027-01-01): a namespace is a schema of the database, and a table is
+in exactly one. System migration `0024_namespace_schemas` removes the membership table. The rest
+of this record describes the earlier behavior.
 
 Implementation status: implemented on development, in the API, the Python client, the
 migration handler and the Analyst's tools. System migration `0016_table_namespaces`

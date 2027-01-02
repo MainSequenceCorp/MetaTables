@@ -1,5 +1,9 @@
 # ADR 0025: Application-encrypted columns
 
+> Amendment (2027-01-01): a value is bound to its namespace, table and column, as in
+> `ledger.account.token`, on every engine
+> ([ADR 0042](../api/0042-a-namespace-is-a-database-schema.md)).
+
 Status: Accepted.
 
 Implementation status: implemented on development. `metatables.EncryptedString`,

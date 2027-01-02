@@ -10,6 +10,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
+from metatables.api.backend.backends.contracts import CatalogConfigurationError
 from metatables.api.backend.persistence.database import (
     catalog_migration_connection,
     create_catalog_engine,
@@ -26,8 +27,14 @@ from metatables.api.backend.persistence.models import (
 )
 
 INITIAL_REVISION = "0001_initial"
-HEAD_REVISION = "0023_table_concepts"
+HEAD_REVISION = "0024_namespace_schemas"
 VERSION_TABLE = "metatables_catalog_version"
+# The namespace as it was before 0024: a name, and when it was made.
+OLD_NAMESPACE = sa.table("namespace", sa.column("uid", sa.Uuid()), sa.column("name", sa.String()),
+                         sa.column("created_at", sa.DateTime(timezone=True)))
+OLD_MEMBERSHIP = sa.table(
+    "meta_table_namespace", sa.column("meta_table_uid", sa.Uuid()), sa.column("namespace_uid", sa.Uuid()),
+    sa.column("source", sa.String()), sa.column("created_at", sa.DateTime(timezone=True)))
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -67,7 +74,7 @@ def catalog(empty_catalog):
 def test_catalog_history_has_one_initial_revision():
     script = ScriptDirectory.from_config(migration_config())
     revisions = list(script.walk_revisions())
-    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0022_drop_table_search", "0021_owning_branch", "0020_run_trace_ids", "0019_invocation_node_runner", "0018_update_invocations", "0017_branch_principals", "0016_table_namespaces", "0015_namespace_creator", "0014_access_roles", "0013_security_check", "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
+    assert [revision.revision for revision in revisions] == [HEAD_REVISION, "0023_table_concepts", "0022_drop_table_search", "0021_owning_branch", "0020_run_trace_ids", "0019_invocation_node_runner", "0018_update_invocations", "0017_branch_principals", "0016_table_namespaces", "0015_namespace_creator", "0014_access_roles", "0013_security_check", "0012_table_creator", "0011_table_search", "0010_cascade_targets", "0009_timescale_policies", "0008_upload_receipts", "0007_external_relation_names", "0006_local_credentials", "0005_database_access", "0004_historical_run_graphs", "0003_run_log_capture", "0002_security_model", INITIAL_REVISION]
     for current, previous in zip(revisions, revisions[1:]):
         assert current.down_revision == previous.revision
     assert revisions[-1].down_revision is None
@@ -161,7 +168,7 @@ def test_initial_schema_enforces_catalog_wide_uniqueness(catalog, key):
 
     def insertion():
         if key == "namespace":
-            return sa.insert(Namespace).values(name="shared")
+            return sa.insert(Namespace).values(data_source_uid=source, name="shared")
         if key in {"identifier", "physical"}:
             return sa.insert(MetaTable).values(
                 data_source_uid=source,
@@ -232,14 +239,15 @@ def test_initial_schema_allows_empty_identifiers_and_supported_engines(catalog):
 
 def test_initial_schema_enforces_foreign_keys_and_delete_actions(catalog):
     table, grant = Base.metadata.tables["meta_table"], Base.metadata.tables["meta_table_grant"]
-    membership = Base.metadata.tables["meta_table_namespace"]
     namespace_uid, table_uid = uuid4(), uuid4()
     with catalog.begin() as connection:
-        connection.execute(sa.insert(Namespace).values(uid=namespace_uid, name="linked"))
+        source_uid = uuid4()
+        connection.execute(sa.insert(Namespace).values(uid=namespace_uid, data_source_uid=source_uid, name="linked"))
         connection.execute(
             table.insert().values(
                 uid=table_uid,
-                data_source_uid=uuid4(),
+                namespace_uid=namespace_uid,
+                data_source_uid=source_uid,
                 physical_table_name="linked",
                 kind="relational",
                 management_mode="external_registered",
@@ -247,11 +255,6 @@ def test_initial_schema_enforces_foreign_keys_and_delete_actions(catalog):
                 provisioning_status="active",
             )
         )
-        connection.execute(membership.insert().values(
-            meta_table_uid=table_uid, namespace_uid=namespace_uid, source="declared"))
-        with pytest.raises(sa.exc.IntegrityError), connection.begin_nested():
-            connection.execute(membership.insert().values(
-                meta_table_uid=table_uid, namespace_uid=uuid4(), source="declared"))
         connection.execute(
             grant.insert().values(
                 meta_table_uid=table_uid, principal_kind="user", principal_uid=uuid4(), access_level="data_viewer"
@@ -263,10 +266,9 @@ def test_initial_schema_enforces_foreign_keys_and_delete_actions(catalog):
                     meta_table_uid=uuid4(), principal_kind="user", principal_uid=uuid4()
                 )
             )
-        # Deleting a namespace removes its memberships and keeps the table (ADR 0028).
-        connection.execute(sa.delete(Namespace).where(Namespace.uid == namespace_uid))
-        assert connection.scalar(sa.select(sa.func.count()).select_from(membership)) == 0
-        assert connection.scalar(sa.select(table.c.uid).where(table.c.uid == table_uid)) == table_uid
+        # A namespace is where its tables are, so it cannot go while it has any (ADR 0042).
+        with pytest.raises(sa.exc.IntegrityError), connection.begin_nested():
+            connection.execute(sa.delete(Namespace).where(Namespace.uid == namespace_uid))
         connection.execute(table.delete().where(table.c.uid == table_uid))
         assert connection.scalar(sa.select(sa.func.count()).select_from(grant)) == 0
 
@@ -286,11 +288,7 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
 
     from metatables.api.backend.domain.permission_rules import TrustedActorFacts
     from metatables.api.backend.persistence.grants import GrantRepository
-    from metatables.api.backend.persistence.models import (
-        GrantAudit,
-        MetaTableGrant,
-        MetaTableNamespace,
-    )
+    from metatables.api.backend.persistence.models import GrantAudit, MetaTableGrant
 
     engine = empty_catalog
     config = migration_config()
@@ -301,15 +299,13 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
     with Session(engine) as session:
         # A Core insert names only the columns of the revision under test.
         table_uid, namespace_uid = uuid4(), uuid4()
-        session.execute(sa.insert(Namespace).values(uid=namespace_uid, name='research'))
+        session.execute(OLD_NAMESPACE.insert().values(
+            uid=namespace_uid, name='research', created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)))
         session.execute(sa.insert(MetaTable).values(
-            uid=table_uid, data_source_uid=uuid4(),
+            uid=table_uid, data_source_uid=uuid4(), namespace_uid=namespace_uid,
             physical_table_name='legacy', kind='relational',
             management_mode='external_registered', schema_management_mode='external_registered',
             provisioning_status='active'))
-        # Until 0016 a table had one namespace, in a column of its own row.
-        linked = sa.table('meta_table', sa.column('uid', sa.Uuid()), sa.column('namespace_uid', sa.Uuid()))
-        session.execute(linked.update().where(linked.c.uid == table_uid).values(namespace_uid=namespace_uid))
         session.commit()
     def legacy(name, **extra):
         columns = [sa.column(k, sa.Uuid()) for k in ('uid', 'principal_uid', *extra)]
@@ -341,11 +337,6 @@ def test_populated_security_upgrade_preserves_direct_grants_and_retires_copies(e
         event = session.scalar(sa.select(GrantAudit))
         assert (event.principal_uid, event.previous_access, event.new_access, event.reason) == (copy_only, 'writer', None, 'retired_namespace_copy')
         assert 'application_team' not in sa.inspect(session.connection()).get_table_names()
-        # 0016 turns the table's one namespace into a declared membership and drops the column.
-        memberships = session.execute(sa.select(
-            MetaTableNamespace.meta_table_uid, MetaTableNamespace.namespace_uid, MetaTableNamespace.source)).all()
-        assert memberships == [(table_uid, namespace_uid, 'declared')]
-        assert 'namespace_uid' not in {c['name'] for c in sa.inspect(session.connection()).get_columns('meta_table')}
 
 
 def test_table_creator_upgrade_attributes_the_first_self_grant(empty_catalog):
@@ -387,6 +378,8 @@ def test_table_creator_upgrade_attributes_the_first_self_grant(empty_catalog):
 
 def test_namespace_creator_upgrade_leaves_existing_namespaces_to_their_owners(empty_catalog):
     """Existing namespaces have no creating workload; the downgrade drops the column."""
+    from datetime import datetime, timezone
+
     engine = empty_catalog
     config = migration_config()
     with catalog_migration_connection(engine) as connection:
@@ -394,7 +387,9 @@ def test_namespace_creator_upgrade_leaves_existing_namespaces_to_their_owners(em
         command.upgrade(config, "0014_access_roles")
     existing = uuid4()
     with engine.begin() as connection:
-        connection.execute(sa.insert(Namespace).values(uid=existing, name="research"))
+        connection.execute(runtime_source(uuid4()))
+        connection.execute(OLD_NAMESPACE.insert().values(
+            uid=existing, name="research", created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)))
     upgrade_catalog(engine)
     with engine.connect() as connection:
         assert connection.execute(sa.select(Namespace.created_by_workload_uid)).scalars().all() == [None]
@@ -402,6 +397,111 @@ def test_namespace_creator_upgrade_leaves_existing_namespaces_to_their_owners(em
         config.attributes["connection"] = connection
         command.downgrade(config, "0014_access_roles")
     assert "created_by_workload_uid" not in {c["name"] for c in sa.inspect(engine).get_columns("namespace")}
+
+
+def runtime_source(uid):
+    return sa.insert(DataSource).values(
+        uid=uid, created_by_user_uid=uuid4(), display_name="Runtime", class_type="postgresql", configuration={},
+        is_runtime=True, is_default=True)
+
+
+def old_table(uid, source, name):
+    """A table as 0023 had it: its namespaces were rows of their own."""
+    columns = {"uid": uid, "data_source_uid": source, "physical_table_name": name, "identifier": None,
+               "physical_schema": "public", "kind": "relational", "management_mode": "external_registered",
+               "schema_management_mode": "external_registered", "provisioning_status": "active"}
+    table = MetaTable.__table__
+    return sa.insert(sa.table("meta_table", *(sa.column(c.name, c.type) for c in table.columns
+                                              if c.name != "namespace_uid"))).values(
+        {c.name: c.default.arg(None) if c.default.is_callable else c.default.arg
+         for c in table.columns if c.default is not None and c.name not in columns} | columns)
+
+
+@pytest.fixture
+def before_schemas(empty_catalog):
+    """A catalog at 0023, with a function that fills it and one that upgrades it."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    config, source, now = migration_config(), uuid4(), datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def run(direction, revision):
+        with catalog_migration_connection(empty_catalog) as connection:
+            config.attributes["connection"] = connection
+            getattr(command, direction)(config, revision)
+
+    def fill(tables, *empty):
+        """``tables`` maps each table to its namespaces; ``empty`` are namespaces without any."""
+        uids = {name: uuid4() for name in {*empty, *(space for spaces in tables.values() for space in spaces)}}
+        with empty_catalog.begin() as connection:
+            connection.execute(runtime_source(source))
+            for name, uid in uids.items():
+                connection.execute(OLD_NAMESPACE.insert().values(uid=uid, name=name, created_at=now))
+            for name, spaces in tables.items():
+                connection.execute(old_table(table := uuid4(), source, name))
+                for space in spaces:
+                    connection.execute(OLD_MEMBERSHIP.insert().values(
+                        meta_table_uid=table, namespace_uid=uids[space], source="declared", created_at=now))
+
+    run("upgrade", "0023_table_concepts")
+    return SimpleNamespace(engine=empty_catalog, source=source, run=run, fill=fill)
+
+
+def test_each_table_keeps_its_namespace_which_takes_the_name_its_schema_would_have(before_schemas):
+    """ADR 0042. Nothing is moved: the tables stay in the schema they are in."""
+    old = before_schemas
+    old.fill({"ledger__account": ["ledger"], "erp__order": ["erp-base"], "loose": []}, "Empty.Space")
+    old.run("upgrade", "0024_namespace_schemas")
+    tables = (sa.select(MetaTable.physical_schema, MetaTable.physical_table_name, Namespace.name)
+              .outerjoin(Namespace, Namespace.uid == MetaTable.namespace_uid).order_by(MetaTable.physical_table_name))
+    with old.engine.connect() as connection:
+        assert connection.execute(tables).all() == [
+            ("public", "erp__order", "erp_base"), ("public", "ledger__account", "ledger"), ("public", "loose", None)]
+        assert set(connection.execute(sa.select(
+            Namespace.name, Namespace.data_source_uid, Namespace.container))) == {
+                (name, old.source, "none") for name in ("ledger", "erp_base", "empty_space")}
+        assert "meta_table_namespace" not in sa.inspect(connection).get_table_names()
+        # Adding the column did not rebuild the table, which would lose its partial indexes.
+        kept = {index["name"] for index in sa.inspect(connection).get_indexes("meta_table")}
+        assert {index.name for index in MetaTable.__table__.indexes} <= kept
+
+    old.run("downgrade", "0023_table_concepts")
+    with old.engine.connect() as connection:
+        assert connection.scalar(sa.select(sa.func.count()).select_from(OLD_MEMBERSHIP)) == 2
+        assert "namespace_uid" not in {c["name"] for c in sa.inspect(connection).get_columns("meta_table")}
+    old.run("upgrade", "0024_namespace_schemas")
+    with old.engine.connect() as connection:
+        assert len(connection.execute(tables).all()) == 3
+
+
+def test_a_table_in_two_namespaces_stops_the_upgrade_and_is_named(before_schemas):
+    before_schemas.fill({"bars": ["alpaca", "research"], "orders": ["alpaca"]})
+    with pytest.raises(CatalogConfigurationError, match=r"exactly one namespace.*bars \(alpaca, research\)"):
+        before_schemas.run("upgrade", "0024_namespace_schemas")
+    with before_schemas.engine.connect() as connection:
+        assert connection.scalar(sa.select(sa.func.count()).select_from(OLD_MEMBERSHIP)) == 3
+
+
+def test_a_refused_upgrade_leaves_the_catalog_to_the_previous_release(before_schemas):
+    """It is what removes the table from one of them: the journal must not name this build."""
+    from metatables.api.backend.operations.bootstrap_migrations import progress
+
+    old = before_schemas
+    old.fill({"bars": ["alpaca", "research"]})
+    with pytest.raises(CatalogConfigurationError, match=r"bars \(alpaca, research\)"):
+        upgrade_catalog(old.engine)
+    with old.engine.begin() as connection:
+        assert not sa.inspect(connection).has_table(progress.name)
+        connection.execute(sa.delete(OLD_MEMBERSHIP).where(
+            OLD_MEMBERSHIP.c.namespace_uid == sa.select(sa.column("uid")).select_from(sa.table("namespace")).where(
+                sa.column("name") == "research").scalar_subquery()))
+    upgrade_catalog(old.engine)
+
+
+def test_two_namespaces_that_would_be_one_schema_stop_the_upgrade(before_schemas):
+    before_schemas.fill({"a": ["erp-base"], "b": ["erp.base"]})
+    with pytest.raises(CatalogConfigurationError, match="would both be schema 'erp_base'"):
+        before_schemas.run("upgrade", "0024_namespace_schemas")
 
 
 def test_update_invocations_upgrade_converts_saved_graphs_and_downgrade_restores_them(empty_catalog):
@@ -487,3 +587,13 @@ def test_update_invocations_upgrade_converts_saved_graphs_and_downgrade_restores
         assert dict(connection.execute(sa.select(old_run.c.uid, old_run.c.root_run_uid)).all()) == {
             root: root, dependency: root, orphan: None}
     assert "update_invocation" not in sa.inspect(engine).get_table_names()
+
+
+def test_no_catalog_statement_compares_a_boolean_with_is():
+    """``is_(True)`` is ``IS 1`` on SQL Server, which it refuses; ``== True`` is ``= 1``."""
+    from pathlib import Path
+
+    import metatables.api
+
+    sources = Path(metatables.api.__file__).parent.rglob("*.py")
+    assert [str(path) for path in sources if ".is_(True)" in path.read_text() or ".is_(False)" in path.read_text()] == []

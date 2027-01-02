@@ -102,7 +102,7 @@ def re_encrypt_table(table_uid: str, *, batch_size: int = 500, dry_run: bool = F
             for name, keyring in keyrings.items():
                 value = row.get(name)
                 if module.is_envelope(value) and module.envelope_key_id(value) != keyring.active:
-                    context = module.column_context(meta_table.physical_table_name, name)
+                    context = module.column_context(module.bound_name(meta_table), name)
                     plaintext = module.decrypt_value(value, keyring=keyring, context=context)
                     changes[name] = module.encrypt_value(plaintext, keyring=keyring, context=context)
             if not changes:

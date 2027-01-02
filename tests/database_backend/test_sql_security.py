@@ -13,13 +13,12 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.backends.access import granted_tables, install_session_security
-from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.backends.contracts import PhysicalIntrospectionError, SQLExecutionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.database import upgrade_catalog
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.models import (
     MetaTable,
-    MetaTableNamespace,
     Namespace,
     SQLPrincipal,
     SQLSecurityState,
@@ -53,12 +52,13 @@ def secured(engine, source, backend):
     namespace = uuid4()
     table_uid = uuid4()
     with Session(engine) as session:
-        session.add(Namespace(uid=namespace, name="shared"))
+        session.add(Namespace(uid=namespace, data_source_uid=source.uid, name="shared"))
         session.flush()
         session.add(
             MetaTable(
                 uid=table_uid,
                 data_source_uid=source.uid,
+                namespace_uid=namespace,
                 physical_schema=schema or "public",
                 physical_table_name="allowed",
                 kind="relational",
@@ -68,8 +68,6 @@ def secured(engine, source, backend):
                 table_contract={},
             )
         )
-        session.flush()
-        session.add(MetaTableNamespace(meta_table_uid=table_uid, namespace_uid=namespace))
         session.flush()
         grants = GrantRepository(session)
         grants.set_table_grant(table_uid=table_uid, principal_kind="user", principal_uid=reader, role="data_viewer")
@@ -256,6 +254,32 @@ def test_api_deadline_cancels_database_work(secured, source):
     with pytest.raises(SQLExecutionError):
         secured.execute(statement, statement_timeout_ms=100)
     assert monotonic() - start < 5
+
+
+@pytest.mark.parametrize("path", ["caller_sql", "table_operation"])
+def test_cancelling_many_queries_does_not_end_the_process(backend, secured, source, monkeypatch, path):
+    """A SQL Server cancel could use a statement that had just been closed (#215).
+
+    Caller SQL then crashed within 100 cancels. A table operation could need more, up to
+    1,500, so its order of cancel and close is also tested without a server.
+    """
+    if source.class_type != "mssql":
+        return  # The other drivers cancel a connection, not a statement that is closed meanwhile.
+    timer, statement, cancelled = threading.Timer, "WAITFOR DELAY '00:00:02'", 0
+    if path == "table_operation":
+        monkeypatch.setattr(threading, "Timer", lambda seconds, cancel: timer(0.02, cancel))
+    for _ in range(100):
+        try:
+            if path == "caller_sql":
+                secured.execute(statement, statement_timeout_ms=20)
+            else:  # SQLAlchemy closes a failed statement by itself.
+                with backend.tables.connection(
+                    write=False, operation="test", error=PhysicalIntrospectionError,
+                ) as connection:
+                    connection.exec_driver_sql(statement)
+        except (SQLExecutionError, PhysicalIntrospectionError):
+            cancelled += 1
+    assert cancelled > 90  # A cancel that comes before its statement does not stop it.
 
 
 def test_postgresql_privileged_routines_and_inherited_drift(engine, backend, secured, source):
@@ -620,33 +644,9 @@ def test_failed_security_check_is_recorded_and_never_pauses_sql(
     assert api_client.http.post("/security/checks/").status_code == 403
 
 
-def test_namespace_deletion_revokes_inherited_database_access(engine, backend, secured):
-    from metatables.api.backend.persistence.catalog import CatalogRepository
-
-    secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[secured.team])
-    with Session(engine) as session:
-        install_session_security(session, lambda: backend)
-        namespace_uid = session.scalar(sa.select(MetaTableNamespace.namespace_uid).where(
-            MetaTableNamespace.meta_table_uid == secured.table_uid))
-        CatalogRepository(session).delete_namespace(namespace_uid=namespace_uid)
-        session.commit()
-        from metatables.api.backend.persistence.models import SQLSecurityState
-
-        assert (
-            backend.access.role("namespace", namespace_uid, True)
-            not in session.get(SQLSecurityState, 1).manifest["roles"]
-        )
-    with pytest.raises(SQLExecutionError):
-        secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[secured.team])
-    # Direct sharing survives removal of the namespace.
-    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
-
-
-def test_database_access_follows_namespace_membership(engine, backend, secured):
-    """Joining a second namespace grants the table to its roles; leaving it revokes that (ADR 0028)."""
-    from metatables.api.backend.persistence.memberships import add_membership, remove_membership
-
-    subset, subset_team = uuid4(), uuid4()
+def test_database_access_follows_the_tables_namespace(engine, backend, secured):
+    """Only the roles of the namespace a table is in now reach it, and a removed namespace's are gone."""
+    other, other_team = uuid4(), uuid4()
 
     def read(team):
         return secured.execute("SELECT * FROM allowed", user=secured.outsider, teams=[team])
@@ -657,23 +657,34 @@ def test_database_access_follows_namespace_membership(engine, backend, secured):
             action(session)
             session.commit()
 
-    def create_subset(session):
-        session.add(Namespace(uid=subset, name="subset"))
+    with Session(engine) as session:
+        first = session.get(MetaTable, secured.table_uid).namespace_uid
+        source_uid = session.get(MetaTable, secured.table_uid).data_source_uid
+
+    def create_other(session):
+        session.add(Namespace(uid=other, data_source_uid=source_uid, name="other"))
         session.flush()
         GrantRepository(session).set_namespace_grant(
-            namespace_uid=subset, principal_kind="team", principal_uid=subset_team, role="data_viewer")
+            namespace_uid=other, principal_kind="team", principal_uid=other_team, role="data_viewer")
 
-    change(create_subset)
-    with pytest.raises(SQLExecutionError):
-        read(subset_team)
-    change(lambda session: add_membership(
-        session, table_uid=secured.table_uid, namespace_uid=subset, source="manual"))
-    read(subset_team)
-    read(secured.team)  # Its first namespace still applies.
-    change(lambda session: remove_membership(session, table_uid=secured.table_uid, namespace_uid=subset))
-    with pytest.raises(SQLExecutionError):
-        read(subset_team)
+    change(create_other)
     read(secured.team)
+    with pytest.raises(SQLExecutionError):
+        read(other_team)
+
+    def move(session):
+        session.get(MetaTable, secured.table_uid).namespace_uid = other
+        session.flush()
+        session.delete(session.get(Namespace, first))
+
+    change(move)
+    read(other_team)
+    with pytest.raises(SQLExecutionError):
+        read(secured.team)
+    with Session(engine) as session:
+        assert backend.access.role("namespace", first, True) not in session.get(SQLSecurityState, 1).manifest["roles"]
+    # Direct sharing does not depend on the namespace.
+    assert secured.execute("SELECT COUNT(*) AS count FROM allowed")["rows"] == [{"count": 2}]
 
 
 def test_admitted_callers_are_stored_as_the_whole_plan_would_store_them(engine, backend, secured):

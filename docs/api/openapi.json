@@ -159,21 +159,6 @@
             },
             "title": "Labels",
             "type": "array"
-          },
-          "namespaces": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 50,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Namespaces"
           }
         },
         "title": "AuthoredTableMetadata",
@@ -1294,18 +1279,6 @@
             "title": "Include Views",
             "type": "boolean"
           },
-          "namespace": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Namespace"
-          },
           "physical_schema": {
             "anyOf": [
               {
@@ -1374,8 +1347,15 @@
             "type": "boolean"
           },
           "namespace": {
-            "title": "Namespace",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace"
           },
           "ok": {
             "title": "Ok",
@@ -2231,30 +2211,6 @@
         "title": "MySQLSourceCreate",
         "type": "object"
       },
-      "NamespaceChanges": {
-        "additionalProperties": false,
-        "description": "Namespaces to add the table to and to remove it from, applied together (ADR 0028).",
-        "properties": {
-          "add": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 50,
-            "title": "Add",
-            "type": "array"
-          },
-          "remove": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 50,
-            "title": "Remove",
-            "type": "array"
-          }
-        },
-        "title": "NamespaceChanges",
-        "type": "object"
-      },
       "NamespaceCreate": {
         "additionalProperties": false,
         "properties": {
@@ -2352,6 +2308,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "data_source_uid": {
+            "format": "uuid",
+            "title": "Data Source Uid",
+            "type": "string"
+          },
           "description": {
             "anyOf": [
               {
@@ -2383,6 +2344,7 @@
         },
         "required": [
           "uid",
+          "data_source_uid",
           "name",
           "description",
           "created_at",
@@ -2441,6 +2403,27 @@
           "execution_uid"
         ],
         "title": "OpenInvocationRequest",
+        "type": "object"
+      },
+      "OwningBranch": {
+        "additionalProperties": false,
+        "description": "The branch that owns a namespace from now on, against the revision the caller read.",
+        "properties": {
+          "branch_uid": {
+            "format": "uuid",
+            "title": "Branch Uid",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "branch_uid"
+        ],
+        "title": "OwningBranch",
         "type": "object"
       },
       "PhysicalRename": {
@@ -3051,13 +3034,17 @@
             "title": "Management Mode",
             "type": "string"
           },
-          "namespaces": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 50,
-            "title": "Namespaces",
-            "type": "array"
+          "namespace": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace"
           },
           "physical_schema": {
             "anyOf": [
@@ -3403,13 +3390,17 @@
             "title": "Migration Provider Key",
             "type": "string"
           },
-          "namespaces": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 50,
-            "title": "Namespaces",
-            "type": "array"
+          "namespace": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace"
           },
           "physical_schema": {
             "anyOf": [
@@ -6953,62 +6944,6 @@
         ]
       }
     },
-    "/meta-tables/{table_uid}/namespaces/changes/": {
-      "post": {
-        "description": "Add the table to existing namespaces and remove it from others; returns its namespaces.\n\nAdding needs ``tables.update`` on the table and ``tables.create`` on the namespace;\nremoving needs ``tables.create`` on the namespace. Memberships added here are\n``manual``: no registration removes them.",
-        "operationId": "change_meta_table_namespaces_meta_tables__table_uid__namespaces_changes__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Table Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NamespaceChanges"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Change Meta Table Namespaces Meta Tables  Table Uid  Namespaces Changes  Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Change Meta Table Namespaces",
-        "tags": [
-          "MetaTables"
-        ]
-      }
-    },
     "/meta-tables/{table_uid}/read/": {
       "post": {
         "operationId": "read_rows_meta_tables__table_uid__read__post",
@@ -7796,7 +7731,7 @@
         ]
       },
       "post": {
-        "description": "Any person creates a namespace whose name is free and becomes its owner (ADR 0024).",
+        "description": "Any person creates a namespace whose name is free and becomes its owner (ADR 0024).\n\nThe name is cleaned (``erp-base`` is ``erp_base``) and becomes a schema of the database,\nor on MySQL a database; on SQLite it only begins the names of its tables (ADR 0042).",
         "operationId": "create_namespace_namespaces__post",
         "requestBody": {
           "content": {
@@ -8259,6 +8194,58 @@
           }
         },
         "summary": "Namespace Access Me",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/namespaces/{uid}/access/owning-branch/": {
+      "post": {
+        "description": "Move a namespace to the code repository branch that owns it from now on (ADR 0029).\n\nFor an application that moved to another repository or branch. Its workloads hold\n``editor`` there; the branch that owned the namespace loses its role on it.",
+        "operationId": "set_owning_branch_namespaces__uid__access_owning_branch__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwningBranch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Owning Branch",
         "tags": [
           "Security"
         ]
@@ -10397,62 +10384,6 @@
           }
         },
         "summary": "Time Index Migration Connection",
-        "tags": [
-          "TimeIndexMetaTables"
-        ]
-      }
-    },
-    "/time-index-meta-tables/{table_uid}/namespaces/changes/": {
-      "post": {
-        "description": "Add the table to existing namespaces and remove it from others; returns its namespaces.\n\nAdding needs ``tables.update`` on the table and ``tables.create`` on the namespace;\nremoving needs ``tables.create`` on the namespace. Memberships added here are\n``manual``: no registration removes them.",
-        "operationId": "time_index_change_meta_table_namespaces_time_index_meta_tables__table_uid__namespaces_changes__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_uid",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Table Uid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NamespaceChanges"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Time Index Change Meta Table Namespaces Time Index Meta Tables  Table Uid  Namespaces Changes  Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Time Index Change Meta Table Namespaces",
         "tags": [
           "TimeIndexMetaTables"
         ]

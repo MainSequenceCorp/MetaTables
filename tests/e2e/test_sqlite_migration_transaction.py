@@ -8,12 +8,14 @@ from alembic import command
 from sqlalchemy import create_engine, inspect
 
 from metatables.client.runtime_context import get_runtime_context
+from metatables.compiled_sql.sqlite import DRIVER
 from metatables.migrations import alembic_config_for_provider
 from metatables.migrations.runner import run_migration
 from tests.e2e.test_application_owned_migrations import forget, scaffold_provider
 from tests.e2e.test_sqlite_runtime import api_runtime as api_runtime
 
 PACKAGE = "migration_transaction"
+VERSION_TABLE = f"{PACKAGE}__version"
 ORPHAN = """
     op.create_table("parent", sa.Column("id", sa.Integer, primary_key=True))
     op.create_table("child", sa.Column("id", sa.Integer, primary_key=True),
@@ -75,10 +77,10 @@ def migrate(provider, database, operation="upgrade", revision="head"):
 
 def recorded(database, provider):
     with database.connect() as connection:
-        if not inspect(connection).has_table(provider.version_table):
+        if not inspect(connection).has_table(VERSION_TABLE):
             return []
         return connection.exec_driver_sql(
-            f"SELECT version_num FROM {provider.version_table}"
+            f"SELECT version_num FROM {VERSION_TABLE}"
         ).scalars().all()
 
 
@@ -150,7 +152,7 @@ def test_runtime_upgrade_rolls_back_and_does_not_finalize(
     engine = create_engine(f"sqlite:///{source.connection.path}")
     tables = set(inspect(engine).get_table_names())
     engine.dispose()
-    assert not tables & {"parent", "child", provider.version_table}
+    assert not tables & {"parent", "child", VERSION_TABLE}
 
 
 @pytest.mark.parametrize("later", [[], [UNRELATED]], ids=["last", "followed"])
@@ -168,9 +170,15 @@ def test_a_callers_connection_keeps_each_recorded_revision(provider, database, t
     write(tmp_path, 1, UNRELATED)
     write(tmp_path, 2, BROKEN)
     config = alembic_config_for_provider(provider, sqlalchemy_url=str(database.url))
-    with database.connect() as connection:
+    with database.connect() as connection:  # one that would name the tables wrongly
+        config.attributes["connection"] = connection
+        with pytest.raises(RuntimeError, match="does not know namespaces.*sqlite.metatables:"):
+            command.upgrade(config, "head")
+    engine = create_engine(database.url.set(drivername=DRIVER))
+    with engine.connect() as connection:
         config.attributes["connection"] = connection
         with pytest.raises(Exception, match="no_such_table"):
             command.upgrade(config, "head")
+    engine.dispose()
     assert inspect(database).has_table("unrelated")
     assert recorded(database, provider) == ["0001"]

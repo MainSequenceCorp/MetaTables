@@ -256,6 +256,12 @@ def run_catalog_migrations(engine, config):
 
             if set(sa.inspect(connection).get_table_names()).intersection(Base.metadata.tables):
                 raise CatalogConfigurationError("unversioned_system_schema_repair_required")
+        if record is None or record["status"] == "complete":
+            # A migration that cannot run on this catalog says so before the journal names
+            # this build: the previous one must still be able to run and correct it.
+            for revision in script.iterate_revisions(target, current or "base"):
+                if preflight := getattr(revision.module, "preflight", None):
+                    preflight(connection)
         progress.create(connection, checkfirst=True)
         if record and record["status"] != "complete" and record["plan"] != plan:
             raise CatalogConfigurationError("bootstrap_migration_plan_changed_repair_required")

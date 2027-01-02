@@ -22,7 +22,7 @@ from metatables.migrations import alembic_config_for_provider
 from metatables.migrations.scaffold import scaffold_migration_package
 from metatables.models.encryption import EncryptedString
 
-PACKAGE = "sqlite_authoring"
+PACKAGE = "local_authoring"
 JSONB = postgresql.JSONB
 PG = postgresql.dialect()
 

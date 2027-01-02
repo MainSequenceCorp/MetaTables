@@ -65,13 +65,13 @@ At the user's request, added this recurrence, the credential-failure consequence
 
 Issue #930 was closed after platform commit `a73129d607c7cd70b94fc29991b4867a5ddd388e`; its resolution reports that the existing deployment workers were restarted with the fix.
 
-At the user's request, fast-forwarded local development to `b88697c` and pushed empty retry commit `1f18a6d9e073cdda908c39fd2b183135dc2142ff` at approximately **15:25 UTC**. No application code changed and this investigation document was not staged. [Development publishing and package/static checks](https://github.com/mainsequence-projects/MetaTables/actions/runs/38063534414) succeeded.
+At the user's request, fast-forwarded local development to `b88697c` and pushed empty retry commit `1f18a6d9e073cdda908c39fd2b183135dc2142ff` at approximately **15:25 UTC**. No application code changed and this investigation document was not staged. [Development publishing and package/static checks](https://github.com/MainSequenceCorp/MetaTables/actions/runs/38063534414) succeeded.
 
 The initial deployment status read failed with a transport timeout. Inspection found the existing local platform containers `tsorm_web_local`, `ngrok`, `tdag_redis`, `celery_tdag` and `celery_beat_tdag` all **Paused**. Their logs stopped before the push, no migration Job was present, and the development Knative Service still served previous revision `00022`. Approval was requested before changing their paused state.
 
 ## Successful retry after service resumption
 
-The user authorized resumption of the paused platform services. Resumed the existing Redis, Django API and ngrok containers; the worker had already resumed. The platform stack was then recreated externally and all services were running. Pushed empty development retry commit **`d910d77472e6baea611bc8bb5883b36857f949d2`**; the platform accepted its webhook at **15:33:26 UTC** and fetched that exact commit. No application code changed. [Package/static checks and development publishing](https://github.com/mainsequence-projects/MetaTables/actions/runs/38064092161) succeeded.
+The user authorized resumption of the paused platform services. Resumed the existing Redis, Django API and ngrok containers; the worker had already resumed. The platform stack was then recreated externally and all services were running. Pushed empty development retry commit **`d910d77472e6baea611bc8bb5883b36857f949d2`**; the platform accepted its webhook at **15:33:26 UTC** and fetched that exact commit. No application code changed. [Package/static checks and development publishing](https://github.com/MainSequenceCorp/MetaTables/actions/runs/38064092161) succeeded.
 
 Supported SDK `DeploymentRun.filter_admin(commit_sha=...)` reported:
 

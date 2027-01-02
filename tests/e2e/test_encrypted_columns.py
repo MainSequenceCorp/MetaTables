@@ -16,11 +16,10 @@ import sys
 import pandas as pd
 import pytest
 import requests
-from sqlalchemy import MetaData, select
+from sqlalchemy import select
 
 from metatables import MetaTable, TimeIndexMetaTable, TimeIndexTableUpdate, decrypt_values
 from metatables.cli.encryption import re_encrypt_table
-from metatables.client.runtime_context import get_runtime_context
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
 from metatables.migrations.scaffold import scaffold_migration_package
 from metatables.models.encryption import EncryptionError, Keyring, is_envelope, set_keyring_source
@@ -41,7 +40,7 @@ class Base(DeclarativeBase):
 
 
 class Credential(PlatformManagedMetaTable, Base):
-    __tablename__ = "vault_app_credential"
+    __tablename__ = "credential"
     __metatable_identifier__ = "vault_app.credential"
     __metatable_namespace__ = "vault_app"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -52,7 +51,7 @@ class Credential(PlatformManagedMetaTable, Base):
 
 
 class Token(PlatformTimeIndexMetaTable, Base):
-    __tablename__ = "vault_app_token"
+    __tablename__ = "token"
     __metatable_identifier__ = "vault_app.token"
     __metatable_namespace__ = "vault_app"
     __time_index_name__ = "time_index"
@@ -72,8 +71,8 @@ def write_application(root, *, encrypted=True):
 def application(tmp_path, monkeypatch):
     scaffold = scaffold_migration_package(
         code_repository_root=tmp_path, package=PACKAGE, module=f"{PACKAGE}.migrations", namespace=PACKAGE,
-        metadata_ref=f"{PACKAGE}.models:Base.metadata", alembic_version_schema=None,
-        alembic_version_table_name=f"{PACKAGE}_version", alembic_version_identifier=f"{PACKAGE}.version",
+        metadata_ref=f"{PACKAGE}.models:Base.metadata",
+        alembic_version_identifier=f"{PACKAGE}.version",
     )
     (scaffold.root.parent / "__init__.py").touch()
     write_application(tmp_path)
@@ -121,10 +120,10 @@ def test_encrypted_columns_round_trip_through_client_and_stay_opaque_elsewhere(
     columns = {column.name: column for column in credential.columns}
     assert columns["api_key"].encryption.secret == SECRET and columns["name"].encryption is None
     assert next(c for c in credential.table_contract["columns"] if c["name"] == "api_key")["encryption"] == {"secret": SECRET}
-    assert credential.physical_table_name == "vault_app_credential"
+    assert credential.physical_table_name == "vault_app__credential"
 
     # A compiled insert through the model's column leaves the process encrypted.
-    physical = models.Credential.__table__.to_metadata(MetaData(), schema=None)
+    physical = models.Credential.__table__
     source_uid = str(credential.data_source_uid)
     for row in ({"id": 1, "name": "broker", "api_key": "hunter2"}, {"id": 2, "name": "bank", "api_key": None}):
         result = MetaTable.execute_operation(compile_sqlalchemy_statement(
@@ -137,7 +136,7 @@ def test_encrypted_columns_round_trip_through_client_and_stay_opaque_elsewhere(
     assert is_envelope(raw["results"][0]["api_key"]) and "hunter2" not in json.dumps(raw)
     assert raw["results"][1]["api_key"] is None
     assert decrypt_values([r["api_key"] for r in raw["results"]], secret=SECRET,
-                          table=credential.physical_table_name, column="api_key") == ["hunter2", None]
+                          table="vault_app.credential", column="api_key") == ["hunter2", None]
     page = credential.read_rows(order_by=[{"column": "id", "direction": "asc"}])
     assert [row["api_key"] for row in page["rows"]] == ["hunter2", None] and "undecrypted_columns" not in page
     selected = MetaTable.execute_operation(compile_sqlalchemy_statement(
@@ -218,7 +217,7 @@ def test_writes_fail_closed_when_the_secret_is_unavailable(api_runtime, applicat
     assert run_migration(f"{PACKAGE}.migrations:migration")["migrated"]
     models = sys.modules[f"{PACKAGE}.models"]
     credential = MetaTable.get(identifier="vault_app.credential")
-    physical = models.Credential.__table__.to_metadata(MetaData(), schema=None)
+    physical = models.Credential.__table__
     del keyrings[SECRET]
     with pytest.raises(EncryptionError) as refused:
         compile_sqlalchemy_statement(physical.insert().values(id=1, name="x", api_key="hunter2"),

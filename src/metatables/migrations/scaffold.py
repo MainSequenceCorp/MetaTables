@@ -32,7 +32,6 @@ def scaffold_migration_package(
     model_registry_ref: str | None = None,
     alembic_version_name: str = "CodeRepositoryAlembicVersion",
     alembic_version_identifier: str | None = None,
-    alembic_version_schema: str | None = "public",
     alembic_version_table_name: str = "alembic_version",
     source_root: str | Path = "src",
     force: bool = False,
@@ -74,7 +73,6 @@ def scaffold_migration_package(
                 alembic_version_identifier=(
                     alembic_version_identifier or f"{package}.alembic_version"
                 ),
-                alembic_version_schema=alembic_version_schema,
                 alembic_version_table_name=alembic_version_table_name,
                 branch_access=branch_access,
             ),
@@ -118,7 +116,6 @@ def _render_package_init(
     model_registry_ref: str,
     alembic_version_name: str,
     alembic_version_identifier: str,
-    alembic_version_schema: str | None,
     alembic_version_table_name: str,
     branch_access: dict[str, str] | None = None,
 ) -> str:
@@ -132,7 +129,6 @@ def _render_package_init(
     else:
         branch_access_argument = f"    branch_access={branch_access!r},\n"
     registry_import, registry_expression = _import_statement_for_ref(model_registry_ref)
-    schema_literal = repr(alembic_version_schema)
     return f'''from __future__ import annotations
 
 from metatables.migrations import (
@@ -148,7 +144,6 @@ from metatables.migrations import (
     class_name="{alembic_version_name}",
     namespace={namespace!r},
     identifier={alembic_version_identifier!r},
-    schema={schema_literal},
     table_name={alembic_version_table_name!r},
 )
 

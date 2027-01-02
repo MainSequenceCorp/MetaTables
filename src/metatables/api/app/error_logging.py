@@ -40,9 +40,14 @@ def response_summary(error: BaseException) -> str:
     the traceback is not shown (MetaTables #111).
     """
     code, detail = getattr(error, "code", None), getattr(error, "detail", None)
+    facts = []
     if isinstance(detail, dict):
+        # Where and why a time-index write failed; never a constraint's refused value (#201).
+        facts = [f"{name}={detail[name]}" for name in ("step", "cause", "database_code") if detail.get(name)]
         code, detail = detail.get("code", code), detail.get("detail")
     parts = [str(code)] if code else []
+    if facts:
+        parts.append(" ".join(facts))
     if detail is not None and detail != "" and detail != code:
         parts.append(str(detail))
     return redact_text(": ".join(parts))[:MAX_LOGGED_DETAIL]

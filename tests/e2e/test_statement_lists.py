@@ -13,7 +13,7 @@ import sys
 
 import pytest
 from mainsequence.client.exceptions import BadRequestError
-from sqlalchemy import MetaData, delete, insert, select, text, update
+from sqlalchemy import delete, insert, select, text, update
 
 from metatables import MetaTable, MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import (
@@ -38,7 +38,7 @@ class Base(DeclarativeBase):
 
 
 class Portfolio(PlatformManagedMetaTable, Base):
-    __tablename__ = "snap_app_portfolio"
+    __tablename__ = "portfolio"
     __metatable_identifier__ = "snap_app.portfolio"
     __metatable_namespace__ = "snap_app"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
@@ -46,7 +46,7 @@ class Portfolio(PlatformManagedMetaTable, Base):
 
 
 class Snapshot(PlatformManagedMetaTable, Base):
-    __tablename__ = "snap_app_snapshot"
+    __tablename__ = "snapshot"
     __metatable_identifier__ = "snap_app.snapshot"
     __metatable_namespace__ = "snap_app"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
@@ -54,10 +54,10 @@ class Snapshot(PlatformManagedMetaTable, Base):
 
 
 class Holding(PlatformManagedMetaTable, Base):
-    __tablename__ = "snap_app_holding"
+    __tablename__ = "holding"
     __metatable_identifier__ = "snap_app.holding"
     __metatable_namespace__ = "snap_app"
-    snapshot_id: Mapped[int] = mapped_column(ForeignKey("snap_app_snapshot.id"), primary_key=True)
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("snap_app.snapshot.id"), primary_key=True)
     symbol: Mapped[str] = mapped_column(String(12), primary_key=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
 '''
@@ -67,8 +67,8 @@ class Holding(PlatformManagedMetaTable, Base):
 def application(tmp_path, monkeypatch):
     scaffold = scaffold_migration_package(
         code_repository_root=tmp_path, package=PACKAGE, module=f"{PACKAGE}.migrations", namespace=PACKAGE,
-        metadata_ref=f"{PACKAGE}.models:Base.metadata", alembic_version_schema=None,
-        alembic_version_table_name=f"{PACKAGE}_version", alembic_version_identifier=f"{PACKAGE}.version",
+        metadata_ref=f"{PACKAGE}.models:Base.metadata",
+        alembic_version_identifier=f"{PACKAGE}.version",
     )
     (scaffold.root.parent / "__init__.py").touch()
     (tmp_path / "src" / PACKAGE / "models.py").write_text(MODELS)
@@ -106,11 +106,8 @@ def test_snapshot_writes_commit_together_or_not_at_all(api_runtime, application,
     author(application)
     assert run_migration(f"{PACKAGE}.migrations:migration")["migrated"]
     models = sys.modules[f"{PACKAGE}.models"]
-    physical = MetaData()
     portfolio, snapshot, holding = (
-        model.__table__.to_metadata(physical, schema=None)
-        for model in (models.Portfolio, models.Snapshot, models.Holding)
-    )
+        model.__table__ for model in (models.Portfolio, models.Snapshot, models.Holding))
     holding_table = MetaTable.get(identifier="snap_app.holding")
     dialect = get_runtime_context().dialect
 
@@ -123,9 +120,9 @@ def test_snapshot_writes_commit_together_or_not_at_all(api_runtime, application,
 
     def state():
         labels = MetaTable.get(identifier="snap_app.snapshot").run_query(
-            f'SELECT label FROM "{snapshot.name}"')["results"]
+            f"SELECT label FROM {models.Snapshot.sql_name()}")["results"]
         rows = holding_table.run_query(
-            f'SELECT symbol, quantity FROM "{holding.name}" ORDER BY symbol')["results"]
+            f"SELECT symbol, quantity FROM {models.Holding.sql_name()} ORDER BY symbol")["results"]
         return [row["label"] for row in labels], [(row["symbol"], row["quantity"]) for row in rows]
 
     def snapshot_write(label="new", rows=(("A", 1), ("B", 2)), *, guards=(), between=()):

@@ -32,6 +32,7 @@ from metatables.contracts.envelope import (
     envelope_key_id,
     is_envelope,
 )
+from metatables.contracts.namespaces import declared_relation, is_default_schema, qualified_name
 
 KEY_BYTES = 32
 NONCE_BYTES = 12
@@ -223,7 +224,9 @@ def _bind_on_attach(column, table):
     other mixins (ms-markets) or plain ``Table`` objects are bound too.
     """
     if isinstance(getattr(column, "type", None), EncryptedString) and getattr(table, "name", None):
-        column.type.bind_to(str(table.name), str(column.name))
+        # Like ``bound_name``: two namespaces may each have ``account.token`` (ADR 0042).
+        column.type.bind_to(
+            qualified_name(getattr(table, "schema", None), str(table.name)), str(column.name))
 
 
 _event.listen(_Column, "after_parent_attach", _bind_on_attach)
@@ -310,12 +313,23 @@ def encrypted_columns(table: Any) -> dict[str, str]:
     return result
 
 
-def _physical_name(table: Any) -> str:
-    name = table.get("physical_table_name") if isinstance(table, Mapping) else getattr(table, "physical_table_name", None)
-    if not name:
-        raise EncryptionError("The table's physical name is unknown; it is needed to bind envelopes.",
-                              code="physical_name_unknown")
-    return str(name)
+def bound_name(table: Any) -> str:
+    """The table's part of what an envelope is bound to: ``ledger.account`` on every engine (ADR 0042)."""
+    def read(source: Any, name: str) -> Any:
+        return source.get(name) if isinstance(source, Mapping) else getattr(source, name, None)
+
+    name, schema, namespace = (
+        read(table, field) for field in ("physical_table_name", "physical_schema", "namespace"))
+    if name:
+        engine = read(read(table, "data_source"), "class_type")
+        if engine is None and namespace and is_default_schema(schema):
+            # Only SQLite stores a namespace in the name; a wrong guess makes values unreadable.
+            raise EncryptionError(f"The engine of table {name} is unknown; it is needed to bind envelopes.",
+                                  code="physical_name_unknown")
+        return qualified_name(*declared_relation(
+            schema, str(name), namespace=namespace, sqlite=engine == "sqlite"))
+    raise EncryptionError("The table's physical name is unknown; it is needed to bind envelopes.",
+                          code="physical_name_unknown")
 
 
 def encrypt_frame(frame: Any, *, table: Any) -> Any:
@@ -324,11 +338,11 @@ def encrypt_frame(frame: Any, *, table: Any) -> Any:
     present = [name for name in columns if name in frame.columns]
     if not present:
         return frame
-    physical = _physical_name(table)
+    bound = bound_name(table)
     frame = frame.copy()
     for name in present:
         keyring = keyring_for_secret(columns[name])
-        context = column_context(physical, name)
+        context = column_context(bound, name)
         frame[name] = [
             None if value is None or (isinstance(value, float) and value != value)
             else value if is_envelope(value)
@@ -355,7 +369,7 @@ def decrypt_frame(frame: Any, *, table: Any) -> Any:
     present = [name for name in columns if name in frame.columns]
     if not present:
         return frame
-    physical = _physical_name(table)
+    bound = bound_name(table)
     undecrypted: list[str] = []
     for name in present:
         try:
@@ -363,7 +377,7 @@ def decrypt_frame(frame: Any, *, table: Any) -> Any:
         except EncryptionError:
             undecrypted.append(name)
             continue
-        context = column_context(physical, name)
+        context = column_context(bound, name)
         frame[name] = [
             decrypt_value(value, keyring=keyring, context=context) if is_envelope(value) else value
             for value in frame[name].tolist()
@@ -377,7 +391,7 @@ def decrypt_rows(rows: list[dict[str, Any]], *, table: Any) -> list[str]:
     columns = encrypted_columns(table)
     if not columns or not rows:
         return []
-    physical = _physical_name(table)
+    bound = bound_name(table)
     undecrypted: list[str] = []
     for name, secret in columns.items():
         if not any(name in row for row in rows):
@@ -387,7 +401,7 @@ def decrypt_rows(rows: list[dict[str, Any]], *, table: Any) -> list[str]:
         except EncryptionError:
             undecrypted.append(name)
             continue
-        context = column_context(physical, name)
+        context = column_context(bound, name)
         for row in rows:
             value = row.get(name)
             if is_envelope(value):

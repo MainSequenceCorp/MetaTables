@@ -29,12 +29,13 @@ def catalog(tmp_path, monkeypatch):
         "prices_team", "trading_team", "hidden_team", "prices_job", "trading_api", "retired", "stranger")})
     with Session(engine) as session:
         catalog, grants = CatalogRepository(session), GrantRepository(session)
-        prices, trading, secret = (catalog.get_or_create_namespace(name=name)[0] for name in ("prices", "trading", "secret"))
+        source = uuid4()
+        prices, trading, secret = (catalog.get_or_create_namespace(data_source_uid=source, name=name)[0] for name in ("prices", "trading", "secret"))
 
         def table(name, namespace):
             return catalog.register_table(TableRegistration(
-                data_source_uid=uuid4(), physical_table_name=name.replace(".", "__"), identifier=name,
-                namespace_uids=(namespace.uid,), management_mode="external_registered",
+                data_source_uid=source, physical_table_name=name.replace(".", "__"), identifier=name,
+                namespace_uid=namespace.uid, management_mode="external_registered",
                 schema_management_mode="external_registered", provisioning_status="active")).uid
 
         ids.daily, ids.intraday = table("prices.daily_close", prices), table("prices.intraday", prices)
@@ -110,8 +111,8 @@ def test_access_map_relationships_keep_only_visible_ends(catalog):
     assert [(r["kind"], r["source_table_uid"], r["target_table_uid"]) for r in body["relationships"]] == [
         ("foreign_key", str(ids.orders), str(ids.daily)), ("update_input", str(ids.intraday), str(ids.orders))]
     related = [t for t in body["tables"] if t["related"]]
-    assert [(t["name"], [n["name"] for n in t["namespaces"]], t["viewer_role"]) for t in related] == [
-        ("trading.orders", ["trading"], "editor")]
+    assert [(t["name"], t["namespace_name"], t["viewer_role"]) for t in related] == [
+        ("trading.orders", "trading", "editor")]
     # Related tables bring no grants of their own into the map.
     assert str(ids.orders) not in {g["target_uid"] for g in body["grants"]}
 

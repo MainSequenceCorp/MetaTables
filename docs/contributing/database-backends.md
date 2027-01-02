@@ -23,11 +23,12 @@ Docker Compose must be available. The pinned services are in
 Silicon development requires compatible x86 emulation.
 The test container includes Microsoft ODBC Driver 18 and all Python drivers.
 The runner starts and stops one database engine at a time to avoid competing
-database memory allocations. Allow at least 4 GB of free Docker memory for the
-SQL Server checks. Existing containers consume that same allocation.
-Compose bounds each service's memory, including SQL Server's 2 GB
-database memory budget within a 3 GB container. Image downloads and builds also
-need several gigabytes of free disk space.
+database memory allocations. Allow at least 6 GB of free Docker memory and four
+processors for the SQL Server checks. Existing containers consume that same allocation.
+Compose bounds each service's memory, including SQL Server's 4 GB
+database memory budget within a 5 GB container. SQL Server runs on the first four
+processors: it prepares itself for every processor it sees and hung on a machine with 64.
+Image downloads and builds also need several gigabytes of free disk space.
 
 The runner creates an isolated Compose project without publishing database ports.
 Databases use disposable storage; SQLite uses temporary files. Each test gets an
@@ -65,6 +66,11 @@ no superuser, real TimescaleDB hypertables, and interrupted MySQL permission
 reconciliation. The MySQL driver extra stays below PyMySQL 1.2: its RSA full-auth
 handshake must work for newly created caller accounts, as these tests verify.
 
+`test_namespaces.py` runs one application with two namespaces
+([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)) through reservation, migration
+and finalization. It connects as a login with only the privileges that the
+[DataSource guide](../api/data-sources.md#database-privileges-and-sql-behavior) asks for; its
+`LIMITED_LOGIN` has the statements for each engine.
 
 The relation-import suite runs discovery, dry-run, strict/partial import,
 foreign-key expansion, idempotent identity reuse, view reads, editor refresh,

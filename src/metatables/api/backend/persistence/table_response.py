@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 from metatables.api.backend.domain.access_roles import role_actions
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.grants import GrantRepository
-from metatables.api.backend.persistence.memberships import namespaces_by_table
 from metatables.api.backend.persistence.models import (
+    DataSource,
     Label,
     MetaTable,
     MetaTableColumn,
@@ -31,7 +31,12 @@ def project_meta_tables(
     if not rows:
         return []
     uids = [table.uid for table in rows]
-    namespaces = namespaces_by_table(session, uids)
+    namespaces = {
+        item.uid: item.name
+        for item in session.scalars(
+            select(Namespace).where(Namespace.uid.in_([row.namespace_uid for row in rows if row.namespace_uid]))
+        )
+    }
     labels: dict[UUID, list[str]] = defaultdict(list)
     for table_uid, name in session.execute(
         select(MetaTableLabel.meta_table_uid, Label.name)
@@ -127,6 +132,10 @@ def project_meta_tables(
 
     roles = GrantRepository(session).table_roles(table_uids=uids, actor=actor)
     sources = sources or {}
+    # Always given: a client needs the engine to know which namespace's table this is (ADR 0042).
+    engines = {uid: engine for uid, engine in session.execute(
+        select(DataSource.uid, DataSource.class_type)
+        .where(DataSource.uid.in_({table.data_source_uid for table in rows})))}
     result = []
     for table in rows:
         schema_management: dict = {"mode": table.schema_management_mode}
@@ -148,11 +157,12 @@ def project_meta_tables(
             "data_source": {
                 "uid": str(table.data_source_uid),
                 "data_source_uid": str(table.data_source_uid),
+                "class_type": engines.get(table.data_source_uid),
             },
             "data_source_uid": str(table.data_source_uid),
             "identifier": table.identifier,
-            # Every namespace the table is in, each with who put it there (ADR 0028).
-            "namespaces": namespaces[table.uid],
+            "namespace": namespaces.get(table.namespace_uid),
+            "namespace_uid": str(table.namespace_uid) if table.namespace_uid else None,
             "description": table.description,
             "concept_name": table.concept_name,
             "example_queries": table.example_queries or [],

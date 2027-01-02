@@ -21,7 +21,6 @@ from metatables.api.backend.persistence.models import (
     GrantAudit,
     MetaTable,
     MetaTableGrant,
-    MetaTableNamespace,
     Namespace,
     NamespaceGrant,
     SQLPrincipal,
@@ -427,13 +426,10 @@ class DatabaseAccess:
                 principal = role(grant.principal_kind, grant.principal_uid, write)
                 namespace = role("namespace", grant.namespace_uid, write and grant.inherits("tables.update_data"))
                 memberships.add((principal, namespace))
-        # A table is granted to the roles of every namespace it is in (ADR 0028).
-        for membership in session.scalars(select(MetaTableNamespace)):
-            table = tables.get(membership.meta_table_uid)
-            if table is not None:
-                for write in (False, True):
-                    privilege(role("namespace", membership.namespace_uid, write), table, write)
         for table in tables.values():
+            if table.namespace_uid:
+                for write in (False, True):
+                    privilege(role("namespace", table.namespace_uid, write), table, write)
             # Organization admins hold every table's data.
             for write in (False, True):
                 privilege(role("admins", ADMINS, write), table, write)
@@ -723,7 +719,7 @@ def check_table_security_on_commit(session, table):
 
 def _changed(session, *_):
     resolver = session.info.get("sql_security_resolver")
-    relevant_types = (MetaTable, MetaTableGrant, MetaTableNamespace, Namespace, NamespaceGrant, DataSource)
+    relevant_types = (MetaTable, MetaTableGrant, Namespace, NamespaceGrant, DataSource)
     if resolver is None or not any(
         isinstance(row, relevant_types) for row in session.new | session.dirty | session.deleted
     ):
@@ -741,14 +737,6 @@ def _changed(session, *_):
                 session.info.setdefault("sql_security_tables", []).append(row)
             elif isinstance(row, DataSource) and (row.is_runtime or row.is_default):
                 session.info["sql_security_full"] = True
-            elif isinstance(row, MetaTableNamespace):
-                # Joining or leaving a namespace changes who the database lets read the
-                # table (ADR 0028); without this its privilege would outlive the membership.
-                table = session.get(MetaTable, row.meta_table_uid)
-                if table is not None and table.data_source_uid == source_uid:
-                    session.info.setdefault("sql_security_tables", []).append(table)
-                    session.info["sql_security_changed"] = True
-                continue
             elif session.info.get("sql_security_changed"):
                 continue
             relevant = (
@@ -764,10 +752,8 @@ def _changed(session, *_):
                 relevant = (
                     session.scalar(
                         select(MetaTable.uid)
-                        .join(MetaTableNamespace, MetaTableNamespace.meta_table_uid == MetaTable.uid)
                         .where(
-                            MetaTable.data_source_uid == source_uid,
-                            MetaTableNamespace.namespace_uid == uid,
+                            MetaTable.data_source_uid == source_uid, MetaTable.namespace_uid == uid
                         )
                         .limit(1)
                     )

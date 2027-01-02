@@ -143,6 +143,10 @@ in the selected database before the system schema. Its versioned record binds
 progress to that database and the packaged migration plan. Startup and selection
 only inspect it. Existing current stores remain readable without creating it.
 
+A migration that cannot run on the stored data, such as `0024_namespace_schemas` when a table is
+in several namespaces, refuses before this record is written and says what to change. The previous
+release can then still run its own setup and make that change.
+
 Transactional engines commit schema changes atomically. MySQL records each DDL or
 data mutation's intent and acknowledged result on a dedicated connection. A retry
 can skip acknowledged steps only after checking their latest schema postconditions.

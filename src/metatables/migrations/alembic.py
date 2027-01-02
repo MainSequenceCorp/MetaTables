@@ -54,11 +54,15 @@ def build_alembic_version_metatable(
     class_name: str = "CodeRepositoryAlembicVersion",
     namespace: str,
     identifier: str,
-    schema: str | None,
-    table_name: str,
+    schema: str | None = None,
+    table_name: str = "alembic_version",
     column_name: str = "version_num",
 ) -> type[Any]:
-    """Create an Alembic version MetaTable binding class."""
+    """Create an Alembic version MetaTable binding class.
+
+    The version table is in the application's own namespace, such as
+    ``ledger.alembic_version`` (ADR 0042), so ``schema`` may be left out.
+    """
 
     if not class_name.isidentifier():
         raise ValueError(f"Alembic version MetaTable class_name is invalid: {class_name!r}.")

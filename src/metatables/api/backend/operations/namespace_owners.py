@@ -16,12 +16,7 @@ from sqlalchemy import select, true
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.persistence.grants import OWNING, GrantRepository
-from metatables.api.backend.persistence.models import (
-    MetaTable,
-    MetaTableNamespace,
-    Namespace,
-    NamespaceGrant,
-)
+from metatables.api.backend.persistence.models import MetaTable, Namespace, NamespaceGrant
 
 # A User's identity as the platform records it: (is a workload, its branch or None).
 Identity = Callable[[UUID], tuple[bool, UUID | None]]
@@ -29,9 +24,8 @@ Identity = Callable[[UUID], tuple[bool, UUID | None]]
 
 def namespace_creators(session: Session, namespace: Namespace) -> list[UUID]:
     """Who registered the namespace's tables, and the workload that created it."""
-    creators = set(session.scalars(select(MetaTable.created_by_user_uid).join(
-        MetaTableNamespace, MetaTableNamespace.meta_table_uid == MetaTable.uid).where(
-        MetaTableNamespace.namespace_uid == namespace.uid, MetaTable.created_by_user_uid.is_not(None))))
+    creators = set(session.scalars(select(MetaTable.created_by_user_uid).where(
+        MetaTable.namespace_uid == namespace.uid, MetaTable.created_by_user_uid.is_not(None))))
     if namespace.created_by_workload_uid is not None:
         creators.add(namespace.created_by_workload_uid)
     return sorted(creators, key=str)

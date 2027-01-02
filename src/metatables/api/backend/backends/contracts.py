@@ -163,6 +163,11 @@ class AccessBackend(Protocol):
 class CatalogBackend(Protocol):
     transactional_ddl: bool
     default_schema: str | None
+    namespaces_are_schemas: bool
+    schema_case_sensitive: bool
+
+    def container_exists(self, connection: Connection, name: str) -> bool: ...
+    def create_container(self, connection: Connection, name: str) -> None: ...
 
     def create_engine(self, url: URL, *, native_values: bool = False) -> Engine: ...
     def open_engine(
@@ -187,6 +192,7 @@ class CatalogBackend(Protocol):
     def validate_index(self, expected: Any, actual: Any) -> None: ...
     def check_constraints(self, inspector: Any, table: str) -> list[dict[str, Any]]: ...
     def registration_schema(self, source: RuntimeDataSource, name: str | None) -> str | None: ...
+    def external_schema(self, source: RuntimeDataSource, name: str | None) -> str | None: ...
     def unique_constraints(
         self, inspector: Any, table: str, schema: str | None = None
     ) -> list[dict[str, Any]]: ...
@@ -259,6 +265,62 @@ class TimeIndexWriteError(RuntimeError):
 class TimeIndexWriteOutcomeUnknown(TimeIndexWriteError):
     def __init__(self):
         super().__init__("time_index_write_outcome_unknown")
+
+
+class TimeIndexWriteFailed(TimeIndexWriteError):
+    """The database failed a step of the write; nothing of the chunk was written (#201).
+
+    ``step`` is where: prepare, lock, replace, insert or statistics. ``cause`` and
+    ``database_code`` are ``database_failure``'s, which are safe to show. ``transient``
+    says whether the cause can pass on its own, or is None when the cause is unknown.
+    """
+
+    STEPS = {
+        "prepare": "preparing the write",
+        "lock": "waiting for the table's lock",
+        "replace": "deleting the rows it replaces",
+        "insert": "inserting the rows",
+        "statistics": "rebuilding the table's statistics",
+    }
+    CAUSES = {
+        "lock_timeout": "another transaction held a lock on the table for too long",
+        "deadlock": "the database ended it to resolve a conflict with another transaction",
+        "statement_timeout": "the database did not finish in time",
+        "connection_lost": "the connection to the database was lost",
+        "resources_exhausted": "the database ran out of a resource",
+        "permission_denied": "the database refused access",
+        "constraint": "a constraint refused it",
+        "invalid_value": "the database could not store a value",
+        "schema_mismatch": "the table in the database differs from its catalog entry",
+        "unknown": "the database reported an error",
+    }
+
+    def __init__(self, step: str, cause: str = "unknown", database_code: str | None = None):
+        self.step, self.cause, self.database_code = step, cause, database_code
+        super().__init__("physical_time_index_write_failed")
+
+    @classmethod
+    def from_error(cls, step: str, exc: BaseException) -> TimeIndexWriteFailed:
+        from metatables.api.backend.backends.database_failures import database_failure
+
+        return cls(step, *database_failure(exc))
+
+    @property
+    def transient(self) -> bool | None:
+        from metatables.api.backend.backends.database_failures import TRANSIENT, UNKNOWN
+
+        return None if self.cause == UNKNOWN else self.cause in TRANSIENT
+
+    @property
+    def message(self) -> str:
+        code = f" ({self.database_code})" if self.database_code else ""
+        return f"The write failed while {self.STEPS[self.step]}: {self.CAUSES[self.cause]}{code}."
+
+    def detail(self) -> dict:
+        return {
+            "code": self.code, "step": self.step, "cause": self.cause, "transient": self.transient,
+            "database_code": self.database_code, "message": self.message,
+        }
 
 
 class TimeIndexConstraintError(TimeIndexWriteError):

@@ -11,7 +11,7 @@ This is an untracked investigation note for returning to the work. It records co
 3. Kubernetes scheduling uses resource requests and per-node pod slots. Allocating CPU/RAM to a workload does not mean an existing node has those resources unreserved. The latest Markets job waited for a newly provisioned node to become Ready.
 4. Node consolidation is aggressive: the default node pool allows consolidation of occupied, underutilized nodes with `consolidateAfter: 0s`. It evicted the running Markets migration job and repeatedly evicted MetaTables API pods.
 5. The latest retained Markets migration job eventually succeeded. Its approximately 15-minute job duration included scheduling, image downloads, eviction, and replacement; it was not 15 minutes of proven SQL migration work.
-6. Separately, MetaTables finalization rewrites unchanged catalog projections. The existing batching improvements reduce inspection calls but do not remove these writes. This is tracked in MetaTables issue [#54](https://github.com/mainsequence-projects/MetaTables/issues/54).
+6. Separately, MetaTables finalization rewrites unchanged catalog projections. The existing batching improvements reduce inspection calls but do not remove these writes. This is tracked in MetaTables issue [#54](https://github.com/MainSequenceCorp/MetaTables/issues/54).
 7. These concerns belong in MetaTables and platform orchestration. Markets should declare its models/provider, invoke the standard migration interface, and adopt a released compatible client. It should not implement MetaTables discovery, inspection, or catalog reconciliation optimizations itself.
 
 ## Scope and evidence limits
@@ -61,7 +61,7 @@ Other reviewed details:
 - `src/metatables/api/backend/persistence/projections.py` materializes the projection records.
 - Timescale hypertable handling checks extension, existing hypertable, and ownership. Actual conversion is conditional; do not describe every finalization as recreating a hypertable.
 
-Issue [MetaTables #54 — Avoid unchanged catalog projection rewrites during managed migration finalization](https://github.com/mainsequence-projects/MetaTables/issues/54) was opened with source evidence. Its intended behavior is:
+Issue [MetaTables #54 — Avoid unchanged catalog projection rewrites during managed migration finalization](https://github.com/MainSequenceCorp/MetaTables/issues/54) was opened with source evidence. Its intended behavior is:
 
 - Keep fresh permission, physical table existence, and drift validation.
 - Compare the validated contract and catalog metadata before rewriting projections.
@@ -414,7 +414,7 @@ Primary documentation:
 - [Kubernetes resource requests and scheduling](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
 - [Kubernetes node allocatable resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/)
 - [Karpenter disruption and consolidation](https://karpenter.sh/v1.0/concepts/disruption/)
-- [MetaTables issue #54](https://github.com/mainsequence-projects/MetaTables/issues/54)
+- [MetaTables issue #54](https://github.com/MainSequenceCorp/MetaTables/issues/54)
 - [Infrastructure issue #52](https://github.com/Main-Sequence-Server-Side/infrastructure/issues/52)
 
 Read-only command entry points (names may have expired):
@@ -437,7 +437,7 @@ Inspect/filter outputs before sharing: do not dump pod environment values, Kuber
 
 ## MetaTables startup/discovery issue opened on 2026-10-10
 
-At the user's request, opened [MetaTables issue #55: Fix migration readiness timeout and duplicate API startup validation](https://github.com/mainsequence-projects/MetaTables/issues/55). The issue includes the four observed startup intervals, immutable source links at development commit `e00dbb26766c0064a224c1cd6cb43019ef56557f`, missing migration timeout propagation, duplicate startup inspection, evidence limitations, and proposed readiness/validation/diagnostic changes with focused verification criteria. Its proposed initial migration readiness budget is 300 seconds, distinct from individual request timeouts. Implementation has not started. MetaTables issue #54 was checked during creation and is now closed; issue #55 addresses a separate path.
+At the user's request, opened [MetaTables issue #55: Fix migration readiness timeout and duplicate API startup validation](https://github.com/MainSequenceCorp/MetaTables/issues/55). The issue includes the four observed startup intervals, immutable source links at development commit `e00dbb26766c0064a224c1cd6cb43019ef56557f`, missing migration timeout propagation, duplicate startup inspection, evidence limitations, and proposed readiness/validation/diagnostic changes with focused verification criteria. Its proposed initial migration readiness budget is 300 seconds, distinct from individual request timeouts. Implementation has not started. MetaTables issue #54 was checked during creation and is now closed; issue #55 addresses a separate path.
 
 No infrastructure settings, migration code, or dependency pins were changed during the original investigation. The GitHub issues were created at the user's explicit request. This note was originally kept untracked; the user's subsequent request to commit everything includes it.
 

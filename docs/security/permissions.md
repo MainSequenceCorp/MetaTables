@@ -45,10 +45,10 @@ caller an admin.
 | Action | `metadata_viewer` | `data_viewer` | `data_writer` | `editor` | `owner` |
 | --- | --- | --- | --- | --- | --- |
 | `namespaces.get`: see it, its description and access map | Yes | Yes | Yes | Yes | Yes |
-| `namespaces.update`: rename and describe it | No | No | No | Yes | Yes |
-| `tables.create`: create or register a table in it, add a table to it, remove one from it | No | No | No | Yes | Yes |
+| `namespaces.update`: describe it | No | No | No | Yes | Yes |
+| `tables.create`: create or register a table in it | No | No | No | Yes | Yes |
 | `namespaces.get_access`: see who holds which role | No | No | No | Yes | Yes |
-| `namespaces.set_access`: grant and revoke roles | No | No | No | No | Yes |
+| `namespaces.set_access`: grant and revoke roles, move its ownership to another branch | No | No | No | No | Yes |
 
 A namespace role also gives the table role of the same name on every table currently
 in the namespace, including tables created later.
@@ -98,12 +98,9 @@ Permissions follow the resources actually affected:
   its inputs. A read-only `TimeIndexTableRef` does not require control of the upstream
   producer. Running an upstream producer requires `tables.operate_updaters` on that
   producer's output.
-- Adding a table to a namespace requires `tables.update` on the table and
-  `tables.create` on the namespace. Removing it requires `tables.create` on the
-  namespace, so a role that comes from one namespace never takes a table out of
-  another. Both change inherited access, so the UI must show that impact. A table
-  leaves its last namespace only when it has a direct `owner`
-  ([ADR 0028](../adr/api/0028-tables-in-several-namespaces.md)).
+- A table is in the one namespace it was created in, and no action moves it. Putting it in
+  another namespace is a migration
+  ([ADR 0042](../adr/api/0042-a-namespace-is-a-database-schema.md)).
 
 Every role remains subject to lifecycle safeguards: a reserved table is not
 ready for ordinary writes, active work can block destructive changes, and deletion

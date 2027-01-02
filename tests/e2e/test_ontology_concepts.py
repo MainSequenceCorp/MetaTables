@@ -30,7 +30,6 @@ from metatables.api.backend.persistence.models import (
     MetaTableColumn,
     MetaTableForeignKey,
     MetaTableLabel,
-    MetaTableNamespace,
     Namespace,
 )
 from metatables.api.ontology.client import OntologyClient
@@ -331,14 +330,13 @@ class Catalog:
                     session.flush()
                 table.description, table.concept_name = spec.get("description"), spec.get("concept")
                 table.example_queries = spec.get("examples")
-                for model in (MetaTableLabel, MetaTableNamespace, MetaTableColumn):
+                for model in (MetaTableLabel, MetaTableColumn):
                     session.query(model).filter(model.meta_table_uid == table.uid).delete()
                 session.query(MetaTableForeignKey).filter_by(source_table_uid=table.uid).delete()
                 for label in spec.get("labels", ()):
                     session.add(MetaTableLabel(meta_table_uid=table.uid, label_uid=one(Label, label, slug=label).uid))
-                for namespace in spec.get("namespaces", [provider]):
-                    session.add(MetaTableNamespace(
-                        meta_table_uid=table.uid, namespace_uid=one(Namespace, namespace).uid))
+                table.namespace_uid = one(
+                    Namespace, spec.get("namespace", provider), data_source_uid=self.source).uid
                 for position, (column, label, text) in enumerate(spec["columns"]):
                     session.add(MetaTableColumn(
                         meta_table_uid=table.uid, name=column, label=label, description=text,
@@ -654,7 +652,7 @@ def test_a_concept_drafted_over_two_projects_is_not_taken_twice(world):
 
 def test_a_foreign_key_to_another_projects_table(world):
     library = {"asset": dict(concept="Asset", description="Assets.", columns=[("uid", "UID", "")],
-                             namespaces=["markets"])}
+                             namespace="markets")}
     orders = {"orders": dict(concept="Order", description="Orders.", references=[("asset_uid", "asset", "uid")],
                              columns=[("uid", "UID", ""), ("asset_uid", "Asset", "The asset.")])}
     world.catalog.deploy("markets", library)
@@ -672,13 +670,13 @@ def test_a_foreign_key_to_another_projects_table(world):
 def test_two_projects_share_a_namespaces_zone(world):
     world.deploy()
     binance = {"coins": dict(description="Coins.", concept="Coin", columns=[("uid", "UID", "")],
-                             namespaces=["alpaca"])}
+                             namespace="alpaca")}
     world.ontology.read("runtime", columns_of(binance))
 
     world.deploy(binance, provider="binance")
     assert world.ontology.zone("alpaca") == ["bars_iex", "bars_sip", "coins", "stocks", "sync_runs"]
 
-    binance["coins"]["namespaces"] = ["crypto"]
+    binance["coins"]["namespace"] = "crypto"
     world.deploy(binance, provider="binance")
     assert world.ontology.zone("alpaca") == ["bars_iex", "bars_sip", "stocks", "sync_runs"]
     assert world.ontology.zone("crypto") == ["coins"]

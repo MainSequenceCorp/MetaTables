@@ -13,17 +13,17 @@ from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.security import creator_managed, visible_namespaces_predicate
 from metatables.api.app.routes.table_response import project_table_response
 from metatables.api.app.routes.update_crud import page_records
-from metatables.api.backend.domain.catalog_rules import (
-    CatalogInvariantError,
-    normalize_namespace_name,
-)
+from metatables.api.backend.domain.catalog_rules import CatalogInvariantError, namespace_name
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts, is_workload
 from metatables.api.backend.operations.branch_access import declare_branch_access
-from metatables.api.backend.operations.register_catalog import namespace_owners
+from metatables.api.backend.operations.namespaces import (
+    create_namespace as add_namespace,
+)
+from metatables.api.backend.operations.namespaces import ensure_container, namespace_owners
 from metatables.api.backend.persistence.catalog import CatalogRepository
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.locking import lock_catalog
-from metatables.api.backend.persistence.models import MetaTable, MetaTableNamespace, Namespace
+from metatables.api.backend.persistence.models import MetaTable, Namespace
 from metatables.api.backend.persistence.table_body_filter import filter_visible_tables
 
 router = APIRouter(prefix="/namespaces", tags=["Namespaces"])
@@ -31,6 +31,7 @@ router = APIRouter(prefix="/namespaces", tags=["Namespaces"])
 
 class NamespaceRecord(BaseModel):
     uid: UUID
+    data_source_uid: UUID  # A name is unique within its DataSource (ADR 0042).
     name: str
     description: str | None
     created_at: datetime
@@ -48,16 +49,15 @@ class NamespacePage(BaseModel):
 def namespace_payloads(session, actor, rows):
     counts = {
         (uid, kind): count for uid, kind, count in session.execute(
-            # A table in several namespaces counts in each (ADR 0028).
-            select(MetaTableNamespace.namespace_uid, MetaTable.kind, func.count())
-            .join(MetaTable, MetaTable.uid == MetaTableNamespace.meta_table_uid)
-            .where(MetaTableNamespace.namespace_uid.in_([row.uid for row in rows]),
+            select(MetaTable.namespace_uid, MetaTable.kind, func.count())
+            .where(MetaTable.namespace_uid.in_([row.uid for row in rows]),
                    GrantRepository.table_access_predicate(actor))
-            .group_by(MetaTableNamespace.namespace_uid, MetaTable.kind)
+            .group_by(MetaTable.namespace_uid, MetaTable.kind)
         )
     } if rows else {}
     return [{
-        "uid": str(row.uid), "name": row.name, "description": row.description,
+        "uid": str(row.uid), "data_source_uid": row.data_source_uid, "name": row.name,
+        "description": row.description,
         "created_at": row.created_at,
         "relational_table_count": counts.get((row.uid, "relational"), 0),
         "time_index_table_count": counts.get((row.uid, "time_index"), 0),
@@ -109,24 +109,36 @@ class NamespaceCreate(BaseModel):
 @router.post("/", status_code=201, response_model=NamespaceRecord)
 def create_namespace(payload: NamespaceCreate, actor: TrustedActorFacts = Depends(trusted_actor_facts),
                      session: Session = Depends(catalog_session)):
-    """Any person creates a namespace whose name is free and becomes its owner (ADR 0024)."""
+    """Any person creates a namespace whose name is free and becomes its owner (ADR 0024).
+
+    The name is cleaned (``erp-base`` is ``erp_base``) and becomes a schema of the database,
+    or on MySQL a database; on SQLite it only begins the names of its tables (ADR 0042).
+    """
     if is_workload(actor):
         raise HTTPException(403, "Workloads never create namespaces.")
-    try:
-        name = normalize_namespace_name(payload.name)
-    except (CatalogInvariantError, ValueError) as exc:
-        raise HTTPException(422, str(exc)) from exc
     repository = CatalogRepository(session)
     lock_catalog(session)
-    if session.scalar(select(Namespace.uid).where(Namespace.name == name)) is not None:
-        existing = session.scalar(select(Namespace).where(Namespace.name == name))
-        raise HTTPException(409, {"code": "namespace_name_taken", "namespace": name,
-                                  "owners": namespace_owners(session, existing, actor)})
-    namespace, _ = repository.get_or_create_namespace(name=name, description=(payload.description or "").strip() or None)
-    GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
-                                                 principal_uid=actor.user_uid, role="owner",
-                                                 granted_by_user_uid=actor.user_uid, source="creator")
-    session.flush()
+    try:
+        name = namespace_name(payload.name)
+        source_uid = repository.runtime_source_uid()
+        existing = repository.namespace_named(data_source_uid=source_uid, name=name)
+        grants = GrantRepository(session)
+        # On MySQL an interrupted creation is completed by whoever began it.
+        if existing is not None and not (existing.container == "creating" and grants.may_access_namespace(
+                namespace_uid=existing.uid, actor=actor, action="tables.create")):
+            raise HTTPException(409, {"code": "namespace_name_taken", "namespace": name,
+                                      "owners": namespace_owners(session, existing, actor)})
+        namespace = existing
+        if namespace is None:
+            namespace = add_namespace(session, source_uid=source_uid, name=name,
+                                      description=(payload.description or "").strip() or None)
+            grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user",
+                                       principal_uid=actor.user_uid, role="owner",
+                                       granted_by_user_uid=actor.user_uid, source="creator")
+        ensure_container(session, namespace)
+    except CatalogInvariantError as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc)) from exc
     result = namespace_payloads(session, actor, (namespace,))[0]
     session.commit()
     return result

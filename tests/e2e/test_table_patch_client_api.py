@@ -28,7 +28,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
     environment_uid, user_uid, source_uid = (uuid4() for _ in range(3))
     with Session(engine) as session:
         catalog = CatalogRepository(session)
-        pass
+        namespace, _ = catalog.get_or_create_namespace(data_source_uid=source_uid, name="research")
         table = catalog.register_table(
             TableRegistration(
                 data_source_uid=source_uid,
@@ -36,6 +36,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                 management_mode="external_registered",
                 schema_management_mode="external_registered",
                 provisioning_status="active",
+                namespace_uid=namespace.uid,
             )
         )
         table_uid = table.uid
@@ -80,9 +81,8 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                 physical_table_name="observations",
             )
             with Session(engine) as session:
-                namespace, _ = CatalogRepository(session).get_or_create_namespace(name="Research")
-                GrantRepository(session).set_namespace_grant(namespace_uid=namespace.uid, principal_kind="user", principal_uid=user_uid, role="editor")
-                namespace_uid = namespace.uid
+                namespace_uid = session.get(StoredTable, table_uid).namespace_uid
+                GrantRepository(session).set_namespace_grant(namespace_uid=namespace_uid, principal_kind="user", principal_uid=user_uid, role="editor")
                 session.commit()
             changed = public.patch(
                 identifier="observations_v2",
@@ -91,16 +91,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                 protect_from_deletion=True,
             )
             assert changed.identifier == "observations_v2"
-            # A table joins a namespace through its own request, never through PATCH (ADR 0028).
-            assert changed.namespace_names == []
-            added = changed.add_to_namespace("Research")
-            assert added["namespace_changes"] == {"added": ["research"], "removed": []}
-            assert changed.namespace_names == ["research"]
-            assert [n["source"] for n in added["namespaces"]] == ["manual"]
-            # The table has a direct owner, so it may leave its last namespace.
-            assert changed.remove_from_namespace("research")["namespace_changes"]["removed"] == ["research"]
-            assert changed.namespace_names == []
-            changed.add_to_namespace("research")
+            assert changed.namespace == "research"
             assert changed.labels == ["reviewed"]
             assert changed.protect_from_deletion is True
             assert changed.physical_table_name == "observations"
@@ -126,7 +117,7 @@ def test_public_patch_updates_metadata_and_honors_grant_revocation(tmp_path, mon
                     principal_kind="user",
                     principal_uid=user_uid,
                 )
-                GrantRepository(session).revoke_namespace_grant(namespace_uid=namespace_uid, principal_kind="user", principal_uid=user_uid)
+                GrantRepository(session).revoke_namespace_grant(namespace_uid=stored.namespace_uid, principal_kind="user", principal_uid=user_uid)
                 session.commit()
             denied = client.patch(
                 f"/meta-tables/{table_uid}/", json={"description": "must not change"}

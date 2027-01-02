@@ -47,15 +47,31 @@ class OperationCancellation:
         self.lock, self.callbacks, self.cancelled = Lock(), {}, False
 
     def register(self, callback):
-        key = object()
+        """Call ``callback`` on a disconnect, until the returned function is called.
+
+        That function waits for a callback that is running: once it returns, the callback
+        uses nothing any more, and the caller may close what it cancels (#215).
+        """
+        key, running = object(), Lock()
+
+        def run():
+            with running:
+                with self.lock:
+                    registered = key in self.callbacks
+                if registered:
+                    callback()
+
         with self.lock:
-            self.callbacks[key] = callback
+            self.callbacks[key] = run
             cancelled = self.cancelled
         if cancelled:
-            callback()
+            run()
+
         def unregister():
             with self.lock:
                 self.callbacks.pop(key, None)
+            with running:
+                pass
         return unregister
 
     def cancel(self):
@@ -106,6 +122,21 @@ class TransferConstraintError(TransferConflictError):
         super().__init__(message)
         self.kind, self.constraint = kind, constraint
         self.columns, self.value = tuple(columns), value
+
+
+class TransferWriteError(TransferConflictError):
+    """The database failed while writing the chunk, and nothing of it was written.
+
+    ``step`` is where (prepare, lock, replace, insert or statistics) and ``cause`` why,
+    with the database's own ``database_code`` when it gave one. ``transient`` says whether
+    the cause can pass on its own, or is None when it is unknown; whether the chunk may be
+    sent again is the receipt's ``retry_allowed``. ``trace_id`` finds the API's log.
+    """
+
+    def __init__(self, message, *, step, cause, transient=None, database_code=None, trace_id=None):
+        super().__init__(message)
+        self.step, self.cause, self.transient = step, cause, transient
+        self.database_code, self.trace_id = database_code, trace_id
 
 
 class TransferOutcomeUnknown(TransferError):

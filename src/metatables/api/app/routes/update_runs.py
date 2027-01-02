@@ -20,7 +20,9 @@ from metatables.api.backend.persistence import run_graphs
 from metatables.api.backend.persistence.grants import GrantRepository
 from metatables.api.backend.persistence.locking import lock_catalog, lock_row, lock_shared_catalog
 from metatables.api.backend.persistence.models import (
+    DataSource,
     MetaTable,
+    Namespace,
     TimeIndexTable,
     UpdateDependency,
     UpdateDetails,
@@ -260,6 +262,8 @@ def finish_execution(
         table = session.get(MetaTable, update.output_table_uid)
         if details is None or table is None:
             raise CatalogInvariantError("Update catalog is incomplete")
+        source = session.get(DataSource, table.data_source_uid)
+        namespace = session.get(Namespace, table.namespace_uid) if table.namespace_uid else None
         response = {
             "metadata": {
                 "uid": str(update.uid),
@@ -281,7 +285,10 @@ def finish_execution(
                 "output_table": {
                     "uid": str(table.uid),
                     "data_source_uid": str(table.data_source_uid),
+                    "data_source": {"uid": str(table.data_source_uid),
+                                    "class_type": source.class_type if source else None},
                     "identifier": table.identifier,
+                    "namespace": namespace.name if namespace else None,
                     "management_mode": table.management_mode,
                     "provisioning_status": table.provisioning_status,
                     "schema_management_mode": table.schema_management_mode,

@@ -1,5 +1,10 @@
 # ADR 0013: Application-owned migrations through the client
 
+> Amendment (2027-01-01): [ADR 0042](0042-a-namespace-is-a-database-schema.md) has the API create a namespace's schema at registration, before the
+> provider's DDL. A provider's version table is in its namespace, revisions name the schema of
+> every table, and autogenerate reads only the schemas of the provider's own tables. It replaces
+> the 2026-11-16 amendment below.
+
 > Amendment (2027-01-01, [MetaTables #206](https://github.com/MainSequenceCorp/MetaTables/issues/206)):
 > Finalization inspects the physical tables before it takes the catalog lock, and checks
 > everything that inspection relied on again once it holds the lock. See
@@ -11,6 +16,14 @@
 > MetaTable, and finalization (step 5) move that binding to the new name once the new
 > table exists and the old one does not. A rename it cannot tell from a drop and a create
 > fails before any DDL.
+
+> Amendment (2027-01-02, [MetaTables #189](https://github.com/MainSequenceCorp/MetaTables/issues/189)):
+> The proxy in front of a hosted API can lose a request that the API still finishes, and
+> answer 502 with its own HTML page. The migration's lookups, reservations, connection,
+> finalization and branch access are therefore sent up to three times on 429, 502, 503, 504
+> or a lost connection, as each answers the same when its work is already done. A table the
+> lost finalization already removed counts as removed. A finalization that renames columns
+> is sent once: the repeat would drop what the catalog keeps under a new column name.
 
 > Amendment (2026-11-26, [MetaTables #169](https://github.com/MainSequenceCorp/MetaTables/issues/169)):
 > Lifecycle step 6 retries a transient answer to the release (429, 502, 503, 504 or a lost

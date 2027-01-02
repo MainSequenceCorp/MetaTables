@@ -9,8 +9,7 @@ from metatables.migrations import (
 
 Version = build_alembic_version_metatable(
     class_name='LocalExampleVersion', namespace='metatables_local_example',
-    identifier='metatables_local_example.alembic_version', schema=None,
-    table_name='metatables_local_example__alembic_version',
+    identifier='metatables_local_example.alembic_version',
 )
 migration = build_metatable_migration_provider(
     package='metatables.examples.local_app', migration_namespace='metatables_local_example',

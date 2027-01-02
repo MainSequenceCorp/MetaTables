@@ -2,8 +2,8 @@
 
 A DataSource is a database registration in the connected MetaTables catalog.
 It has a stable UID, engine, display name, connection configuration and storage
-access mode. It is independent of namespaces: tables in different namespaces can
-use the same source. Physical table identity is source UID, schema and table name.
+access mode. A namespace is a schema of one DataSource, and a source has any number of them.
+Physical table identity is source UID, schema and table name.
 
 The API owns source registration and chooses its table-workflow default. The
 Python client and Admin site use the same management API for PostgreSQL, MySQL,
@@ -121,8 +121,8 @@ mssql.check_connection()
 ```
 
 Use the editable [registration examples](../examples/data_sources/README.md) to
-supply your own host, database, user and Secret UIDs. MySQL's schema is its database
-name. SQL Server's default schema is `dbo`; its certificate trust is configured on
+supply your own host, database, user and Secret UIDs. MySQL's default schema is its database
+name. SQL Server's is `dbo`; its certificate trust is configured on
 the API server.
 
 ## Manage registrations

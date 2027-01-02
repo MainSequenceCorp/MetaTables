@@ -40,6 +40,14 @@ def engine(engine_kind, tmp_path):
             # Reused login connections would keep the database in use (ADR 0022).
             close_all()
             with base.connect() as connection:
+                if engine_kind == "mysql" and sa.inspect(connection).has_table("namespace", schema=database):
+                    # A namespace is a database there, and the next test uses the same names (ADR 0042).
+                    # Keys between them would otherwise decide the order in which they can go.
+                    connection.exec_driver_sql("SET FOREIGN_KEY_CHECKS = 0")
+                    for name in connection.exec_driver_sql(
+                            f"SELECT name FROM {database}.namespace WHERE container IN ('creating', 'managed')"
+                    ).scalars().all():
+                        connection.exec_driver_sql(f"DROP DATABASE IF EXISTS `{name}`")
                 if engine_kind == "mssql":
                     connection.exec_driver_sql(
                         f"ALTER DATABASE {database} SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
@@ -65,7 +73,6 @@ def pytest_sessionfinish(session, exitstatus):
 def source(engine, engine_kind):
     from pathlib import Path
 
-    from metatables.api.backend.backends.registry import engine_descriptor
     from metatables.api.backend.integrations.runtime_data_sources import (
         ConnectionSettings,
         MSSQLConnectionSettings,

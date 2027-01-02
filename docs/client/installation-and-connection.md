@@ -11,18 +11,20 @@ require running another service locally.
 Install in your application's Python environment on macOS or Linux:
 
 ```bash
-python -m pip install "mainsequence-metatable==0.1.102" "mainsequence==9.0.58"
+python -m pip install "mainsequence-metatable==0.1.103" "mainsequence==9.0.58"
 mainsequence login
 metatables init --local
 metatables serve --local --admin
 ```
 
 Run from an application Git checkout with a commit and an `origin` remote. Python
-3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. The package
+3.13+ is required. Admin also needs Node.js 22.12+ (or 20.19+) and npm. Admin's
+hosted build uses Node.js 24, so npm prints an `Unsupported engine` warning with
+earlier versions; the local Admin runs on them. The package
 requires `mainsequence>=9.0.58,<10` for streamed release requests.
-The next stable release is MetaTables 0.1.102, paired with SDK 9.0.58.
+The next stable release is MetaTables 0.1.103, paired with SDK 9.0.58.
 Use the pinned command above once both are published. For development,
-install the exact `0.1.102.devN` artifact from the development workflow
+install the exact `0.1.103.devN` artifact from the development workflow
 alongside `mainsequence==9.0.58`. SDK 8 is outside this release's
 dependency range. MetaTables 0.1.87 and earlier accept SDK 9.0.47, but their API does
 not start with it; install them with `mainsequence<9.0.47`.

@@ -1,5 +1,12 @@
 # ADR 0007: Enforce table grants in the database
 
+> Amendment (2027-01-01): [ADR 0042](0042-a-namespace-is-a-database-schema.md) makes a namespace a schema of the database, on MySQL a database, and
+> puts a table in exactly one. Grants stay per table, and a namespace's reader and writer roles
+> cover the tables of that schema. Caller sessions keep their default schema, so SQL names the
+> namespace. Caller SQL is still never rewritten: on SQLite, whose one file has no schemas, it
+> names `ledger__account`. Where this record says that MySQL tables are only in the selected
+> database, read: in the runtime database or in a namespace's.
+
 > Amendment (2026-12-30, [MetaTables #203](https://github.com/MainSequenceCorp/MetaTables/issues/203)):
 > on PostgreSQL and TimescaleDB, an admission no longer reads the applied manifest, which
 > names every role and table of the runtime. The database's roles enforce access, so the

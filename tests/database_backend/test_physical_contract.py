@@ -60,7 +60,6 @@ def test_chunk_replace_read_statistics_delete(backend, source, physical_table):
 def test_write_admission_and_scope_fail_closed(backend, source, physical_table):
     from dataclasses import replace
 
-    from metatables.api.backend.backends.contracts import SQLExecutionError
     from metatables.api.backend.backends.registry import backend_for
     from metatables.api.backend.domain.data_source_rules import DataSourceAdmissionError
 
