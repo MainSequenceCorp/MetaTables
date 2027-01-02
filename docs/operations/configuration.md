@@ -7,8 +7,10 @@ implement a second platform HTTP client or token exchange.
 | --- | --- | --- |
 | `METATABLES_API_URL` | Python client / CLI | Local development only: loopback HTTP(S) base URL, set automatically by `--local` or `configure_local_client()`. Unset/empty resolves the packaged API deployment in the caller's SDK-owned Environment. Hosted URL overrides are rejected. |
 | `local_mode_available` in `configuration.yaml` | API / launcher | Enables developer Local/Hosted selection; strict boolean, default false. |
-| `runtime_database` in the API's `configuration.yaml` | Hosted API, migration Job, launcher in Hosted mode | Declares the hosted runtime database: engine, the Environment Secret holding its URI, schema and TLS. See [hosted runtime](hosted-runtime.md#declare-the-runtime-database). |
+| `runtime_database` in the API's `configuration.yaml` | Hosted API, migration Job, security check, Auto Ontology, launcher in Hosted mode | Declares the hosted runtime database: engine, the Environment Secret holding its URI, schema and TLS. See [hosted runtime](hosted-runtime.md#declare-the-runtime-database). |
 | `serving.concurrency` in `configuration.yaml` | API | T, a strict positive integer, default 20: route threads per process, catalog connections, and connections per database server for caller sessions and table operations. See [pods and connections](hosted-runtime.md#size-pods-and-database-connections). |
+| `METATABLES_ONTOLOGY_RELEASE` | API, refresh Job | Name of the Auto Ontology release on the API's own branch. Set by the deployment workflow. Without it and without a URL, the `/ontology/` routes answer `501`. See [search](hosted-runtime.md#search-with-auto-ontology). |
+| `METATABLES_ONTOLOGY_URL`, `METATABLES_ONTOLOGY_TOKEN` | API | Address and API token of an Auto Ontology elsewhere, instead of the release. Its account needs the role `admin`. |
 | `METATABLES_LOCAL_TOKEN` | Local launcher and client | Private ASCII token of at least 40 characters. |
 | `METATABLES_LOCAL_ALLOWED_ORIGINS` | Local API | Comma-separated exact loopback HTTP(S) origins with explicit ports; empty by default. |
 | `METATABLES_LOCAL_STORAGE_DIR` | Local API | Directory of the laptop's single local runtime SQLite file, shared by every checkout and branch; defaults to `~/.local/share/metatables`. |

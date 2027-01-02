@@ -14,7 +14,7 @@ SQLITE_SEPARATOR = "__"
 # Schemas that an engine, or MetaTables, uses itself. They are reserved on every engine, so a
 # namespace that works locally also works when hosted.
 RESERVED_NAMESPACES = frozenset({
-    "public", "dbo", "metatables", "information_schema", "sys", "guest", "mysql",
+    "public", "dbo", "metatables", "auto_ontology", "information_schema", "sys", "guest", "mysql",
     "performance_schema", "main", "temp",
 })
 RESERVED_NAMESPACE_PREFIXES = ("pg_", "db_", "sqlite_", "timescaledb_", "_timescaledb_")
@@ -44,7 +44,7 @@ def namespace_name(value: object) -> str:
             f"Namespace {declared!r} has more than {NAMESPACE_MAX_LENGTH} characters.")
     if name in RESERVED_NAMESPACES or name.startswith(RESERVED_NAMESPACE_PREFIXES):
         raise NamespaceNameError(
-            f"Namespace {declared!r} is reserved: database engines use {name!r} themselves.")
+            f"Namespace {declared!r} is reserved: a database engine or MetaTables uses {name!r} itself.")
     return name
 
 

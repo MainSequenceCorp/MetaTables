@@ -66,15 +66,19 @@ def test_card_workflow_and_entrypoint_describe_one_read_only_agent():
     by_kind = {}
     for row in workflow["resources"]:
         by_kind.setdefault(row["kind"], []).append(row)
-    [api], [resource] = by_kind["fastapi"], by_kind["harness_agent"]
+    [api, search], [resource] = by_kind["fastapi"], by_kind["harness_agent"]
     assert api["key"] == "metatables" and resource["key"] == "metatables-analyst"
+    # The API finds the search service by its release name, the folder of its entry point (ADR 0038).
+    assert search["key"] == "auto-ontology" and search["spec"]["source_path"] == "api/auto_ontology/main.py"
+    assert api["spec"]["env_vars"] == [{"name": "METATABLES_ONTOLOGY_RELEASE", "value": "auto_ontology"}]
     # The API serves the read tools over MCP and the hosted agent uses them as the person
     # each turn serves (ADR 0020, ADR 0021).
     assert api["spec"]["mcp_enabled"] is True
     # The API sees its branch's Analyst, to name it in /runtime-context/ (ADR 0019), and
     # starts the daily security check from the Admin (ADR 0023).
     assert api["access"]["resources"] == [{"key": "metatables-analyst", "policy": "viewer"},
-                                          {"key": "check-security", "policy": "editor"}]
+                                          {"key": "check-security", "policy": "editor"},
+                                          {"key": "auto-ontology", "policy": "user"}]
     assert resource["spec"]["mcp_applications"] == [{"resource": "metatables"}]
     assert resource["acts_for_requester"] is True
     steps = workflow["execution"]["steps"]

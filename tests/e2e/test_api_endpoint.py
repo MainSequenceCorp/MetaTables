@@ -85,6 +85,17 @@ def test_workflow_is_single_name_source_and_ignores_consumer_cwd(tmp_path, monke
     assert endpoint.deployment_name() == original
 
 
+def test_the_search_service_in_the_same_workflow_is_not_the_api(monkeypatch):
+    """The workflow also deploys Auto Ontology, a second FastAPI release (ADR 0038)."""
+    search = workflow("auto_ontology").split("resources:\n")[1].replace("unrelated-resource-key", "auto-ontology")
+    both = workflow("research-api").replace("unrelated-resource-key", "metatables") + search
+    monkeypatch.setattr(endpoint, "_workflow_text", lambda: both)
+    assert endpoint.deployment_name() == "research-api"
+    monkeypatch.setattr(endpoint, "_workflow_text", lambda: both.replace("key: metatables", "key: renamed"))
+    with pytest.raises(endpoint.ApiResolutionError):
+        endpoint.deployment_name()
+
+
 def test_all_models_resolve_once_in_consuming_environment_across_repositories(platform):
     assert MetaTable.get_object_url() == "https://release.test/api/meta-tables"
     assert DataSource.get_object_url() == "https://release.test/api/data-sources"

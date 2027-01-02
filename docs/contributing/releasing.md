@@ -41,6 +41,24 @@ role in `src/metatables/api/backend/backends/`. Label a pull request that change
 `access-rules`. `.github/release.yml` lists such pull requests under "Access rule
 changes: run the security check after deploying" in the generated release notes.
 
+## Upgrade Auto Ontology
+
+The deployment image installs Auto Ontology at the commit in the `ontology` dependency group
+of `pyproject.toml`; the published package does not depend on it. Its database migrations are
+copied in `api/auto_ontology/migrations`, because its package leaves them out. Change both
+together:
+
+1. Set the new commit in `pyproject.toml`, run `uv lock`, and export `requirements.txt` as below.
+2. Replace `alembic/versions/`, `alembic.ini` and `LICENSE` in `api/auto_ontology/migrations` with
+   those of that commit. Keep `alembic/env.py`: it is ours, because Auto Ontology's would change a
+   login that MetaTables shares. Check that no new migration names the schema `public` or
+   `frontend`, or needs an extension.
+3. Compare `frontend/prisma/schema.prisma` with the tables in `api/auto_ontology/database.py`, and
+   run `tests/integrations/test_auto_ontology_service.py` with the `ontology` group installed: it
+   checks that what `database.py` and `questions.py` replace in it still exists.
+4. Run both Jobs and the API against a test database before releasing: with migrations of
+   another commit, its API refuses to start.
+
 ## Release prerequisites
 
 MetaTables and the Main Sequence SDK use the MIT License. Package metadata
@@ -112,7 +130,7 @@ minimum, update it in `pyproject.toml`, then run:
 
 ```bash
 uv lock --upgrade-package mainsequence
-uv export --locked --no-dev --no-hashes --extra agent --format requirements-txt -o requirements.txt
+uv export --locked --no-dev --no-hashes --extra agent --group ontology --format requirements-txt -o requirements.txt
 uv sync --frozen --all-extras
 uv run --frozen --all-extras python -m metatables.contracts.sdk
 ```

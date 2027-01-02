@@ -297,6 +297,7 @@ TOOLS: tuple[Tool, ...] = (
         "which takes tens of seconds. Returns merged candidates with matched columns and "
         "terms, full descriptions of the best ones, tables related through foreign keys, "
         "and that SQL to run with run_sql. Call it before any SQL. If it reports "
+        "ontology_starting, call it again after the seconds it names. If it reports "
         "ontology_not_deployed, tell the person and browse with list_tables.",
         {
             "type": "object",

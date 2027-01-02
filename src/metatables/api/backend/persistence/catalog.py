@@ -81,7 +81,7 @@ class CatalogRepository:
                 set(Base.metadata.tables) | {"metatables_catalog_version"}):
             raise CatalogInvariantError("Physical table name is reserved for MetaTables system tables")
         name = registration.physical_table_name.strip().lower()
-        if schema.startswith("pg_") or schema.strip() in {"information_schema", "sys", "mysql", "performance_schema"} or name.startswith("sqlite_"):
+        if schema.startswith("pg_") or schema.strip() in {"auto_ontology", "information_schema", "sys", "mysql", "performance_schema"} or name.startswith("sqlite_"):
             raise CatalogInvariantError("Database system relations cannot be registered")
         lock_catalog(self.session)
         normalized_contract = None

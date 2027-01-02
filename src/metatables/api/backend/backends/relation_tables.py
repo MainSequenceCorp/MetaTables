@@ -53,7 +53,7 @@ class RelationSnapshotBatch:
     failures: dict[str, RelationError]
 
 
-SYSTEM_SCHEMAS = frozenset({"metatables", "information_schema", "sys", "mysql", "performance_schema"})
+SYSTEM_SCHEMAS = frozenset({"metatables", "auto_ontology", "information_schema", "sys", "mysql", "performance_schema"})
 
 
 def catalog_table(schema, name, default=None):

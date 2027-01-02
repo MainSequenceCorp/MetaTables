@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from metatables.api.app.auth.boundary import trusted_actor_facts
+from metatables.api.app.auth.boundary import require_admin_actor, trusted_actor_facts
 from metatables.api.app.auth.local_actor import catalog_session
 from metatables.api.app.routes.table_response import project_table_response
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.ontology.access import VisibleTables, tables_in_sql
-from metatables.api.ontology.client import OntologyClient, OntologyUnavailable
+from metatables.api.ontology.client import (
+    OntologyClient,
+    OntologyRefused,
+    OntologyStarting,
+    OntologyUnavailable,
+)
 
 router = APIRouter(prefix="/ontology", tags=["Ontology"])
 
@@ -23,6 +32,9 @@ NOT_DEPLOYED = {
 MAX_LIMIT = 100
 MAX_TERM_LOOKUPS = 10
 MAX_QUESTION = 2000
+# For one request, waiting for a sleeping Auto Ontology to start included. Under the 120 s
+# bound of one in-process API call from an MCP tool.
+ANSWER_SECONDS = 110.0
 
 
 def ontology_client(request: Request) -> OntologyClient:
@@ -32,9 +44,21 @@ def ontology_client(request: Request) -> OntologyClient:
     return client
 
 
-def _unavailable(exc: OntologyUnavailable) -> HTTPException:
-    return HTTPException(status_code=502, detail={
-        "code": "ontology_unavailable", "message": f"Auto Ontology did not answer ({exc})."})
+@contextmanager
+def _asking():
+    """Ask Auto Ontology in the time there is, and answer for it when it does not."""
+    from mainsequence.client import request_deadline
+
+    try:
+        with request_deadline(ANSWER_SECONDS):
+            yield
+    except OntologyStarting as exc:
+        raise HTTPException(status_code=503, headers={"Retry-After": str(exc.retry_after)}, detail={
+            "code": "ontology_starting",
+            "message": f"Auto Ontology is starting. Ask again in {exc.retry_after} seconds."}) from exc
+    except OntologyUnavailable as exc:
+        raise HTTPException(status_code=502, detail={
+            "code": "ontology_unavailable", "message": f"Auto Ontology did not answer ({exc})."}) from exc
 
 
 def _limit(request: Request, default: int = 20) -> int:
@@ -61,6 +85,51 @@ def status(request: Request, actor: TrustedActorFacts = Depends(trusted_actor_fa
     return {"deployed": getattr(request.app.state, "ontology_client", None) is not None}
 
 
+class Subscription(BaseModel):
+    """A subscription or key saved on the platform, and one of its models."""
+
+    provider: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=200)
+    credential_uid: UUID
+
+
+def _subscription_client(client: OntologyClient = Depends(ontology_client)) -> OntologyClient:
+    if not client.takes_a_subscription:
+        raise HTTPException(status_code=409, detail={
+            "code": "ontology_model_elsewhere",
+            "message": "This Auto Ontology runs outside this deployment and has a model of its own."})
+    return client
+
+
+@router.get("/model/", dependencies=[Depends(require_admin_actor)])
+def get_model(client: OntologyClient = Depends(_subscription_client)) -> dict:
+    """The AI subscription questions use, and the platform User that needs the use of it."""
+    with _asking():
+        return {"model": client.subscription(), "workload_user_uid": client.workload_user_uid()}
+
+
+@router.put("/model/", dependencies=[Depends(require_admin_actor)])
+def put_model(body: Subscription, client: OntologyClient = Depends(_subscription_client)) -> dict:
+    """Choose it. Auto Ontology first asks its model for one word, so it needs the use of it already."""
+    with _asking():
+        try:
+            chosen = client.choose_subscription(body.provider, body.model, str(body.credential_uid))
+        except OntologyRefused as exc:
+            if exc.status != 422:
+                raise
+            raise HTTPException(status_code=422, detail={
+                "code": "ontology_model_refused", "message": f"Not saved: {exc.detail}."}) from exc
+        return {"model": chosen, "workload_user_uid": client.workload_user_uid()}
+
+
+@router.delete("/model/", dependencies=[Depends(require_admin_actor)])
+def delete_model(client: OntologyClient = Depends(_subscription_client)) -> dict:
+    """Stop answering questions. Search goes on."""
+    with _asking():
+        client.forget_subscription()
+        return {"model": None, "workload_user_uid": client.workload_user_uid()}
+
+
 @router.get("/search/")
 def search(
     request: Request,
@@ -70,12 +139,10 @@ def search(
 ) -> dict:
     """Visible tables whose name, column, description, term or synonym contains ``q``."""
     q, limit = _q(request), _limit(request)
-    try:
+    with _asking():
         hits = client.search(q)
         terms = {hit.node_id: client.term(hit.node_id)
                  for hit in [h for h in hits if h.kind == "term"][:MAX_TERM_LOOKUPS]}
-    except OntologyUnavailable as exc:
-        raise _unavailable(exc) from exc
     names = {h.name for h in hits if h.kind == "table"} | {h.table for h in hits if h.kind == "column"}
     names |= {table for term in terms.values() for table in term.tables}
     visible = VisibleTables(session, actor, names)
@@ -116,10 +183,8 @@ def terms(
 ) -> dict:
     """Business terms whose name contains ``q``, each with its visible tables only."""
     q, limit = _q(request), min(_limit(request, default=10), 25)
-    try:
+    with _asking():
         listed = client.terms(q, limit=limit)
-    except OntologyUnavailable as exc:
-        raise _unavailable(exc) from exc
     visible = VisibleTables(session, actor, {t for term in listed for t in term.tables})
     results = []
     for term in listed:
@@ -150,10 +215,8 @@ def deep_search(
     if not 3 <= len(question) <= MAX_QUESTION:
         raise HTTPException(status_code=422,
                             detail=f"question needs between 3 and {MAX_QUESTION} characters.")
-    try:
+    with _asking():
         sql = client.ask(question)
-    except OntologyUnavailable as exc:
-        raise _unavailable(exc) from exc
     rows = tables_in_sql(session, actor, sql) if sql else []
     if not sql or not rows:
         return {"question": question, "answered": False, "sql": None, "tables": []}

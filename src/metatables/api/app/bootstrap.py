@@ -707,6 +707,60 @@ def check_runtime_security(trigger="schedule"):
         target.close()
 
 
+@contextmanager
+def declared_target():
+    """The deployment's runtime database with its engine, not connected to yet."""
+    from metatables.api.app.configuration import DEPLOYMENT_CONFIGURATION
+    from metatables.api.app.runtime import RuntimeConfig
+    target = RuntimeBootstrap(RuntimeConfig(local_mode=False, configuration_path=DEPLOYMENT_CONFIGURATION), None)
+    try:
+        candidate = target.initial_candidate()
+        if candidate is None:
+            raise BootstrapError(target.error)
+        target.configure(candidate, None, inspect_database=False)
+        target.open_engine()
+        yield target
+    finally:
+        target.close()
+
+
+@contextmanager
+def declared_runtime():
+    """The deployment's runtime database, open and ready, for a Job. None while it still
+    awaits this image's migrations; any other state that is not ready raises."""
+    with declared_target() as target:
+        target.inspect(validate_schema=False)
+        if target.status not in ("ready", "migration_required"):
+            raise BootstrapError(target.error or f"The runtime database is {target.status}.")
+        yield target if target.status == "ready" else None
+
+
+def own_read_login(target):
+    """A read-only PostgreSQL URL for the platform User this process runs as.
+
+    The roles its branch was granted decide what it sees, as for any other caller (ADR
+    0007). The URL holds the login's password: never log it.
+    """
+    from metatables.api.app.runtime import resolve_sdk_user_identity
+    from metatables.api.backend.backends.registry import backend_for
+    from metatables.api.backend.domain.permission_rules import TrustedActorFacts
+    from metatables.api.backend.integrations.platform_principals import recorded_branch
+    if target.candidate["class_type"] not in ("postgresql", "timescale_db"):
+        raise BootstrapError("Only PostgreSQL gives a caller a login of its own to connect with.")
+    user_uid = resolve_sdk_user_identity().user_uid
+    workload, branch = recorded_branch(user_uid)
+    actor = TrustedActorFacts(user_uid=user_uid, user_active=True, active_team_uids=frozenset(),
+                              check_workload=lambda: workload, check_branch=lambda _: branch)
+    access = backend_for(replace(target.backend.source, uid=target.uid)).access
+    with target.factory() as session:
+        login = access.admit_committed(session, actor, write=False)
+        session.rollback()
+    settings = access.source.connection
+    return URL.create("postgresql", username=login.role, password=login.password, host=settings.host,
+                      port=settings.port, database=settings.database_name,
+                      query={"sslmode": settings.ssl_mode}).render_as_string(hide_password=False)
+
+
 router = APIRouter(prefix="/runtime-bootstrap", tags=["Runtime bootstrap"])
 
 

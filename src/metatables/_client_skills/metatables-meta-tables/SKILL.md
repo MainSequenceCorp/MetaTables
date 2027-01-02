@@ -383,8 +383,8 @@ and a role on it applies to every table in it. A table is in exactly one.
 
 - Write it on the application's abstract base class, so that every table has it.
 - Lowercase letters, digits and underscores, at most 63 characters. `acme-connectors` is read as
-  `acme_connectors`; write the second. Names that an engine uses itself, such as `public`, are
-  refused.
+  `acme_connectors`; write the second. Names that an engine or MetaTables uses itself, such as
+  `public` and `auto_ontology`, are refused.
 - Models and revisions are the same on every engine. PostgreSQL and SQL Server store
   `erp.sales_order`, MySQL uses a database `erp`, and local SQLite has one file with the table
   `erp__sales_order`.

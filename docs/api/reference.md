@@ -63,6 +63,9 @@ These methods and paths are mounted by the current application. See the [OpenAPI
 | GET | `/namespaces/{uid}/access/me/` | Namespace Access Me | 200 |
 | POST | `/namespaces/{uid}/access/owning-branch/` | Set Owning Branch | 200 |
 | GET | `/ontology/deep-search/` | Deep Search | 200 |
+| DELETE | `/ontology/model/` | Delete Model | 200 |
+| GET | `/ontology/model/` | Get Model | 200 |
+| PUT | `/ontology/model/` | Put Model | 200 |
 | GET | `/ontology/search/` | Search | 200 |
 | GET | `/ontology/status/` | Status | 200 |
 | GET | `/ontology/terms/` | Terms | 200 |

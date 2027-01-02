@@ -62,6 +62,22 @@ Without the Admin path, the Vite case is skipped. These checks remain outside CI
 The same test can run in the installed-wheel environment below to exclude checkout
 imports and validate the published SDK.
 
+## Auto Ontology
+
+```bash
+python -m pytest -q tests/integrations/test_auto_ontology_service.py \
+  tests/e2e/test_ontology_api.py tests/e2e/test_ontology_concepts.py
+```
+
+These need neither Auto Ontology nor an AI model; stand-ins take their places. One test checks that
+the pinned Auto Ontology still has what `api/auto_ontology` replaces in it. It is skipped unless
+Auto Ontology is installed: `uv sync --locked --extra dev --group ontology`.
+
+`test_auto_ontology_and_callers_never_reach_each_others_tables`, in
+`tests/database_backend/test_sql_security.py`, checks on a real PostgreSQL that Auto Ontology's login
+reads no application table and that callers cannot read its schema. It runs with the
+[database matrix](#all-database-backends).
+
 ## All database backends
 
 Run `python -m scripts.test_databases` for the local SQLite, PostgreSQL,

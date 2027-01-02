@@ -4261,6 +4261,35 @@
         "title": "Statement",
         "type": "object"
       },
+      "Subscription": {
+        "description": "A subscription or key saved on the platform, and one of its models.",
+        "properties": {
+          "credential_uid": {
+            "format": "uuid",
+            "title": "Credential Uid",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "credential_uid"
+        ],
+        "title": "Subscription",
+        "type": "object"
+      },
       "SummaryBadge": {
         "properties": {
           "key": {
@@ -8270,6 +8299,94 @@
           }
         },
         "summary": "Deep Search",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/ontology/model/": {
+      "delete": {
+        "description": "Stop answering questions. Search goes on.",
+        "operationId": "delete_model_ontology_model__delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Model Ontology Model  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete Model",
+        "tags": [
+          "Ontology"
+        ]
+      },
+      "get": {
+        "description": "The AI subscription questions use, and the platform User that needs the use of it.",
+        "operationId": "get_model_ontology_model__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Model Ontology Model  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Model",
+        "tags": [
+          "Ontology"
+        ]
+      },
+      "put": {
+        "description": "Choose it. Auto Ontology first asks its model for one word, so it needs the use of it already.",
+        "operationId": "put_model_ontology_model__put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Subscription"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Model Ontology Model  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Model",
         "tags": [
           "Ontology"
         ]
