@@ -106,13 +106,14 @@ class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
         """Declare the roles of every workload on the caller's own branch (ADR 0029).
 
         ``roles`` maps namespace names to roles below ``owner``. It replaces the branch's
-        previous declaration. A caller that is not a workload with a branch changes nothing
-        and gets ``applied: False``. Migration providers call this through ``branch_access``.
+        previous declaration, so a lost answer is sent again (MetaTables #189). A caller that
+        is not a workload with a branch changes nothing and gets ``applied: False``.
+        Migration providers call this through ``branch_access``.
         """
         payload = {"json": {"roles": dict(roles)}}
-        response = base.make_request(s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
-                                url=f"{cls.get_object_url().rstrip('/')}/branch-access/", payload=payload,
-                                time_out=timeout)
+        response = base.resend_unanswered(
+            base.make_request, s=cls.build_session(), loaders=cls.LOADERS, r_type="POST",
+            url=f"{cls.get_object_url().rstrip('/')}/branch-access/", payload=payload, time_out=timeout)
         raise_for_response(response, payload=payload)
         return response.json()
 

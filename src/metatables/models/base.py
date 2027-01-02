@@ -20,6 +20,7 @@ from metatables.client.transport import (
     data_request,
     note_runtime_signal,
     release_session,
+    resend_unanswered,
 )
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 
 # Every resource calls the API as `base.make_request` and `base.data_request`, looked up on
 # this module at call time, so replacing one here reaches every resource.
-__all__ = ["data_request", "make_request"]
+__all__ = ["data_request", "make_request", "resend_unanswered"]
 
 
 class _MetaTablesBaseObjectOrm(BaseObjectOrm):

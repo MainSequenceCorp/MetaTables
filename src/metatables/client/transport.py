@@ -1,5 +1,6 @@
 """Use SDK-issued release access without replacing the platform session."""
 
+import logging
 import os
 import threading
 import time
@@ -13,6 +14,8 @@ from mainsequence.client import (
     ReleaseRequestTimeoutError,
     request_deadline,
 )
+from mainsequence.client.exceptions import ServerError
+from mainsequence.client.utils import DEFAULT_TIMEOUT
 from urllib3.util import Timeout
 
 from metatables.client.endpoint import (
@@ -23,6 +26,7 @@ from metatables.client.endpoint import (
     selected_local_url,
 )
 
+logger = logging.getLogger(__name__)
 _sessions = threading.local()
 
 
@@ -113,6 +117,58 @@ def note_runtime_signal(response):
     if response.status_code in RUNTIME_SIGNALS:
         from metatables.client.runtime_context import forget_runtime_context
         forget_runtime_context()
+
+
+# Answers that say the API could not be reached or was busy, not that it refused the request.
+UNAVAILABLE = frozenset({429, 502, 503, 504})
+RESEND_ATTEMPTS = 3
+RESEND_DELAY = 1.0  # seconds before the second attempt; it doubles
+_now, _pause = time.monotonic, time.sleep
+
+
+def resend_unanswered(request, *, time_out=None, **kwargs):
+    """Send a request again while its answer is lost (MetaTables #189).
+
+    The proxy in front of a hosted API can drop a request that the API still finishes, and
+    answer 502 itself. So this is only for requests the API answers the same when it has
+    already done the work. ``request`` is ``make_request``. The last answer is returned, for
+    the caller to raise with the API's own detail; a proxy's HTML page raises here, named. A
+    request that used all its time is not sent again.
+    """
+    allowed = DEFAULT_TIMEOUT if time_out is None else time_out
+    resend_before = _now() + _budget(sum(allowed) if isinstance(allowed, tuple) else allowed)
+    for attempt in range(1, RESEND_ATTEMPTS + 1):
+        response = request(time_out=time_out, **kwargs)
+        # The SDK reports a request that got no answer as a 500 with this code.
+        lost = getattr(response, "code", None) == "expired"
+        if not lost and response.status_code not in UNAVAILABLE:
+            return response
+        delay = max(RESEND_DELAY * 2 ** (attempt - 1), _retry_after(response))
+        if attempt == RESEND_ATTEMPTS or _now() + delay >= resend_before:
+            break
+        logger.warning(
+            "%s %s %s; sending it again (%s of %s).", kwargs["r_type"], urlsplit(kwargs["url"]).path,
+            "got no answer" if lost else f"answered HTTP {response.status_code}", attempt + 1, RESEND_ATTEMPTS)
+        _pause(delay)
+    if "text/html" in (response.headers.get("Content-Type") or "").lower():
+        raise ServerError(
+            "The MetaTables API did not answer; a proxy in front of it answered with an HTML page. "
+            f"The request was sent {attempt} time{'s' if attempt > 1 else ''}.", response=response)
+    return response
+
+
+def _retry_after(response) -> float:
+    """The seconds ``Retry-After`` asks to wait, as a number or a date; 0 without a usable one."""
+    value = response.headers.get("Retry-After")
+    if not value:
+        return 0.0
+    try:
+        return float(value)
+    except ValueError:
+        try:
+            return (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
 
 
 def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
@@ -216,13 +272,7 @@ def data_request(*, s, loaders, r_type, url, payload=None, time_out=None,
         delay = 0.25 * 2 ** (attempts - 1)
         retry_after = response.headers.get("Retry-After") if response is not None else None
         if retry_after:
-            try:
-                delay = max(delay, float(retry_after))
-            except ValueError:
-                try:
-                    delay = max(delay, (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds())
-                except (TypeError, ValueError, OverflowError):
-                    pass
+            delay = max(delay, _retry_after(response))
         if delay >= deadline - time.monotonic():
             if failure is not None:
                 raise TransferDeadlineError(_client_failure_message(failure, url, payload, window)) from failure

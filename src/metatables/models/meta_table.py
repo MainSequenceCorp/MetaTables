@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from uuid import UUID
 
@@ -47,6 +48,22 @@ from metatables.models.payloads import (
     MetaTableSchemaManagementMode,
     MetaTableValidateContractRequest,
 )
+
+
+def _accept_already_removed(result: dict[str, Any], removed: set[str]) -> None:
+    """Count a table the request removes as removed when its MetaTable is already gone.
+
+    A finalization whose answer was lost may have deleted it, and the repeat no longer
+    finds it (MetaTables #189).
+    """
+    gone = [row for row in result["tables"] if row["meta_table_uid"] in removed
+            and (row.get("error") or {}).get("code") == "meta_table_not_found"]
+    for row in gone:
+        row.update(error=None, deleted=True, provisioning_status="deleted")
+    if gone:
+        result["failed_count"] -= len(gone)
+        result["deleted_count"] = result.get("deleted_count", 0) + len(gone)
+        result["ok"] = not result["failed_count"] and not result["reserved_count"]
 
 
 class MetaTable(
@@ -187,10 +204,13 @@ class MetaTable(
         if isinstance(payload, Mapping):
             payload = MetaTableMigrationConnectionRequest(**payload)
         payload = base._with_current_metatable_code_repository_context(payload)
+        # A lost answer leaves its runtime hold behind. Only a Local API reads holds, and no
+        # proxy stands in front of it.
         response = self._post_detail_action(
             "migration-connection",
             payload,
             timeout=timeout,
+            resend=True,
         )
         connection = MetaTableMigrationConnection(**response)
         connection._api_endpoint = resolve_api_endpoint()
@@ -221,7 +241,9 @@ class MetaTable(
         timeout: int | float | tuple[float, float] | None = None,
         expected_statuses: tuple[int, ...] = (200,),
         on_status: Callable[[str], Any] | None = None,
+        resend: bool = False,
     ) -> dict[str, Any]:
+        """POST a collection action; ``resend`` one that is safe to repeat (MetaTables #189)."""
         url = f"{cls.get_object_url().rstrip('/')}/{action_name.strip('/')}/"
         if on_status is not None:
             on_status(f"Serializing POST {url} payload...")
@@ -236,6 +258,8 @@ class MetaTable(
         if on_status is not None:
             on_status(f"Sending HTTP POST {url}...")
         request = base.data_request if action_name.strip("/").split("/")[-1] in {"read", "run-query", "execute-operation", "execute-transaction"} else base.make_request
+        if resend:
+            request = partial(base.resend_unanswered, request)
         response = request(
             s=session,
             loaders=cls.LOADERS,
@@ -265,6 +289,7 @@ class MetaTable(
             {**filters, **cls._sdk_owned_query_context(operation)},
             timeout=timeout,
             expected_statuses=(200,),
+            resend=True,
         )
         if isinstance(response_json, dict) and isinstance(
             response_json.get("results"),
@@ -282,14 +307,17 @@ class MetaTable(
         payload: Mapping[str, Any] | BasePydanticModel | None = None,
         *,
         timeout: int | float | tuple[float, float] | None = None,
+        resend: bool = False,
     ) -> dict[str, Any]:
+        """POST an action of this table; ``resend`` one that is safe to repeat (MetaTables #189)."""
         url = f"{type(self).get_object_url().rstrip('/')}/{self._public_uid()}/{action_name.strip('/')}/"
         if payload is None:
             payload_json: dict[str, Any] = {}
         else:
             payload_json = _payload_json(payload)
         request_payload = {"json": payload_json}
-        response = base.make_request(
+        request = partial(base.resend_unanswered, base.make_request) if resend else base.make_request
+        response = request(
             s=type(self).build_session(),
             loaders=type(self).LOADERS,
             r_type="POST",
@@ -503,7 +531,9 @@ class MetaTable(
         request_payload = {"json": payload_json}
         if on_status is not None:
             on_status(f"Sending HTTP POST {url}...")
-        response = base.make_request(
+        # Reserving a table again answers the same MetaTable (MetaTables #189).
+        response = base.resend_unanswered(
+            base.make_request,
             s=session,
             loaders=cls.LOADERS,
             r_type="POST",
@@ -545,7 +575,11 @@ class MetaTable(
             timeout=timeout,
             expected_statuses=(200, 409),
             on_status=on_status,
+            # Finalizing again changes nothing, except for a renamed column: the repeat would
+            # drop what the catalog keeps under its new name, so that request is sent once.
+            resend=not payload.get("renamed_columns"),
         )
+        _accept_already_removed(response_json, set(payload.get("removed_meta_table_uids") or ()))
         return ManagedMetaTableFinalizeResponse(**response_json)
 
     @classmethod

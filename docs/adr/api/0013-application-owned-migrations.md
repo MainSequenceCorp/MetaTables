@@ -17,6 +17,14 @@
 > table exists and the old one does not. A rename it cannot tell from a drop and a create
 > fails before any DDL.
 
+> Amendment (2027-01-02, [MetaTables #189](https://github.com/MainSequenceCorp/MetaTables/issues/189)):
+> The proxy in front of a hosted API can lose a request that the API still finishes, and
+> answer 502 with its own HTML page. The migration's lookups, reservations, connection,
+> finalization and branch access are therefore sent up to three times on 429, 502, 503, 504
+> or a lost connection, as each answers the same when its work is already done. A table the
+> lost finalization already removed counts as removed. A finalization that renames columns
+> is sent once: the repeat would drop what the catalog keeps under a new column name.
+
 > Amendment (2026-11-26, [MetaTables #169](https://github.com/MainSequenceCorp/MetaTables/issues/169)):
 > Lifecycle step 6 retries a transient answer to the release (429, 502, 503, 504 or a lost
 > connection), since releasing a lease twice answers the same. A release that still fails is

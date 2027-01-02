@@ -269,6 +269,13 @@ During migration, the runtime-context request is retried
 while the API answers 502, 503 or 504, for example while it cannot yet verify
 callers; the final error keeps the API's last detail.
 
+The migration's other requests are sent up to three times when they get no answer, or
+answer 429, 502, 503 or 504. The proxy in front of the API can lose the answer to a request
+the API finished, and repeating one changes nothing. Each repeat logs a warning with the
+route and the status. Finalizing a table whose columns this upgrade renamed is the
+exception: it is sent once. If its answer is lost the Job fails, and running it again
+finishes the migration.
+
 A grant to a branch takes effect on its workloads' next request, in the catalog and in
 the database.
 
