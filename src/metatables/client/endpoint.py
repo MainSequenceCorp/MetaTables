@@ -56,6 +56,8 @@ class ApiEndpoint:
     generation: int = 0
 
 
+# The MetaTables API's key in its deployment workflow.
+API_RESOURCE = "metatables"
 # Match the SDK's default readiness window. A verified caller or a shorter
 # operation can always cut it short.
 DISCOVERY_TIMEOUT = 300.0
@@ -147,6 +149,8 @@ def deployment_name() -> str:
         if workflow["api_version"] != "3.0.0" or not isinstance(resources, list):
             raise ValueError
         targets = [row for row in resources if row.get("kind") == "fastapi"]
+        if len(targets) > 1:  # the workflow also deploys the search service (ADR 0038)
+            targets = [row for row in targets if row.get("key") == API_RESOURCE]
         if len(targets) != 1:
             raise ValueError
         spec = targets[0]["spec"]

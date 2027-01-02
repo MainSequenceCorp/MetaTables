@@ -8,7 +8,8 @@ bundled examples use `metatables.examples`. Package discovery is restricted to
 `src`, so the wheel owns only the `metatables` top-level package.
 
 `api/metatables/main.py` is a file entrypoint for the platform deployment workflow.
-It imports the namespaced server and is omitted from the wheel. There are no
+It imports the namespaced server and is omitted from the wheel. So are
+`api/metatables_analyst`, `api/auto_ontology` and `jobs`. There are no
 top-level `api` or `examples` compatibility packages: applications can own those
 names independently, including when they launch the installed MetaTables CLI.
 
@@ -25,6 +26,8 @@ names independently, including when they launch the installed MetaTables CLI.
 | `src/metatables/contracts` | Records and rules the client and the API share; no I/O. |
 | `src/metatables/local` | The laptop runtime's files, locks, connection file and run logs. |
 | `src/metatables/analyst` | The Analyst's read tools (`analysis.py`) and the local session's caller (`local.py`). |
+| `src/metatables/api/ontology` | The `/ontology/` routes: calls to Auto Ontology, what is sent to it, and leaving out what the caller cannot see. Only this package calls it. In `src`, only `app/main.py` imports it. |
+| `api/auto_ontology` | Auto Ontology's API as this repository deploys it: who may call it (`service.py`), its schema, login and migrations (`database.py`, `migrations/`), and questions with the chosen AI subscription (`questions.py`). |
 | `src/metatables/migrations` | Application provider lifecycle and scoped Alembic access. |
 | `src/metatables/updaters` | Producer execution and configuration hashing. |
 

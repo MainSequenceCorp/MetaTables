@@ -36,7 +36,8 @@ def quote(value):
 OWNED = "pg_has_role(current_user, {owner}, 'MEMBER')"
 # TimescaleDB's internal schemas are never read or changed: chunks inherit their
 # hypertable's grants, and MetaTables does nothing related to them (MetaTables #66).
-MANAGED_SCHEMA = "{schema} !~ '^(pg_|_timescaledb_)' AND {schema} <> 'information_schema'"
+# Auto Ontology's schema is its own login's alone: no caller may be let into it (ADR 0038).
+MANAGED_SCHEMA = "{schema} !~ '^(pg_|_timescaledb_)' AND {schema} NOT IN ('information_schema', 'auto_ontology')"
 # Statements that return nothing go to the server in batches, one round trip each.
 STATEMENT_BATCH = 500
 WRITE = ("SELECT", "INSERT", "UPDATE", "DELETE")
@@ -469,7 +470,7 @@ class PostgreSQLAccess(DatabaseAccess):
         requested = []
         for table in tables:
             schema = table.physical_schema or "public"
-            if schema in {"metatables", "information_schema"} or schema.startswith(
+            if schema in {"metatables", "auto_ontology", "information_schema"} or schema.startswith(
                 ("pg_", "_timescaledb_")
             ):
                 raise SQLExecutionError(code="catalog_table_registration_denied")

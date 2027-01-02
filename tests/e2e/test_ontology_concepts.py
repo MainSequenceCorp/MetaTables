@@ -34,7 +34,12 @@ from metatables.api.backend.persistence.models import (
 )
 from metatables.api.ontology.client import OntologyClient
 from metatables.api.ontology.concepts import send_concepts
-from metatables.api.ontology.connector import OntologyConnector
+from metatables.api.ontology.connector import (
+    OntologyConnector,
+    physical_schemas,
+    send_all,
+    sent_tables,
+)
 from metatables.api.ontology.settings import OntologySettings
 
 PRICE = "Alpaca Daily Stock Price"
@@ -772,3 +777,68 @@ def test_an_outage_is_tried_again_and_a_refusal_is_not(world, connector, caplog)
     wait_for(lambda: "needs the role admin" in caplog.text)
     time.sleep(0.2)
     assert len(world.ontology.calls) == 1
+
+
+def test_the_daily_job_sends_what_differs_and_then_nothing(world):
+    """What was not sent, as the description of a table read only later, is sent once a day."""
+    plain = {"ledger": dict(description="Balances.", columns=[("uid", "UID", "Row id."), ("note", "Note", "")]),
+             "unread": dict(description="Not shared.", columns=[("uid", "UID", "Row id.")])}
+    world.catalog.deploy("books", plain)
+    world.catalog.deploy("alpaca", project())
+    world.ontology.read("runtime", {"ledger": ["uid", "note"]})
+
+    def send():
+        with Session(world.engine) as session:
+            return send_all(world.client, session, retries=())
+
+    assert send() == {"descriptions": 2, "projects": 1, "refused": 0}
+    assert {t["name"]: t["description"] for t in world.ontology.tables.values()}["ledger"] == "Balances."
+    assert sorted(c["description"] for c in world.ontology.columns.values() if c["name"] == "uid") == ["", "Row id."]
+    assert world.ontology.names() == [PRICE, "Stock"]
+    world.ontology.writes()
+    assert send() == {"descriptions": 0, "projects": 1, "refused": 0}
+    assert world.ontology.writes() == [("POST", "/api/model/import")]
+
+
+def test_the_daily_job_waits_while_another_import_runs(world, monkeypatch, caplog):
+    world.catalog.deploy("alpaca", project())
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        world.ontology.status = None if len(waits) == 2 else 503
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    world.ontology.status = 503
+    with Session(world.engine) as session:
+        assert send_all(world.client, session)["projects"] == 1
+    assert waits == [5.0, 15.0] and caplog.text.count("next try") == 2
+
+
+def test_one_refused_project_does_not_keep_back_the_others(world, monkeypatch):
+    from metatables.api.ontology import connector as sending
+
+    world.catalog.deploy("alpaca", project())
+    world.catalog.deploy("books", {"ledger": dict(concept="Ledger", description="", columns=[("uid", "UID", "")])})
+    real = sending.send_concepts
+
+    def send(client, session, provider):
+        if provider == "alpaca":
+            raise sending.OntologyRefused("no", status=422)
+        return real(client, session, provider)
+
+    monkeypatch.setattr(sending, "send_concepts", send)
+    with Session(world.engine) as session:
+        assert send_all(world.client, session) == {"descriptions": 0, "projects": 1, "refused": 1}
+    assert world.ontology.names() == ["Ledger"]
+
+
+def test_a_read_lists_the_schemas_and_every_table_sent_with_concepts(world):
+    """Auto Ontology forgets a table that a read does not list, so those it was sent are listed."""
+    world.catalog.deploy("alpaca", project())
+    world.catalog.deploy("books", {"ledger": dict(description="Balances.", columns=[("uid", "UID", "")])})
+    with Session(world.engine) as session:
+        assert physical_schemas(session) == ["public"]
+        found = sent_tables(session)
+    assert sorted(name for _, name in found) == ["bars_iex", "bars_sip", "stocks", "sync_runs"]
+    assert found["public", "bars_sip"] == [("asset", "TEXT", True), ("close", "TEXT", True)]

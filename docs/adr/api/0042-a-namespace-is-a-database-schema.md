@@ -73,11 +73,11 @@ must be able to use one name everywhere.
 
 A namespace name has lowercase letters, digits and underscores, does not start with a digit
 and has at most 63 characters. It does not contain two underscores together or end with one, so
-that `ledger__account` can be read in only one way. Names that an engine uses itself are reserved
-on every engine, so that a namespace that works locally also works when hosted:
+that `ledger__account` can be read in only one way. Names that an engine or MetaTables uses itself are
+reserved on every engine, so that a namespace that works locally also works when hosted:
 
-- `public`, `dbo`, `metatables`, `information_schema`, `sys`, `guest`, `mysql`,
-  `performance_schema`, `main` and `temp`;
+- `public`, `dbo`, `metatables`, `auto_ontology` (since 2027-01-02, [ADR 0038](0038-auto-ontology-deployed-with-the-api.md)),
+  `information_schema`, `sys`, `guest`, `mysql`, `performance_schema`, `main` and `temp`;
 - names that start with `pg_`, `db_`, `sqlite_`, `timescaledb_` or `_timescaledb_`.
 
 The client and the API clean a declared name the same way: `erp-base` is read as `erp_base`. A

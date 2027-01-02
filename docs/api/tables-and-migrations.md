@@ -32,9 +32,9 @@ MetaTables has no search of its own ([ADR 0038](../adr/api/0038-auto-ontology-de
 `GET /meta-tables/column-search/?q=` lists the visible tables that have a column
 whose name contains `q`, and the list filters narrow by name, namespace and label.
 
-A deployment of the API can run [Auto Ontology](https://github.com/NVIDIA/auto-ontology)
-beside it. The API then reaches it at `METATABLES_ONTOLOGY_URL` with the API token in
-`METATABLES_ONTOLOGY_TOKEN`, and serves these routes:
+The deployment workflow runs [Auto Ontology](https://github.com/NVIDIA/auto-ontology) beside
+the API ([how to set it up](../operations/hosted-runtime.md#search-with-auto-ontology)). The
+API then serves these routes:
 
 | Route | Returns |
 | --- | --- |
@@ -42,10 +42,25 @@ beside it. The API then reaches it at `METATABLES_ONTOLOGY_URL` with the API tok
 | `GET /ontology/search/?q=&limit=` | Visible tables whose name, column, description, business term or synonym contains `q`, each with `matched_columns` and `terms`. A substring match, not a ranking by meaning. |
 | `GET /ontology/terms/?q=&limit=` | Business terms whose name contains `q`, each with the tables the caller can see. A term with no visible table is not shown. |
 | `GET /ontology/deep-search/?question=` | The SQL Auto Ontology writes for a question and the visible tables it reads. Takes tens of seconds. |
+| `GET`, `PUT`, `DELETE /ontology/model/` | Admins only. The AI subscription questions use: `{"model": {"provider", "model", "credential_uid", "name"}, "workload_user_uid"}`, or `"model": null`. |
 
-In a deployment without Auto Ontology the last three answer `501` with
+In a deployment without Auto Ontology all but the first answer `501` with
 `{"code": "ontology_not_deployed"}`. When Auto Ontology does not answer they return
-`502` with `{"code": "ontology_unavailable"}`.
+`502` with `{"code": "ontology_unavailable"}` and the reason. So does a deep search when no AI
+subscription is chosen, or when the chosen one fails; the other routes need none.
+
+`PUT /ontology/model/` takes `provider`, `model` and `credential_uid`: a model provider credential on
+the platform that the User `workload_user_uid` may already use. The Admin gives that permission
+before it calls the route. Auto Ontology tries the model first; when that fails the route answers
+`422` with `{"code": "ontology_model_refused"}` and the reason, and the earlier choice stays. An Auto
+Ontology outside the deployment has a model of its own, and the route answers `409`
+`{"code": "ontology_model_elsewhere"}`
+([what is sent and who pays](../operations/hosted-runtime.md#answer-questions-with-an-ai-subscription)).
+
+Auto Ontology can be asleep. A route then starts it, waits until it is ready and answers as
+usual, so the first search after a quiet period takes longer. When it is not ready within 110
+seconds, or is expected to need more time than the caller has left, the route answers `503` with
+`{"code": "ontology_starting"}` and a `Retry-After` header: ask again after that many seconds.
 
 Access is applied by MetaTables. A result is mapped to a MetaTable by its physical
 schema and table name and kept only when the caller can see that table. Deep search
@@ -55,16 +70,16 @@ table the caller cannot see is withheld (`"answered": false`).
 
 After a table's metadata is committed, the API sets the description of the table and
 of its columns on Auto Ontology's catalog. A table Auto Ontology has not read yet is
-skipped until its next change.
+skipped, and sent by the daily refresh.
 
 A table's `concept_name` and `example_queries` come from its model
 ([ADR 0041](../adr/api/0041-a-project-declares-its-concepts-in-code.md)). Each time
 `POST /meta-tables/finalize-managed/` finalizes a provider's tables, the API sends that
 provider's concepts to Auto Ontology in the background, also when nothing changed. The request
 never waits for it or fails because of it. An outage is tried again for about 20 minutes; a
-refused concept or example is logged by the API with its tables and the reason. The account
-behind `METATABLES_ONTOLOGY_TOKEN` needs Auto Ontology's `admin` role. Concepts are sent only
-for PostgreSQL and TimescaleDB, which are what Auto Ontology reads here.
+refused concept or example is logged by the API with its tables and the reason. The daily
+refresh sends them again. Concepts are sent only for PostgreSQL and TimescaleDB, which are what
+Auto Ontology reads here.
 
 ## Import and bounded relation reads
 

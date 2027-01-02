@@ -319,6 +319,42 @@ def test_postgresql_privileged_routines_and_inherited_drift(engine, backend, sec
         connection.exec_driver_sql(f'DROP ROLE "{group}"')
 
 
+def test_auto_ontology_and_callers_never_reach_each_others_tables(engine, backend, secured, source):
+    """It has a schema and a login of its own in this database (ADR 0038)."""
+    if source.class_type not in {"postgresql", "timescale_db"}:
+        return  # It needs PostgreSQL.
+    from api.auto_ontology.database import LOGIN, SCHEMA, admit
+
+    password = backend.access.password(LOGIN)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"CREATE SCHEMA {SCHEMA} CREATE TABLE someone_elses (id int)")
+    with pytest.raises(RuntimeError, match="already holds other tables"), engine.begin() as connection:
+        admit(connection, password)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"DROP SCHEMA {SCHEMA} CASCADE")
+    for _ in range(2):  # every deployment repeats it
+        with engine.begin() as connection:
+            admit(connection, password)
+    own = sa.create_engine(engine.url.set(username=LOGIN, password=password), poolclass=sa.NullPool)
+    with own.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE hidden_names AS SELECT 'payroll' AS name")
+        connection.exec_driver_sql("CREATE FUNCTION names() RETURNS SETOF text LANGUAGE SQL AS 'SELECT name FROM hidden_names'")
+    for statement in ("SELECT * FROM public.allowed", "SELECT * FROM metatables.meta_table", "CREATE SCHEMA another",
+                      "SET ROLE mt_owner"):
+        with pytest.raises(sa.exc.ProgrammingError, match="permission denied"), own.begin() as connection:
+            connection.exec_driver_sql(statement)
+    with Session(engine) as session:
+        backend.access.reconcile(session, inspect_objects=True)
+        session.commit()
+    for statement in (f"SELECT * FROM {SCHEMA}.hidden_names", f"SELECT * FROM {SCHEMA}.names()"):
+        with pytest.raises(SQLExecutionError):
+            secured.execute(statement)
+    with engine.connect() as connection:
+        assert set(connection.exec_driver_sql(
+            "SELECT DISTINCT pg_get_userbyid(acl.grantee) FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl "
+            f"WHERE n.nspname = '{SCHEMA}'").scalars()) == {LOGIN, engine.url.username}
+
+
 def test_rolled_back_revocation_keeps_access(engine, backend, secured):
     secured.execute("SELECT * FROM allowed")
     with Session(engine) as session:

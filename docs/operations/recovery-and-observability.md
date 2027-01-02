@@ -44,6 +44,13 @@ SQL Server a login that was still connected is listed too, and needs nothing fro
 `retired_roles` has an `error`, the drop failed as a whole: the `check-security` Job run log
 has the cause, and the next check tries again.
 
+## Search does not work
+
+Search and questions come from Auto Ontology, a second API in the same deployment. Nothing else
+depends on it. The codes it answers and the errors of its Jobs are explained under
+[Search with Auto Ontology](hosted-runtime.md#search-with-auto-ontology), and so is how to
+[rebuild or remove it](hosted-runtime.md#back-up-rebuild-or-remove-it).
+
 ## Deletion
 
 Ordinary delete requires edit access and respects table and inbound

@@ -11,8 +11,9 @@ new image, and a failure stops the rollout. API pods only open it. See
 The repository's `.mainsequence/workflows/metatables-api.yaml` declares the
 automatic FastAPI deployment at `api/metatables/main.py`, and the MetaTables Analyst
 Harness Agent at `api/metatables_analyst/main.py`
-([ADR 0019](../adr/agent/0019-metatables-analyst-agent.md)), which deploys after the API. This file imports
-`metatables.api.metatables.main:app`; the server and its deployment-specific
+([ADR 0019](../adr/agent/0019-metatables-analyst-agent.md)), which deploys after the API. It also declares
+[Auto Ontology](#search-with-auto-ontology), which answers searches, at `api/auto_ontology/main.py`.
+The API's file imports `metatables.api.metatables.main:app`; the server and its deployment-specific
 `configuration.yaml` are installed under `metatables.api`. That configuration
 disables local controls and declares the runtime database. The workflow uses no
 release or branch UIDs. Apply it through the platform's repository workflow lifecycle;
@@ -237,6 +238,111 @@ application tables stay in that one database.
 The verified hosted Environment remains display metadata supplied through ordinary SDK
 interfaces. The declared database does not change SDK context or Environment requirements.
 
+## Search with Auto Ontology
+
+The same workflow deploys [Auto Ontology](https://github.com/NVIDIA/auto-ontology), which
+answers the `/ontology/` routes and the Analyst's `deep_search`
+([ADR 0038](../adr/api/0038-auto-ontology-deployed-with-the-api.md#amendment-2027-01-02-this-repository-deploys-it)).
+It reads PostgreSQL and TimescaleDB only.
+
+It needs no database and no Secret of its own. Its tables are in the runtime database, in the
+schema `auto_ontology`. It connects as `mt_auto_ontology`, a login that can use that schema and
+nothing else of the database. The deployment creates both; the login's password derives from the
+runtime login's, as those of Users do. No namespace can be called `auto_ontology`, no caller's SQL
+can read the schema, and the security check leaves it alone.
+
+| Part | Name | What it does |
+| --- | --- | --- |
+| API | `auto-ontology`, release `auto_ontology` | Answers MetaTables' searches and questions. At most two pods; it sleeps when unused and wakes for a request. |
+| Job | `upgrade-auto-ontology` | In each deployment, after `migrate-system`: creates or upgrades the schema and the login. |
+| Job | `refresh-auto-ontology` | After each deployment and daily at 04:00 UTC: reads the shared tables' structure, then sends descriptions and concepts. |
+
+All three read the Secret of the runtime database, `METATABLES_RUNTIME_DATABASE`, and follow its TLS
+settings. After that Secret changes, the next deployment also gives the login its new password.
+
+### Set it up
+
+1. Deploy. After MetaTables' own migrations, the `upgrade-auto-ontology` Job prepares the schema,
+   the `auto-ontology` API rolls out, and the `refresh-auto-ontology` Job fills it. The MetaTables
+   API does not wait for them.
+2. Share each namespace that search should cover with this repository's branch. Its owner runs:
+
+   ```python
+   ledger.grant_role(metatables_branch_uid, "data_viewer", principal_kind="branch")
+   ```
+
+   Tables of a project that names [concepts in its code](../client/define-and-migrate-tables.md)
+   are sent without this.
+3. Start the `refresh-auto-ontology` Job, or wait for its daily run at 04:00 UTC.
+4. To answer questions as well as searches, choose an AI subscription: see below.
+
+The Job prints what it did, for example
+`{"status": "ok", "tables": 42, "columns": 310, "descriptions": 3, "projects": 2, "refused": 0}`:
+the tables and columns it could read, the descriptions that differed, and the projects whose
+concepts were sent. A refused project is logged with its reason and fails the run.
+
+To check that it works, ask the API as someone who can see a shared table:
+`GET /ontology/status/` answers `{"deployed": true}`, and `GET /ontology/search/?q=` with a word from
+the table's name or description lists that table.
+
+### Answer questions with an AI subscription
+
+Turning a question into SQL needs an AI model. An admin chooses one in the MetaTables Admin,
+under **Settings → AI for questions**: a subscription or key that is already signed in on the
+platform (OpenAI, ChatGPT, Anthropic, OpenRouter or Meta), and one of its models. The platform
+keeps the password or key; the database holds only which one was chosen.
+
+- **Saving** lets Auto Ontology's own platform User use the subscription, and asks the model for one
+  word. If that fails, the reason is shown, nothing is saved and the permission is taken back. It
+  takes the subscription's owner or an Organization admin to save.
+- **Who pays:** everyone's questions count against that subscription. A question takes several model
+  calls. The platform runs a few calls of an Organization at a time; the others wait.
+- **What is sent** to the AI provider: the question, and the names, types, keys and descriptions of
+  tables and columns. No rows, and no query is run. That includes tables the person who asks cannot
+  see; SQL that names one is withheld from them. The platform records each call.
+- **Who can reach the sign-in:** whoever can change this repository's Auto Ontology could copy it, as
+  with any credential shared with a workload. A copy works until it expires or is revoked at the
+  provider.
+- **Stop using it** ends the questions and takes the permission back. Searches go on.
+
+| What you see | Why |
+| --- | --- |
+| `501 ontology_not_deployed` | The API has no `METATABLES_ONTOLOGY_RELEASE`: it was deployed from a workflow without Auto Ontology. |
+| `502 ontology_unavailable` | Auto Ontology did not answer. The message names the cause. "no AI model": it was a question, and no subscription is chosen. "usage limit" or "sign in to it again": the chosen subscription needs attention. |
+| `503 ontology_starting` | Auto Ontology was asleep and did not start in time. Ask again after the seconds in `Retry-After`. |
+| Auto Ontology logs errors at each start: `REASONING_API_KEY is not set`, `No LLM available` | Expected. They are about keys of Auto Ontology's own, which are not used here: questions use the subscription chosen in the Admin. |
+| Search finds nothing, `tables` is 0 | No namespace is shared with the branch yet. |
+| `403` from Auto Ontology's own address | It lets in only this branch's APIs and Jobs. Search through MetaTables. |
+| `upgrade-auto-ontology` fails: "must be PostgreSQL" | The runtime database is MySQL or SQL Server. Take Auto Ontology out of the workflow, as below. |
+| `upgrade-auto-ontology` fails: "already holds other tables" | Something else made a schema `auto_ontology`. Rename it, then deploy again. |
+| `upgrade-auto-ontology` fails: "has more rights than Auto Ontology may have" | Someone gave `mt_auto_ontology` an administrative right, such as `CREATEROLE`. Take it away. |
+
+When `upgrade-auto-ontology` fails, the earlier Auto Ontology keeps running and the MetaTables API
+deploys as usual.
+
+### Back up, rebuild or remove it
+
+A backup of the runtime database includes it. Nothing in it is an original except which AI
+subscription was chosen: the tables' structure, descriptions and concepts come from MetaTables. To
+rebuild it, run the SQL of step 3, deploy, and choose the subscription again.
+
+To run without search:
+
+1. Under **Settings → AI for questions**, choose **Stop using it**. That takes back Auto Ontology's
+   permission to use the subscription, and works only while Auto Ontology is deployed.
+2. In `.mainsequence/workflows/metatables-api.yaml`, delete the resources `auto-ontology`,
+   `upgrade-auto-ontology` and `refresh-auto-ontology`, their steps `upgrade_ontology`,
+   `deploy_ontology` and `refresh_ontology`, and, on the MetaTables API, the variable
+   `METATABLES_ONTOLOGY_RELEASE` and the access to `auto-ontology`. Deploy. The `/ontology/` routes
+   then answer `501 ontology_not_deployed`; everything else works as before.
+3. Connected to the runtime database as `metatables`, with that database's name for `runtime`:
+
+   ```sql
+   DROP SCHEMA auto_ontology CASCADE;
+   REVOKE CONNECT ON DATABASE runtime FROM mt_auto_ontology;
+   DROP ROLE mt_auto_ontology;
+   ```
+
 ## Size pods and database connections
 
 One number, `serving.concurrency` in the API's `configuration.yaml` (T, default 20),
@@ -266,7 +372,8 @@ Keep maximum pods × 3T within the database's `max_connections`, minus a reserve
 migration Job, the Admin and other clients. Per pod that counts T catalog connections, T
 capped connections, and about T per-call connections, which the pod's T threads bound.
 Each database server the API connects to has its own budget. At 10 pods and T = 20 that
-is 600 connections. Raise T only when the budget allows it; changing it is a configuration
+is 600 connections. [Auto Ontology](#search-with-auto-ontology) uses the same server: count 40 more,
+the limit set on its login. Raise T only when the budget allows it; changing it is a configuration
 change and a deployment. The workflow requests 1 CPU per pod because one process uses
 one core and 2 GiB for results in flight. After an idle period the first request
 can wait for a pod to start. Hosted clients use [SDK readiness and caller

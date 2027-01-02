@@ -96,6 +96,8 @@ def seed(session, user_uid):
 class StandIn:
     """Answers the Auto Ontology routes MetaTables calls, the way its OpenAPI describes them."""
 
+    events: list[dict] | None = None  # in place of an answered question
+
     def __init__(self):
         self.sql = "SELECT isin, clean_price FROM valmer_mx_sovereign_eod"
         self.down = False
@@ -149,7 +151,7 @@ class StandIn:
             self.described[path.rsplit("/", 1)[1]] = json.loads(request.content)
             return httpx.Response(200, json={"id": path.rsplit("/", 1)[1]})
         if path == "/api/chat/completions":
-            events = [{"type": "step", "node": "plan"},
+            events = self.events or [{"type": "step", "node": "plan"},
                       {"type": "result", "answer": {
                           "response": "A leaked sentence about rows.", "sql_code": self.sql,
                           "sql_response_from_db": [{"isin": "MX0MGO0000P2", "clean_price": 99.1}]}}]
@@ -302,3 +304,218 @@ def test_a_committed_change_reports_the_table(ontology_api):
         table_events.unsubscribe(seen.append)
 
     assert seen == [frozenset({ontology_api.uids["fx_spot"]})]
+
+
+class Asleep:
+    """A release behind the real SDK: a local server, and what the platform says about it.
+
+    ``states`` are the platform's next answers, the last one repeated. ``replies`` are the
+    server's: a status, or a number of seconds to hold the request before answering 200.
+    """
+
+    def __init__(self, monkeypatch):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        import mainsequence.code_repository_context as sdk
+        from mainsequence.client import ResourceRelease
+
+        self.states, self.replies, self.asked, self.served = ["ready"], [], 0, []
+        self.expected, self.deployed, self.lookups = None, True, []
+        self.body = {"terms": [], "data": []}
+        outer, self.stopped = self, threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def answer(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                outer.served.append((self.command, self.path.split("?")[0], self.headers["Authorization"]))
+                reply = outer.replies.pop(0) if outer.replies else 200
+                if isinstance(reply, float):
+                    outer.stopped.wait(reply)
+                    reply = 200
+                body = json.dumps(outer.body).encode()
+                try:
+                    self.send_response(reply)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:
+                    pass  # the caller stopped waiting
+
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = answer
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.releases = [ResourceRelease(uid=f"r-{uuid4()}", name="auto_ontology", release_kind="fastapi",
+                                         code_repository_branch_uid=branch, workload_user_uid=f"runs-{branch}")
+                         for branch in ("another", "branch")]
+        monkeypatch.setattr(sdk, "get_code_repository_context",
+                            lambda: SimpleNamespace(code_repository_branch_uid="branch"))
+        monkeypatch.setattr(ResourceRelease, "filter", lambda **query: self.lookups.append(query) or self.releases)
+        monkeypatch.setattr(ResourceRelease, "resolve_runtime_access", self.resolve)
+
+    def resolve(self, **_):
+        self.asked += 1
+        state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        ready = state == "ready"
+        return SimpleNamespace(
+            runtime_access=SimpleNamespace(state=state, can_request=ready, notice=None,
+                                           retry_after_ms=100 if state == "waking" else None),
+            runtime_presence=SimpleNamespace(phase="serving" if ready else "starting", wake=None),
+            routing=SimpleNamespace(active_revision_uid="revision" if self.deployed else None),
+            scaling=SimpleNamespace(expected_cold_start_seconds=self.expected),
+            access={"mode": "token", "token": "call", "rpc_url": f"http://127.0.0.1:{self.server.server_port}/run"})
+
+    def client(self):
+        return OntologyClient(OntologySettings(release="auto_ontology"))
+
+    def close(self):
+        self.stopped.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def asleep(monkeypatch):
+    release = Asleep(monkeypatch)
+    yield release
+    release.close()
+
+
+def test_a_release_of_this_branch_is_called_through_the_platform(monkeypatch, asleep):
+    from metatables.api.ontology.client import OntologyUnavailable
+
+    monkeypatch.delenv("METATABLES_ONTOLOGY_URL", raising=False)
+    monkeypatch.setenv("METATABLES_ONTOLOGY_RELEASE", "auto_ontology")
+    assert OntologySettings.from_environment() == OntologySettings(release="auto_ontology")
+    client = asleep.client()
+    assert client.concept_names() == {} and client.concept_names() == {}
+    assert asleep.served == [("GET", "/run/api/terms", "Bearer call")] * 2
+    assert asleep.lookups == [{"name": "auto_ontology", "release_kind": "fastapi", "timeout": 30}]  # once
+    asleep.replies = [501]
+    with pytest.raises(OntologyUnavailable, match="no AI model"):
+        client.ask("how many bonds?")
+    asleep.releases.pop()
+    with pytest.raises(OntologyUnavailable, match="0 releases named auto_ontology"):
+        asleep.client().concept_names()
+
+
+def test_a_call_waits_while_auto_ontology_starts(asleep):
+    asleep.states = ["waking", "waking", "ready"]
+    client = asleep.client()
+    assert client.concept_names() == {}
+    assert asleep.asked == 3 and len(asleep.served) == 1  # nothing is sent before it is ready
+    assert client.concept_names() == {}
+    assert asleep.asked == 3  # awake: the platform is not asked again
+
+
+@pytest.mark.parametrize("first", [503, 1.0])
+def test_a_read_survives_auto_ontology_falling_asleep_between_two_calls(asleep, first):
+    """The platform refuses the request, or holds it while the release starts."""
+    client = asleep.client()
+    client.concept_names()
+    asleep.served.clear()
+    asleep.replies, asleep.states = [first], ["waking", "waking", "ready"]
+    assert client._request("GET", "/api/terms", timeout=0.3) == {"terms": [], "data": []}
+    assert len(asleep.served) == 2
+
+
+def test_a_write_held_by_a_start_is_not_sent_twice(asleep):
+    from metatables.api.ontology.client import OntologyStarting
+
+    client = asleep.client()
+    client.concept_names()
+    asleep.served.clear()
+    asleep.replies, asleep.states = [1.0], ["waking", "ready"]
+    with pytest.raises(OntologyStarting):
+        client._request("POST", "/api/tags", timeout=0.3, resend=False, json={"name": "a"})
+    assert len(asleep.served) == 1
+    assert client._request("POST", "/api/tags", resend=False, json={"name": "a"})  # the next try waits
+
+
+@pytest.mark.parametrize("expected", [None, 300.0])
+def test_a_search_that_cannot_wait_longer_says_when_to_ask_again(ontology_api, asleep, monkeypatch, expected):
+    """At the end of its time, or at once when the platform expects a longer start."""
+    from metatables.api.ontology import routes
+
+    ontology_api.app.state.ontology_client = asleep.client()
+    asleep.states, asleep.expected = ["waking"], expected
+    monkeypatch.setattr(routes, "ANSWER_SECONDS", 0.5)
+    for path in ("/ontology/search/?q=bond", "/ontology/terms/?q=bond", "/ontology/deep-search/?question=bonds"):
+        answer = ontology_api.http.get(path)
+        assert answer.status_code == 503 and answer.headers["Retry-After"] == "5"
+        assert answer.json()["detail"] == {
+            "code": "ontology_starting", "message": "Auto Ontology is starting. Ask again in 5 seconds."}
+    assert not asleep.served
+    asleep.states = ["ready"]
+    assert ontology_api.http.get("/ontology/search/?q=bond").status_code == 200
+
+
+SUBSCRIPTION = {"provider": "openai-codex", "model": "gpt", "credential_uid": str(uuid4())}
+
+
+def test_an_admin_chooses_the_subscription_questions_use(ontology_api, asleep):
+    def call(method, **kwargs):
+        return ontology_api.http.request(method, "/ontology/model/", **kwargs)
+
+    requests = [("GET", {}), ("PUT", {"json": SUBSCRIPTION}), ("DELETE", {})]
+    ontology_api.app.state.ontology_client = asleep.client()
+    assert [call(method, **kwargs).status_code for method, kwargs in requests] == [403] * 3
+    assert not asleep.served
+    ontology_api.caller["value"] = AdmittedCaller(user_uid=ontology_api.user_uid, is_admin=True)
+    asleep.body = {"model": None}
+    assert call("GET").json() == {"model": None, "workload_user_uid": "runs-branch"}
+    saved = {**SUBSCRIPTION, "name": "team"}
+    asleep.body = {"model": saved}
+    assert call("PUT", json=SUBSCRIPTION).json() == {"model": saved, "workload_user_uid": "runs-branch"}
+    asleep.body, asleep.replies = {"detail": "the model does not exist"}, [422]
+    refused = call("PUT", json=SUBSCRIPTION)
+    assert refused.status_code == 422 and refused.json()["detail"] == {
+        "code": "ontology_model_refused", "message": "Not saved: the model does not exist."}
+    assert call("PUT", json={**SUBSCRIPTION, "credential_uid": "secret"}).status_code == 422
+    asleep.body = {"model": None}
+    assert call("DELETE").json()["model"] is None
+    assert [row[:2] for row in asleep.served] == [
+        (method, "/run/metatables/model") for method in ("GET", "PUT", "PUT", "DELETE")]
+
+
+def test_an_auto_ontology_elsewhere_has_its_own_model(ontology_api):
+    ontology_api.caller["value"] = AdmittedCaller(user_uid=ontology_api.user_uid, is_admin=True)
+    answer = ontology_api.http.get("/ontology/model/")
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "ontology_model_elsewhere"
+
+
+@pytest.mark.parametrize("event, said", [
+    ({"type": "error", "reason": "the subscription reached its usage limit"}, "reached its usage limit"),
+    ({"type": "error", "message": "password=hidden"}, "the question could not be answered")])
+def test_a_question_that_failed_says_why_in_this_deployments_words(ontology_api, monkeypatch, event, said):
+    monkeypatch.setattr(StandIn, "events", [event])
+    answer = ontology_api.http.get("/ontology/deep-search/?question=bonds")
+    assert answer.status_code == 502 and said in answer.json()["detail"]["message"] and "hidden" not in answer.text
+
+
+def test_an_auto_ontology_that_cannot_be_reached_is_reported(ontology_api, asleep):
+    ontology_api.app.state.ontology_client = asleep.client()
+    asleep.server.shutdown()
+    asleep.server.server_close()
+    answer = ontology_api.http.get("/ontology/search/?q=bond")
+    assert answer.status_code == 502 and answer.json()["detail"]["code"] == "ontology_unavailable"
+
+
+def test_an_auto_ontology_without_a_rollout_is_not_called_starting(ontology_api, asleep):
+    ontology_api.app.state.ontology_client = asleep.client()
+    asleep.states, asleep.deployed = ["unavailable"], False
+    answer = ontology_api.http.get("/ontology/search/?q=bond")
+    assert answer.status_code == 502 and "has not been deployed yet" in answer.json()["detail"]["message"]
+
+
+def test_an_address_and_a_release_are_not_both_set(monkeypatch):
+    monkeypatch.setenv("METATABLES_ONTOLOGY_URL", "http://127.0.0.1:3001/")
+    monkeypatch.delenv("METATABLES_ONTOLOGY_RELEASE", raising=False)
+    assert OntologySettings.from_environment() == OntologySettings(url="http://127.0.0.1:3001")
+    monkeypatch.setenv("METATABLES_ONTOLOGY_RELEASE", "auto_ontology")
+    with pytest.raises(RuntimeError, match="not both"):
+        OntologySettings.from_environment()

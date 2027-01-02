@@ -25,6 +25,10 @@ resources:
       revision_retention_count: 3
       # The Analyst's read tools, served at /mcp (ADR 0021).
       mcp_enabled: true
+      # The release below that answers search (ADR 0038). Without it, search answers 501.
+      env_vars:
+        - name: METATABLES_ONTOLOGY_RELEASE
+          value: auto_ontology
     access:
       secrets:
         - name: METATABLES_RUNTIME_DATABASE
@@ -36,6 +40,8 @@ resources:
         # The Admin's "Run security check now" starts the daily check (ADR 0023).
         - key: check-security
           policy: editor
+        - key: auto-ontology
+          policy: user
 
   - key: metatables-analyst
     kind: harness_agent
@@ -117,6 +123,73 @@ resources:
         - name: METATABLES_RUNTIME_DATABASE
           policy: value_reader
 
+  # Search (ADR 0038): Auto Ontology's API without its web page. It lets in only this
+  # branch's APIs and Jobs, because it does not know who may see which table.
+  - key: auto-ontology
+    kind: fastapi
+    spec:
+      source_path: api/auto_ontology/main.py
+      automatic_deployment: true
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+      cpu_request: "1"
+      memory_request: 2Gi
+      container_concurrency: 20
+      max_scale: 2
+      timeout_seconds: 300
+      revision_retention_count: 3
+    access:
+      # Its tables are in MetaTables' database, in a schema and with a login of their own.
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          policy: value_reader
+
+  - key: upgrade-auto-ontology
+    kind: job
+    spec:
+      name: Auto Ontology migrations
+      execution_path: jobs/upgrade_auto_ontology.py
+      cpu_request: "1"
+      memory_request: 2Gi
+      max_runtime_seconds: 1800
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+    access:
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          policy: value_reader
+
+  # Auto Ontology reads the names, columns and keys, never the rows, of the tables shared
+  # with this branch. Then MetaTables sends it the descriptions and concepts it has.
+  - key: refresh-auto-ontology
+    kind: job
+    spec:
+      name: Auto Ontology refresh
+      execution_path: jobs/refresh_auto_ontology.py
+      env_vars:
+        - name: METATABLES_ONTOLOGY_RELEASE
+          value: auto_ontology
+      cpu_request: "1"
+      memory_request: 2Gi
+      max_runtime_seconds: 3600
+      automatic_redeployment:
+        enabled: true
+        tag_regex: null
+      task_schedule:
+        schedule:
+          type: crontab
+          # Daily at 04:00 UTC, after the security check.
+          expression: "0 4 * * *"
+    access:
+      secrets:
+        - name: METATABLES_RUNTIME_DATABASE
+          policy: value_reader
+      resources:
+        - key: auto-ontology
+          policy: user
+
 execution:
   steps:
     image:
@@ -139,3 +212,19 @@ execution:
       deploy: metatables-analyst
       image_from: agent_image
       needs: [agent_image, deploy_api]
+
+    upgrade_ontology:
+      run_job: upgrade-auto-ontology
+      image_from: image
+      needs: [image, migrate]
+
+    deploy_ontology:
+      deploy: auto-ontology
+      image_from: image
+      needs: [upgrade_ontology]
+
+    # Search finds nothing until this ran once.
+    refresh_ontology:
+      run_job: refresh-auto-ontology
+      image_from: image
+      needs: [deploy_ontology]

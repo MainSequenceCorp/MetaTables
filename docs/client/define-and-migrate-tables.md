@@ -271,7 +271,8 @@ The same models work on every engine. Only the place of the table differs:
 
 - **Name:** lowercase letters, digits and underscores, at most 63 characters, not starting with
   a digit. A declared name is cleaned, so `erp-base` becomes `erp_base`. Names that an engine
-  uses itself, such as `public` or `pg_data`, are refused on every engine.
+  or MetaTables uses itself, such as `public`, `pg_data`, `metatables` or `auto_ontology`, are refused
+  on every engine.
 - **Foreign keys** name the schema: `ForeignKey("ledger.account.id")`, or
   `f"{Account.__table__.fullname}.id"`. They may point into another namespace, on every engine.
 - **Do not set `schema`** in `__table_args__` or `MetaData`. The namespace sets it, and another

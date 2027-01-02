@@ -211,6 +211,29 @@ Explicit commits in a SQL Server write batch can persist permitted writes before
 another statement fails. See [ADR 0007](../adr/api/0007-database-enforced-table-access.md)
 for the complete contract.
 
+### Search and questions
+
+[Auto Ontology](../operations/hosted-runtime.md#search-with-auto-ontology) answers searches and turns
+questions into SQL. It does not know who may see which table, so MetaTables stands in front of it:
+
+- **Who can call it:** only the APIs and Jobs of MetaTables' own branch. People and the Analyst get
+  `403` and ask the MetaTables API instead, which leaves out every table the caller cannot see and
+  withholds SQL that names one.
+- **What it reads:** the names, types, keys and descriptions of tables in namespaces shared with
+  MetaTables' branch, and of tables whose project names concepts in its code. Never a row.
+- **Where it keeps that:** in the schema `auto_ontology` of the runtime database. Only its own login,
+  `mt_auto_ontology`, and the runtime login can use the schema. No caller's SQL can, not even an
+  administrator's, because it names tables that not everyone may see. The security check skips it.
+- **What its login can do:** use that schema. It reads no application table and no catalog table, and
+  can take no other role.
+- **What leaves the deployment:** nothing, until an administrator chooses an AI subscription. From then
+  on each question sends the AI provider the question and those names, types, keys and descriptions
+  ([details](../operations/hosted-runtime.md#answer-questions-with-an-ai-subscription)).
+- **What this does not protect against:** its API and Jobs read the Secret of the runtime database, as
+  the MetaTables API does. Whoever can change their code in this repository can use it.
+
+### Application migrations
+
 Application-table Alembic code runs in the application's Python process. The API
 checks `tables.migrate` on provider catalog entries before returning the selected
 runtime connection. No provider allowlist or API installation is required.

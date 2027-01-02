@@ -3,8 +3,8 @@
 Auto Ontology reads the database itself. MetaTables adds only what is authored: after a
 table's metadata is committed, its description and its columns' descriptions are set
 on the matching catalog nodes, and after a deployment, the concepts its project names in
-code. A description that was not sent is sent by the next change to that table. Concepts
-are tried again a few times, then sent by the next deployment.
+code. Concepts are tried again a few times. What was not sent, because Auto Ontology had not
+read the table yet or did not answer, is sent by ``send_all`` once a day.
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.persistence import table_events
-from metatables.api.backend.persistence.models import MetaTable, MetaTableColumn
+from metatables.api.backend.persistence.models import DataSource, MetaTable, MetaTableColumn
 from metatables.api.ontology.client import Hit, OntologyClient, OntologyRefused, OntologyUnavailable
-from metatables.api.ontology.concepts import send_concepts
+from metatables.api.ontology.concepts import POSTGRESQL, load_project, send_concepts
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 SETTLE_SECONDS = 10.0
 # How long to wait before each new try while Auto Ontology does not answer.
 RETRY_SECONDS = (10.0, 60.0, 300.0, 900.0)
+# The same for the daily Job. Auto Ontology takes one project's concepts at a time and turns
+# away the next, which the connector may be sending.
+JOB_RETRY_SECONDS = (5.0, 15.0, 30.0, 60.0)
 
 
 def _same_schema(hit: Hit, schema: str) -> bool:
@@ -63,6 +66,87 @@ def send_descriptions(client: OntologyClient, session: Session, table_uid: UUID)
             client.describe(found[0].node_id, text.strip())
             sent += 1
     return sent
+
+
+def physical_schemas(session: Session) -> list[str]:
+    found = set()
+    for source in session.scalars(select(DataSource).where(DataSource.class_type.in_(POSTGRESQL))):
+        default = source.configuration.get("default_schema") or "public"
+        found |= {schema or default for schema in session.scalars(
+            select(MetaTable.physical_schema).where(MetaTable.data_source_uid == source.uid).distinct())}
+    return sorted(found)
+
+
+def _providers(session: Session) -> list[str]:
+    return list(session.scalars(select(MetaTable.migration_provider_key).distinct()
+                                .where(MetaTable.migration_provider_key.is_not(None))
+                                .order_by(MetaTable.migration_provider_key)))
+
+
+def sent_tables(session: Session) -> dict[tuple[str, str], list[tuple[str, str, bool]]]:
+    """Every table of the projects that have concepts: their import sends all of them."""
+    return {table.key: [(column.name, column.type, column.nullable) for column in table.columns]
+            for provider in _providers(session) if (project := load_project(session, provider)) is not None
+            for table in project.tables}
+
+
+def send_all_descriptions(client: OntologyClient, session: Session) -> int:
+    """Set the authored descriptions that differ, of every table Auto Ontology has read."""
+    authored: dict[str, dict[tuple[str, str], tuple[str, dict[str, str]]]] = {}
+    for source in session.scalars(select(DataSource).where(DataSource.class_type.in_(POSTGRESQL))):
+        tables = authored.setdefault(source.configuration["database_name"], {})
+        columns: dict[UUID, dict[str, str]] = {}
+        for uid, name, text in session.execute(
+                select(MetaTableColumn.meta_table_uid, MetaTableColumn.name, MetaTableColumn.description)
+                .join(MetaTable, MetaTable.uid == MetaTableColumn.meta_table_uid)
+                .where(MetaTable.data_source_uid == source.uid)):
+            if (text or "").strip():
+                columns.setdefault(uid, {})[name] = text.strip()
+        default = source.configuration.get("default_schema") or "public"
+        for table in session.scalars(select(MetaTable).where(MetaTable.data_source_uid == source.uid)):
+            tables[table.physical_schema or default, table.physical_table_name] = (
+                (table.description or "").strip(), columns.get(table.uid, {}))
+    session.rollback()  # no transaction stays open while Auto Ontology answers
+    sent, databases = 0, client.databases()
+    for database in authored.keys() & databases.keys():
+        for schema, schema_id in client.schemas(databases[database]).items():
+            for there in client.tables(schema_id):
+                text, columns = authored[database].get((schema, there.name), ("", {}))
+                changes = [(there.node_id, text)] if text and text != there.description else []
+                if columns:
+                    known = client.columns(there.node_id)
+                    changes += [(known[name].node_id, wanted) for name, wanted in columns.items()
+                                if name in known and wanted != known[name].description]
+                for node_id, wanted in changes:
+                    client.describe(node_id, wanted)
+                sent += len(changes)
+    return sent
+
+
+def _send_concepts_patiently(client: OntologyClient, session: Session, provider: str,
+                             retries: tuple[float, ...]) -> bool:
+    for wait in retries:
+        try:
+            return send_concepts(client, session, provider)
+        except OntologyRefused:
+            raise  # a new try would be refused too
+        except OntologyUnavailable as exc:
+            logger.warning("concepts of %s were not sent, next try in %.0f s: %s", provider, wait, exc)
+            time.sleep(wait)
+    return send_concepts(client, session, provider)
+
+
+def send_all(client: OntologyClient, session: Session, *,
+             retries: tuple[float, ...] = JOB_RETRY_SECONDS) -> dict[str, int]:
+    """Send everything authors wrote. One project's refusal does not keep back the others'."""
+    sent = refused = 0
+    for provider in _providers(session):
+        try:
+            sent += _send_concepts_patiently(client, session, provider, retries)
+        except OntologyRefused as exc:
+            refused += 1
+            logger.warning("concepts of %s were refused: %s %s", provider, exc, exc.detail or "")
+    return {"descriptions": send_all_descriptions(client, session), "projects": sent, "refused": refused}
 
 
 class OntologyConnector:

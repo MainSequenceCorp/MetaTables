@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mainsequence-metatable"
-version = "0.1.104"
+version = "0.1.105"
 description = "Main Sequence MetaTables Python client and standalone API"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -63,6 +63,14 @@ mysql = ["PyMySQL[rsa]>=1.1.1,<1.2"]
 # Keep the published extra name for existing installers; pyodbc is required.
 mssql = []
 
+# The search service this repository deploys beside the API (ADR 0038). A dependency group, not an
+# extra: it is installed in the deployment image only, and never with the published package.
+# It is the commit ADR 0041 was tested with; api/auto_ontology/migrations is copied from it.
+[dependency-groups]
+ontology = [
+  "auto-ontology-server @ git+https://github.com/NVIDIA/auto-ontology.git@5f426c3aa514589654c2bc0a7889352985552744",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["metatables*"]
@@ -87,7 +95,8 @@ testpaths = ["tests"]
 line-length = 100                 # Max line length for Ruff/Black.
 target-version = "py313"          # Optimize checks/fixes for Python 3.13.
 extend-exclude = [                # Extra paths to ignore.
-  "build", "dist", ".venv", ".tox", ".mypy_cache", ".ruff_cache"
+  "build", "dist", ".venv", ".tox", ".mypy_cache", ".ruff_cache",
+  "api/auto_ontology/migrations",  # NVIDIA's files, copied unchanged
 ]
 fix = true                        # Apply fixes on `ruff check` without --fix.
 

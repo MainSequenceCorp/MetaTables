@@ -17,6 +17,8 @@ flowchart TD
     Services --> Binding
     Binding -->|Local adapter| SQLite["One workspace SQLite database: system tables + user tables"]
     Binding -->|Hosted adapter| PostgreSQL["One PostgreSQL, TimescaleDB, MySQL or SQL Server database: system tables + user tables"]
+    API -->|Hosted: search and questions| Ontology["Auto Ontology"]
+    Ontology -->|Its own schema and login| PostgreSQL
 ```
 
 Before activation, Settings and the bootstrap API work without catalog tables.
@@ -62,7 +64,21 @@ also uses SQLAlchemy to describe the user's application tables.
 | Root run and execution graph | One invocation's identity and saved dependency/table topology, linked to its dependency attempts. See [Runs and execution graphs](runs-and-execution-graphs.md). |
 | TimeIndexTableRef | A read-only reference to existing output; it does not construct or execute its producer. |
 | Migration provider | A selected Alembic stream, table models, metadata, and catalog registry binding. |
+| Auto Ontology | The service that answers searches and turns questions into SQL for a hosted API on PostgreSQL or TimescaleDB. |
 | Physical-operation journal | Durable records used to coordinate catalog and physical effects when catalog and physical effects commit separately. |
+
+## Search runs beside the API
+
+MetaTables has no search of its own. A hosted deployment also runs
+[Auto Ontology](../operations/hosted-runtime.md#search-with-auto-ontology), another API in the same
+repository and workflow. It keeps what it knows in the runtime database, in the schema
+`auto_ontology`, with a login that reaches nothing else. It knows the names, types, keys and
+descriptions of the tables shared with it, and no rows.
+
+People never call it. They ask the MetaTables API, which passes the question on, keeps only the
+tables the caller may see, and returns SQL for the caller to run with their own access. Local
+runtimes have no Auto Ontology. See
+[ADR 0038](../adr/api/0038-auto-ontology-deployed-with-the-api.md).
 
 ## Three representations of a table
 
