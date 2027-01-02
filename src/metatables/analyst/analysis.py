@@ -439,6 +439,8 @@ def _summary(table: dict[str, Any]) -> dict[str, Any]:
     return {
         "uid": table["uid"],
         "identifier": table.get("identifier"),
+        # The name the project declared (ADR 0041), or None; never a matched term.
+        "concept_name": table.get("concept_name"),
         "namespace": table.get("namespace"),
         "physical_name": name,
         "time_indexed": bool(table.get("time_indexed")),
