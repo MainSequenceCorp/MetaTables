@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from platformdirs import user_data_path
 
@@ -76,8 +76,8 @@ def _source_ready(destination: Path, spec: dict) -> bool:
     valid = same_source and hashes and _tree_digest(hashes) == spec['tree_sha256'] and all(
         not (destination / name).is_symlink() and (destination / name).is_file()
         and _digest(destination / name) == digest for name, digest in hashes.items()
-        # npm postinstall syncs the SDK skill provenance; it is not frontend code.
-        if name != '.agents/skills/command-center/PINNED_FROM.txt'
+        # Each SDK's npm postinstall rewrites its skill provenance; it is not frontend code.
+        if not PurePosixPath(name).full_match('.agents/skills/*/PINNED_FROM.txt')
     )
     if not valid:
         raise RuntimeError(f'Admin source is incomplete or modified at {destination}. Stop launches using it, then run metatables admin repair.')
