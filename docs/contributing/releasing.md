@@ -71,8 +71,8 @@ provide ordinary `Secret.get_by_uid`, independent Git source context,
 `CallerAssertionVerifier.from_environment`, and the FastAPI request identity:
 `mainsequence.server.fastapi.install_request_identity` and `User.get_logged_user`.
 
-The next MetaTables stable release is `0.1.105`; its supported SDK range is
-`mainsequence>=9.0.58,<10`. Development builds use `0.1.105.devN`.
+The next MetaTables stable release is `0.1.106`; its supported SDK range is
+`mainsequence>=9.0.58,<10`. Development builds use `0.1.106.devN`.
 SDK 9.0.58 adds streaming and endpoint pinning to `ResourceRelease.request()`.
 The lockfile and deployment requirements both pin the stable SDK.
 
