@@ -448,3 +448,33 @@ def test_public_client_role_roundtrip(security, monkeypatch, model_name):
     assert table.explain('tables.update_data', user_uid=str(f.stranger))['allowed'] is False
     response = table.revoke_role(str(f.stranger))
     assert ('user', str(f.stranger)) not in roles(response)
+
+
+def test_ownership_moves_through_the_client_and_never_on_a_stale_team_answer(security, monkeypatch):
+    from urllib.parse import urlsplit
+
+    from metatables.api.app.auth.team_membership import FRESH_ROUTES
+    from metatables.models import base
+    from metatables.models.namespace import Namespace as ClientNamespace
+    f = security
+    old, new = uuid4(), uuid4()
+    with Session(f.engine) as session:
+        namespace, _ = CatalogRepository(session).get_or_create_namespace(
+            data_source_uid=session.scalar(select(DataSource.uid)), name='moving')
+        grants = GrantRepository(session)
+        grants.set_owning_branch(namespace_uid=namespace.uid, branch_uid=old)
+        grants.set_namespace_grant(namespace_uid=namespace.uid, principal_kind='user', principal_uid=f.writer, role='owner')
+        uid = namespace.uid
+        session.commit()
+    monkeypatch.setenv('METATABLES_API_URL', 'http://127.0.0.1:18500')
+    monkeypatch.setattr(ClientNamespace, 'build_session', classmethod(lambda cls: None))
+    def transport(*, s, loaders, r_type, url, payload, time_out):
+        return f.http.request(r_type, urlsplit(url).path, json=payload.get('json'), params=payload.get('params'))
+    monkeypatch.setattr(base, 'make_request', transport)
+    access = ClientNamespace.model_construct(uid=str(uid)).set_owning_branch(str(new))
+    assert {(b['principal_uid'], b['grant_source']) for b in access['bindings'] if b['principal_kind'] == 'branch'} == {
+        (str(new), 'owning')}
+    path = '/namespaces/{uid}/access/owning-branch/'
+    assert ('POST', path) in FRESH_ROUTES and path in f.app.openapi()['paths']
+    f.caller[0] = AdmittedCaller(f.stranger)
+    assert f.http.post(path.format(uid=uid), json={'revision': '', 'branch_uid': str(old)}).status_code == 404

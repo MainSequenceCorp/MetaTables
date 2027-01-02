@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from metatables.api.app.routes import security
+from metatables.api.backend.backends.access import DatabaseAccess
 from metatables.api.backend.domain.catalog_rules import CatalogAccessError, CatalogInvariantError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.integrations import platform_principals as principals
@@ -21,6 +22,7 @@ from metatables.api.backend.persistence.grants import OWNING, GrantRepository, o
 from metatables.api.backend.persistence.models import (
     Base,
     DataSource,
+    GrantAudit,
     MetaTable,
     Namespace,
     NamespaceGrant,
@@ -114,6 +116,109 @@ def test_nothing_but_ownership_changes_or_removes_the_owning_binding(session, mo
     assert ("branch", other, "data_viewer", "explicit") in bindings(session, orders)
 
 
+@pytest.fixture
+def move(session, monkeypatch):
+    """Move a namespace's ownership as ``actor``, against the access it has now."""
+    monkeypatch.setattr(security, "directory_candidates", lambda: ([], []))
+    monkeypatch.setattr(security, "granted_workload_candidates", lambda uids: [])
+    monkeypatch.setattr(security, "workloads_managed_by_caller", lambda uids: frozenset())
+
+    def run(actor, namespace, branch, revision=None):
+        current = security.revision(security.grant_rows(session, "namespace", namespace.uid))
+        return security.move_ownership(session, actor, namespace.uid,
+                                       security.OwningBranch(revision=revision or current, branch_uid=branch))
+    return run
+
+
+def an_admin():
+    return TrustedActorFacts(user_uid=uuid4(), user_active=True, active_team_uids=frozenset(), is_admin=True)
+
+
+def test_ownership_moves_to_the_applications_new_branch(session, move):
+    """An application moved to another repository, and its old branch was deleted (#190)."""
+    old, new, admin = uuid4(), uuid4(), an_admin()
+    old_job = caller(branch=old)
+    _, orders = admit_namespace(session, old_job, source_uid=SOURCE, name="orders")
+    GrantRepository(session).set_namespace_grant(namespace_uid=orders.uid, principal_kind="branch", principal_uid=new,
+                                                 role="editor", granted_by_user_uid=admin.user_uid)
+    session.commit()
+    document = move(admin, orders, new)
+    assert [(b["principal_uid"], b["role"], b["grant_source"]) for b in document["bindings"]] == [
+        (str(new), "editor", OWNING)]
+    # Nothing is left of the deleted branch, and the new one is an owner like any other.
+    assert bindings(session, orders) == {("branch", new, "editor", OWNING)}
+    assert owning_branch(session, orders.uid) == new
+    assert not can_create(session, caller(branch=old), orders)
+    job = caller(branch=new)
+    admit_namespace(session, job, source_uid=SOURCE, name="orders")
+    assert declare_branch_access(session, job, {"orders": "editor"})["namespaces"][0]["status"] == "owned"
+    # The history says who moved it, also where the new branch already held editor.
+    moved = session.scalars(select(GrantAudit).where(GrantAudit.reason == "ownership_moved")).all()
+    assert {(a.principal_uid, a.previous_access, a.new_access, a.actor_user_uid) for a in moved} == {
+        (old, "editor", None, admin.user_uid), (new, "editor", "editor", admin.user_uid)}
+    # MetaTables' next deployment would still read the old branch from who created it.
+    report = resolve_namespace_owners(session, lambda uid: (True, old))
+    assert report["resolved"] == [] and owning_branch(session, orders.uid) == new
+
+
+def test_the_database_roles_follow_a_moved_namespace(session, move):
+    old, new = uuid4(), uuid4()
+    _, orders = admit_namespace(session, caller(branch=old), source_uid=SOURCE, name="orders")
+    session.commit()
+    access = DatabaseAccess(SimpleNamespace(source=SimpleNamespace(uid=SOURCE, storage_access_mode="read_write")))
+
+    def writers():
+        """The branches whose database role writes the namespace's tables."""
+        members = {tuple(row) for row in access.plan(session)["memberships"]}
+        return {branch for branch in (old, new)
+                if (access.role("branch", branch, True), access.role("namespace", orders.uid, True)) in members}
+
+    assert writers() == {old}
+    move(an_admin(), orders, new)
+    assert writers() == {new}
+
+
+def test_a_namespace_without_an_owner_is_given_one_and_the_owner_it_has_is_left_alone(session, move):
+    branch, admin = uuid4(), an_admin()
+    _, feeds = admit_namespace(session, caller(), source_uid=SOURCE, name="feeds")
+    before = bindings(session, feeds)
+    session.commit()
+    move(admin, feeds, branch)
+    assert bindings(session, feeds) == before | {("branch", branch, "editor", OWNING)}
+    history = len(session.scalars(select(GrantAudit)).all())
+    move(admin, feeds, branch)
+    assert bindings(session, feeds) == before | {("branch", branch, "editor", OWNING)}
+    assert len(session.scalars(select(GrantAudit)).all()) == history
+
+
+def test_only_people_who_decide_a_namespaces_access_move_its_ownership(session, move, monkeypatch):
+    old, new = uuid4(), uuid4()
+    job = caller(branch=old)
+    _, orders = admit_namespace(session, job, source_uid=SOURCE, name="orders")
+    people = {role: caller(workload=False) for role in ("owner", "editor")}
+    for role, person in people.items():
+        GrantRepository(session).set_namespace_grant(namespace_uid=orders.uid, principal_kind="user",
+                                                     principal_uid=person.user_uid, role=role)
+    session.commit()
+    stranger = caller(workload=False)
+    # Not even the owning branch gives its namespace away: workloads change no access.
+    for actor, status in ((job, 403), (caller(branch=new), 403), (people["editor"], 404), (stranger, 404)):
+        with pytest.raises(security.HTTPException) as refused:
+            move(actor, orders, new)
+        assert refused.value.status_code == status
+        assert owning_branch(session, orders.uid) == old
+    with pytest.raises(security.HTTPException) as stale:
+        move(people["owner"], orders, new, revision="read earlier")
+    assert stale.value.status_code == 409 and owning_branch(session, orders.uid) == old
+    move(people["owner"], orders, new)
+    assert owning_branch(session, orders.uid) == new
+    # Whoever manages the workload that created it decides its access too (ADR 0024).
+    monkeypatch.setattr(security, "workloads_managed_by_caller", lambda uids: frozenset({job.user_uid}))
+    session.info.pop("managed_workloads", None)
+    move(stranger, orders, old)
+    assert owning_branch(session, orders.uid) == old
+
+
 def test_the_owning_branch_declares_and_its_declaration_leaves_ownership_alone(session):
     branch = uuid4()
     job = caller(branch=branch)
@@ -139,6 +244,8 @@ def test_a_workload_refused_on_another_applications_namespace_is_told_whose_it_i
     detail = refused.value.detail
     assert detail["code"] == "namespace_access_required" and detail["owning_branch_uid"] == str(owner)
     assert "another application's" in detail["message"] and "of your own" in detail["message"]
+    # Or it is the same application, in a new repository (#190).
+    assert f"ownership to branch {intruder}" in detail["message"]
 
 
 def namespace_with_tables(session, name, *creators, created_by=None):

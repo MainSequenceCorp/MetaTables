@@ -38,6 +38,7 @@ FRESH_ROUTES = frozenset({
     ("POST", "/time-index-meta-tables/{table_uid}/delete-after-date/"),
     ("POST", "/meta-tables/{uid}/access/changes/"),
     ("POST", "/namespaces/{uid}/access/changes/"),
+    ("POST", "/namespaces/{uid}/access/owning-branch/"),
     ("POST", "/namespaces/branch-access/"),
 })
 

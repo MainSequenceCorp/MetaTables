@@ -28,8 +28,8 @@ grant themselves a role. A workload with no branch, such as an external workload
 
 An application owns its namespace through its branch: nobody grants anything in
 MetaTables for the application to deploy. The owning binding (source `owning`) is never
-changed or revoked through the access routes, and a namespace has at most one owning
-branch. Workload Users never create tables outside a namespace, never grant roles through
+changed or revoked by a grant or a revoke, and a namespace has at most one owning
+branch. It can be [moved to another branch](#move-a-namespace-to-another-branch). Workload Users never create tables outside a namespace, never grant roles through
 the access routes and are never granted `owner`. A migration Job declares roles only for
 its own branch's workloads ([Branches](#branches)). See
 [Namespaces and applications](#namespaces-and-applications).
@@ -57,7 +57,7 @@ A **binding** grants one role to one principal on one object:
 | object | The namespace or table |
 | `principal_kind` | `user` (a person or a workload User), `team` or `branch` |
 | `principal_uid` | Platform User, Team or code repository branch UID |
-| `grant_source` | `explicit` (granted by a person), `creator` (given to the object's creator), `converted` (rewritten from an older role) or `declared` (a branch's role declared by its own migration) |
+| `grant_source` | `explicit` (granted by a person), `creator` (given to the object's creator), `converted` (rewritten from an older role), `declared` (a branch's role declared by its own migration) or `owning` (the branch that owns the namespace) |
 | `role` | One of the five roles |
 | `granted_by_user_uid` | Who granted it or last changed it |
 | `created_at`, `updated_at` | When it was created or changed |
@@ -180,8 +180,9 @@ Environment is bound to one branch, so a binding never matches another Environme
 workloads.
 
 - **Owning.** The branch whose workload created the namespace, or the one MetaTables'
-  deployment found for an older namespace, holds `editor` on it. Nothing but ownership
-  writes, changes or removes this binding; a declaration leaves it as it is.
+  deployment found for an older namespace, holds `editor` on it. Only
+  [moving the ownership](#move-a-namespace-to-another-branch) replaces this binding; a
+  declaration leaves it as it is.
 - **Declared.** A migration provider's `branch_access` declares roles for its own branch
   after each finalization. Each is at most the Job's own role and never `owner`, and needs
   `tables.create` on the namespace. The next declaration replaces it. These bindings are
@@ -200,6 +201,28 @@ a workload that holds no roles: it reads as the person it is answering
 ([ADR 0020](../adr/agent/0020-analyst-reads-as-its-requester.md)) and never writes.
 Do not grant its workload User a role: everyone who can use the Analyst could then
 read those tables through it.
+
+### Move a namespace to another branch
+
+When an application moves to another repository or git branch, its workloads are on a new
+branch, and the old one still owns the namespace, also after it is deleted. Name the new
+branch as the owner, once in each Environment:
+
+```python
+orders = Namespace.get_by_uid(namespace_uid)
+orders.set_owning_branch(new_branch_uid)
+```
+
+Every workload of the new branch holds `editor` from its next request, and the old branch
+loses its role on the namespace. Bindings of people, Teams and other branches stay. This
+needs `namespaces.set_access`: an `owner`, an Organization admin or a manager of the
+creating workload. When the people who managed that workload are gone, an admin moves the
+namespace and grants the application's Team `owner`.
+
+While both repositories still run, grant the new branch `editor` first and move the
+ownership once the old one is retired. MetaTables cannot check a branch UID with the
+platform; if it was the wrong one, move the ownership again. The Admin does not offer this
+yet.
 
 ## Who you can find
 
@@ -360,6 +383,7 @@ and review intervening changes.
 | `POST /namespaces/` | Any person (`namespaces.create`); never a workload |
 | `GET /meta-tables/{uid}/access/`, `GET /namespaces/{uid}/access/` | `get_access` on the object, or a manager of the namespace's creating workload |
 | `POST /meta-tables/{uid}/access/changes/`, `POST /namespaces/{uid}/access/changes/` | `set_access`, a manager of the namespace's creating workload, or a workload's manager for that workload; never a workload |
+| `POST /namespaces/{uid}/access/owning-branch/` | `namespaces.set_access`, or a manager of the namespace's creating workload; never a workload |
 | `POST /namespaces/branch-access/` | A workload with a branch, for its own branch only: `tables.create` on each namespace, roles up to its own, never `owner` |
 | `GET .../access/me/` | Any caller who can see the object |
 | `GET .../access/explain/?action=...&user_uid=...` | Yourself: anyone who can see the object; another User: `get_access` |
@@ -370,3 +394,5 @@ and review intervening changes.
 `access/changes/` takes the `revision` from `access/` plus lists of `grant`
 (`principal_kind`, `principal_uid`, `role`) and `revoke` (`principal_kind`,
 `principal_uid`), applied together. It returns the new access document.
+`access/owning-branch/` takes the `revision` and the `branch_uid` of the new owner, and
+returns the same document.

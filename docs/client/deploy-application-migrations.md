@@ -231,6 +231,11 @@ application, by a person or before this change, the first migration stops with
 namespace in advance, with **Create namespace** in the Admin or
 `Namespace.create("ledger")`, and grant the Job's branch `editor`; nothing requires it.
 
+**An application that moved to another repository.** Its old branch still owns the namespace,
+so the first migration from the new repository stops with `namespace_access_required`. An
+owner of the namespace or an Organization admin
+[moves it to the new branch](../security/ownership-and-sharing.md#move-a-namespace-to-another-branch).
+
 **Namespaces created before roles.** A namespace from before ADR 0024 has no owner: its
 former Writers hold `editor`. An Organization admin grants someone `owner` on it once;
 from then on that owner manages it.
@@ -273,7 +278,8 @@ the database.
   `caller_user_uid` the error names lacks `tables.create` on it. The error lists the
   namespace's owners when the caller can see the namespace. When another application's
   branch owns it, the error names that branch as `owning_branch_uid`: use a namespace of
-  your own, or have an owner share this one with your branch (`caller_branch_uid`). A
+  your own, or have an owner share this one with your branch (`caller_branch_uid`). If it
+  is your application's old branch, have them move the ownership to your branch. A
   namespace your own branch owns never refuses your Jobs, a recreated one included. An
   older namespace that MetaTables' deployment could not give an owner is listed, with the
   reason, under `namespace_owners` in the security check's record.

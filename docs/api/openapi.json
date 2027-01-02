@@ -2405,6 +2405,27 @@
         "title": "OpenInvocationRequest",
         "type": "object"
       },
+      "OwningBranch": {
+        "additionalProperties": false,
+        "description": "The branch that owns a namespace from now on, against the revision the caller read.",
+        "properties": {
+          "branch_uid": {
+            "format": "uuid",
+            "title": "Branch Uid",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "branch_uid"
+        ],
+        "title": "OwningBranch",
+        "type": "object"
+      },
       "PhysicalRename": {
         "additionalProperties": false,
         "description": "A table a revision of this run renamed, in its schema (ADR 0037).",
@@ -8173,6 +8194,58 @@
           }
         },
         "summary": "Namespace Access Me",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/namespaces/{uid}/access/owning-branch/": {
+      "post": {
+        "description": "Move a namespace to the code repository branch that owns it from now on (ADR 0029).\n\nFor an application that moved to another repository or branch. Its workloads hold\n``editor`` there; the branch that owned the namespace loses its role on it.",
+        "operationId": "set_owning_branch_namespaces__uid__access_owning_branch__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwningBranch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Owning Branch",
         "tags": [
           "Security"
         ]

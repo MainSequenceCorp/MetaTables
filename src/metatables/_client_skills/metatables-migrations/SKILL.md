@@ -498,7 +498,9 @@ Read [Recovery, deletion, and observability](https://mainsequencecorp.github.io/
   identity and applied revision history. Do not edit files in `site-packages`.
 - If reservation fails with `namespace_access_required` (403), the namespace already
   exists and the Job's branch does not own it. With `owning_branch_uid` in the error,
-  another application owns it: choose a namespace of your own. Without it, it is an
+  another application owns it: choose a namespace of your own. If that branch is this
+  application's old repository, ask a person who decides the namespace's access to run
+  `Namespace.set_owning_branch(<caller_branch_uid>)`; a workload never can. Without it, it is an
   older namespace MetaTables could not give an owner; the security check's record lists
   why under `namespace_owners`. A namespace the Job's own branch owns never refuses it,
   even after the Job is recreated. With `namespace_required`, set the table's namespace. With

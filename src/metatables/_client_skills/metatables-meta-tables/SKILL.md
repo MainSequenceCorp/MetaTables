@@ -611,7 +611,9 @@ granted to a User, a Team or a code repository branch (ADR 0029):
 workload of that branch, never `owner`. Give workloads their roles through their
 branch and people theirs through a Team; a Team gives its workload members no role. Each binding has a `grant_source`: `explicit`,
 `creator`, `converted`, `declared` by a migration's `branch_access`, or `owning`: the
-branch that owns the namespace, which nobody changes. Registering a table into a missing
+branch that owns the namespace, which no grant or revoke changes. When the application moved to
+another repository, a person who decides the namespace's access moves it with
+`Namespace.set_owning_branch(<branch_uid>)`; the old branch loses its role. Registering a table into a missing
 namespace also creates it: a person gets `owner`, a workload's branch owns it (`editor`)
 (see the [migrations skill](../metatables-migrations/SKILL.md)). A table is in one
 namespace, `table.namespace`, and no call changes it: another namespace is a migration. An

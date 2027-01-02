@@ -26,6 +26,8 @@ PRINCIPAL_KINDS = ("user", "team", "branch")
 # ``editor`` because they own it. Nothing but ownership writes, changes or removes it.
 OWNING = "owning"
 OWNING_ROLE = "editor"
+# The reason the history gives for both branches of a move (#190).
+OWNERSHIP_MOVED = "ownership_moved"
 
 
 def owning_branch(session: Session, namespace_uid) -> UUID | None:
@@ -63,7 +65,8 @@ class GrantRepository:
             raise CatalogInvariantError("Resource does not exist in the catalog")
         return target
 
-    def _set(self, kind, uid, principal_kind, principal_uid, role, granted_by_user_uid, source="explicit"):
+    def _set(self, kind, uid, principal_kind, principal_uid, role, granted_by_user_uid, source="explicit",
+             reason="grant_change"):
         if principal_kind not in PRINCIPAL_KINDS or not isinstance(principal_uid, UUID):
             raise CatalogInvariantError("Invalid grant principal")
         if role not in ROLES:
@@ -84,9 +87,11 @@ class GrantRepository:
         elif previous != role or grant.source != source:
             # A person's change makes a declared binding explicit: finalization leaves it alone.
             grant.access_level, grant.granted_by_user_uid, grant.source = role, granted_by_user_uid, source
-        if previous != role:
+        # A branch that already held editor gains ownership with the same role: that is recorded too.
+        if previous != role or reason == OWNERSHIP_MOVED:
             self.session.add(GrantAudit(target_kind=kind, target_uid=uid, principal_kind=principal_kind,
-                principal_uid=principal_uid, previous_access=previous, new_access=role, actor_user_uid=granted_by_user_uid))
+                principal_uid=principal_uid, previous_access=previous, new_access=role,
+                actor_user_uid=granted_by_user_uid, reason=reason))
         self.session.flush()
         return grant
 
@@ -134,6 +139,23 @@ class GrantRepository:
                                             principal_uid=branch_uid, role=OWNING_ROLE,
                                             granted_by_user_uid=granted_by_user_uid, source=OWNING)
         return grant
+
+    def move_ownership(self, *, namespace_uid, branch_uid, actor_user_uid):
+        """Make ``branch_uid`` the namespace's owner; the branch that owned it loses its
+        binding there (#190). A namespace with no owner gets one."""
+        lock_catalog(self.session)
+        owner = self.session.scalar(select(NamespaceGrant).where(
+            NamespaceGrant.namespace_uid == namespace_uid, NamespaceGrant.source == OWNING).with_for_update())
+        if owner is not None:
+            if owner.principal_uid == branch_uid:
+                return
+            self.session.add(GrantAudit(target_kind="namespace", target_uid=namespace_uid, principal_kind="branch",
+                principal_uid=owner.principal_uid, previous_access=owner.access_level, new_access=None,
+                actor_user_uid=actor_user_uid, reason=OWNERSHIP_MOVED))
+            self.session.delete(owner)
+            self.session.flush()
+        self._set("namespace", namespace_uid, "branch", branch_uid, OWNING_ROLE, actor_user_uid, OWNING,
+                  reason=OWNERSHIP_MOVED)
 
     def revoke_namespace_grant(self, *, namespace_uid, principal_kind, principal_uid, actor_user_uid=None):
         return self._revoke("namespace", namespace_uid, principal_kind, principal_uid, actor_user_uid)

@@ -116,6 +116,19 @@ class Namespace(_AccessRoles, BasePydanticModel, _MetaTablesBaseObjectOrm):
         raise_for_response(response, payload=payload)
         return response.json()
 
+    @pin_api_endpoint
+    def set_owning_branch(self, branch_uid: str, *, timeout=None) -> dict[str, Any]:
+        """Move this namespace to the code repository branch that owns it from now on (ADR 0029).
+
+        For an application that moved to another repository or branch: every workload of
+        ``branch_uid`` holds ``editor`` here, and the branch that owned the namespace loses
+        its role on it. Needs ``namespaces.set_access``; workloads never move a namespace.
+        """
+        uid = str(UUID(str(branch_uid)))
+        current = self._access_request("GET", "access/me/", timeout=timeout)
+        return self._access_request("POST", "access/owning-branch/", body={
+            "revision": current["revision"], "branch_uid": uid}, timeout=timeout)
+
     def _public_uid(self) -> str:
         return str(UUID(str(self.uid)))
 

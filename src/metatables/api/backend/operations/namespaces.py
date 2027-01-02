@@ -157,6 +157,9 @@ def _require_create(session: Session, actor: TrustedActorFacts, namespace: Names
         recovery = (f"Namespace {name!r} is owned by branch {owner}, another application's. "
                     f"Put the table in a namespace of your own, or ask an owner of {name!r} to "
                     f"share it with {grantee}{how}.")
+        if branch is not None:
+            recovery += (f" If this application moved here from that branch, ask them to move the namespace's "
+                         f"ownership to branch {branch} (Namespace.set_owning_branch).")
     else:
         recovery = (f"Ask an owner of the namespace, or a manager of the workload that created it, "
                     f"to grant {grantee} editor on it{how}.")

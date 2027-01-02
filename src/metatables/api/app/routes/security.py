@@ -136,6 +136,13 @@ class AccessChanges(BaseModel):
     revoke: list[PrincipalRef] = Field(default_factory=list, max_length=500)
 
 
+class OwningBranch(BaseModel):
+    """The branch that owns a namespace from now on, against the revision the caller read."""
+    model_config = ConfigDict(extra="forbid")
+    revision: str
+    branch_uid: UUID
+
+
 def managed_workloads(session, actor, workload_uids):
     """Which of ``workload_uids`` the caller manages, asked of the platform once per request.
 
@@ -295,7 +302,9 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     owner = owning_branch(session, uid) if kind == "namespace" else None
     if owner is not None and ("branch", owner) in grants.keys() | revokes:
         # The application owns its namespace through its branch (#182).
-        raise HTTPException(409, f"Branch {owner} owns this namespace and keeps editor; its binding cannot change.")
+        raise HTTPException(409, f"Branch {owner} owns this namespace and keeps editor; its binding cannot change. "
+                                 "If the application moved to another branch, move the ownership there "
+                                 "(Namespace.set_owning_branch).")
     manager = holds(session, actor, kind, uid, SET_ACCESS[kind])
     # The managers of a namespace's creating workload grant any role, owner included, to
     # people and Teams (ADR 0024).
@@ -354,6 +363,27 @@ def apply_changes(session, actor, kind, uid, body: AccessChanges):
     # The caller may have revoked their own binding: return this admitted result; later
     # requests are authorized again.
     result = access_document(session, actor, kind, row)
+    session.commit()
+    return result
+
+
+def move_ownership(session, actor, uid, body: OwningBranch):
+    """Make another branch the namespace's owner (ADR 0029, section 3d).
+
+    Whoever decides the namespace's access may. The platform cannot name a branch for the
+    caller, so its UID is taken as given, as in a grant; a wrong one is corrected by moving
+    the ownership again.
+    """
+    if is_workload(actor):
+        raise HTTPException(403, "Workloads never grant or revoke roles.")
+    row = authorize(session, actor, "namespace", uid, SET_ACCESS["namespace"])
+    lock_catalog(session)
+    session.expire_all()
+    if revision(grant_rows(session, "namespace", uid)) != body.revision:
+        raise HTTPException(409, "Access changed. Reload before saving.")
+    GrantRepository(session).move_ownership(namespace_uid=uid, branch_uid=body.branch_uid,
+                                            actor_user_uid=actor.user_uid)
+    result = access_document(session, actor, "namespace", row)
     session.commit()
     return result
 
@@ -421,6 +451,17 @@ def change_table_access(uid: UUID, body: AccessChanges, actor=Depends(trusted_ac
 def change_namespace_access(uid: UUID, body: AccessChanges, actor=Depends(trusted_actor_facts),
                             session: Session = Depends(catalog_session)):
     return apply_changes(session, actor, "namespace", uid, body)
+
+
+@router.post("/namespaces/{uid}/access/owning-branch/")
+def set_owning_branch(uid: UUID, body: OwningBranch, actor=Depends(trusted_actor_facts),
+                      session: Session = Depends(catalog_session)):
+    """Move a namespace to the code repository branch that owns it from now on (ADR 0029).
+
+    For an application that moved to another repository or branch. Its workloads hold
+    ``editor`` there; the branch that owned the namespace loses its role on it.
+    """
+    return move_ownership(session, actor, uid, body)
 
 
 @router.get("/meta-tables/{uid}/access/me/")

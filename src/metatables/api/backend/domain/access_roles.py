@@ -63,7 +63,7 @@ ACTION_COVERS = {
     "namespaces.update": "change its description",
     "tables.create": "create or register a table in it",
     "namespaces.get_access": "see who holds which role on it",
-    "namespaces.set_access": "grant and revoke roles on it",
+    "namespaces.set_access": "grant and revoke roles on it, and move its ownership to another branch",
     "namespaces.create": "create a namespace whose name is free",
     "metatables.administer": "DataSources, runtime selection, Settings, local system migrations, the security check, "
                              "local database reset, discovery and import of external tables",

@@ -48,7 +48,7 @@ caller an admin.
 | `namespaces.update`: describe it | No | No | No | Yes | Yes |
 | `tables.create`: create or register a table in it | No | No | No | Yes | Yes |
 | `namespaces.get_access`: see who holds which role | No | No | No | Yes | Yes |
-| `namespaces.set_access`: grant and revoke roles | No | No | No | No | Yes |
+| `namespaces.set_access`: grant and revoke roles, move its ownership to another branch | No | No | No | No | Yes |
 
 A namespace role also gives the table role of the same name on every table currently
 in the namespace, including tables created later.
