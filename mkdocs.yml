@@ -101,6 +101,7 @@ nav:
           - "0031: Several updaters run as one invocation": adr/api/0031-several-updaters-one-invocation.md
           - "0034: Runs record their platform trace": adr/api/0034-runs-record-their-platform-trace.md
           - "0035: Hosted run logs are read from the platform": adr/api/0035-hosted-run-logs-are-read-from-the-platform.md
+          - "0040: The Admin teaches MetaTables": adr/api/0040-the-admin-teaches-metatables-and-the-api-keeps-its-progress.md
           - "0041: A project declares its concepts in code": adr/api/0041-a-project-declares-its-concepts-in-code.md
           - "0042: A namespace is a database schema": adr/api/0042-a-namespace-is-a-database-schema.md
       - Agents:
