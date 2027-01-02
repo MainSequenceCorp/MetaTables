@@ -47,15 +47,31 @@ class OperationCancellation:
         self.lock, self.callbacks, self.cancelled = Lock(), {}, False
 
     def register(self, callback):
-        key = object()
+        """Call ``callback`` on a disconnect, until the returned function is called.
+
+        That function waits for a callback that is running: once it returns, the callback
+        uses nothing any more, and the caller may close what it cancels (#215).
+        """
+        key, running = object(), Lock()
+
+        def run():
+            with running:
+                with self.lock:
+                    registered = key in self.callbacks
+                if registered:
+                    callback()
+
         with self.lock:
-            self.callbacks[key] = callback
+            self.callbacks[key] = run
             cancelled = self.cancelled
         if cancelled:
-            callback()
+            run()
+
         def unregister():
             with self.lock:
                 self.callbacks.pop(key, None)
+            with running:
+                pass
         return unregister
 
     def cancel(self):

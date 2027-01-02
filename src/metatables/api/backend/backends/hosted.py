@@ -15,6 +15,7 @@ from metatables.api.backend.backends.contracts import (
     PhysicalTableError,
     SQLExecutionError,
 )
+from metatables.api.backend.backends.mssql_cursor import with_cancellable_cursors
 from metatables.api.request_timing import catalog_lock_wait
 
 
@@ -433,12 +434,12 @@ class MSSQLCatalog(HostedCatalog):
         return self.create_engine(url)
 
     def create_engine(self, url, *, native_values=False):
-        return sa.create_engine(
+        return with_cancellable_cursors(sa.create_engine(
             url,
             pool_pre_ping=True,
             connect_args={"timeout": 10},
             execution_options={"schema_translate_map": {"public": "dbo"}},
-        )
+        ))
 
     def _lock_timeout(self, session):
         from metatables.contracts.transfer import remaining_seconds

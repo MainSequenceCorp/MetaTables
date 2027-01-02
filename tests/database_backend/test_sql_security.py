@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from metatables.api.backend.backends.access import granted_tables, install_session_security
-from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.backends.contracts import PhysicalIntrospectionError, SQLExecutionError
 from metatables.api.backend.domain.permission_rules import TrustedActorFacts
 from metatables.api.backend.persistence.database import upgrade_catalog
 from metatables.api.backend.persistence.grants import GrantRepository
@@ -254,6 +254,32 @@ def test_api_deadline_cancels_database_work(secured, source):
     with pytest.raises(SQLExecutionError):
         secured.execute(statement, statement_timeout_ms=100)
     assert monotonic() - start < 5
+
+
+@pytest.mark.parametrize("path", ["caller_sql", "table_operation"])
+def test_cancelling_many_queries_does_not_end_the_process(backend, secured, source, monkeypatch, path):
+    """A SQL Server cancel could use a statement that had just been closed (#215).
+
+    Caller SQL then crashed within 100 cancels. A table operation could need more, up to
+    1,500, so its order of cancel and close is also tested without a server.
+    """
+    if source.class_type != "mssql":
+        return  # The other drivers cancel a connection, not a statement that is closed meanwhile.
+    timer, statement, cancelled = threading.Timer, "WAITFOR DELAY '00:00:02'", 0
+    if path == "table_operation":
+        monkeypatch.setattr(threading, "Timer", lambda seconds, cancel: timer(0.02, cancel))
+    for _ in range(100):
+        try:
+            if path == "caller_sql":
+                secured.execute(statement, statement_timeout_ms=20)
+            else:  # SQLAlchemy closes a failed statement by itself.
+                with backend.tables.connection(
+                    write=False, operation="test", error=PhysicalIntrospectionError,
+                ) as connection:
+                    connection.exec_driver_sql(statement)
+        except (SQLExecutionError, PhysicalIntrospectionError):
+            cancelled += 1
+    assert cancelled > 90  # A cancel that comes before its statement does not stop it.
 
 
 def test_postgresql_privileged_routines_and_inherited_drift(engine, backend, secured, source):

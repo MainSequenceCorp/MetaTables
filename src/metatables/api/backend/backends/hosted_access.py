@@ -15,6 +15,7 @@ from metatables.api.backend.backends.access import (
     retired_roles,
 )
 from metatables.api.backend.backends.contracts import SQLExecutionError
+from metatables.api.backend.backends.mssql_cursor import CancellableCursor
 from metatables.api.backend.backends.relation_tables import catalog_table
 from metatables.api.backend.persistence.models import Base, SQLSecurityState
 from metatables.api.request_timing import catalog_lock_wait, commit_time
@@ -329,6 +330,9 @@ class MSSQLAccess(HostedAccess):
         login, database, creates_schemas = connection.exec_driver_sql(
             "SELECT SUSER_SNAME(), DB_NAME(), HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE SCHEMA')").one()
         return [] if creates_schemas else [f'{login} cannot create schemas in database "{database}"']
+
+    def result_cursor(self, connection):
+        return CancellableCursor(connection.cursor())
 
     def complete(self, cursor):
         # Surface failures in later statements of a SQL Server batch before
